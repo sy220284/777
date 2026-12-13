@@ -64,7 +64,8 @@ internal fun localShellFeatureUiContribution(
                 (!frame.configured || it.profileId == activeModelProfile?.id)
         }
         LocalConversationSurface(
-            state = frame,
+            // The renderer must use exactly the binding admitted for these callbacks.
+            state = if (binding == frame.composerIdentity) frame else frame.copy(composerIdentity = binding),
             workActions = workActions,
             queuedUserPort = actions.queuedUserPort,
             nativeDocuments = nativeDocuments,

@@ -4,6 +4,7 @@ import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import kotlin.random.Random
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,6 +12,35 @@ import org.junit.Test
 
 /** Cold, long and out-of-order histories; sidebar and feature routes share these entry decisions. */
 class LocalNavigationAndTimelineStressTest {
+    @Test fun failedRestoreDismissesOnlyItsOwnPreviewEvenForRepeatedTapsOnB() = runTest {
+        val first = LocalDrawerSessionRequest("B")
+        val latest = LocalDrawerSessionRequest("B")
+        var pending: LocalDrawerSessionRequest? = latest
+        first.settled.complete(Unit)
+        first.dismissWhenSettled({ pending }) { pending = null }
+        assertEquals(latest, pending)
+        latest.settled.complete(Unit)
+        latest.dismissWhenSettled({ pending }) { pending = null }
+        assertEquals(null, pending)
+    }
+
+    @Test fun notificationIsConsumedOnSubmissionEvenWhenRestoreKeepsAVisible() {
+        val sessions = listOf(LocalSessionSummary(id = "B", title = "B", updatedAt = 1L))
+        var requested: String? = "B"
+        val submitted = mutableListOf<String>()
+        repeat(3) {
+            requested?.let { target ->
+                acceptLocalSessionNavigation("A", target, sessions, onConsumed = { requested = null }) {
+                    assertEquals(null, requested)
+                    submitted += it
+                    true
+                }
+            }
+        }
+        assertEquals(listOf("B"), submitted)
+        assertEquals(null, requested)
+    }
+
     private fun legacyOrder(input: List<LocalHarnessMessage>): List<String> {
         val ordered = input.toMutableList()
         val completed = ordered.filter { it.toolDeclaredAt != null }

@@ -80,8 +80,15 @@ class BundledGitRuntimeTest {
 
         val (versionCode, version) = gitCommand("--version")
         assertEquals("git --version failed: $version", 0, versionCode)
-        val expected = context.assets.open("runtime/git/git-version.txt").bufferedReader().use { it.readText().trim() }
-        assertTrue("unexpected Git version: $version, expected $expected", version.contains(expected))
+        val packageVersion = context.assets.open("runtime/git/git-version.txt").bufferedReader().use { it.readText().trim() }
+        val abi = Build.SUPPORTED_ABIS.first { it == "x86_64" || it == "arm64-v8a" }
+        val manifestVersion = context.assets.open("runtime/git/$abi/packages.tsv").bufferedReader().useLines { lines ->
+            lines.single { it.startsWith("git\t") }.split('\t')[1]
+        }
+        // The install key includes the Debian package revision. The executable reports upstream Git.
+        assertEquals(manifestVersion, packageVersion)
+        val upstream = packageVersion.substringBeforeLast('-')
+        assertEquals("git version $upstream", version)
 
         val (initCode, initOutput) = gitCommand("init")
         assertEquals("git init failed: $initOutput", 0, initCode)

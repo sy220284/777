@@ -224,16 +224,18 @@ fun LocalHarnessScreen(
     var drawerModeSwitchTarget by remember { mutableStateOf<LocalUsageMode?>(null) }
     // Foreground navigation is visual immediately; the heavy runtime restore may follow.
     // Never render the previously active transcript under the newly chosen session title.
-    var pendingDrawerSessionId by remember { mutableStateOf<String?>(null) }
-    var pendingDrawerPreview by remember { mutableStateOf<List<LocalHarnessMessage>>(emptyList()) }
-    LaunchedEffect(pendingDrawerSessionId) {
-        val target = pendingDrawerSessionId
-        pendingDrawerPreview = emptyList()
-        if (target != null) {
-            val preview = runCatching { viewModel.previewSession(target) }.getOrDefault(emptyList())
-            // Generation is checked by LaunchedEffect cancellation and exact identity.
-            if (pendingDrawerSessionId == target) pendingDrawerPreview = preview
-        }
+    var pendingDrawer by remember { mutableStateOf<LocalDrawerSessionRequest?>(null) }
+    var pendingDrawerPreview by remember(pendingDrawer) {
+        mutableStateOf<List<LocalHarnessMessage>>(emptyList())
+    }
+    LaunchedEffect(pendingDrawer) {
+        val request = pendingDrawer ?: return@LaunchedEffect
+        request.dismissWhenSettled({ pendingDrawer }) { pendingDrawer = null }
+    }
+    LaunchedEffect(pendingDrawer) {
+        val request = pendingDrawer ?: return@LaunchedEffect
+        val preview = runCatching { viewModel.previewSession(request.sessionId) }.getOrDefault(emptyList())
+        if (pendingDrawer === request) pendingDrawerPreview = preview
     }
     var drawerFeatureOriginStack by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var conversationOpenedFromDrawer by rememberSaveable { mutableStateOf(false) }
@@ -385,7 +387,10 @@ fun LocalHarnessScreen(
         // Drawer entries must still belong to the current session list.
         if (fromDrawer && shell.sessions.none { it.id == sessionId }) return false
         drawerModeSwitchTarget = null
-        val accepted = viewModel.switchSession(sessionId)
+        val request = if (fromDrawer && (sessionId != shell.sessionId || shell.loading)) {
+            LocalDrawerSessionRequest(sessionId)
+        } else null
+        val accepted = viewModel.switchSession(sessionId, request?.settled)
         if (accepted) {
             conversationOpenedFromDrawer = fromDrawer
             diarySourceSessionId = if (sourceMessageId.isNotBlank()) sessionId else ""
@@ -394,7 +399,7 @@ fun LocalHarnessScreen(
         if (accepted && fromDrawer) {
             // Do not delay the drawer animation on Session IO, model-history replay,
             // control projections, or the next queued navigation request.
-            pendingDrawerSessionId = sessionId.takeIf { it != shell.sessionId || shell.loading }
+            pendingDrawer = request
             resetFeatureNavigation()
             scope.launch { closeDrawerPromptly() }
         } else if (accepted && sessionId == shell.sessionId) {
@@ -403,13 +408,6 @@ fun LocalHarnessScreen(
             scope.launch { closeDrawerPromptly() }
         }
         return accepted
-    }
-
-    LaunchedEffect(shell.sessionId, shell.loading, pendingDrawerSessionId, shell.sessions) {
-        val pending = pendingDrawerSessionId ?: return@LaunchedEffect
-        if ((shell.sessionId == pending && !shell.loading) ||
-            (shell.sessions.none { it.id == pending } && !shell.loading)
-        ) pendingDrawerSessionId = null
     }
 
     // Only a settled session/mode transition commits navigation. This covers every entry point,
@@ -881,22 +879,20 @@ fun LocalHarnessScreen(
     LaunchedEffect(requestedSessionId, shell.sessions, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
         if (shell.loading || shell.sessionId.isBlank()) return@LaunchedEffect
-        if (target == shell.sessionId) {
-            resetFeatureNavigation()
-            if (drawerState.isOpen) closeDrawerPromptly()
-            onSessionRequestConsumed()
-        } else if (shell.sessions.none { it.id == target }) {
-            onSessionRequestConsumed()
+        val accepted = acceptLocalSessionNavigation(
+            currentSessionId = shell.sessionId,
+            targetSessionId = target,
+            sessions = shell.sessions,
+            onConsumed = onSessionRequestConsumed,
+            switchSession = { viewModel.switchSession(it) },
+        )
+        if (!accepted) {
             android.widget.Toast.makeText(
                 context, R.string.local_session_target_missing, android.widget.Toast.LENGTH_SHORT,
             ).show()
-        } else {
-            acceptLocalSessionNavigation(
-                currentSessionId = shell.sessionId,
-                targetSessionId = target,
-                sessions = shell.sessions,
-                switchSession = viewModel::switchSession,
-            )
+        } else if (target == shell.sessionId) {
+            resetFeatureNavigation()
+            if (drawerState.isOpen) scope.launch { closeDrawerPromptly() }
         }
     }
 
@@ -1027,7 +1023,7 @@ fun LocalHarnessScreen(
             )
     }
     val sySceneContent: @Composable () -> Unit = {
-        val waitingForSession = pendingDrawerSessionId?.takeIf {
+        val waitingForSession = pendingDrawer?.sessionId?.takeIf {
             featurePage == LocalFeaturePage.HOME &&
                 (shell.sessionId != it || shell.loading)
         }

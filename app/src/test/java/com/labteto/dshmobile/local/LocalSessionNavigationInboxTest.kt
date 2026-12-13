@@ -2,11 +2,30 @@ package com.labteto.dshmobile.local
 
 import com.labteto.dshmobile.local.chat.LocalChatMode
 import com.labteto.dshmobile.local.chat.LocalChatSessionModeCommand
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LocalSessionNavigationInboxTest {
+    @Test fun replacedAndDiscardedRequestsAlwaysReleaseOnlyTheirOwnPreview() {
+        val inbox = LocalSessionNavigationInbox()
+        val first = LocalSessionNavigationRequest.Session("B", CompletableDeferred())
+        val newer = LocalSessionNavigationRequest.Session("B", CompletableDeferred())
+        inbox.offer(first)
+        inbox.offer(newer)
+        assertTrue(requireNotNull(first.settled).isCompleted)
+        assertFalse(requireNotNull(newer.settled).isCompleted)
+        val rejected = LocalSessionNavigationRequest.Session("C", CompletableDeferred())
+        inbox.offerIfEmpty(rejected)
+        assertTrue(requireNotNull(rejected.settled).isCompleted)
+        assertFalse(requireNotNull(newer.settled).isCompleted)
+        inbox.clear()
+        assertTrue(requireNotNull(newer.settled).isCompleted)
+    }
+
     @Test
     fun lastTapWinsAcrossModeTabsAndHistory() {
         val inbox = LocalSessionNavigationInbox()

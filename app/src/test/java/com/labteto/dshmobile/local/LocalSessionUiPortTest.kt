@@ -3,6 +3,7 @@ package com.labteto.dshmobile.local
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.session.*
 import com.labteto.dshmobile.uicontract.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,7 +16,7 @@ class LocalSessionUiPortTest {
         override fun currentHandoffSummary() = "owner summary"
         override fun switchDomainMode(command: LocalSessionDomainModeCommand) = Unit
         override fun switchUsageMode(mode: LocalUsageMode) = Unit
-        override fun switchSession(sessionId: String) = sessionId == "known"
+        override fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>?) = sessionId == "known"
         override suspend fun deleteSessionIds(ids: Set<String>): Set<String> { deleted = ids; return ids.intersect(setOf("known")) }
     }
     @Test fun rejectedRestoreKeepsTheVisibleIdentityAndItsSnapshotTogether() {

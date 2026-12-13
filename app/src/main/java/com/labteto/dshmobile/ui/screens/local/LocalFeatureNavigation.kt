@@ -4,6 +4,7 @@ import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.feature.LocalFeatureCatalog
 import com.labteto.dshmobile.local.feature.LocalFeatureRoute
 import com.labteto.dshmobile.local.session.LocalSessionSummary
+import kotlinx.coroutines.CompletableDeferred
 
 internal typealias LocalFeaturePage = LocalFeatureRoute
 
@@ -100,12 +101,25 @@ internal fun localConversationShouldReturnToDrawer(
     enteredFromDrawer: Boolean,
 ): Boolean = enteredFromDrawer && page == LocalFeaturePage.HOME && !drawerOpen && !wideViewport
 
+/** Every tap owns a distinct signal, including two consecutive requests for the same session. */
+internal class LocalDrawerSessionRequest(val sessionId: String) {
+    val settled = CompletableDeferred<Unit>()
+
+    suspend fun dismissWhenSettled(current: () -> LocalDrawerSessionRequest?, dismiss: () -> Unit) {
+        settled.await()
+        if (current() === this) dismiss()
+    }
+}
+
 internal fun acceptLocalSessionNavigation(
     currentSessionId: String,
     targetSessionId: String,
     sessions: List<LocalSessionSummary>,
+    onConsumed: () -> Unit = {},
     switchSession: (String) -> Boolean,
 ): Boolean {
+    // Notification delivery is one-shot. A failed restore can leave A visible with B still listed.
+    onConsumed()
     if (targetSessionId == currentSessionId) return true
     if (sessions.none { it.id == targetSessionId }) return false
     return switchSession(targetSessionId)

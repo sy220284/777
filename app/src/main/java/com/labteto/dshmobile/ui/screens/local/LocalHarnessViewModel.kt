@@ -41,6 +41,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -629,6 +630,7 @@ class LocalHarnessViewModel @Inject constructor(
 
     suspend fun autoFillChatPersona(current: PersonaProfile, description: String): Result<PersonaProfile> =
         chatModelAssistController.autoFillCurrentPersona(current, description)
-    fun switchSession(sessionId: String) = runtime.session.switchSession(sessionId)
+    fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null) =
+        runtime.session.switchSession(sessionId, settled)
     fun clearCredential() = runtime.model.clearCredential()
 }

@@ -148,6 +148,7 @@ internal fun LocalConversationComposer(
     onTemperatureLevelChange: (Int) -> Unit = {},
     onPlanModeChange: (Boolean) -> Unit,
     onFocusChanged: (Boolean) -> Unit = {},
+    composerBound: Boolean = true,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val skillCallTransformation = remember(colors.primary, skillDisplayNames) {
@@ -212,7 +213,7 @@ internal fun LocalConversationComposer(
         activeModelProfile != null && containsVisualInput &&
         LocalModelPresets.documentedImageInputSupport(
             activeModelProfile.model, activeModelProfile.baseUrl) == false
-    val canSend = !submissionPending && !state.loading && attachmentImportProgress == null &&
+    val canSend = composerBound && !submissionPending && !state.loading && attachmentImportProgress == null &&
         !knownUnsupportedVisualInput &&
         !temperatureWritePending &&
         groupChatReady &&
@@ -376,7 +377,7 @@ internal fun LocalConversationComposer(
             tint = colors.dangerInk,
             contentDescription = stringResource(R.string.chat_composer_stop),
             onClick = onStop,
-            enabled = true,
+            enabled = composerBound,
             containerColor = Color.Transparent,
             visualSize = 32.dp,
         )
@@ -393,14 +394,14 @@ internal fun LocalConversationComposer(
                 else R.drawable.ic_ui_button_send_glyph,
             ),
             iconSize = 32.dp,
-            tint = if (stopPrimary || canSend) colors.onPrimary else colors.text,
+            tint = if ((stopPrimary && composerBound) || canSend) colors.onPrimary else colors.text,
             contentDescription = when {
                 queuedChat -> "加入待发送队列"
                 stopPrimary -> stringResource(R.string.chat_composer_stop)
                 else -> stringResource(R.string.chat_composer_send)
             },
             onClick = if (stopPrimary) onStop else ::submit,
-            enabled = stopPrimary || canSend,
+            enabled = (stopPrimary && composerBound) || canSend,
             containerColor = colors.primary,
             visualSize = 32.dp,
         )
@@ -413,6 +414,14 @@ internal fun LocalConversationComposer(
         // the IME is already animating the whole surface.
         animateSize = false,
     ) {
+        if (!composerBound && !state.loading) {
+            Text(
+                stringResource(R.string.local_composer_binding_sync),
+                modifier = Modifier.testTag("composer-binding-sync"),
+                style = SyType.caption11.withReadingWeight(),
+                color = colors.text,
+            )
+        }
         if (submissionUnconfirmed) {
             Text(
                 stringResource(R.string.local_composer_send_unconfirmed),

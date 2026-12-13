@@ -3,6 +3,7 @@ package com.labteto.dshmobile.local.session
 import com.labteto.dshmobile.local.LocalUsageMode
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CompletableDeferred
 
 /** Session lifecycle and transcript access. Files and attachments use their own typed ports. */
 @Singleton
@@ -27,7 +28,8 @@ class LocalSessionRuntime @Inject internal constructor(
     internal fun switchDomainMode(command: LocalSessionDomainModeCommand) =
         lifecycle.switchDomainMode(command)
     internal fun switchUsageMode(mode: LocalUsageMode) = lifecycle.switchUsageMode(mode)
-    internal fun switchSession(sessionId: String) = lifecycle.switchSession(sessionId)
+    internal fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null) =
+        lifecycle.switchSession(sessionId, settled)
 
     internal fun transcriptTailForUi(sessionId: String, limit: Int) =
         sessionRead.transcriptTail(sessionId, limit)

@@ -22,6 +22,7 @@ import com.labteto.dshmobile.local.work.LocalWorkSessionLifecyclePlanner
 import com.labteto.dshmobile.local.session.LocalTranscriptRuntimeIndex
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -111,13 +112,19 @@ internal class LocalSessionLifecycleCoordinator(
             }
             val started = when (request) {
                 is LocalSessionNavigationRequest.Mode -> startUsageModeSwitch(request.value)
-                is LocalSessionNavigationRequest.Session -> startSessionSwitch(request.id)
+                is LocalSessionNavigationRequest.Session -> try {
+                    startSessionSwitch(request.id, request)
+                } catch (failure: Exception) {
+                    request.settlePreview()
+                    throw failure
+                }
                 is LocalSessionNavigationRequest.ChatDomain -> startChatDomainModeSwitch(request.command)
             }
             if (!started) {
                 if (state.value.loading || navigationBusy()) {
                     navigationInbox.offerIfEmpty(request)
                 } else {
+                    request.settlePreview()
                     state.update { it.copy(error = "切换失败，请重试") }
                 }
             }
@@ -327,21 +334,32 @@ internal class LocalSessionLifecycleCoordinator(
             state.value.sessions.any { it.id == sessionId } ||
             sessionCoordinator.containsForNavigation(sessionId)
 
-    fun switchSession(sessionId: String): Boolean {
+    fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null): Boolean {
         if (!sessionId.matches(Regex("[A-Za-z0-9._-]{1,128}"))) return false
         // This synchronous UI/SessionUiPort entrypoint only queues the desired identity.
         // Validating a cold deep link may scan session JSON and must run on the Session IO
         // owner with the rest of navigation, never while the UI command lock is held.
         // A queued receipt means "will be resolved", not that the session exists.
-        navigationInbox.offer(LocalSessionNavigationRequest.Session(sessionId))
+        navigationInbox.offer(LocalSessionNavigationRequest.Session(sessionId, settled))
         scope.launch { continueQueuedNavigation() }
         return true
     }
 
-    private fun startSessionSwitch(sessionId: String): Boolean {
+    private fun startSessionSwitch(
+        sessionId: String,
+        request: LocalSessionNavigationRequest.Session? = null,
+    ): Boolean {
         if (state.value.loading) return false
-        if (sessionId == currentSessionId()) return true
-        if (!isKnownSession(sessionId)) return false
+        if (sessionId == currentSessionId()) {
+            request?.settlePreview()
+            return true
+        }
+        if (!isKnownSession(sessionId)) {
+            if (request == null) return false
+            state.update { it.copy(error = "目标会话已不存在，请从历史记录重新选择") }
+            request.settlePreview()
+            return true
+        }
         // The visible Chat run is cancelled; detached Work runs keep their ownership.
         val cancelVisibleChatRun = navigationBusy()
         if (!beginTransition()) return false
@@ -376,7 +394,9 @@ internal class LocalSessionLifecycleCoordinator(
                 // a newer navigation is already queued.
                 if (!navigationInbox.hasPending()) startNextQueuedTurnIfIdle()?.start()
             } finally {
-                // Even a failed restore must not strand a newer navigation tap.
+                // Failures leave the old session live. Release the exact preview even
+                // when the target remains listed and loading was conflated by StateFlow.
+                request?.settlePreview()
                 continueQueuedNavigation()
             }
         }

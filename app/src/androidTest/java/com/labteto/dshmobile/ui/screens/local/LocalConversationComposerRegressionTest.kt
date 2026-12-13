@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,44 @@ import org.junit.Test
 class LocalConversationComposerRegressionTest {
     @get:Rule val compose = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun bindingSyncBlocksSendAndBothStopControlsWithoutLosingDraft() {
+        val draft = mutableStateOf("留给原会话的内容")
+        val ready = mutableStateOf(false)
+        val frame = mutableStateOf(LocalConversationSurfaceState(
+            loading = false, configured = true, sessionId = "binding", usageMode = LocalUsageMode.CHAT,
+        ))
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = frame.value, composerBound = ready.value,
+                    activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                    onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                    onClearAttachments = {}, onOpenAttachmentPicker = {},
+                    onShowReplySuggestions = {}, onGenerateReplySuggestions = { false },
+                    onSend = { _, _ -> error("未就绪时不能发送") },
+                    onStop = { error("未就绪时不能停止") }, onPlanModeChange = {},
+                )
+            }
+        }
+        val send = context.getString(R.string.chat_composer_send)
+        val stop = context.getString(R.string.chat_composer_stop)
+        compose.onNodeWithTag("composer-binding-sync").assertIsDisplayed()
+        compose.onNodeWithContentDescription(send).assertIsNotEnabled()
+        compose.runOnIdle { frame.value = frame.value.copy(running = true) }
+        compose.onNodeWithContentDescription("加入待发送队列").assertIsNotEnabled()
+        compose.onNodeWithContentDescription(stop).assertIsNotEnabled()
+        compose.runOnIdle { frame.value = frame.value.copy(usageMode = LocalUsageMode.WORK) }
+        compose.onNodeWithContentDescription(stop).assertIsNotEnabled()
+        compose.runOnIdle {
+            frame.value = frame.value.copy(usageMode = LocalUsageMode.CHAT, running = false)
+            ready.value = true
+        }
+        compose.onNodeWithTag("composer-binding-sync").assertDoesNotExist()
+        compose.onNodeWithContentDescription(send).assertIsEnabled()
+        compose.runOnIdle { assertEquals("留给原会话的内容", draft.value) }
+    }
 
     @Test
     fun sendExceptionKeepsDraftAndReportsUnknownDelivery() {

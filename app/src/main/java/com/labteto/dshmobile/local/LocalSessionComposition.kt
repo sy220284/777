@@ -22,6 +22,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -128,7 +129,8 @@ internal class LocalSessionComposition @Inject constructor(
         coordinator.switchUsageMode(mode)
     }
 
-    override fun switchSession(sessionId: String): Boolean = coordinator.switchSession(sessionId)
+    override fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>?): Boolean =
+        coordinator.switchSession(sessionId, settled)
 
     override suspend fun deleteSessionIds(ids: Set<String>): Set<String> = coordinator.deleteSessionIds(ids)
 

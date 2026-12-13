@@ -1737,6 +1737,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
 
         LocalConversationComposer(
             state = state,
+            composerBound = state.composerIdentity != null,
             skillDisplayNames = skillDisplayNames,
             activeModelProfile = activeModelProfile,
             input = input,
