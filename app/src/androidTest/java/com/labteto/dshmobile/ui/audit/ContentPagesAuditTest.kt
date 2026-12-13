@@ -80,7 +80,7 @@ class ContentPagesAuditTest(
                                 onEditStoryDetails = { _, _, _, _ -> error("视觉样例") },
                                 onRenameStory = { _, _, _ -> error("视觉样例") },
                                 onInspect = { _, _ -> error("视觉样例") },
-                                onApplySuggestions = { _, _ -> error("视觉样例") },
+                                onApplySuggestions = { _, _, _ -> error("视觉样例") },
                                 onDelete = { error("视觉样例") }, onDeleteStory = { _, _ -> error("视觉样例") },
                                 onDeleteHistoryMessage = { _, _, _ -> error("视觉样例") },
                                 onExport = { _, _ -> error("视觉样例") }, onImport = { _, _, _ -> error("视觉样例") },
