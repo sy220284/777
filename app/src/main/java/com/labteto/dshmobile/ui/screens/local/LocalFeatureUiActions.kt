@@ -1,13 +1,14 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import android.net.Uri
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.chat.ChatDiaryDelta
 import com.labteto.dshmobile.local.chat.ChatDiaryEntry
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.local.chat.PersonaAppendSuggestion
+import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaInspectionResult
+import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.chat.PersonaTransferDocument
@@ -31,8 +32,8 @@ internal data class LocalShellFeatureUiActions(
     val streamingState: StateFlow<LocalHarnessStreamingState>,
     val queuedUserPort: com.labteto.dshmobile.uicontract.UiQueuedUserPort? = null,
     val selectModel: (String) -> Unit,
-    val send: (String, List<LocalImportedAttachment>) -> LocalSendResult,
-    val sendWithTeam: (String, List<LocalImportedAttachment>) -> LocalSendResult,
+    val send: (UiSessionIdentity?, String, List<LocalImportedAttachment>) -> LocalSendResult,
+    val sendWithTeam: (UiSessionIdentity?, String, List<LocalImportedAttachment>) -> LocalSendResult,
     val teamMemberOutput: (String) -> String,
     val sendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     val stopTeamMember: suspend (String) -> LocalWorkUiActionResult,
@@ -48,7 +49,7 @@ internal data class LocalShellFeatureUiActions(
     val searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     val loadOlderTranscript: suspend (String) -> Result<Int>,
     val importAttachment: suspend (Uri) -> LocalImportedAttachment,
-    val stop: () -> Unit,
+    val stop: (UiSessionIdentity?) -> Unit,
     val exitGroupChat: () -> Unit,
     val toggleSessionPinned: (String) -> Unit,
     val renameSession: (String, String) -> Boolean,
@@ -90,16 +91,16 @@ internal data class LocalChatFeatureUiActions(
     val galleryHistory: suspend (String, String, String?) -> com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt,
     val editGalleryStoryDetails: suspend (String, String, String, String) -> Result<Unit>,
     val renameGalleryStory: suspend (String, String, String) -> Result<Unit>,
-    val inspectGalleryPersona: suspend (String, String?) -> Result<PersonaInspectionResult>,
-    val applyGallerySuggestions: suspend (String, List<PersonaAppendSuggestion>) -> Result<PersonaGalleryEntry>,
+    val inspectGalleryPersona: suspend (String, String?) -> Result<UiPersonaInspection>,
+    val applyGallerySuggestions: suspend (String, Long, List<UiPersonaSuggestion>) -> Result<Unit>,
     val deleteGalleryEntry: suspend (String) -> Result<Unit>,
     val deleteGalleryStory: suspend (String, String) -> Result<Unit>,
     val deleteGalleryHistoryMessage: suspend (String, String, String) -> Result<Unit>,
     val exportGalleryPersona: suspend (String, PersonaTransferFormat) -> Result<PersonaTransferDocument>,
     val importGalleryPersona: suspend (ByteArray, String?, String?) -> Result<PersonaGalleryEntry>,
-    val installPersonaPreset: suspend (String) -> Result<PersonaGalleryEntry>,
-    val setGalleryPortrait: suspend (String, Uri) -> Result<PersonaGalleryEntry>,
-    val removeGalleryPortrait: suspend (String) -> Result<PersonaGalleryEntry>,
+    val installPersonaPreset: suspend (String) -> Result<Unit>,
+    val setGalleryPortrait: suspend (String, Uri) -> Result<Unit>,
+    val removeGalleryPortrait: suspend (String) -> Result<Unit>,
     val startFromGallery: (String, String?, Boolean) -> Boolean,
 )
 

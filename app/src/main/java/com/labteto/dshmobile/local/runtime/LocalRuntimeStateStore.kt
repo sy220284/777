@@ -358,6 +358,29 @@ class LocalRuntimeStateStore internal constructor(
         }
     }
 
+    /**
+     * Session restoration performs file reads and recovery against a detached staging handle.
+     * Only a complete target can replace the visible runtime and its writable projection.
+     */
+    @Synchronized
+    internal fun publishRestoredSession(restored: LocalHarnessState, staged: LocalAgentRunHandle) {
+        require(restored.sessionId == staged.sessionId && restored.sessionId.isNotBlank()) {
+            "恢复的会话身份与运行句柄不一致"
+        }
+        val history = staged.modelHistory.snapshot()
+        val queued = staged.pendingInputs.snapshot()
+        synchronized(foregroundRunHandle.lock) {
+            check(!foregroundRunHandle.hasLiveJob()) { "运行中的会话不能重绑" }
+            activateSession(restored.sessionId)
+            foregroundRunHandle.modelHistory.reset(history)
+            foregroundRunHandle.pendingInputs.restore(queued)
+            foregroundRunHandle.transcriptProjectionCursor = staged.transcriptProjectionCursor
+            foregroundRunHandle.cancellationRequested = false
+            foregroundRunHandle.recoveryBlockedReason = staged.recoveryBlockedReason
+            mutable.value = restored
+        }
+    }
+
     @Synchronized
     internal fun activateSession(sessionId: String) {
         check(initialized) { "LocalRuntimeStateStore 尚未初始化" }

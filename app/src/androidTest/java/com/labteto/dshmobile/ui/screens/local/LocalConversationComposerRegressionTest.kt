@@ -36,6 +36,59 @@ class LocalConversationComposerRegressionTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun sendExceptionKeepsDraftAndReportsUnknownDelivery() {
+        val draft = mutableStateOf("暂存的原稿")
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(
+                        loading = false, configured = true, sessionId = "failed-send",
+                        usageMode = LocalUsageMode.CHAT,
+                    ),
+                    activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                    onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                    onClearAttachments = {}, onOpenAttachmentPicker = {},
+                    onShowReplySuggestions = {}, onGenerateReplySuggestions = { false },
+                    onSend = { _, _ -> throw IllegalStateException("storage unavailable") },
+                    onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send)).performClick()
+        compose.onNodeWithTag("composer-send-unconfirmed").assertIsDisplayed()
+        compose.runOnIdle { assertEquals("暂存的原稿", draft.value) }
+    }
+
+    @Test
+    fun sendReceiptDoesNotClearDraftEditedWhileWaiting() {
+        val draft = mutableStateOf("第一段")
+        val receipt = kotlinx.coroutines.CompletableDeferred<LocalSendResult>()
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(
+                        loading = false, configured = true, sessionId = "pending-send",
+                        usageMode = LocalUsageMode.CHAT,
+                    ),
+                    activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                    onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                    onClearAttachments = {}, onOpenAttachmentPicker = {},
+                    onShowReplySuggestions = {}, onGenerateReplySuggestions = { false },
+                    onSend = { _, _ -> receipt.await() },
+                    onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send)).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send)).assertIsNotEnabled()
+        compose.runOnIdle { draft.value = "提交期间编辑的新稿" }
+        compose.waitForIdle()
+        compose.runOnIdle { receipt.complete(LocalSendResult.Started) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("提交期间编辑的新稿", draft.value) }
+    }
+
+    @Test
     fun multipleFilesUseCompactChipsAndImportDisablesSend() {
         val files = listOf(
             LocalImportedAttachment(

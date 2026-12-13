@@ -25,6 +25,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 
+/** updatedAt also fences writes. Clock rollback and same-millisecond saves must advance it. */
+internal fun nextGalleryRevision(previous: Long, now: Long = System.currentTimeMillis()): Long {
+    check(previous < Long.MAX_VALUE) { "人物版本已耗尽" }
+    return maxOf(now, previous + 1L)
+}
+
 @Singleton
 class ChatPersonaGalleryStore internal constructor(
     private val file: File,
@@ -164,8 +170,7 @@ class ChatPersonaGalleryStore internal constructor(
         val current = document.entries.firstOrNull { it.id == id } ?: return null
         val resolved = resolveCharacterBehaviorTuning(current.persona.behaviorTuning, incoming)
         if (resolved == current.persona.behaviorTuning.normalized()) return resolved
-        check(current.updatedAt < Long.MAX_VALUE) { "人物版本已耗尽" }
-        val revision = maxOf(System.currentTimeMillis(), current.updatedAt + 1L)
+        val revision = nextGalleryRevision(current.updatedAt)
         val updated = current.copy(persona = current.persona.copy(behaviorTuning = resolved,
             updatedAt = revision), updatedAt = revision)
         beforeWrite(resolved)
@@ -181,8 +186,7 @@ class ChatPersonaGalleryStore internal constructor(
         val onlyTuningChanged = current.copy(persona = previous.persona, updatedAt = previous.updatedAt) == previous &&
             current.persona.copy(behaviorTuning = previous.persona.behaviorTuning, updatedAt = previous.persona.updatedAt) == previous.persona
         val restored = if (onlyTuningChanged) previous else {
-            check(current.updatedAt < Long.MAX_VALUE) { "人物版本已耗尽" }
-            val revision = maxOf(System.currentTimeMillis(), current.updatedAt + 1L)
+            val revision = nextGalleryRevision(current.updatedAt)
             current.copy(persona = current.persona.copy(behaviorTuning = previous.persona.behaviorTuning,
                 updatedAt = revision), updatedAt = revision)
         }
@@ -296,10 +300,11 @@ class ChatPersonaGalleryStore internal constructor(
         val matched = doc.entries.filter { samePersonaIdentity(it.persona, imported) }.singleOrNull()
         val entryId = matched?.id ?: "gallery-${UUID.randomUUID()}"
         val entry = if (matched != null) {
+            val revision = nextGalleryRevision(matched.updatedAt, now)
             matched.copy(
                 persona = mergePersonaProfiles(matched.persona, imported)
-                    .copy(id = entryId, updatedAt = now),
-                updatedAt = now,
+                    .copy(id = entryId, updatedAt = revision),
+                updatedAt = revision,
             )
         } else {
             PersonaGalleryEntry(
@@ -332,7 +337,7 @@ class ChatPersonaGalleryStore internal constructor(
         } else null
         val matched = explicit ?: compatible
         val entryId = matched?.id ?: "gallery-${UUID.randomUUID()}"
-        val now = System.currentTimeMillis()
+        val now = nextGalleryRevision(matched?.updatedAt ?: 0L)
         // An explicitly bound gallery card is an authoritative edited snapshot.
         // Import/name-based matching still uses enrichment merge semantics below.
         val explicitlyEdited = explicit != null
@@ -415,8 +420,7 @@ class ChatPersonaGalleryStore internal constructor(
         val matched = document.entries.filter { samePersonaIdentity(it.persona, canonical) }.singleOrNull()
         val id = matched?.id ?: "gallery-${UUID.randomUUID()}"
         val base = matched ?: PersonaGalleryEntry(id = id, persona = canonical.copy(id = id))
-        check(base.updatedAt < Long.MAX_VALUE) { "人物版本已耗尽" }
-        val revision = maxOf(System.currentTimeMillis(), base.updatedAt + 1L)
+        val revision = nextGalleryRevision(base.updatedAt)
         val entry = base.copy(
             persona = mergePersonaProfiles(base.persona, canonical).copy(id = id, updatedAt = revision),
             portraitPath = base.portraitPath.ifBlank { portraitPath.orEmpty() }, updatedAt = revision,
@@ -431,26 +435,10 @@ class ChatPersonaGalleryStore internal constructor(
         val current = document.entries.firstOrNull { it.id == id && it.updatedAt == expectedRevision } ?: return null
         val profile = transform(current.persona).canonicalV4()
         require(isMeaningfulGalleryPersona(profile)) { "人物设定内容不足，无法保存" }
-        check(current.updatedAt < Long.MAX_VALUE) { "人物版本已耗尽" }
-        val revision = maxOf(System.currentTimeMillis(), current.updatedAt + 1L)
+        val revision = nextGalleryRevision(current.updatedAt)
         val updated = current.copy(persona = profile.copy(id = current.persona.id, updatedAt = revision), updatedAt = revision)
         documentStore.write(document.copy(entries = document.entries.map { if (it.id == id) updated else it }))
         return updated
-    }
-
-    @Synchronized
-    fun applySuggestions(id: String, suggestions: List<PersonaAppendSuggestion>): PersonaGalleryEntry? {
-        if (suggestions.isEmpty()) return readNormalized().entries.firstOrNull { it.id == id }
-        val doc = readNormalized()
-        val current = doc.entries.firstOrNull { it.id == id } ?: return null
-        val now = System.currentTimeMillis()
-        val merged = current.copy(
-            persona = applyPersonaSuggestions(current.persona, suggestions)
-                .copy(id = current.id, updatedAt = now),
-            updatedAt = now,
-        )
-        documentStore.write(doc.copy(version = 5, entries = doc.entries.map { if (it.id == id) merged else it }))
-        return merged
     }
 
     @Synchronized
@@ -458,7 +446,7 @@ class ChatPersonaGalleryStore internal constructor(
         val doc = readNormalized()
         val current = doc.entries.firstOrNull { it.id == id } ?: return null
         val clean = portraitPath.trim().take(1_024)
-        val now = System.currentTimeMillis()
+        val now = nextGalleryRevision(current.updatedAt)
         val updated = current.copy(
             portraitPath = clean,
             updatedAt = now,
@@ -494,7 +482,7 @@ class ChatPersonaGalleryStore internal constructor(
         val doc = readNormalized()
         val current = doc.entries.firstOrNull { it.id == id } ?: return 0
         val story = current.stories.firstOrNull { it.id == storyId } ?: return 0
-        val now = System.currentTimeMillis()
+        val now = nextGalleryRevision(current.updatedAt)
         // Persist the tombstone before changing physical history: an interruption is recoverable.
         val protectedStory = story.copy(
             excludedMessageKeys = mergePersonaLines(
@@ -529,10 +517,10 @@ class ChatPersonaGalleryStore internal constructor(
     fun replaceGroupChatState(id: String, chatState: ChatCharacterState): PersonaGalleryEntry? {
         val doc = readNormalized()
         val current = doc.entries.firstOrNull { it.id == id } ?: return null
-        val now = System.currentTimeMillis()
+        val now = nextGalleryRevision(current.updatedAt)
         val updated = current.copy(
             groupChatState = chatState.canonicalizeLegacyCharacterState().withoutLegacyConversationContext(),
-            updatedAt = maxOf(current.updatedAt, now),
+            updatedAt = now,
         )
         documentStore.write(doc.copy(version = 5, entries = doc.entries.map { if (it.id == id) updated else it }))
         return updated
@@ -557,7 +545,7 @@ class ChatPersonaGalleryStore internal constructor(
             )
             entry.copy(
                 groupChatState = merged,
-                updatedAt = maxOf(entry.updatedAt, System.currentTimeMillis(), merged.updatedAt),
+                updatedAt = maxOf(nextGalleryRevision(entry.updatedAt), merged.updatedAt),
             )
         }
         if (found.isNotEmpty()) {
@@ -571,10 +559,10 @@ class ChatPersonaGalleryStore internal constructor(
         val doc = readNormalized()
         val current = doc.entries.firstOrNull { it.id == id } ?: return null
         val mergedState = mergeChatState(current.groupChatState, chatState.canonicalizeLegacyCharacterState().withoutLegacyConversationContext())
-        val now = maxOf(System.currentTimeMillis(), mergedState.updatedAt)
+        val now = maxOf(nextGalleryRevision(current.updatedAt), mergedState.updatedAt)
         val updated = current.copy(
             groupChatState = mergedState,
-            updatedAt = maxOf(current.updatedAt, now),
+            updatedAt = now,
         )
         documentStore.write(doc.copy(version = 5, entries = doc.entries.map { if (it.id == id) updated else it }))
         return updated
@@ -585,7 +573,7 @@ class ChatPersonaGalleryStore internal constructor(
         val doc = readNormalized()
         val current = doc.entries.firstOrNull { it.id == id } ?: return false
         if (current.stories.none { it.id == storyId }) return false
-        val now = System.currentTimeMillis()
+        val now = nextGalleryRevision(current.updatedAt)
         val updated = current.copy(
             stories = current.stories.map { story ->
                 if (story.id == storyId) story.copy(
@@ -607,7 +595,7 @@ class ChatPersonaGalleryStore internal constructor(
         val doc = readNormalized()
         val current = doc.entries.firstOrNull { it.id == id } ?: return false
         if (current.stories.none { it.id == storyId }) return false
-        val now = System.currentTimeMillis()
+        val now = nextGalleryRevision(current.updatedAt)
         val updated = current.copy(
             stories = current.stories.map { story ->
                 if (story.id == storyId) story.copy(title = clean, updatedAt = now) else story
@@ -654,7 +642,7 @@ class ChatPersonaGalleryStore internal constructor(
         if (current.stories.none { it.id == storyId }) return false
         val updated = current.copy(
             stories = current.stories.filterNot { it.id == storyId },
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = nextGalleryRevision(current.updatedAt),
         )
         val next = doc.copy(version = 5, entries = doc.entries.map { if (it.id == id) updated else it })
         archiveDeletionJournal.queue(id, storyId)
@@ -669,7 +657,7 @@ class ChatPersonaGalleryStore internal constructor(
         val current = doc.entries.firstOrNull { it.id == id } ?: return false
         val story = current.stories.firstOrNull { it.id == storyId } ?: return false
         if (!history.containsMessage(id, storyId, messageKey)) return false
-        val now = System.currentTimeMillis()
+        val now = nextGalleryRevision(current.updatedAt)
         val protectedStory = story.copy(
             excludedMessageKeys = mergePersonaLines(
                 story.excludedMessageKeys, listOf(messageKey), MAX_GALLERY_EXCLUDED_MESSAGE_KEYS,

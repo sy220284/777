@@ -12,6 +12,24 @@ class LocalSessionDeletionCleanupTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
+    fun remainingOwnersAreRetriedBeforeAcknowledgingTheDeletion() {
+        val sessions = temporary.newFolder("retry-owners")
+        val completed = mutableListOf<String>()
+        var fail = true
+        fun owner() = LocalSessionDeletionCleanup(sessions, {}, {}, clearReferences = { id ->
+            if (fail) error("interrupted after deleting sidecars")
+            completed += id
+        })
+        owner().markIntent("gone")
+        assertEquals("gone", owner().recoverPending().single().first)
+        assertTrue(File(sessions, ".pending-deletions/gone.pending").isFile)
+        fail = false
+        assertTrue(owner().recoverPending().isEmpty())
+        assertTrue(owner().recoverPending().isEmpty())
+        assertEquals(listOf("gone"), completed)
+    }
+
+    @Test
     fun startupFinishesOnlyCommittedDeletionAfterInterruptedCleanup() {
         val sessions = temporary.newFolder("sessions")
         val snapshot = File(sessions, "deleted.json").apply { writeText("important snapshot") }

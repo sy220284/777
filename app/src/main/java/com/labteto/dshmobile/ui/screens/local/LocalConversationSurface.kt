@@ -106,6 +106,7 @@ import com.labteto.dshmobile.local.send.LocalSendRejectReason
 import com.labteto.dshmobile.local.send.LocalSendResult
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
+import com.labteto.dshmobile.local.session.LocalSessionDraftKeys
 import com.labteto.dshmobile.local.session.LocalMessageBlock
 import com.labteto.dshmobile.local.session.visibleBlocks
 import com.labteto.dshmobile.ui.components.ConversationTranscriptGlass
@@ -466,7 +467,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val scope = rememberCoroutineScope()
     val appContext = LocalContext.current
     val draftPreferences = remember(appContext) {
-        appContext.getSharedPreferences("chat-next-session-drafts", android.content.Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(LocalSessionDraftKeys.PREFERENCES, android.content.Context.MODE_PRIVATE)
     }
     // Global ceiling changes must also refresh the exact per-model persona/Work projection.
     val performanceCeiling = LocalModelPerformanceControls.state.collectAsStateWithLifecycle().value.temperatureCeiling
@@ -1188,24 +1189,12 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             }
         }
 
-        if (state.groupChat.enabled && state.groupChat.failedReplyMemberIds.isNotEmpty()) {
-            GroupReplyFailureNotice(state.groupChat, state.running,
-                retry = { memberId -> onRetryFailedGroupReply(memberId) },
-                latestUserMessageId = state.messages.lastOrNull { it.role == "user" }?.id,
-            )
-            if (!state.running && state.configured &&
-                state.groupChat.context.pendingThroughSequence >
-                    state.groupChat.context.processedThroughSequence) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                    Text("已保存回复，人物经历正在整理或等待恢复。",
-                        style = SyType.small13.withReadingWeight(),
-                        color = colors.textSecondary, modifier = Modifier.weight(1f))
-                    SyButton("继续整理", onClick = { onResumeGroupPending() },
-                        variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-                }
-            }
-        }
+        GroupChatRecoveryNotices(
+            state = state,
+            onRetryFailedGroupReply = onRetryFailedGroupReply,
+            onResumeGroupPending = onResumeGroupPending,
+            onFeedback = toastFeedback.second,
+        )
         Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(scrollConnection)) {
             val transcriptBody: @Composable () -> Unit = {
             LazyColumn(
@@ -1767,9 +1756,11 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             },
             onShowReplySuggestions = { showReplySuggestions = true },
             onGenerateReplySuggestions = onGenerateReplySuggestions,
-            onSend = onSend,
+            onSend = { text, files ->
+                withContext(Dispatchers.IO) { onSend(text, files) }
+            },
             onSendTeam = { text, files ->
-                onSendTeam(text, files).also { result ->
+                withContext(Dispatchers.IO) { onSendTeam(text, files) }.also { result ->
                     if (result.accepted) {
                         teamLaunchPending = true
                         teamCardDismissed = false

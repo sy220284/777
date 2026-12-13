@@ -60,6 +60,7 @@ data class LocalConversationSurfaceState(
     val pendingApproval: LocalApproval? = null,
     val pendingQuestion: LocalQuestion? = null,
     val team: LocalAgentTeamUiState = LocalAgentTeamUiState(),
+    val composerIdentity: com.labteto.dshmobile.uicontract.UiSessionIdentity? = null,
 )
 
 internal fun LocalHarnessState.toChatSurfaceUiState(): LocalConversationSurfaceState =

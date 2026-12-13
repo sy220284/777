@@ -2,18 +2,15 @@ package com.labteto.dshmobile.local
 
 import com.labteto.dshmobile.harness.resource.HarnessResourceScheduler
 import com.labteto.dshmobile.harness.session.ConversationHandoffBuilder
-import com.labteto.dshmobile.local.chat.ChatDiaryStore
 import com.labteto.dshmobile.local.chat.LocalChatSessionLifecyclePlanner
 import com.labteto.dshmobile.local.chat.LocalChatSessionModeRoute
 import com.labteto.dshmobile.local.interaction.LocalApprovalPreferences
 import com.labteto.dshmobile.local.jobs.LocalJobManager
-import com.labteto.dshmobile.local.memory.MemoryStore
 import com.labteto.dshmobile.local.runtime.LocalKernelState
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeKind
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeLease
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeRegistry
 import com.labteto.dshmobile.local.runtime.toLocalHarnessResourceState
-import com.labteto.dshmobile.local.session.LocalConversationFilesCoordinator
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalSessionDomainCreateSpec
 import com.labteto.dshmobile.local.session.LocalSessionDomainModeCommand
@@ -79,11 +76,8 @@ internal class LocalSessionLifecycleCoordinator(
     private val approvalPreferences: LocalApprovalPreferences,
     private val resourceScheduler: HarnessResourceScheduler,
     private val handoffBuilder: ConversationHandoffBuilder,
-    private val toolOutputStore: LocalToolOutputStore,
+    private val deletionCleanup: LocalSessionDeletionCleanup,
     private val sessionsRoot: File,
-    private val conversationFilesCoordinator: LocalConversationFilesCoordinator,
-    private val memoryStore: MemoryStore,
-    private val diaryStore: ChatDiaryStore,
     private val currentSessionId: () -> String,
     private val activateSession: (String, Long?) -> Unit,
     private val beginTransition: () -> Boolean,
@@ -98,7 +92,6 @@ internal class LocalSessionLifecycleCoordinator(
     private val startNextQueuedTurnIfIdle: () -> Job?,
     private val sessionSummaries: () -> List<LocalSessionSummary>,
     private val recordInitialModelSelection: (String, String) -> Unit = { _, _ -> },
-    private val beforeEventLogsDeleted: (Set<String>) -> Unit = {},
 ) {
     // Mode and history taps share the same latest destination while a session is restored.
     private val navigationLock = Any()
@@ -170,13 +163,6 @@ internal class LocalSessionLifecycleCoordinator(
                     persist()
 
                     val nextSessionId = UUID.randomUUID().toString()
-                    pendingSessions.remember(nextSessionId, usageMode)
-                    sourceState.modelState.modelSelection.activeProfileId?.let { id ->
-                        recordInitialModelSelection(nextSessionId, id)
-                    }
-                    activateSession(nextSessionId, -1L)
-                    resetModelHistory()
-
                     val lineageId = when (mode) {
                         LocalConversationMode.CONTINUATION ->
                             sourceState.lineageId.ifBlank { sourceId }
@@ -208,6 +194,12 @@ internal class LocalSessionLifecycleCoordinator(
                         }
                         else -> override.value
                     }
+                    sourceState.modelState.modelSelection.activeProfileId?.let { id ->
+                        recordInitialModelSelection(nextSessionId, id)
+                    }
+                    pendingSessions.remember(nextSessionId, usageMode)
+                    activateSession(nextSessionId, -1L)
+                    resetModelHistory()
                     state.update {
                         it.copy(
                             loading = false,
@@ -372,7 +364,7 @@ internal class LocalSessionLifecycleCoordinator(
                         // Persisting the outgoing session may perform IO. Prefer the
                         // last requested destination before changing runtime identity.
                         if (navigationInbox.hasPending()) return@withLock
-                        activateSession(sessionId, null)
+                        // The loader publishes the new identity only after every restore check passes.
                         loadSession(sessionId)
                         restartInterruptedSafeJobs()
                     } finally {
@@ -390,8 +382,6 @@ internal class LocalSessionLifecycleCoordinator(
         }
         return true
     }
-
-    suspend fun deleteSessions(requestedIds: Set<String>): Int = deleteSessionIds(requestedIds).size
 
     suspend fun deleteSessionIds(requestedIds: Set<String>): Set<String> {
         if (requestedIds.isEmpty() || !beginTransition()) return emptySet()
@@ -476,12 +466,6 @@ internal class LocalSessionLifecycleCoordinator(
                             )
                         }
                     }
-                    val deletionCleanup = LocalSessionDeletionCleanup(
-                        sessionsRoot = sessionsRoot,
-                        clearEvents = beforeEventLogsDeleted,
-                        clearToolOutputs = toolOutputStore::deleteSession,
-                        persistedSnapshotExists = sessionCoordinator::hasDurableSnapshot,
-                    )
                     val durableDeletedIds = linkedSetOf<String>()
                     try {
                         withContext(Dispatchers.IO) {
@@ -501,13 +485,9 @@ internal class LocalSessionLifecycleCoordinator(
                         // Forget jobs only for identities confirmed deleted on disk.
                         jobs.removeOwnedAndJoin(durableDeletedIds)
                         activateReplacementIfNeeded()
-                        conversationFilesCoordinator.invalidate(ids)
-                        memoryStore.detachSourceSessions(ids)
-                        diaryStore.detachSourceSessions(ids)
-                        pendingSessions.forget(ids)
                         state.update { it.copy(sessions = sessionSummaries()) }
                         persist()
-                        ids.toSet()
+                        durableDeletedIds.toSet()
                     } catch (failure: Exception) {
                         // Some background sessions may already be deleted. Reconcile ONLY these
                         // committed identities; otherwise stale caches/pending objects may still
@@ -515,14 +495,6 @@ internal class LocalSessionLifecycleCoordinator(
                         if (durableDeletedIds.isNotEmpty()) {
                             try {
                                 jobs.removeOwnedAndJoin(durableDeletedIds)
-                            } catch (cleanupFailure: Exception) {
-                                failure.addSuppressed(cleanupFailure)
-                            }
-                            try {
-                                conversationFilesCoordinator.invalidate(durableDeletedIds)
-                                pendingSessions.forget(durableDeletedIds)
-                                memoryStore.detachSourceSessions(durableDeletedIds)
-                                diaryStore.detachSourceSessions(durableDeletedIds)
                             } catch (cleanupFailure: Exception) {
                                 failure.addSuppressed(cleanupFailure)
                             }

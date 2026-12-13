@@ -17,8 +17,31 @@ class LocalSessionUiPortTest {
         override fun switchUsageMode(mode: LocalUsageMode) = Unit
         override fun switchSession(sessionId: String) = sessionId == "known"
         override suspend fun deleteSessionIds(ids: Set<String>): Set<String> { deleted = ids; return ids.intersect(setOf("known")) }
-        override suspend fun deleteSessions(ids: Set<String>) = deleteSessionIds(ids).size
     }
+    @Test fun rejectedRestoreKeepsTheVisibleIdentityAndItsSnapshotTogether() {
+        val store = LocalRuntimeStateStore()
+        val previous = LocalHarnessState(sessionId = "A",
+            messages = listOf(LocalHarnessMessage("m", "user", "only A", createdAt = 1L)))
+        store.initialize(previous)
+        val activation = store.foregroundRunHandle.activationId
+        val staged = com.labteto.dshmobile.local.runtime.LocalAgentRunHandle(
+            initialSessionId = "B", initialTranscriptProjectionCursor = 8L, maxPendingInputs = 16)
+        assertThrows(IllegalArgumentException::class.java) {
+            store.publishRestoredSession(previous, staged)
+        }
+        assertEquals("A", store.currentSessionId)
+        assertEquals(activation, store.foregroundRunHandle.activationId)
+        val writer = LocalCurrentSessionSnapshotComposition(store)
+        assertNull(writer.snapshot("B", LocalSessionSnapshotBoundary(1, 1), 10))
+        assertEquals("only A", writer.snapshot("A", LocalSessionSnapshotBoundary(1, 1), 10)
+            ?.transcriptWindow?.single()?.content)
+        store.publishRestoredSession(LocalHarnessState(sessionId = "B"), staged)
+        assertEquals("B", store.currentSessionId)
+        assertEquals(8L, store.foregroundRunHandle.transcriptProjectionCursor)
+        assertTrue(store.state.value.messages.isEmpty())
+        assertNull(writer.snapshot("A", LocalSessionSnapshotBoundary(1, 1), 10))
+    }
+
     @Test fun staleCreateAndRetiredProjectCannotInvokeLifecycleOwner() {
         val state = LocalRuntimeStateStore()
         state.initialize(LocalHarnessState(sessionId = "s", loading = false))

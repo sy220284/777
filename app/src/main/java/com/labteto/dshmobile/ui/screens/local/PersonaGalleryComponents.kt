@@ -63,10 +63,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
-import com.labteto.dshmobile.local.chat.PersonaAppendSuggestion
+import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.chat.PersonaGalleryStory
-import com.labteto.dshmobile.local.chat.PersonaInspectionResult
+import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.presentation.MAX_PERSONA_TRANSFER_BYTES
@@ -673,9 +673,9 @@ private fun PersonaDetailRow(title: String, value: String, annotation: String = 
 
 @Composable
 internal fun PersonaInspectionPanel(
-    result: PersonaInspectionResult,
+    result: UiPersonaInspection,
     selectedKeys: List<String>,
-    onToggle: (PersonaAppendSuggestion) -> Unit,
+    onToggle: (UiPersonaSuggestion) -> Unit,
 ) {
     if (result.conflicts.isEmpty() && result.suggestions.isEmpty()) {
         SyGlassCard {
@@ -775,7 +775,7 @@ internal fun PersonaInspectionPanel(
     }
 }
 
-internal fun suggestionKey(suggestion: PersonaAppendSuggestion): String =
+internal fun suggestionKey(suggestion: UiPersonaSuggestion): String =
     "${suggestion.field}|${suggestion.value.trim()}"
 
 @Composable

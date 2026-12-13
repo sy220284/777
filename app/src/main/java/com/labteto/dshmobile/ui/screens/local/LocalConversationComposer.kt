@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +97,7 @@ import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.SyColors
 import com.labteto.dshmobile.ui.theme.LocalAppBackgroundState
 import com.labteto.dshmobile.ui.theme.withReadingWeight
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -130,8 +132,8 @@ internal fun LocalConversationComposer(
     onOpenModelPicker: () -> Unit = {},
     onShowReplySuggestions: () -> Unit,
     onGenerateReplySuggestions: suspend () -> Boolean,
-    onSend: (String, List<LocalImportedAttachment>) -> LocalSendResult,
-    onSendTeam: (String, List<LocalImportedAttachment>) -> LocalSendResult = onSend,
+    onSend: suspend (String, List<LocalImportedAttachment>) -> LocalSendResult,
+    onSendTeam: suspend (String, List<LocalImportedAttachment>) -> LocalSendResult = onSend,
     teamDispatchSelected: Boolean = false,
     onTeamDispatchChange: (Boolean) -> Unit = {},
     onStop: () -> Unit,
@@ -158,6 +160,11 @@ internal fun LocalConversationComposer(
     // Keep real TextField focus across session projection changes. Otherwise the IME can remain
     // visible while the composer is incorrectly reset to its idle one-row state.
     var focused by remember { mutableStateOf(false) }
+    val currentSessionId by rememberUpdatedState(state.sessionId)
+    val currentInput by rememberUpdatedState(input)
+    val currentAttachments by rememberUpdatedState(attachments.toList())
+    var submissionPending by remember { mutableStateOf(false) }
+    var submissionUnconfirmed by remember(state.sessionId) { mutableStateOf(false) }
     var capabilityPanel by remember(state.sessionId) { mutableStateOf<String?>(null) }
     var replySuggestionsLoading by remember(state.sessionId) { mutableStateOf(false) }
     var steerCurrentRun by remember(state.sessionId) { mutableStateOf(false) }
@@ -205,7 +212,7 @@ internal fun LocalConversationComposer(
         activeModelProfile != null && containsVisualInput &&
         LocalModelPresets.documentedImageInputSupport(
             activeModelProfile.model, activeModelProfile.baseUrl) == false
-    val canSend = !state.loading && attachmentImportProgress == null &&
+    val canSend = !submissionPending && !state.loading && attachmentImportProgress == null &&
         !knownUnsupportedVisualInput &&
         !temperatureWritePending &&
         groupChatReady &&
@@ -235,7 +242,7 @@ internal fun LocalConversationComposer(
     }
 
     fun submit() {
-        if (temperatureWritePending) return
+        if (!canSend || submissionPending) return
         // Bare slash commands are aliases for the same explicit reply-suggestion action
         // as the composer button; never inject a coaching instruction into character chat.
         if (state.usageMode == LocalUsageMode.CHAT && !teamDispatchSelected &&
@@ -249,32 +256,47 @@ internal fun LocalConversationComposer(
             keyboardController?.hide()
             return
         }
-        // Sending is a conversation action, even when the model is not configured.
-        // Let the send coordinator reject it with visible feedback and keep the draft.
-        val result = if (teamDispatchSelected) {
-            // Preserve the requested team action even if the visible mode changed.
-            // The Work owner reports an explicit rejection rather than sending it as Chat.
-            onSendTeam(input, attachments.toList())
-        } else {
-            onSend(
-                if (state.usageMode == LocalUsageMode.WORK && state.running && steerCurrentRun) {
-                    "/steer " + input
-                } else if (state.groupChat.enabled && (groupAllSpeakers || groupRequestedSpeaker != null)) {
-                    composerDirectedGroupInput(input, groupRoster, groupRequestedSpeaker)
-                } else input,
-                attachments.toList(),
-            )
+        // Capture the draft and send intent before suspending. A late receipt must never
+        // clear a different session or a draft the user edited while this send was pending.
+        val submittedSessionId = state.sessionId
+        val submittedInput = input
+        val submittedAttachments = attachments.toList()
+        val sendTeam = teamDispatchSelected
+        val text = when {
+            sendTeam -> submittedInput
+            state.usageMode == LocalUsageMode.WORK && state.running && steerCurrentRun ->
+                "/steer " + submittedInput
+            state.groupChat.enabled && (groupAllSpeakers || groupRequestedSpeaker != null) ->
+                composerDirectedGroupInput(submittedInput, groupRoster, groupRequestedSpeaker)
+            else -> submittedInput
         }
-        if (!result.accepted) return
-        groupAllSpeakers = false
-        groupRequestedSpeakerId = null
-        capabilityPanel = null
-        steerCurrentRun = false
-        onTeamDispatchChange(false)
-        onInputChange("")
-        onClearAttachments()
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+        submissionPending = true
+        submissionUnconfirmed = false
+        scope.launch {
+            val result = try {
+                if (sendTeam) onSendTeam(text, submittedAttachments)
+                else onSend(text, submittedAttachments)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (currentSessionId == submittedSessionId) submissionUnconfirmed = true
+                return@launch
+            } finally {
+                submissionPending = false
+            }
+            if (!result.accepted || currentSessionId != submittedSessionId ||
+                currentInput != submittedInput || currentAttachments != submittedAttachments
+            ) return@launch
+            groupAllSpeakers = false
+            groupRequestedSpeakerId = null
+            capabilityPanel = null
+            steerCurrentRun = false
+            onTeamDispatchChange(false)
+            onInputChange("")
+            onClearAttachments()
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
     }
 
     @Composable
@@ -391,6 +413,14 @@ internal fun LocalConversationComposer(
         // the IME is already animating the whole surface.
         animateSize = false,
     ) {
+        if (submissionUnconfirmed) {
+            Text(
+                stringResource(R.string.local_composer_send_unconfirmed),
+                modifier = Modifier.testTag("composer-send-unconfirmed"),
+                style = SyType.caption11.withReadingWeight(),
+                color = colors.dangerInk,
+            )
+        }
         if (state.usageMode == LocalUsageMode.CHAT && state.groupChat.enabled && groupChatReady) {
             val speakerChoice = when {
                 groupAllSpeakers -> stringResource(R.string.local_group_speakers_all)

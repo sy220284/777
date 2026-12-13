@@ -2,7 +2,8 @@ package com.labteto.dshmobile.local
 
 import com.labteto.dshmobile.local.persistence.LocalHarnessPreferences
 import android.content.Context
-import com.labteto.dshmobile.harness.agent.AgentInputQueue
+import com.labteto.dshmobile.local.runtime.LocalAgentRunHandle
+import com.labteto.dshmobile.local.runtime.MAX_PENDING_INPUTS
 import com.labteto.dshmobile.harness.session.FutureSessionVersionException
 import com.labteto.dshmobile.harness.session.ModelHistoryCheckpointCodec
 import com.labteto.dshmobile.harness.session.SessionRepairResult
@@ -42,7 +43,6 @@ import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalHarnessSession
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import com.labteto.dshmobile.local.session.LocalSessionSummary
-import com.labteto.dshmobile.local.session.SessionProjectionCursorAheadException
 import com.labteto.dshmobile.local.session.requireSessionSnapshotCursorsWithinLog
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
 import com.labteto.dshmobile.local.session.projectionReplayCursor
@@ -80,14 +80,13 @@ internal class LocalForegroundSessionLoader @Inject constructor(
     private val coordinator get() = sessionStorage.coordinator
     private val agentRunCoordinator get() = sessionStorage.agentRunCoordinator
     private val modelHistory get() = runtimeStateStore.foregroundRunHandle.modelHistory
-    private val pendingInputs: AgentInputQueue get() = runtimeStateStore.foregroundRunHandle.pendingInputs
     private val eventLog get() = sessionStorage.eventLogs.get(runtimeStateStore.currentSessionId)
     private val codec = ModelHistoryCheckpointCodec()
     private val recovery by lazy {
         LocalForegroundRecoveryCoordinator(agentRunCoordinator, modelGateway::hasCredential)
     }
 
-    internal suspend fun loadStartup(deferReady: Boolean = false) {
+    internal suspend fun loadStartup(sessionId: String, deferReady: Boolean = false) {
         val storedModel = preferences.getString(LocalModelConfigContract.KEY_MODEL, LocalModelConfigContract.DEFAULT_MODEL)
             ?: LocalModelConfigContract.DEFAULT_MODEL
         val baseUrl = preferences.getString(LocalModelConfigContract.KEY_BASE_URL, LocalModelConfigContract.DEFAULT_BASE_URL)
@@ -97,7 +96,7 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             preferences.edit().putString(LocalModelConfigContract.KEY_MODEL, model).apply()
         }
         modelConfiguration.prepareStartup(model, baseUrl)
-        loadSession(runtimeStateStore.currentSessionId, model, baseUrl, deferReady)
+        loadSession(sessionId, model, baseUrl, deferReady)
     }
 
     internal suspend fun loadSession(
@@ -109,33 +108,20 @@ internal class LocalForegroundSessionLoader @Inject constructor(
         deferReady: Boolean = false,
     ) {
         workRuns.live(sessionId)?.let { liveBinding ->
-            pendingInputs.clear()
             syncVisibleWorkRun(sessionId, liveBinding)
             return
         }
 
         val log = sessionStorage.eventLogs.get(sessionId)
-        val loaded = try {
-            coordinator.readWithLegacyApproval(sessionId)
-        } catch (future: FutureSessionVersionException) {
-            runtimeStateStore.projection.update {
-                it.copy(loading = false, sessionId = sessionId, error = future.message)
-            }
-            return
-        }
+        // Failure must propagate before rebind, prefs, recovery scheduling or projection publication.
+        val loaded = coordinator.readWithLegacyApproval(sessionId)
         val stored = loaded?.session ?: LocalHarnessSession(
-            id = sessionId, usageMode = pendingSessions.modeFor(sessionId) ?: LocalUsageMode.WORK,
+            id = sessionId, usageMode = requireNotNull(pendingSessions.modeFor(sessionId)) { "会话已不存在" },
         )
+        require(stored.id == sessionId) { "会话快照身份不一致，已停止恢复" }
         // Preflight both cursors before timeline repairs or legacy baseline appends.
         // A mismatch blocks automatic replay and leaves the persisted snapshot intact.
-        try {
-            requireSessionSnapshotCursorsWithinLog(stored, log.latestSequence())
-        } catch (mismatch: SessionProjectionCursorAheadException) {
-            runtimeStateStore.projection.update {
-                it.copy(loading = false, sessionId = sessionId, error = mismatch.message)
-            }
-            return
-        }
+        requireSessionSnapshotCursorsWithinLog(stored, log.latestSequence())
         val repaired = log.repairInterruptedTail()
         chatRestore.repairTimeline(log)
         val legacyProjectionBaseline = if (stored.controlProjectedThroughSequence == null && loaded != null) {
@@ -161,14 +147,8 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             legacyBaselineSequence = legacyProjectionBaseline,
         )
         val durableLatest = log.latestSequence()
-        if (projectionCursor > durableLatest) {
-            runtimeStateStore.projection.update {
-                it.copy(
-                    loading = false, sessionId = sessionId,
-                    error = "会话控制游标 $projectionCursor 超过事件日志末尾 $durableLatest；原历史已保留，停止自动恢复",
-                )
-            }
-            return
+        check(projectionCursor <= durableLatest) {
+            "会话控制游标 $projectionCursor 超过事件日志末尾 $durableLatest；原历史已保留，停止自动恢复"
         }
         // Do not decode thousands of tool/chat events which the two control
         // reducers ignore. Indexed SQL fetch preserves the original global order.
@@ -177,34 +157,30 @@ internal class LocalForegroundSessionLoader @Inject constructor(
         )
         val projectedChatControls = projectChatSessionControls(stored, controlTail)
         val projectedWorkControls = projectWorkSessionControls(stored, controlTail)
-        val restoredTranscript = try {
-            coordinator.restoreTranscript(
-                stored = stored,
-                persistedSnapshotExists = loaded != null,
-            )
-        } catch (mismatch: SessionProjectionCursorAheadException) {
-            runtimeStateStore.projection.update {
-                it.copy(loading = false, sessionId = sessionId, error = mismatch.message)
-            }
-            return
-        }
-        runtimeStateStore.foregroundRunHandle.transcriptProjectionCursor =
-            restoredTranscript.projectedThroughSequence
+        val restoredTranscript = coordinator.restoreTranscript(
+            stored = stored,
+            persistedSnapshotExists = loaded != null,
+        )
         val restoredHistory = restoreLocalModelHistory(
             events = loadModelHistoryReplayEvents(log, codec, stored.legacyModelHistory),
             legacyFallback = stored.legacyModelHistory,
             codec = codec,
         )
-        modelHistory.reset(restoredHistory.messages)
-        buildRecoveredToolResultMessages(modelHistory.snapshot(), repaired).forEach(modelHistory::append)
+        val staged = LocalAgentRunHandle(
+            initialSessionId = sessionId,
+            initialHistory = restoredHistory.messages,
+            initialTranscriptProjectionCursor = restoredTranscript.projectedThroughSequence,
+            maxPendingInputs = MAX_PENDING_INPUTS,
+        )
+        buildRecoveredToolResultMessages(staged.modelHistory.snapshot(), repaired)
+            .forEach(staged.modelHistory::append)
         val inboxEvent = log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE)
         val runCheckpoint = log.latest(com.labteto.dshmobile.local.runtime.LOCAL_AGENT_RUN_CHECKPOINT_EVENT)
         val cancelledAfterInbox = runCheckpoint?.data?.get("status")?.jsonPrimitive?.contentOrNull == "cancelled" &&
             (runCheckpoint.sequence > (inboxEvent?.sequence ?: -1L))
         val restoredInbox = if (cancelledAfterInbox) emptyList() else inboxEvent
             ?.let { decodeLocalAgentInboxPending(it.data) }.orEmpty()
-        runtimeStateStore.foregroundRunHandle.cancellationRequested = false
-        pendingInputs.restore(restoredInbox)
+        staged.pendingInputs.restore(restoredInbox)
 
         val modelProfiles = modelConfiguration.readProfiles()
         val agentSettings = LocalAgentRuntimeSettings.read(preferences)
@@ -218,10 +194,10 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             sessionId,
             recoveryDecision,
             modelProfiles,
-            pendingInputs,
+            staged.pendingInputs,
             log,
         )
-        runtimeStateStore.foregroundRunHandle.recoveryBlockedReason =
+        staged.recoveryBlockedReason =
             recoveryState.error.takeUnless { recoveryState.autoResumeAllowed }
         val profile = contextComposer.userProfile()
         val restoredChat = chatRestore.restore(
@@ -294,9 +270,9 @@ internal class LocalForegroundSessionLoader @Inject constructor(
                 loaded?.legacySafeAutoApproval == true,
             ),
             kernel = LocalKernelState(
-                queuedInputCount = pendingInputs.size(),
+                queuedInputCount = staged.pendingInputs.size(),
                 resources = resources.toLocalHarnessResourceState(stored.usageMode),
-                contextChars = modelHistory.encodedChars,
+                contextChars = staged.modelHistory.encodedChars,
                 contextBudgetChars = runtimeStateStore.historyBudgetFor(
                     runtimeStateStore.state.value,
                     resources,
@@ -327,7 +303,7 @@ internal class LocalForegroundSessionLoader @Inject constructor(
                     latestProfiles, selected?.id, modelExecutionSettings.workerProfileId,
                 ),
             )
-            runtimeStateStore.projection.update { restoredState.copy(modelState = refreshed) }
+            publishSession(restoredState.copy(modelState = refreshed), staged)
         }
 
         LocalSessionRuntimeRegistry.submitWhenIdle(sessionId) {
@@ -396,10 +372,18 @@ internal class LocalForegroundSessionLoader @Inject constructor(
                 contextBudgetChars = runtimeStateStore.historyBudgetFor(liveState, resources).maxHistoryChars,
             ),
         )
-        runtimeStateStore.projection.update { visibleState }
-        modelHistory.reset(binding.runHandle.modelHistory.snapshot())
-        runtimeStateStore.foregroundRunHandle.transcriptProjectionCursor =
-            binding.runHandle.transcriptProjectionCursor
+        // A live Work binding owns its own queue and must never donate it to the foreground.
+        publishSession(visibleState, LocalAgentRunHandle(
+            initialSessionId = sessionId,
+            initialHistory = binding.runHandle.modelHistory.snapshot(),
+            initialTranscriptProjectionCursor = binding.runHandle.transcriptProjectionCursor,
+            maxPendingInputs = MAX_PENDING_INPUTS,
+        ))
+    }
+
+    private fun publishSession(state: LocalHarnessState, staged: LocalAgentRunHandle) {
+        runtimeStateStore.publishRestoredSession(state, staged)
+        preferences.edit().putString(LocalSessionLifecycleCoordinator.SESSION_ID_PREFERENCE, state.sessionId).apply()
     }
 
     internal fun persistCurrent(): Boolean =

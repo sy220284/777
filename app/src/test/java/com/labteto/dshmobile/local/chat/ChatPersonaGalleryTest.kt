@@ -15,6 +15,31 @@ class ChatPersonaGalleryTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     @Test
+    fun frozenAndBackwardClocksStillAdvanceTheInspectionFence() {
+        assertEquals(101L, nextGalleryRevision(100L, 100L))
+        assertEquals(102L, nextGalleryRevision(101L, 30L))
+    }
+
+    @Test
+    fun changedStoryInvalidatesInspectionAndPresetKeepsExistingPortrait() {
+        val file = File(temporary.newFolder("revision"), "gallery.json")
+        val gallery = ChatPersonaGalleryStore(file, json)
+        val person = PersonaProfile(name = "阿青", coreIdentity = "画师")
+        val saved = gallery.save(person, "A", listOf(
+            LocalHarnessMessage("a", "user", "你好", createdAt = 1L)), ChatCharacterState(), "")
+        val original = saved.entry
+        assertTrue(gallery.updateStoryDetails(original.id, requireNotNull(saved.storyId), "新剧情", ""))
+        assertEquals(null, gallery.editProfile(original.id, original.updatedAt) {
+            error("A stale inspection must not run a profile transform")
+        })
+        gallery.installPresetForUi(person, "/managed/original.jpg")
+        gallery.installPresetForUi(person, "/managed/replacement.jpg")
+        val latest = ChatPersonaGalleryStore(file, json).list().single()
+        assertEquals("/managed/original.jpg", latest.portraitPath)
+        assertEquals("新剧情", latest.stories.single().notes)
+    }
+
+    @Test
     fun historyCursorReachesColdArchiveInChronologicalOrder() = kotlinx.coroutines.runBlocking {
         val gallery = ChatPersonaGalleryStore(File(temporary.newFolder("cursor-history"), "gallery.json"), json)
         val messages = (1..90).map { LocalHarnessMessage("m$it", "assistant", "line $it", createdAt = it.toLong()) }

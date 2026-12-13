@@ -1,17 +1,20 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.webkit.MimeTypeMap
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt
-import com.labteto.dshmobile.R
+import com.labteto.dshmobile.uicontract.PersonaAuthoringUiPort
+import com.labteto.dshmobile.uicontract.PersonaPortraitUiCommand
+import com.labteto.dshmobile.uicontract.PersonaPortraitUiPort
+import com.labteto.dshmobile.uicontract.UiPersonaAuthoringReceipt
+import com.labteto.dshmobile.uicontract.UiPersonaInspectionReceipt
+import com.labteto.dshmobile.uicontract.UiPersonaPortraitReceipt
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.chat.ChatCharacterState
-import com.labteto.dshmobile.local.chat.PersonaAppendSuggestion
+import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaInspectionResult
+import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.presentation.PersonaPresetCatalog
 import com.labteto.dshmobile.local.chat.PersonaProfile
@@ -20,10 +23,8 @@ import com.labteto.dshmobile.local.chat.PersonaTransferFormat
 import com.labteto.dshmobile.local.presentation.galleryEntryHasUnsavedChanges
 import com.labteto.dshmobile.local.presentation.isMeaningfulGalleryPersona
 import com.labteto.dshmobile.local.presentation.samePersonaIdentity
-import com.labteto.dshmobile.local.presentation.withoutLegacyConversationContext
 import com.labteto.dshmobile.local.presentation.LocalChatUiFacade
 import com.labteto.dshmobile.local.presentation.LocalUiRuntime
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,10 +35,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Owns persona-gallery UI state, persistence, portraits and model-assisted maintenance. */
+/** Projects gallery state; authoring and portrait mutations belong to their Chat owners. */
 internal class LocalPersonaGalleryUiController(
     private val runtime: LocalUiRuntime,
     private val chatUi: LocalChatUiFacade,
+    private val authoring: PersonaAuthoringUiPort,
+    private val portraits: PersonaPortraitUiPort,
     private val appContext: Context,
     private val scope: CoroutineScope,
 ) {
@@ -191,125 +194,59 @@ suspend fun autoFillNewPersona(current: PersonaProfile, description: String): Re
     )
 }
 
-suspend fun inspectGalleryPersona(
-    id: String,
-    storyId: String?,
-): Result<PersonaInspectionResult> {
-    val snapshot = state.value
-    if (snapshot.loading || snapshot.kernel.running || snapshot.usageMode != LocalUsageMode.CHAT) {
-        return Result.failure(IllegalStateException("请在聊天空闲时检查人物"))
+suspend fun inspectGalleryPersona(id: String, storyId: String?): Result<UiPersonaInspection> = runSuspendResult {
+    val identity = runtime.chat.snapshot().identity ?: error("请在聊天空闲时检查人物")
+    check(state.value.modelState.configured) { "请先配置聊天模型" }
+    when (val receipt = authoring.inspect(identity, id, storyId)) {
+        is UiPersonaInspectionReceipt.Inspected -> receipt.inspection
+        UiPersonaInspectionReceipt.Rejected -> error("会话或人物已变化，请重新检查")
+        is UiPersonaInspectionReceipt.Failed -> error(receipt.message ?: "检查人物失败")
     }
-    if (!snapshot.modelState.configured) {
-        return Result.failure(IllegalStateException("请先配置聊天模型"))
-    }
-    val entry = gallery.value.firstOrNull { it.id == id }
-        ?: return Result.failure(IllegalStateException("图集条目已不存在"))
-    val story = entry.story(storyId)
-    val archived = story?.history.orEmpty()
-    val dialogue = if (
-        snapshot.chat.galleryId == id &&
-        snapshot.chat.galleryStoryId == story?.id
-    ) {
-        val recent = withContext(Dispatchers.IO) {
-            runtime.session.transcriptTailForUi(snapshot.sessionId, PERSONA_INSPECTION_RECENT_MESSAGES)
+}
+
+private suspend fun finishAuthoring(receipt: UiPersonaAuthoringReceipt) {
+    when (receipt) {
+        is UiPersonaAuthoringReceipt.Saved -> refreshGalleryAfterCommit()
+        is UiPersonaAuthoringReceipt.Rejected -> {
+            reloadGallery()
+            error("人物已变化，请重新检查后再保存")
         }
-        (archived + recent)
-            .distinctBy { it.id.ifBlank { "${it.role}|${it.createdAt}|${it.content}" } }
-    } else {
-        archived
-    }
-    return runSuspendResult {
-        chatUi.inspectPersona(
-            model = snapshot.modelState.model, baseUrl = snapshot.modelState.baseUrl,
-            profileId = snapshot.modelState.modelSelection.activeProfileId,
-            persona = entry.persona,
-            messages = dialogue,
-            chatContext = story?.chatContext,
-        )
+        is UiPersonaAuthoringReceipt.Failed -> error(receipt.message ?: "人物保存失败")
+        else -> error("未收到人物保存结果，请重新读取图集")
     }
 }
 
 suspend fun applyGallerySuggestions(
     id: String,
-    suggestions: List<PersonaAppendSuggestion>,
-): Result<PersonaGalleryEntry> = runSuspendResult {
-    val updated = withContext(Dispatchers.IO) {
-        check(suggestions.isNotEmpty()) { "请先选择要追加的内容" }
-        chatUi.applyGallerySuggestions(id, suggestions)
-            ?: error("图集条目已不存在")
-    }
-    refreshGalleryAfterCommit()
-    if (state.value.chat.galleryId == id) {
-        runtime.chat.configureChatPersona(updated.persona)
-    }
-    updated
+    revision: Long,
+    suggestions: List<UiPersonaSuggestion>,
+): Result<Unit> = runSuspendResult {
+    // Only mutate the inspected archive revision, never a newly active conversation.
+    finishAuthoring(authoring.applySuggestions(id, revision, suggestions))
 }
 
-suspend fun setGalleryPortrait(id: String, uri: Uri): Result<PersonaGalleryEntry> = runSuspendResult {
-    val previous = gallery.value.firstOrNull { it.id == id }
-        ?: error("图集条目已不存在")
-    val updated = withContext(Dispatchers.IO) {
-        val resolver = appContext.contentResolver
-        val mimeType = resolver.getType(uri).orEmpty()
-        require(mimeType.startsWith("image/")) { "请选择图片文件" }
-        val extension = MimeTypeMap.getSingleton()
-            .getExtensionFromMimeType(mimeType)
-            ?.lowercase()
-            ?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "heic", "heif") }
-            ?: "jpg"
-        val portraitDir = File(appContext.filesDir, "local-harness/chat/persona-portraits").apply {
-            check(exists() || mkdirs()) { appContext.getString(R.string.persona_gallery_portrait_dir_failed) }
-        }
-        val safeId = id.replace(Regex("""[^A-Za-z0-9._-]"""), "_").take(80)
-        val target = File(portraitDir, "$safeId-${System.currentTimeMillis()}.$extension")
-        try {
-            resolver.openInputStream(uri)?.use { input ->
-                target.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        require(total <= MAX_PERSONA_PORTRAIT_BYTES) { "人物形象图过大，请选择 20MB 以内的图片" }
-                        output.write(buffer, 0, count)
-                    }
+suspend fun setGalleryPortrait(id: String, uri: Uri): Result<Unit> =
+    changePortrait(PersonaPortraitUiCommand.Import(id, uri.toString()))
+
+suspend fun removeGalleryPortrait(id: String): Result<Unit> =
+    changePortrait(PersonaPortraitUiCommand.Remove(id))
+
+private suspend fun changePortrait(command: PersonaPortraitUiCommand): Result<Unit> = runSuspendResult {
+    when (val receipt = portraits.submit(command)) {
+        is UiPersonaPortraitReceipt.Updated -> {
+            refreshGalleryAfterCommit()
+            receipt.cleanupWarning?.let { warning ->
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(appContext, warning, android.widget.Toast.LENGTH_LONG).show()
                 }
-            } ?: error("无法读取人物形象图")
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(target.absolutePath, bounds)
-            require(bounds.outWidth > 0 && bounds.outHeight > 0) { "人物形象图无法识别" }
-            val saved = chatUi.updateGalleryPortrait(id, target.absolutePath)
-                ?: error("图集条目已不存在")
-            deleteManagedPortrait(previous.portraitPath, keepPath = target.absolutePath)
-            saved
-        } catch (error: Throwable) {
-            target.delete()
-            throw error
+            }
+            Unit
         }
-    }
-    refreshGalleryAfterCommit()
-    updated
-}
-
-suspend fun removeGalleryPortrait(id: String): Result<PersonaGalleryEntry> = runSuspendResult {
-    val previous = gallery.value.firstOrNull { it.id == id }
-        ?: error("图集条目已不存在")
-    val updated = withContext(Dispatchers.IO) {
-        chatUi.updateGalleryPortrait(id, "")
-            ?: error("图集条目已不存在")
-    }
-    deleteManagedPortrait(previous.portraitPath)
-    refreshGalleryAfterCommit()
-    updated
-}
-
-private fun deleteManagedPortrait(path: String, keepPath: String? = null) {
-    if (path.isBlank() || path == keepPath) return
-    runCatching {
-        val root = File(appContext.filesDir, "local-harness/chat/persona-portraits").canonicalFile
-        val candidate = File(path).canonicalFile
-        if (candidate.path.startsWith(root.path + File.separator)) candidate.delete()
+        UiPersonaPortraitReceipt.Missing -> error("图集条目已不存在")
+        is UiPersonaPortraitReceipt.Failed -> {
+            reloadGallery()
+            error(receipt.message ?: "人物形象图保存失败，请刷新后再试")
+        }
     }
 }
 
@@ -347,14 +284,8 @@ internal suspend fun importGalleryPersona(
     }
 }
 
-suspend fun installPersonaPreset(id: String): Result<PersonaGalleryEntry> = runSuspendResult {
-    val preset = PersonaPresetCatalog.find(id) ?: error("人物预置不存在")
-    val entry = withContext(Dispatchers.IO) {
-        PersonaPresetArtworkInstaller(appContext, chatUi).install(preset).also {
-            refreshGalleryAfterCommit()
-        }
-    }
-    entry
+suspend fun installPersonaPreset(id: String): Result<Unit> = runSuspendResult {
+    finishAuthoring(authoring.installPreset(id))
 }
 
 suspend fun deleteGalleryEntry(id: String): Result<Unit> = runSuspendResult {

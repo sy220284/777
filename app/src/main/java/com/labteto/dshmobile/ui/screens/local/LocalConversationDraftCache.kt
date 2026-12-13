@@ -3,13 +3,25 @@ package com.labteto.dshmobile.ui.screens.local
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
+import com.labteto.dshmobile.local.session.LocalSessionDraftKeys
+import com.labteto.dshmobile.local.session.LocalSessionDraftKeys.FILES_PREFIX
+import com.labteto.dshmobile.local.session.LocalSessionDraftKeys.TEXT_PREFIX
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
-private const val TEXT_KEY_PREFIX = "text:"
-private const val FILES_KEY_PREFIX = "files:"
+/** A late composer callback must not recreate a draft after session cleanup. */
+private fun SharedPreferences.writeDraft(sessionId: String, prefix: String, value: String?) {
+    if (sessionId.isBlank()) return
+    synchronized(LocalSessionDraftKeys) {
+        if (LocalSessionDraftKeys.isDeleted(sessionId)) return
+        val edit = edit()
+        if (value == null) edit.remove(prefix + sessionId) else edit.putString(prefix + sessionId, value)
+        edit.apply()
+    }
+}
 
 /**
  * Per-session drafts are stored in the app's private SharedPreferences, not in a
@@ -20,36 +32,26 @@ internal class LocalSessionDraftCache {
     private val values = mutableStateMapOf<String, String>()
     private var preferences: SharedPreferences? = null
 
-    operator fun get(sessionId: String): String? = values[sessionId]
+    operator fun get(sessionId: String): String? =
+        if (LocalSessionDraftKeys.isDeleted(sessionId)) null else values[sessionId]
 
     fun attach(store: SharedPreferences) {
         if (preferences === store) return
         val pending = values.toMap()
         store.all.forEach { (key, raw) ->
-            if (key.startsWith(TEXT_KEY_PREFIX) && raw is String) {
-                val id = key.removePrefix(TEXT_KEY_PREFIX)
+            if (key.startsWith(TEXT_PREFIX) && raw is String) {
+                val id = key.removePrefix(TEXT_PREFIX)
                 if (id.isNotBlank() && id !in pending && raw.isNotBlank()) values[id] = raw
             }
         }
         preferences = store
-        val edit = store.edit()
-        pending.forEach { (id, text) ->
-            if (id.isNotBlank()) {
-                if (text.isBlank()) edit.remove(TEXT_KEY_PREFIX + id)
-                else edit.putString(TEXT_KEY_PREFIX + id, text)
-            }
-        }
-        edit.apply()
+        pending.forEach { (id, text) -> store.writeDraft(id, TEXT_PREFIX, text) }
     }
 
     fun putLocalDraft(sessionId: String, value: String) {
-        if (value.isBlank()) values.remove(sessionId) else values[sessionId] = value
-        if (sessionId.isNotBlank()) {
-            preferences?.edit()?.apply {
-                if (value.isBlank()) remove(TEXT_KEY_PREFIX + sessionId)
-                else putString(TEXT_KEY_PREFIX + sessionId, value)
-            }?.apply()
-        }
+        val text = value.takeIf(String::isNotBlank)
+        if (text == null) values.remove(sessionId) else values[sessionId] = text
+        preferences?.writeDraft(sessionId, TEXT_PREFIX, text)
     }
 
     // After persistent storage attaches, keep large drafts out of Android's Bundle.
@@ -68,45 +70,40 @@ internal class LocalSessionDraftCache {
 
 /** Session-scoped references. File contents remain in the existing local attachment store. */
 internal class LocalSessionAttachmentDraftCache {
-    private val values = mutableStateMapOf<String, androidx.compose.runtime.snapshots.SnapshotStateList<LocalImportedAttachment>>()
+    private val values = mutableStateMapOf<String, SnapshotStateList<LocalImportedAttachment>>()
     private var preferences: SharedPreferences? = null
 
     fun attach(store: SharedPreferences) {
         if (preferences === store) return
-        val pending = values.mapValues { it.value.toList() }
+        // Composition obtains a list before LaunchedEffect attaches storage. The empty
+        // placeholder is a read, not a request to delete the persisted draft. Nonempty
+        // legacy saved-state drafts still take priority and migrate to preferences.
+        val pending = values.filterValues { it.isNotEmpty() }
         store.all.forEach { (key, raw) ->
-            if (key.startsWith(FILES_KEY_PREFIX) && raw is String) {
-                val id = key.removePrefix(FILES_KEY_PREFIX)
+            if (key.startsWith(FILES_PREFIX) && raw is String) {
+                val id = key.removePrefix(FILES_PREFIX)
                 if (id.isNotBlank() && id !in pending) {
                     decodeValid(raw).takeIf { it.isNotEmpty() }?.let { files ->
-                        values[id] = mutableStateListOf<LocalImportedAttachment>().apply { addAll(files) }
+                        // Keep the reference already held by the composer and snapshotFlow.
+                        forSession(id).addAll(files)
                     }
                 }
             }
         }
         preferences = store
-        val edit = store.edit()
-        pending.forEach { (id, files) ->
-            if (id.isNotBlank()) {
-                if (files.isEmpty()) edit.remove(FILES_KEY_PREFIX + id)
-                else edit.putString(FILES_KEY_PREFIX + id, Json.encodeToString(files))
-            }
-        }
-        edit.apply()
+        pending.keys.forEach(::persistSession)
     }
 
-    fun forSession(sessionId: String): androidx.compose.runtime.snapshots.SnapshotStateList<LocalImportedAttachment> =
-        values.getOrPut(sessionId) { mutableStateListOf() }
+    fun forSession(sessionId: String): SnapshotStateList<LocalImportedAttachment> =
+        if (LocalSessionDraftKeys.isDeleted(sessionId)) mutableStateListOf()
+        else values.getOrPut(sessionId) { mutableStateListOf() }
 
     /** Called from snapshotFlow for the current session after actual attachment mutations. */
     fun persistSession(sessionId: String) {
         if (sessionId.isBlank()) return
         val store = preferences ?: return
-        val files = values[sessionId]?.toList().orEmpty()
-        val edit = store.edit()
-        if (files.isEmpty()) edit.remove(FILES_KEY_PREFIX + sessionId)
-        else edit.putString(FILES_KEY_PREFIX + sessionId, Json.encodeToString(files))
-        edit.apply()
+        val files = values[sessionId]?.toList() ?: return
+        store.writeDraft(sessionId, FILES_PREFIX, if (files.isEmpty()) null else Json.encodeToString(files))
     }
 
     fun save(): List<String> = if (preferences != null) emptyList() else

@@ -5,14 +5,15 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.uicontract.UiSessionDeletionReceipt
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.chat.ChatDiaryDelta
 import com.labteto.dshmobile.local.chat.ChatDiaryEntry
 import com.labteto.dshmobile.local.chat.ChatRecallEvidence
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.local.chat.PersonaAppendSuggestion
+import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaInspectionResult
+import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.presentation.PersonaPresetCatalog
 import com.labteto.dshmobile.local.chat.PersonaProfile
@@ -27,6 +28,12 @@ import com.labteto.dshmobile.local.presentation.projectShellState
 import com.labteto.dshmobile.local.presentation.projectWorkState
 import com.labteto.dshmobile.local.presentation.projectWorkSurfaceState
 import com.labteto.dshmobile.local.send.LocalSendResult
+import com.labteto.dshmobile.local.send.LocalSendRejectReason
+import com.labteto.dshmobile.local.toComposerSendResult
+import com.labteto.dshmobile.uicontract.UiConversationMode
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
+import com.labteto.dshmobile.uicontract.ChatUiCommand
+import com.labteto.dshmobile.uicontract.WorkConversationUiCommand
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.presentation.LocalSessionSectionUiFacade
 import com.labteto.dshmobile.ui.screens.settings.readDeviceCapabilityState
@@ -47,6 +54,8 @@ internal fun nativeV6SourceAssistantMessageId(
 class LocalHarnessViewModel @Inject constructor(
     private val runtime: LocalUiRuntime,
     private val chatUi: LocalChatUiFacade,
+    personaAuthoring: com.labteto.dshmobile.uicontract.PersonaAuthoringUiPort,
+    personaPortraits: com.labteto.dshmobile.uicontract.PersonaPortraitUiPort,
     private val sessionUi: LocalSessionUiFacade,
     private val toolsUi: LocalToolsUiFacade,
 
@@ -56,6 +65,7 @@ class LocalHarnessViewModel @Inject constructor(
     private val savedStateHandle: androidx.lifecycle.SavedStateHandle,
     private val conversationPorts: com.labteto.dshmobile.local.LocalConversationUiPortComposition,
     private val sectionStore: LocalSessionSectionUiFacade,
+    private val conversationUiState: com.labteto.dshmobile.local.presentation.LocalConversationUiStateStore,
     private val reviewFacade: com.labteto.dshmobile.local.presentation.LocalIndependentCodeReviewUiFacade,
     private val securityReviewFacade: com.labteto.dshmobile.local.presentation.LocalIndependentSecurityReviewUiFacade,
     private val workProjectUi: com.labteto.dshmobile.local.presentation.LocalWorkProjectsUiFacade,
@@ -135,8 +145,8 @@ class LocalHarnessViewModel @Inject constructor(
     val streamingState = runtime.streamingState; internal val sendFeedbackState = runtime.sendFeedbackState
     internal val queuedUserPort get() = appServer.queuedUsers
     val shellState = state.projectShellState(viewModelScope)
-    val chatSurfaceState = state.projectChatSurfaceState(viewModelScope)
-    val workSurfaceState = state.projectWorkSurfaceState(viewModelScope)
+    val chatSurfaceState = state.projectChatSurfaceState(viewModelScope, conversationPorts::identityForFrame)
+    val workSurfaceState = state.projectWorkSurfaceState(viewModelScope, conversationPorts::identityForFrame)
     val activeModelProfile = runtime.model.activeProfile
     val workState = state.projectWorkState(viewModelScope)
     internal val usageRevision = usageUi.revision
@@ -147,6 +157,8 @@ class LocalHarnessViewModel @Inject constructor(
     internal fun requestUsage(requestId: String) = usageUi.requestDetail(requestId)
     private val personaGalleryController = LocalPersonaGalleryUiController(
         runtime = runtime,
+        authoring = personaAuthoring,
+        portraits = personaPortraits,
         chatUi = chatUi,
         appContext = appContext,
         scope = viewModelScope,
@@ -169,7 +181,6 @@ class LocalHarnessViewModel @Inject constructor(
     internal val transcriptHistory = transcriptHistoryController.history
     internal suspend fun previewSession(sessionId: String): List<com.labteto.dshmobile.local.session.LocalHarnessMessage> =
         sessionUi.previewMessages(sessionId)
-    private val conversationUiState = LocalConversationUiStateStore(appContext)
     val pinnedSessionIds = conversationUiState.pinnedSessionIds
     val sessionTitleOverrides = conversationUiState.sessionTitleOverrides
     val sessionSections = sectionStore.snapshots
@@ -205,15 +216,16 @@ class LocalHarnessViewModel @Inject constructor(
         personaGalleryController.createGalleryPersona(profile)
     suspend fun autoFillNewPersona(current: PersonaProfile, description: String): Result<PersonaProfile> =
         personaGalleryController.autoFillNewPersona(current, description)
-    suspend fun inspectGalleryPersona(id: String, storyId: String?): Result<PersonaInspectionResult> =
+    suspend fun inspectGalleryPersona(id: String, storyId: String?): Result<UiPersonaInspection> =
         personaGalleryController.inspectGalleryPersona(id, storyId)
     suspend fun applyGallerySuggestions(
         id: String,
-        suggestions: List<PersonaAppendSuggestion>,
-    ): Result<PersonaGalleryEntry> = personaGalleryController.applyGallerySuggestions(id, suggestions)
-    suspend fun setGalleryPortrait(id: String, uri: Uri): Result<PersonaGalleryEntry> =
+        revision: Long,
+        suggestions: List<UiPersonaSuggestion>,
+    ): Result<Unit> = personaGalleryController.applyGallerySuggestions(id, revision, suggestions)
+    suspend fun setGalleryPortrait(id: String, uri: Uri): Result<Unit> =
         personaGalleryController.setGalleryPortrait(id, uri)
-    suspend fun removeGalleryPortrait(id: String): Result<PersonaGalleryEntry> =
+    suspend fun removeGalleryPortrait(id: String): Result<Unit> =
         personaGalleryController.removeGalleryPortrait(id)
     internal suspend fun galleryHistory(id: String, storyId: String, cursor: String?) = personaGalleryController.galleryHistory(id, storyId, cursor)
     suspend fun editGalleryStoryDetails(id: String, storyId: String, notes: String, storyStage: String): Result<Unit> =
@@ -230,7 +242,7 @@ class LocalHarnessViewModel @Inject constructor(
         mimeType: String?,
     ): Result<PersonaGalleryEntry> =
         personaGalleryController.importGalleryPersona(bytes, fileName, mimeType)
-    suspend fun installPersonaPreset(id: String): Result<PersonaGalleryEntry> =
+    suspend fun installPersonaPreset(id: String): Result<Unit> =
         personaGalleryController.installPersonaPreset(id)
     suspend fun deleteGalleryEntry(id: String): Result<Unit> =
         personaGalleryController.deleteGalleryEntry(id)
@@ -259,16 +271,27 @@ class LocalHarnessViewModel @Inject constructor(
     fun configure(apiKey: String, model: String, baseUrl: String) = runtime.model.configure(apiKey, model, baseUrl)
     fun selectModel(model: String) = runtime.model.selectModel(model)
     internal fun send(
+        identity: UiSessionIdentity?,
         text: String,
-        attachments: List<LocalImportedAttachment> = emptyList(),
-    ): LocalSendResult = when (state.value.usageMode) {
-        LocalUsageMode.WORK -> runtime.work.send(text, attachments)
-        LocalUsageMode.CHAT -> runtime.chat.send(text, attachments)
+        attachments: List<LocalImportedAttachment>,
+    ): LocalSendResult {
+        identity ?: return LocalSendResult.rejected(LocalSendRejectReason.SESSION_TRANSITION)
+        return when (identity.mode) {
+            UiConversationMode.CHAT -> appServer.chat.submit(ChatUiCommand.SendMessage(identity, text, attachments))
+            UiConversationMode.WORK -> appServer.work.submit(WorkConversationUiCommand.SendMessage(identity, text, attachments))
+        }.toComposerSendResult()
     }
+
     internal fun sendWithTeam(
+        identity: UiSessionIdentity?,
         text: String,
-        attachments: List<LocalImportedAttachment> = emptyList(),
-    ): LocalSendResult = runtime.work.sendWithTeam(text, attachments)
+        attachments: List<LocalImportedAttachment>,
+    ): LocalSendResult {
+        if (identity == null || identity.mode != UiConversationMode.WORK)
+            return LocalSendResult.rejected(LocalSendRejectReason.SESSION_TRANSITION)
+        return appServer.work.submit(WorkConversationUiCommand.SendWithTeam(identity, text, attachments))
+            .toComposerSendResult()
+    }
 
     suspend fun generateReplySuggestions(): Boolean = runtime.chat.generateReplySuggestions()
 
@@ -349,13 +372,11 @@ class LocalHarnessViewModel @Inject constructor(
         if (ids.isEmpty() || !state.value.sessions.mapTo(hashSetOf()) { it.id }.containsAll(ids)) return false
         return sectionStore.assign(ids, sectionId)
     }
-    suspend fun deleteSessions(ids: Set<String>): Int {
-        val deleted = conversationUiState.deleteSessions(ids, runtime.session::deleteSessions)
-        if (deleted == ids.size) {
-            sectionStore.forgetDeletedSessions(ids)
-            workProjectUi.forgetDeletedSessions(ids)
+    suspend fun deleteSessions(ids: Set<String>): Set<String> = withContext(Dispatchers.IO) {
+        when (val receipt = appServer.session.delete(ids)) {
+            is UiSessionDeletionReceipt.Deleted -> receipt.sessionIds
+            is UiSessionDeletionReceipt.Failed -> error(receipt.message ?: "会话删除未完成")
         }
-        return deleted
     }
     /** Session identity is validated again by the Attachment Owner after Android file import. */
     suspend fun importAttachment(uri: Uri): LocalImportedAttachment {
@@ -569,10 +590,11 @@ class LocalHarnessViewModel @Inject constructor(
     fun disableAutoApproval() = runtime.work.disableAutoApproval()
     fun answerQuestion(callId: String, answer: String) = runtime.work.answerQuestion(callId, answer)
     fun cancelQuestion(callId: String) = runtime.work.cancelQuestion(callId)
-    fun stop() {
-        when (state.value.usageMode) {
-            LocalUsageMode.CHAT -> runtime.chat.stop()
-            LocalUsageMode.WORK -> runtime.work.stop()
+    internal fun stop(identity: UiSessionIdentity?) {
+        identity ?: return
+        when (identity.mode) {
+            UiConversationMode.CHAT -> appServer.chat.submit(ChatUiCommand.Stop(identity))
+            UiConversationMode.WORK -> appServer.work.submit(WorkConversationUiCommand.Stop(identity))
         }
     }
     internal suspend fun searchWorkHandoff(

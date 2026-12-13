@@ -1294,6 +1294,7 @@
 <string name="tools_capability_group_hint">在此管理网络搜索、技能与智能体设置。</string>
 <string name="tools_capability_agent_available">由智能体按需调用</string>
 <string name="chat_composer_add_attachment">添加附件</string>
+<string name="local_composer_send_unconfirmed">发送结果未确认，草稿已保留。请先检查本轮消息，再决定是否重试。</string>
 <string name="local_composer_more_actions">更多</string>
 
     <string name="tasks_chat_quiet_start_value">开始 %1$s</string>

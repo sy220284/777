@@ -447,10 +447,10 @@ fun LocalHarnessScreen(
     }
 
     suspend fun deleteSessionsAndNavigate(ids: Set<String>): Int {
-        val deletingCurrent = shell.sessionId in ids
+        val currentId = shell.sessionId
         return try {
             val deleted = viewModel.deleteSessions(ids)
-            if (deleted > 0 && deletingCurrent) {
+            if (currentId in deleted) {
                 resetFeatureNavigation()
                 memorySourceSessionId = null
                 memorySourceMessageId = null
@@ -466,12 +466,12 @@ fun LocalHarnessScreen(
                 showGroupSetup = false
                 showNewSessionMode = false
                 closeDrawerPromptly()
-            } else if (deleted == 0) {
+            } else if (deleted.isEmpty()) {
                 android.widget.Toast.makeText(
                     context, R.string.local_delete_session_failed, android.widget.Toast.LENGTH_SHORT,
                 ).show()
             }
-            deleted
+            deleted.size
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

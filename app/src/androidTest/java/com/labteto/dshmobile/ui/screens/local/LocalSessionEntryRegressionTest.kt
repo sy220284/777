@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -20,6 +22,14 @@ import com.labteto.dshmobile.uicontract.UiMessageSearchReceipt
 import com.labteto.dshmobile.uicontract.UiMessageSnapshot
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.chat.ChatContextState
+import com.labteto.dshmobile.local.chat.GroupReplyRetrySource
+import com.labteto.dshmobile.local.chat.LocalChatMode
+import com.labteto.dshmobile.local.chat.LocalGroupChatMember
+import com.labteto.dshmobile.local.chat.LocalGroupChatState
+import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
+import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.tools.LocalTaskCapabilityState
 import com.labteto.dshmobile.local.tools.LocalTaskCapabilityReadiness
 import com.labteto.dshmobile.local.tools.LocalTaskCapabilityKind
@@ -32,6 +42,74 @@ import org.junit.Test
 /** Real user entry points: opening and clicking must reach the intended action. */
 class LocalSessionEntryRegressionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun pendingGroupContextCanResumeIndependentlyOfReplyFailures() {
+        val pending = ChatContextState(processedThroughSequence = 5L, pendingThroughSequence = 8L)
+        val group = LocalGroupChatState(
+            mode = LocalChatMode.GROUP, context = pending,
+            members = listOf(
+                LocalGroupChatMember("one", "p1", "小雪"),
+                LocalGroupChatMember("two", "p2", "小雨"),
+            ),
+        )
+        val ready = LocalConversationSurfaceState(
+            usageMode = LocalUsageMode.CHAT, sessionId = "group", groupChat = group,
+            messages = listOf(LocalHarnessMessage("m1", "user", "早安", createdAt = 1L)),
+            loading = false, configured = true,
+        )
+        val state = mutableStateOf(ready)
+        val retried = mutableListOf<String>()
+        val feedback = mutableListOf<String>()
+        var resumed = 0
+        compose.setContent {
+            DshTheme {
+                Column {
+                    GroupChatRecoveryNotices(
+                        state = state.value,
+                        onRetryFailedGroupReply = { retried.add(it) },
+                        onResumeGroupPending = { ++resumed == 1 },
+                        onFeedback = { feedback.add(it) },
+                    )
+                }
+            }
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val partial = context.getString(R.string.audit_group_partial)
+        val retry = context.getString(R.string.audit_group_retry_member, "小雨")
+        compose.onNodeWithText(partial).assertDoesNotExist()
+        compose.onNodeWithText("继续整理").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, resumed)
+            assertEquals("已请求继续整理", feedback.single())
+            assertEquals(emptyList<String>(), retried)
+        }
+        compose.onNodeWithText("继续整理").performClick()
+        compose.runOnIdle { assertEquals("暂时无法整理，请稍后重试", feedback.last()) }
+        for (blocked in listOf(
+            ready.copy(running = true), ready.copy(loading = true), ready.copy(configured = false),
+            ready.copy(groupChat = group.copy(mode = LocalChatMode.SINGLE)),
+            ready.copy(usageMode = LocalUsageMode.WORK),
+        )) {
+            compose.runOnIdle { state.value = blocked }
+            compose.onNodeWithText("继续整理").assertDoesNotExist()
+        }
+        val partialGroup = group.copy(
+            failedReplyMemberIds = listOf("two"),
+            failedReplySources = mapOf("two" to GroupReplyRetrySource("m1", "早安")),
+        )
+        compose.runOnIdle { state.value = ready.copy(groupChat = partialGroup) }
+        compose.onNodeWithText("继续整理").assertIsDisplayed()
+        compose.onNodeWithText(retry).assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("two"), retried)
+            assertEquals(2, resumed)
+            state.value = ready.copy(groupChat = partialGroup.copy(
+                context = pending.copy(processedThroughSequence = 8L),
+            ))
+        }
+        compose.onNodeWithText("继续整理").assertDoesNotExist()
+        compose.onNodeWithText(retry).assertIsDisplayed()
+    }
 
     @Test fun renamePinAndDeleteConfirmationRemainUsable() {
         var renamed = 0

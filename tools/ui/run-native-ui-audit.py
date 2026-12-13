@@ -25,6 +25,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest',
  'com.labteto.dshmobile.ui.audit.ContentPagesAuditTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalSessionDraftPersistenceAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalModeDrawerRapidInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest',

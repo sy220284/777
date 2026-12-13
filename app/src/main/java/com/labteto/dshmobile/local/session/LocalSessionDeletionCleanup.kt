@@ -17,6 +17,7 @@ internal class LocalSessionDeletionCleanup(
         File(sessionsRoot, "$id.json").exists() ||
             File(sessionsRoot, "$id.backup.json").exists()
     },
+    private val clearReferences: (String) -> Unit = {},
 ) {
     private val journal = File(sessionsRoot, ".pending-deletions")
 
@@ -58,6 +59,8 @@ internal class LocalSessionDeletionCleanup(
             .forEach { entry ->
                 check(!entry.exists() || entry.delete()) { "会话摘要清理失败：${entry.name}" }
             }
+        // Every step is idempotent. Keep the intent until references and drafts are gone too.
+        clearReferences(id)
         val marker = File(journal, "$id.pending")
         check(!marker.exists() || marker.delete()) { "无法清除已完成的会话删除记录：$id" }
     }
@@ -71,8 +74,8 @@ internal class LocalSessionDeletionCleanup(
                 val id = marker.name.removeSuffix(".pending")
                 if (!VALID_ID.matches(id)) return@forEach
                 // A failed primary deletion must never consume a recoverable session's history.
-                if (persistedSnapshotExists(id)) return@forEach
                 try {
+                    if (persistedSnapshotExists(id)) return@forEach
                     cleanupCommitted(id)
                 } catch (failure: Exception) {
                     failures += id to failure

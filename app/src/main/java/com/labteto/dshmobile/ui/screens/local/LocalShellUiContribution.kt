@@ -57,8 +57,14 @@ internal fun localShellFeatureUiContribution(
         restorePage = ::localFeatureRestoreOwnedPage,
     ) { page ->
         check(page == LocalFeaturePage.HOME) { "Shell received non-HOME route: $page" }
+        // Capture now: the actual send may run later on IO after navigation or a profile switch.
+        val frame = surface
+        val binding = frame.composerIdentity?.takeIf {
+            !shell.loading && frame.sessionId == shell.sessionId && frame.usageMode == shell.usageMode &&
+                (!frame.configured || it.profileId == activeModelProfile?.id)
+        }
         LocalConversationSurface(
-            state = surface,
+            state = frame,
             workActions = workActions,
             queuedUserPort = actions.queuedUserPort,
             nativeDocuments = nativeDocuments,
@@ -89,8 +95,8 @@ internal fun localShellFeatureUiContribution(
                 onPushFeature(LocalFeaturePage.SETTINGS)
             },
             onSelectModel = actions.selectModel,
-            onSend = actions.send,
-            onSendTeam = actions.sendWithTeam,
+            onSend = { text, files -> actions.send(binding, text, files) },
+            onSendTeam = { text, files -> actions.sendWithTeam(binding, text, files) },
             onTeamMemberOutput = actions.teamMemberOutput,
             onSendTeamMemberMessage = actions.sendTeamMemberMessage,
             onStopTeamMember = actions.stopTeamMember,
@@ -108,7 +114,7 @@ internal fun localShellFeatureUiContribution(
             searchTranscript = actions.searchTranscript,
             onLoadOlderTranscript = actions.loadOlderTranscript,
             onImportAttachment = actions.importAttachment,
-            onStop = actions.stop,
+            onStop = { actions.stop(binding) },
             onNewSession = onNewSession,
             onExitGroupChat = actions.exitGroupChat,
             sessionTitle = sessionTitleOverrides[surface.sessionId]
@@ -117,7 +123,7 @@ internal fun localShellFeatureUiContribution(
             sessionPinned = surface.sessionId in pinnedSessionIds,
             onTogglePinSession = { actions.toggleSessionPinned(surface.sessionId) },
             onRenameSession = { title -> actions.renameSession(surface.sessionId, title) },
-            onDeleteSession = { scope.launch { actions.deleteSessions(setOf(surface.sessionId)) } },
+            onDeleteSession = { scope.launch { actions.deleteSessions(setOf(frame.sessionId)) } },
             onConfigureChatPersona = actions.configureChatPersona,
             onConfigureGroupMembers = actions.configureGroupMembers,
             onSelectGalleryPersona = actions.selectGalleryPersona,

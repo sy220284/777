@@ -60,10 +60,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
-import com.labteto.dshmobile.local.chat.PersonaAppendSuggestion
+import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.chat.PersonaGalleryStory
-import com.labteto.dshmobile.local.chat.PersonaInspectionResult
+import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.presentation.MAX_PERSONA_TRANSFER_BYTES
@@ -187,16 +187,16 @@ internal fun PersonaGalleryScreen(
     onHistory: suspend (String, String, String?) -> com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt,
     onEditStoryDetails: suspend (String, String, String, String) -> Result<Unit>,
     onRenameStory: suspend (String, String, String) -> Result<Unit>,
-    onInspect: suspend (String, String?) -> Result<PersonaInspectionResult>,
-    onApplySuggestions: suspend (String, List<PersonaAppendSuggestion>) -> Result<PersonaGalleryEntry>,
+    onInspect: suspend (String, String?) -> Result<UiPersonaInspection>,
+    onApplySuggestions: suspend (String, Long, List<UiPersonaSuggestion>) -> Result<Unit>,
     onDelete: suspend (String) -> Result<Unit>,
     onDeleteStory: suspend (String, String) -> Result<Unit>,
     onDeleteHistoryMessage: suspend (String, String, String) -> Result<Unit>,
     onExport: suspend (String, PersonaTransferFormat) -> Result<PersonaTransferDocument>,
     onImport: suspend (ByteArray, String?, String?) -> Result<PersonaGalleryEntry>,
-    onInstallPreset: suspend (String) -> Result<PersonaGalleryEntry>,
-    onSetPortrait: suspend (String, android.net.Uri) -> Result<PersonaGalleryEntry>,
-    onRemovePortrait: suspend (String) -> Result<PersonaGalleryEntry>,
+    onInstallPreset: suspend (String) -> Result<Unit>,
+    onSetPortrait: suspend (String, android.net.Uri) -> Result<Unit>,
+    onRemovePortrait: suspend (String) -> Result<Unit>,
     onStart: (String, String?, Boolean) -> Unit,
     onCreate: () -> Unit,
     onDismiss: () -> Unit,
@@ -271,8 +271,8 @@ internal fun PersonaGalleryScreen(
     LaunchedEffect(Unit) {
         onReload().onFailure { error = it.message ?: "读取图集失败，请重新读取" }
     }
-    var inspection by remember(selectedId, selectedStoryId) { mutableStateOf<PersonaInspectionResult?>(null) }
-    var inspecting by remember(selectedId, selectedStoryId) { mutableStateOf(false) }
+    var inspection by remember(selectedId, selectedStoryId, selected?.updatedAt) { mutableStateOf<UiPersonaInspection?>(null) }
+    var inspecting by remember(selectedId, selectedStoryId, selected?.updatedAt) { mutableStateOf(false) }
     var showMoreActions by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryOpenVersion, selectedId, selectedStoryId)
     var showPortraitActions by remember(selectedId) { mutableStateOf(false) }
     var personaDesignSection by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(0, entryOpenVersion, selectedId)
@@ -286,7 +286,7 @@ internal fun PersonaGalleryScreen(
         notes != story.notes || storyStage.trim() != story.chatContext.storyStage ||
             (editingStoryTitle && storyTitle.trim() != story.title)
     } == true
-    val selectedSuggestionKeys = remember(selectedId, selectedStoryId) { mutableStateListOf<String>() }
+    val selectedSuggestionKeys = remember(selectedId, selectedStoryId, selected?.updatedAt) { mutableStateListOf<String>() }
 
     val saveFailedText = stringResource(R.string.persona_gallery_save_failed)
     val inspectFailedText = stringResource(R.string.persona_gallery_inspect_failed)
@@ -1146,7 +1146,7 @@ internal fun PersonaGalleryScreen(
                                         busy = true
                                         error = null
                                         scope.launch {
-                                            onApplySuggestions(selected.id, chosen)
+                                            onApplySuggestions(result.galleryId, result.revision, chosen)
                                                 .onSuccess {
                                                     inspection = null
                                                     selectedSuggestionKeys.clear()

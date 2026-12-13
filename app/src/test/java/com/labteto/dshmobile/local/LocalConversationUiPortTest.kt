@@ -304,6 +304,25 @@ class LocalConversationUiPortTest {
             .forEach { command -> assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), work.port.work.submit(command)) }
     }
 
+    @Test fun renderedFrameCannotBeRetargetedAfterNavigationOrAProfileChange() {
+        val f = Fixture(LocalUsageMode.CHAT)
+        val frame = f.state.value
+        val binding = requireNotNull(f.port.identityForFrame(frame))
+        f.state.value = frame.copy(projectId = "new-project")
+        assertNull(f.port.identityForFrame(frame))
+        assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
+            f.port.chat.submit(ChatUiCommand.Stop(binding)))
+        val sent = f.port.chat.submit(ChatUiCommand.SendMessage(binding, "held draft", emptyList()))
+        assertFalse(sent.toComposerSendResult().accepted)
+        assertTrue(f.chat.sent.isEmpty())
+        assertTrue(f.work.sent.isEmpty())
+        val full = UiCommandReceipt.Rejected(UiCommandRejection.QUEUE_FULL, 3).toComposerSendResult()
+        assertEquals(3, full.rejectLimit)
+        assertFalse(full.accepted)
+        assertEquals(LocalSendResult.Queued, UiCommandReceipt.Queued.toComposerSendResult())
+        assertEquals(LocalSendResult.Started, UiCommandReceipt.Accepted.toComposerSendResult())
+    }
+
     @Test fun staleActivationTransitionAndModeCannotInvokeEitherOwner() {
         val f = Fixture(LocalUsageMode.CHAT)
         val old = requireNotNull(f.port.identitySnapshot())

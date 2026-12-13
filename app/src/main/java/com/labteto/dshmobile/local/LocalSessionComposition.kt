@@ -7,7 +7,6 @@ import com.labteto.dshmobile.local.chat.LocalChatComposition
 import com.labteto.dshmobile.local.chat.LocalChatPersistence
 import com.labteto.dshmobile.local.chat.LocalChatSessionLifecyclePlanner
 import com.labteto.dshmobile.local.interaction.LocalApprovalPreferences
-import com.labteto.dshmobile.local.memory.MemoryStore
 import com.labteto.dshmobile.local.model.recordLocalModelSelection
 import com.labteto.dshmobile.local.runtime.MAX_HANDOFF_CHARS
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
@@ -42,10 +41,9 @@ internal class LocalSessionComposition @Inject constructor(
     approvalPreferences: LocalApprovalPreferences,
     private val workRuns: LocalWorkRunRegistry,
     private val workComposition: LocalWorkComposition,
-    tools: LocalToolCompositionRoot,
+    deletions: LocalSessionDeletionComposition,
     loader: LocalForegroundSessionLoader,
     wake: LocalForegroundTurnWakeCoordinator,
-    memoryStore: MemoryStore,
     pendingSessions: LocalPendingSessionRegistry,
 ) : LocalSessionLifecyclePort {
     private val preferences = LocalHarnessPreferences.from(context)
@@ -72,11 +70,8 @@ internal class LocalSessionComposition @Inject constructor(
         approvalPreferences = approvalPreferences,
         resourceScheduler = runtimeStateStore.resourceScheduler,
         handoffBuilder = ConversationHandoffBuilder(MAX_HANDOFF_CHARS),
-        toolOutputStore = tools.toolOutputStore,
+        deletionCleanup = deletions.cleanup,
         sessionsRoot = sessionsRoot,
-        conversationFilesCoordinator = sessionStorage.files.coordinator,
-        memoryStore = memoryStore,
-        diaryStore = chatPersistence.diaryStore,
         currentSessionId = runtimeStateStore::currentSessionId,
         activateSession = { id, transcriptCursor ->
             runtimeStateStore.activateSession(id)
@@ -114,7 +109,6 @@ internal class LocalSessionComposition @Inject constructor(
         recordInitialModelSelection = { sessionId, profileId ->
             sessionStorage.eventLogs.get(sessionId).recordLocalModelSelection(profileId)
         },
-        beforeEventLogsDeleted = sessionStorage.eventLogs::clearAndEvict,
     )
 
     override fun createSession(
@@ -137,8 +131,6 @@ internal class LocalSessionComposition @Inject constructor(
     override fun switchSession(sessionId: String): Boolean = coordinator.switchSession(sessionId)
 
     override suspend fun deleteSessionIds(ids: Set<String>): Set<String> = coordinator.deleteSessionIds(ids)
-
-    override suspend fun deleteSessions(ids: Set<String>): Int = coordinator.deleteSessions(ids)
 
     private suspend fun cancelWorkRunsAndJoin(sessionIds: Set<String>) {
         val cancelled = synchronized(runtimeStateStore.foregroundRunHandle.lock) {

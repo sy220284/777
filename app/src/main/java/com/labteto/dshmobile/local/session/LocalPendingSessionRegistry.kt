@@ -46,13 +46,15 @@ internal class LocalPendingSessionRegistry @Inject constructor(
         preferences.edit().putString("editors", json.encodeToString(next)).apply()
     }
 
-    fun forget(ids: Set<String>) = synchronized(lock) {
+    fun forget(ids: Set<String>, durable: Boolean = false) = synchronized(lock) {
         if (ids.isEmpty()) return@synchronized
         val current = read()
         val remaining = current.filterNot { it.id in ids }
-        if (remaining.size != current.size) {
-            preferences.edit().putString("editors", json.encodeToString(remaining)).apply()
+        if (durable || remaining.size != current.size) {
+            val edit = preferences.edit().putString("editors", json.encodeToString(remaining))
+            if (durable) check(edit.commit()) { "会话编辑记录清理失败" } else edit.apply()
         }
+        Unit
     }
 }
 
