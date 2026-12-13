@@ -10,8 +10,6 @@ import javax.inject.Provider
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
 import com.labteto.dshmobile.uicontract.AppServerUiPort
-import com.labteto.dshmobile.uicontract.ChatUiPort
-import com.labteto.dshmobile.uicontract.ChatUiCommand
 import com.labteto.dshmobile.uicontract.WorkConversationUiPort
 import com.labteto.dshmobile.uicontract.WorkConversationUiCommand
 import com.labteto.dshmobile.uicontract.SessionUiPort
@@ -83,7 +81,6 @@ class LocalAppServerManifestTest {
             }
         } as PricingUiPort
         val server = LocalAppServer(
-            chatOwner = Provider { error("Unexpected Chat") },
             workOwner = Provider { error("Unexpected Work") },
             sessionOwner = Provider { error("Unexpected Session") },
             agentOwner = Provider { error("Unexpected Agents") },
@@ -121,7 +118,6 @@ class LocalAppServerManifestTest {
             } else error("Unexpected media method " + method.name)
         } as MediaUiPort
         val server = LocalAppServer(
-            chatOwner = Provider { error("Unexpected Chat") },
             workOwner = Provider { error("Unexpected Work") },
             sessionOwner = Provider { error("Unexpected Session") },
             agentOwner = Provider { error("Unexpected Agents") },
@@ -162,7 +158,6 @@ class LocalAppServerManifestTest {
             }
         } as UiQueuedUserPort
         val server = LocalAppServer(
-            chatOwner = Provider { error("Chat must stay dormant") },
             workOwner = Provider { error("Work must stay dormant") },
             sessionOwner = Provider { error("Session must stay dormant") },
             agentOwner = Provider { error("Agent must stay dormant") },
@@ -211,7 +206,6 @@ class LocalAppServerManifestTest {
             }
         } as ToolsManagementUiPort
         val server = LocalAppServer(
-            chatOwner = Provider { error("Chat initialized unexpectedly") },
             workOwner = Provider { error("Work initialized unexpectedly") },
             sessionOwner = Provider { error("Session initialized unexpectedly") },
             agentOwner = Provider { error("Agent initialized unexpectedly") },
@@ -258,7 +252,6 @@ class LocalAppServerManifestTest {
             }
         } as ToolsManagementUiPort
         val server = LocalAppServer(
-            chatOwner = Provider { error("Chat owner accessed by another Feature") },
             workOwner = Provider { error("Work owner accessed by another Feature") },
             sessionOwner = Provider { error("Session owner accessed by another Feature") },
             agentOwner = Provider { error("Agent owner accessed by another Feature") },
@@ -297,7 +290,6 @@ class LocalAppServerManifestTest {
             target
         }
 
-        val chat = proxy<ChatUiPort>("chat", invoked, UiCommandReceipt.Accepted)
         val work = proxy<WorkConversationUiPort>("work", invoked, UiCommandReceipt.Queued)
         val session = proxy<SessionUiPort>("session", invoked, UiCommandReceipt.Accepted)
         val teamReceipt = UiWorkTeamResult(UiCommandReceipt.Accepted, "任务已受理")
@@ -307,7 +299,6 @@ class LocalAppServerManifestTest {
         val settings = proxy<SettingsUiPort>("settings", invoked, Unit)
 
         val server = LocalAppServer(
-            chatOwner = owner("chat", chat),
             workOwner = owner("work", work),
             sessionOwner = owner("session", session),
             agentOwner = owner("agents", agents),
@@ -343,10 +334,6 @@ class LocalAppServerManifestTest {
         }
 
         check(
-            UiAppServerCommand.Chat(ChatUiCommand.SendText(identity, "hi")),
-            UiAppServerReply.Chat(UiCommandReceipt.Accepted), "chat", "submit",
-        )
-        check(
             UiAppServerCommand.Work(WorkConversationUiCommand.SendText(identity, "run")),
             UiAppServerReply.Work(UiCommandReceipt.Queued), "work", "submit",
         )
@@ -381,7 +368,6 @@ class LocalAppServerManifestTest {
             throw kotlinx.coroutines.CancellationException("Owner cancellation")
         }
         val server = LocalAppServer(
-            chatOwner = Provider { error("chat was not requested") },
             workOwner = Provider { error("work was not requested") },
             sessionOwner = Provider { error("session was not requested") },
             agentOwner = Provider { error("agent was not requested") },
@@ -415,7 +401,6 @@ class LocalAppServerManifestTest {
 
     @Test fun readingManifestDoesNotInitializeAnyFeatureOwner() {
         val server = LocalAppServer(
-            chatOwner = Provider { error("chat unexpectedly initialized") },
             workOwner = Provider { error("work unexpectedly initialized") },
             sessionOwner = Provider { error("session unexpectedly initialized") },
             agentOwner = Provider { error("agent unexpectedly initialized") },

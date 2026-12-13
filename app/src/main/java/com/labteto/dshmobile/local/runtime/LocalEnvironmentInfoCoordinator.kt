@@ -113,11 +113,7 @@ internal class LocalEnvironmentInfoCoordinator(
                 }
             }
             if (today != null) {
-                appendLine("今日 Chat：${formatAggregate(today.chat)}")
-                appendLine("今日 Work：${formatAggregate(today.work)}")
-                if (today.other.requestCount > 0 || today.other.unreportedRequestCount > 0) {
-                    appendLine("今日其他：${formatAggregate(today.other)}")
-                }
+                appendLine("今日合计：${formatAggregate(today.combined())}")
             }
         }.trimEnd()
     }

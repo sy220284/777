@@ -18,17 +18,6 @@ class PromptQualityContractTest {
     }
 
     @Test
-    fun groupSilenceRuleOnlyAllowsEligibleSpeakersToSkip() {
-        val token = "__GROUP_SILENT__"
-        val required = groupChatSpeechInstruction(false, token)
-        val optional = groupChatSpeechInstruction(true, token)
-        assertTrue(required.contains("需要你接话"))
-        assertTrue(required.contains("不要输出 " + token))
-        assertTrue(optional.contains("确实没有时"))
-        assertTrue(optional.contains(token))
-    }
-
-    @Test
     fun suggestionStylesAreLabelsRatherThanForcedBuckets() {
         val prompt = ChatInteractionPromptBuilder().suggestionsPrompt(
             PersonaProfile(name = "阿青"), ChatCharacterState(), "今天累吗？", "有一点，你呢？",

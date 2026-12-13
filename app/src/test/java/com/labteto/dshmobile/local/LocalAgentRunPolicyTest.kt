@@ -1,24 +1,33 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.subagentRunPolicy
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalAgentRunPolicyTest {
     @Test
-    fun chatKeepsSharedRuntimeButHasNoExecutableCapabilities() {
-        val policy = localAgentRunPolicy(LocalUsageMode.CHAT)
+    fun ordinaryReplyKeepsSharedRuntimeButHasNoExecutableCapabilities() {
+        val policy = LocalForegroundAction.REPLY.policy
 
         assertFalse(policy.toolsEnabled)
         assertFalse(policy.allowToolExecution)
     }
 
     @Test
-    fun workKeepsFullExecutableCapabilities() {
-        val policy = localAgentRunPolicy(LocalUsageMode.WORK)
+    fun explicitTaskKeepsExecutableCapabilities() {
+        val policy = LocalForegroundAction.TASK.policy
 
         assertTrue(policy.toolsEnabled)
         assertTrue(policy.allowToolExecution)
+    }
+
+    @Test
+    fun subagentToolsDoNotMarkAUserTurnOrGrantItForegroundRecovery() {
+        assertTrue(subagentRunPolicy.toolsEnabled)
+        assertTrue(subagentRunPolicy.allowToolExecution)
+        assertNull(subagentRunPolicy.foregroundAction)
     }
 }

@@ -9,8 +9,7 @@ import com.labteto.dshmobile.harness.tools.ToolMetadata
 import com.labteto.dshmobile.harness.tools.ToolRegistry
 import com.labteto.dshmobile.harness.tools.ToolResult
 import com.labteto.dshmobile.local.LocalToolExecutionCoordinator
-import com.labteto.dshmobile.local.LocalUsageMode
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
 import com.labteto.dshmobile.local.model.LocalModelState
 import com.labteto.dshmobile.local.tools.LocalToolCatalog
 import com.labteto.dshmobile.local.tools.LocalToolSchemaProjection
@@ -43,7 +42,7 @@ class LocalWorkToolSurfaceFocusTest {
             registry = registry, currentSessionId = { "work" }, planMode = { plan },
             requestApproval = { _, _, _ -> true },
         )).let { projection ->
-            projection.names(projection.modelSchemas(localAgentRunPolicy(LocalUsageMode.WORK)))
+            projection.names(projection.modelSchemas(LocalForegroundAction.TASK.policy))
         }
 
     @Test fun modelSurfaceIsStableWhenPluginsAndPreviousSelectionsChange() {
@@ -71,12 +70,12 @@ class LocalWorkToolSurfaceFocusTest {
         assertFalse("github_search" in actual)
     }
 
-    @Test fun ordinaryChatDoesNotEnableExecutableTools() {
+    @Test fun ordinaryReplyDoesNotEnableExecutableTools() {
         val registry = registry()
         val projection = LocalToolSchemaProjection(registry, LocalToolExecutionCoordinator(
-            registry = registry, currentSessionId = { "chat" }, planMode = { false },
+            registry = registry, currentSessionId = { "text-reply" }, planMode = { false },
             requestApproval = { _, _, _ -> true },
         ))
-        assertTrue(projection.modelSchemas(localAgentRunPolicy(LocalUsageMode.CHAT)).isEmpty())
+        assertTrue(projection.modelSchemas(LocalForegroundAction.REPLY.policy).isEmpty())
     }
 }

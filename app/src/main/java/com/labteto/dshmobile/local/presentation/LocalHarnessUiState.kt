@@ -3,8 +3,6 @@ package com.labteto.dshmobile.local.presentation
 import com.labteto.dshmobile.local.agent.LocalAgentRuntimeSettings
 import com.labteto.dshmobile.local.LocalHarnessState
 import com.labteto.dshmobile.local.LocalUsageMode
-import com.labteto.dshmobile.local.chat.LocalGroupChatState
-import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.model.DeepSeekUsageSnapshot
 import com.labteto.dshmobile.local.model.LocalImageInputMode
 import com.labteto.dshmobile.local.model.LocalModelProfile
@@ -31,11 +29,6 @@ data class LocalHarnessSettingsState(
     val userRules: String = "",
     val autoRecall: Boolean = true,
     val autoMemory: Boolean = true,
-    val chatStyleGuardEnabled: Boolean = true,
-    val chatIntimacyModeEnabled: Boolean = false,
-    val chatStyleGuardCustomPhrases: List<String> = emptyList(),
-    val styleGuardHits: List<String> = emptyList(),
-    val chatPersona: PersonaProfile = PersonaProfile(),
     val usage: DeepSeekUsageSnapshot = DeepSeekUsageSnapshot(),
     val error: String? = null,
 ) {
@@ -48,19 +41,6 @@ data class LocalHarnessSettingsState(
 }
 
 /**
- * Tasks-facing projection of the local runtime.
- *
- * Automation editing only needs the active usage surface and chat target. Model streaming, tools,
- * background jobs and resource counters must not wake this screen.
- */
-data class LocalHarnessTaskState(
-    val sessionId: String = "",
-    val usageMode: LocalUsageMode = LocalUsageMode.WORK,
-    val groupChat: LocalGroupChatState = LocalGroupChatState(),
-    val chatPersona: PersonaProfile = PersonaProfile(),
-)
-
-/**
  * Screen-shell projection. Keep this small: streaming text, jobs, tools and resource counters are
  * intentionally excluded so hot-path updates cannot invalidate the drawer and global dialogs.
  */
@@ -71,10 +51,6 @@ data class LocalHarnessShellState(
     val sessions: List<LocalSessionSummary> = emptyList(),
     val usageMode: LocalUsageMode = LocalUsageMode.WORK,
     val running: Boolean = false,
-    val groupChat: LocalGroupChatState = LocalGroupChatState(),
-    val chatPersona: PersonaProfile = PersonaProfile(),
-    val galleryId: String? = null,
-    val galleryStoryId: String? = null,
     val workspacePath: String = "",
 )
 
@@ -91,11 +67,6 @@ internal fun LocalHarnessState.toSettingsUiState(): LocalHarnessSettingsState =
         userRules = userRules,
         autoRecall = autoRecall,
         autoMemory = autoMemory,
-        chatStyleGuardEnabled = chat.chatStyleGuardEnabled,
-        chatIntimacyModeEnabled = chat.chatIntimacyModeEnabled,
-        chatStyleGuardCustomPhrases = chat.chatStyleGuardCustomPhrases,
-        styleGuardHits = chat.styleGuardHits,
-        chatPersona = chat.chatPersona,
         usage = usage,
         error = error,
     )
@@ -108,10 +79,6 @@ internal fun LocalHarnessState.toShellUiState(): LocalHarnessShellState =
         sessions = sessions,
         usageMode = usageMode,
         running = kernel.running,
-        groupChat = chat.groupChat,
-        chatPersona = chat.chatPersona,
-        galleryId = chat.galleryId,
-        galleryStoryId = chat.galleryStoryId,
         workspacePath = workspacePath,
     )
 

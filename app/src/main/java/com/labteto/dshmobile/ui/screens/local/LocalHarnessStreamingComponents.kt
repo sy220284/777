@@ -31,64 +31,6 @@ import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.flow.StateFlow
 
-@Composable
-internal fun LocalStreamingChatTurn(
-    sessionId: String,
-    streamingState: StateFlow<LocalHarnessStreamingState>,
-) {
-    // Lifecycle-aware StateFlow collection supplies its own safe initial state.
-    // Avoid accessing StateFlow.value during composition (Compose lint violation).
-    val rawStream by streamingState.collectAsStateWithLifecycle()
-    val stream = rawStream.forSurface(sessionId, LocalUsageMode.CHAT)
-    val visibleReply = visibleAssistantText(stream.assistant)
-    Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-        if (stream.reasoning.isNotBlank()) {
-            ChatThinkingRow(
-                messages = listOf(
-                    LocalHarnessMessage(
-                        id = "streaming-reasoning:$sessionId",
-                        role = "reasoning",
-                        content = stream.reasoning,
-                        createdAt = 0L,
-                    ),
-                ),
-                streaming = true,
-            )
-        }
-        if (visibleReply.isNotBlank()) {
-            LocalMessageRow(
-                message = LocalHarnessMessage(
-                    id = "streaming:$sessionId",
-                    role = "assistant",
-                    content = visibleReply,
-                    createdAt = 0L,
-                ),
-                chatMode = true,
-                streaming = true,
-                groupMode = false,
-                canEdit = false,
-                canRegenerate = false,
-                canSelectVariant = false,
-                branchInfo = null,
-                onEdit = { },
-                onSelectVariant = { _, _ -> false },
-                onRegenerate = { false },
-            )
-        }
-        if (stream.reasoning.isBlank() && visibleReply.isBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SyActivityIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(SyMetric.gapMd))
-                Text(
-                    stringResource(R.string.local_chat_replying),
-                    style = SyType.small13.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
-                )
-            }
-        }
-    }
-}
-
 /**
  * Inline response preview for the current model step. The durable Session EventLog remains
  * authoritative: suppress text already committed as a progress/final row and do not repeat

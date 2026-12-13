@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.local.chat
 
+import com.labteto.dshmobile.local.persistence.DurableFileCommit
 import com.labteto.dshmobile.local.persistence.RecoveringDocumentFile
 import com.labteto.dshmobile.local.persistence.DocumentFileStamp
 import java.io.File
@@ -27,6 +28,24 @@ internal class ChatDiaryDocumentStore(private val root: File, private val json: 
             runCatching { decode(it) }.isSuccess
         }
         cached = document
+        cachedStamp = stamp()
+    }
+
+    // Normal edits retain the preceding generation. After a deletion it must not resurrect a
+    // removed source. Retry also repairs the gap between the primary and recovery commits.
+    @Synchronized
+    fun confirmDetachment(document: ChatDiaryDocument) {
+        val backup = File(root, "diary.json.bak")
+        if (!file.isFile) {
+            check(!file.exists() && !backup.exists() && document == ChatDiaryDocument()) {
+                "日记主副本缺失，无法确认删除"
+            }
+            return
+        }
+        val bytes = file.readBytes()
+        if (backup.isFile && backup.readBytes().contentEquals(bytes)) return
+        check(decode(bytes.toString(Charsets.UTF_8)) == document) { "日记主副本已变化，无法确认删除" }
+        DurableFileCommit.replace(backup, bytes)
         cachedStamp = stamp()
     }
 

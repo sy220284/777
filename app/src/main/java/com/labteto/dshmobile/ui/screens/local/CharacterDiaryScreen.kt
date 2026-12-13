@@ -54,8 +54,6 @@ import com.labteto.dshmobile.local.chat.ChatDiaryEntry
 import com.labteto.dshmobile.local.presentation.ChatDiaryReadingVocabulary
 import com.labteto.dshmobile.local.chat.ChatDiarySourceMode
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.presentation.chatRelationshipSubjectKey
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
@@ -86,17 +84,10 @@ internal enum class CharacterDiaryFilter {
 
 internal fun characterDiarySubjects(
     gallery: List<PersonaGalleryEntry>,
-    currentPersona: PersonaProfile,
-    currentGalleryId: String?,
 ): List<CharacterDiarySubject> {
     val subjects = linkedMapOf<String, CharacterDiarySubject>()
-    chatRelationshipSubjectKey(currentGalleryId, currentPersona.id)?.let { key ->
-        subjects[key] = CharacterDiarySubject(
-            key = key,
-            name = currentPersona.name.ifBlank { currentGalleryId ?: currentPersona.id },
-        )
-    }
     gallery.forEach { entry ->
+        if (entry.id.isBlank()) return@forEach
         val key = "gallery:${entry.id}"
         subjects.putIfAbsent(
             key,
@@ -230,8 +221,6 @@ internal fun characterDiaryDayNarrative(entries: List<ChatDiaryEntry>): String {
 @Composable
 internal fun CharacterDiaryScreen(
     gallery: List<PersonaGalleryEntry>,
-    currentPersona: PersonaProfile,
-    currentGalleryId: String?,
     loadEntries: suspend (String) -> List<ChatDiaryEntry>,
     onCorrectEntry: suspend (String, String, Long, ChatDiaryDelta) -> Boolean,
     onDeactivateEntry: suspend (String, String, Long) -> Boolean,
@@ -241,13 +230,10 @@ internal fun CharacterDiaryScreen(
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val subjects = remember(gallery, currentPersona, currentGalleryId) {
-        characterDiarySubjects(gallery, currentPersona, currentGalleryId)
-    }
-    val preferredKey = remember(currentPersona.id, currentGalleryId) {
-        chatRelationshipSubjectKey(currentGalleryId, currentPersona.id)
-    }
-    var selectedSubjectKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val subjects = remember(gallery) { characterDiarySubjects(gallery) }
+    var requestedSubjectKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedSubjectKey = subjects.firstOrNull { it.key == requestedSubjectKey }?.key
+        ?: subjects.firstOrNull()?.key
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilterIndex by rememberSaveable { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<ChatDiaryEntry>>(emptyList()) }
@@ -271,12 +257,6 @@ internal fun CharacterDiaryScreen(
         expandedDayKey = null
     }
 
-    LaunchedEffect(subjects, preferredKey) {
-        if (selectedSubjectKey == null || subjects.none { it.key == selectedSubjectKey }) {
-            selectedSubjectKey = preferredKey?.takeIf { key -> subjects.any { it.key == key } }
-                ?: subjects.firstOrNull()?.key
-        }
-    }
     // Subject changes must never expose a previous character's diary while the new
     // projection is loading. Cancellation is not a load failure; let Compose stop it.
     var loadedSubjectKey by remember { mutableStateOf<String?>(null) }
@@ -291,7 +271,7 @@ internal fun CharacterDiaryScreen(
             loading = true
             try {
                 val fresh = loadEntries(key)
-                entries = fresh
+                entries = fresh.filter { it.subjectKey == key }
                 loadedSubjectKey = key
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -352,7 +332,7 @@ internal fun CharacterDiaryScreen(
                                     modifier = Modifier.semantics { this.selected = selected },
                                     selected = selected,
                                     onClick = {
-                                        selectedSubjectKey = subject.key
+                                        requestedSubjectKey = subject.key
                                         query = ""
                                     },
                                 )

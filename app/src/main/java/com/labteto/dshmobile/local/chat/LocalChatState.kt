@@ -1,8 +1,6 @@
 package com.labteto.dshmobile.local.chat
 
-
-
-/** Chat-owned runtime state. Durable Session storage remains a separate projection boundary. */
+/** Legacy session snapshot values only. No live reply, speaker, or settings state. */
 data class LocalChatState(
     val personaId: String = PersonaProfile.DEFAULT_PERSONA_ID,
     val galleryId: String? = null,
@@ -14,11 +12,4 @@ data class LocalChatState(
     val replySuggestions: List<ChatReplySuggestion> = emptyList(),
     val chatBranches: LocalChatBranchState = LocalChatBranchState(),
     val groupChat: LocalGroupChatState = LocalGroupChatState(),
-    val groupActiveSpeakerName: String? = null,
-    val personaCorrectionNotice: ChatPersonaCorrectionNotice? = null,
-    val chatStyleGuardEnabled: Boolean = true,
-    /** User-enabled original intimacy response repertoire. Off until explicitly opted in. */
-    val chatIntimacyModeEnabled: Boolean = false,
-    val chatStyleGuardCustomPhrases: List<String> = emptyList(),
-    val styleGuardHits: List<String> = emptyList(),
 )

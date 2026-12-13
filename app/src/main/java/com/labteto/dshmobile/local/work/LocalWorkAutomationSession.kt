@@ -3,6 +3,7 @@ package com.labteto.dshmobile.local.work
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalHarnessSession
+import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.session.LocalSessionCoordinator
 import java.util.UUID
 
@@ -17,7 +18,7 @@ internal suspend fun resolveLocalWorkAutomationSession(
     preferredSessionId?.takeIf(String::isNotBlank)?.let { id ->
         val existing = coordinator.read(id)
         if (existing != null) {
-            require(existing.usageMode == LocalUsageMode.WORK) { "目标会话不属于工作模式" }
+            require(!existing.isArchivedRecord()) { "归档会话只读，不能执行自动化任务" }
             // Pending snapshots are process-local; execution identity must survive cold restart.
             if (!coordinator.hasDurableSnapshot(id)) coordinator.writeNow(existing)
             return existing

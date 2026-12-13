@@ -1,62 +1,40 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.labteto.dshmobile.uicontract.UiMessageSnapshot
+import com.labteto.dshmobile.uicontract.UiMessageRole
+import com.labteto.dshmobile.uicontract.UiMessageContentBlock
+import com.labteto.dshmobile.local.session.LocalMessageBlock
+import com.labteto.dshmobile.local.session.LocalMessageMediaSource
+import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.SyMetric
-
-import com.shenyan.designsystem.components.SyMaterialTier
-
-import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialFrame
-
-
+import com.shenyan.designsystem.components.SyMaterialTier
+import com.shenyan.designsystem.components.SyMaterialSurface
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.shenyan.designsystem.components.SyCheckboxControl
-import android.graphics.BitmapFactory
 import android.provider.OpenableColumns
 import java.io.File
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import com.shenyan.designsystem.components.SyFlatSurface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,10 +48,7 @@ import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.presentation.MAX_PERSONA_TRANSFER_BYTES
-import com.labteto.dshmobile.local.presentation.PERSONA_WORD_MIME
-import com.labteto.dshmobile.local.chat.PersonaTransferDocument
 import com.labteto.dshmobile.local.chat.PersonaTransferFormat
-import com.labteto.dshmobile.local.presentation.galleryMessageArchiveKey
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
@@ -82,10 +57,6 @@ import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
 
 internal fun personaExportFileName(
     name: String,
@@ -218,22 +189,121 @@ internal fun DeleteCharacterConfirm(
     }
 }
 
+/** Imported and merged stories need not identify a unique local source. Never guess one. */
+internal fun PersonaGalleryStory.archiveSourceId(): String? =
+    sourceSessionIds.filter(String::isNotBlank).distinct().singleOrNull()
+
+internal fun UiPersonaInspection.matchesArchive(entry: PersonaGalleryEntry): Boolean =
+    galleryId == entry.id && revision == entry.updatedAt
+
+@Composable
+internal fun GalleryArchiveSection(
+    entry: PersonaGalleryEntry,
+    story: PersonaGalleryStory,
+    showHistory: Boolean,
+    onToggleHistory: () -> Unit,
+    history: List<UiMessageSnapshot>,
+    workspacePath: String,
+    hasOlderHistory: Boolean,
+    onMoreHistory: () -> Unit,
+    historyLoading: Boolean,
+    historyLoaded: Boolean,
+    historyError: Boolean = false,
+    busy: Boolean,
+    onOpenArchive: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            story.title.ifBlank { stringResource(R.string.persona_gallery_untitled_story) },
+            modifier = Modifier.weight(1f),
+            style = SyType.std14Strong.withReadingWeight(),
+            color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        SyButton(
+            text = stringResource(
+                if (showHistory) R.string.persona_gallery_history_hide
+                else R.string.persona_gallery_history_show,
+            ),
+            onClick = onToggleHistory,
+            variant = SyButtonVariant.Ghost,
+            size = SyButtonSize.Small,
+            enabled = !busy,
+        )
+    }
+
+    if (showHistory) {
+        SyMaterialFrame(
+            modifier = Modifier.fillMaxWidth(),
+            tier = SyMaterialTier.L3_CARD,
+            horizontalPadding = SyMetric.gapMd,
+            verticalPadding = SyMetric.gapMd,
+            verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    FeatherIcons.Clock,
+                    contentDescription = null,
+                    tint = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.persona_gallery_archived_dialogue),
+                    style = SyType.std14.withReadingWeight(),
+                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
+                )
+            }
+            if (onOpenArchive != null) {
+                SyButton(
+                    text = stringResource(R.string.persona_gallery_open_archive),
+                    onClick = onOpenArchive,
+                    variant = SyButtonVariant.Ghost,
+                    enabled = !busy,
+                )
+            }
+            val dialogue = history.filter { it.role == UiMessageRole.USER || it.role == UiMessageRole.ASSISTANT }
+            if (historyError || historyLoading || (historyLoaded && dialogue.isEmpty())) {
+                Text(
+                    text = stringResource(
+                        when {
+                            historyError -> R.string.persona_gallery_history_failed
+                            historyLoading -> R.string.persona_gallery_history_loading
+                            else -> R.string.persona_gallery_history_empty
+                        },
+                    ),
+                    style = SyType.small13.withReadingWeight(),
+                    color = if (historyError) LocalSyColors.current.dangerInk else LocalSyColors.current.textSecondary,
+                )
+            }
+            dialogue.forEach { line ->
+                ArchivedDialogueRow(line, entry.persona.name, workspacePath)
+            }
+            if (hasOlderHistory) {
+                SyButton(
+                    text = stringResource(R.string.persona_gallery_older_dialogue),
+                    onClick = onMoreHistory,
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = SyButtonVariant.Ghost,
+                    enabled = !busy && !historyLoading,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun StoryDetailSection(
     entry: PersonaGalleryEntry,
     story: PersonaGalleryStory,
     notes: String,
     onNotesChange: (String) -> Unit,
-    showHistory: Boolean,
-    onToggleHistory: () -> Unit,
-    history: List<com.labteto.dshmobile.uicontract.UiMessageSnapshot>,
-    workspacePath: String,
-    hasOlderHistory: Boolean,
-    onMoreHistory: () -> Unit,
-    pendingHistoryDeleteKey: String?,
-    onPendingHistoryDelete: (String?) -> Unit,
     busy: Boolean,
-    onDeleteHistoryMessage: (String) -> Unit,
 ) {
     if (story.chatState.updatedAt > 0L) {
         Column(
@@ -269,109 +339,6 @@ internal fun StoryDetailSection(
             }
         }
     }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            story.title.ifBlank { stringResource(R.string.persona_gallery_untitled_story) },
-            modifier = Modifier.weight(1f),
-            style = SyType.std14Strong.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        SyButton(
-            text = stringResource(
-                if (showHistory) R.string.persona_gallery_history_hide
-                else R.string.persona_gallery_history_show,
-            ),
-            onClick = onToggleHistory,
-            variant = SyButtonVariant.Ghost,
-            size = SyButtonSize.Small,
-            enabled = !busy,
-        )
-    }
-
-    if (showHistory) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapSm),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    FeatherIcons.Clock,
-                    contentDescription = null,
-                    tint = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    stringResource(R.string.persona_gallery_archived_dialogue),
-                    style = SyType.std14.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
-                )
-            }
-            Text(
-                stringResource(R.string.persona_gallery_history_long_press_hint),
-                style = SyType.caption11.withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
-            )
-            val dialogue = history.filter { it.role == com.labteto.dshmobile.uicontract.UiMessageRole.USER || it.role == com.labteto.dshmobile.uicontract.UiMessageRole.ASSISTANT }
-            dialogue.forEach { line ->
-                ArchivedDialogueRow(line, entry.persona.name, workspacePath) { onPendingHistoryDelete(line.id) }
-            }
-            val pendingHistory = pendingHistoryDeleteKey?.let { key -> dialogue.firstOrNull { it.id == key } }
-            pendingHistory?.let { line ->
-                SyGlassCard {
-                    Text(
-                        stringResource(R.string.persona_gallery_delete_dialogue_confirm),
-                        style = SyType.small13.withReadingWeight(),
-                        color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk,
-                    )
-                    Text(
-                        "${if (line.role == com.labteto.dshmobile.uicontract.UiMessageRole.USER) stringResource(R.string.persona_gallery_user) else (line.speakerName ?: entry.persona.name)}：${line.text}",
-                        style = SyType.caption11.withReadingWeight(),
-                        color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        stringResource(R.string.persona_gallery_delete_dialogue_hint),
-                        style = SyType.caption11.withReadingWeight(),
-                        color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SyButton(
-                            text = stringResource(R.string.persona_gallery_cancel),
-                            onClick = { onPendingHistoryDelete(null) },
-                            variant = SyButtonVariant.Ghost,
-                            modifier = Modifier.weight(1f),
-                            enabled = !busy,
-                        )
-                        SyButton(
-                            text = stringResource(R.string.persona_gallery_confirm_delete),
-                            onClick = { onDeleteHistoryMessage(line.id) },
-                            variant = SyButtonVariant.Danger,
-                            modifier = Modifier.weight(1f),
-                            enabled = !busy,
-                        )
-                    }
-                }
-            }
-            if (hasOlderHistory) {
-                SyButton(
-                    text = stringResource(R.string.persona_gallery_older_dialogue),
-                    onClick = onMoreHistory,
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = SyButtonVariant.Ghost,
-                )
-            }
-        }
-    }
-
     var editingNotes by rememberSaveable(entry.id, story.id) { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapSm),
@@ -424,7 +391,6 @@ internal fun StoryDetailSection(
 internal fun GalleryStoryCard(
     story: PersonaGalleryStory,
     selected: Boolean,
-    unsaved: Boolean,
     onClick: () -> Unit,
 ) {
     SyMaterialSurface(
@@ -461,90 +427,62 @@ internal fun GalleryStoryCard(
                     )
                 }
             }
-            if (unsaved) {
-                GalleryPill(stringResource(R.string.persona_gallery_unsaved_badge))
-                Spacer(Modifier.width(6.dp))
-            }
             GalleryPill(
                 stringResource(
                     R.string.persona_gallery_dialogue_count,
-                    story.history.count { it.role == "user" || it.role == "assistant" },
+                    maxOf(story.historyTotalCount, story.history.count { it.role == "user" || it.role == "assistant" }),
                 ),
             )
         }
     }
 }
 
+/** Plain, selectable archive content. No active transcript controls or tool actions. */
 @Composable
-private fun ArchivedDialogueRow(message: com.labteto.dshmobile.uicontract.UiMessageSnapshot, personaName: String, workspacePath: String, onLongClick: () -> Unit) {
-    val blocks = message.blocks.map { block ->
-        when (block) {
-            is com.labteto.dshmobile.uicontract.UiMessageContentBlock.Text -> com.labteto.dshmobile.local.session.LocalMessageBlock.Text(block.text)
-            is com.labteto.dshmobile.uicontract.UiMessageContentBlock.Image -> com.labteto.dshmobile.local.session.LocalMessageBlock.Image(block.relativePath, block.mediaType, block.name, block.bytes, block.attachmentId, block.width, block.height, com.labteto.dshmobile.local.session.LocalMessageMediaSource.valueOf(block.source.name))
-            is com.labteto.dshmobile.uicontract.UiMessageContentBlock.File -> com.labteto.dshmobile.local.session.LocalMessageBlock.File(block.relativePath, block.mediaType, block.name, block.bytes, block.attachmentId, com.labteto.dshmobile.local.session.LocalMessageMediaSource.valueOf(block.source.name))
-            is com.labteto.dshmobile.uicontract.UiMessageContentBlock.Unknown -> com.labteto.dshmobile.local.session.LocalMessageBlock.Unknown(block.kind, block.payload)
-        }
-    }
-    val line = com.labteto.dshmobile.local.session.LocalHarnessMessage(message.id,
-        if (message.role == com.labteto.dshmobile.uicontract.UiMessageRole.USER) "user" else "assistant",
-        message.text, createdAt = message.createdAt, speakerId = message.speakerId,
-        speakerName = message.speakerName ?: personaName, blocks = blocks)
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()) {
-        LocalMessageRow(message = line, chatMode = true, workspacePath = workspacePath, groupMode = false, canEdit = false,
-            canRegenerate = false, canSelectVariant = false, branchInfo = null,
-            onEdit = {}, onSelectVariant = { _, _ -> false }, onRegenerate = { false },
-            onMessageLongClick = onLongClick)
-    }
-}
-
-@Composable
-internal fun PersonaHero(persona: PersonaProfile, subtitle: String) {
-    SyMaterialFrame(
-        modifier = Modifier.fillMaxWidth(),
-        tier = SyMaterialTier.L3_CARD,
-        horizontalPadding = SyMetric.gapLg,
-        verticalPadding = SyMetric.gapLg,
+private fun ArchivedDialogueRow(message: UiMessageSnapshot, personaName: String, workspacePath: String) {
+    val colors = LocalSyColors.current
+    val speaker = if (message.role == UiMessageRole.USER) stringResource(R.string.persona_gallery_user)
+        else message.speakerName?.takeIf(String::isNotBlank) ?: personaName
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapSm),
+        verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PersonaAvatar(persona.name, large = true)
-            Spacer(Modifier.width(SyMetric.gapLg))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    persona.name,
-                    style = SyType.large20.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
+        Text(speaker, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+        if (message.blocks.none { it is UiMessageContentBlock.Text && it.text.isNotBlank() }) {
+            ArchivedDialogueText(message.text)
+        }
+        message.blocks.forEach { block ->
+            when (block) {
+                is UiMessageContentBlock.Text -> ArchivedDialogueText(block.text)
+                is UiMessageContentBlock.Image -> LocalTranscriptImage(
+                    LocalMessageBlock.Image(
+                        block.relativePath, block.mediaType, block.name, block.bytes, block.attachmentId,
+                        block.width, block.height, LocalMessageMediaSource.valueOf(block.source.name),
+                    ),
+                    workspacePath,
                 )
-                Text(
-                    persona.coreIdentity.ifBlank { subtitle },
+                is UiMessageContentBlock.File -> LocalTranscriptFile(
+                    LocalMessageBlock.File(
+                        block.relativePath, block.mediaType, block.name, block.bytes, block.attachmentId,
+                        LocalMessageMediaSource.valueOf(block.source.name),
+                    ),
+                    workspacePath,
+                )
+                is UiMessageContentBlock.Unknown -> Text(
+                    stringResource(R.string.local_unknown_message_block, block.kind),
                     style = SyType.small13.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                    color = colors.textSecondary,
                 )
-                if (persona.coreIdentity.isNotBlank()) {
-                    Text(subtitle, style = SyType.caption11.withReadingWeight(), color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary)
-                }
             }
         }
     }
 }
 
 @Composable
-private fun PersonaAvatar(name: String, large: Boolean = false) {
-    val size = if (large) 56.dp else 44.dp
-    val fallback = stringResource(R.string.persona_gallery_avatar_fallback)
-    val initial = name.trim().firstOrNull()?.toString().orEmpty().ifBlank { fallback }
-    SyFlatSurface(
-        shape = CircleShape,
-        color = com.shenyan.designsystem.foundation.LocalSyColors.current.primary.copy(alpha = 0.13f),
-        modifier = Modifier.size(size),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                initial,
-                style = (if (large) SyType.large20 else SyType.std14Strong).withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.primary,
-            )
+private fun ArchivedDialogueText(text: String) {
+    if (text.isNotBlank()) {
+        SelectionContainer {
+            Text(text, style = SyType.std14.withReadingWeight(), color = LocalSyColors.current.text)
         }
     }
 }

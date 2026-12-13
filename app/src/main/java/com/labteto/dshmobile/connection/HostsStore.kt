@@ -38,7 +38,6 @@ class HostsStore @Inject constructor(
         val NOTIFY_JOB_RESULTS = booleanPreferencesKey("notify_job_results")
         val NOTIFY_JOB_FAILURES = booleanPreferencesKey("notify_job_failures")
         val NOTIFY_NEEDS_ACTION = booleanPreferencesKey("notify_needs_action")
-        val NOTIFY_CHAT_MESSAGES = booleanPreferencesKey("notify_chat_messages")
         val NOTIFICATION_QUIET_ENABLED = booleanPreferencesKey("notification_quiet_enabled")
         val NOTIFICATION_QUIET_START = intPreferencesKey("notification_quiet_start")
         val NOTIFICATION_QUIET_END = intPreferencesKey("notification_quiet_end")
@@ -90,7 +89,6 @@ class HostsStore @Inject constructor(
             notifyJobResults = prefs[Keys.NOTIFY_JOB_RESULTS] ?: true,
             notifyJobFailures = prefs[Keys.NOTIFY_JOB_FAILURES] ?: true,
             notifyNeedsAction = prefs[Keys.NOTIFY_NEEDS_ACTION] ?: true,
-            notifyChatMessages = prefs[Keys.NOTIFY_CHAT_MESSAGES] ?: true,
             notificationQuietHoursEnabled = prefs[Keys.NOTIFICATION_QUIET_ENABLED] ?: false,
             notificationQuietStartMinute = (prefs[Keys.NOTIFICATION_QUIET_START] ?: 1380).coerceIn(0, 1439),
             notificationQuietEndMinute = (prefs[Keys.NOTIFICATION_QUIET_END] ?: 420).coerceIn(0, 1439),
@@ -119,7 +117,6 @@ class HostsStore @Inject constructor(
             prefs[Keys.NOTIFY_JOB_RESULTS] = next.notifyJobResults
             prefs[Keys.NOTIFY_JOB_FAILURES] = next.notifyJobFailures
             prefs[Keys.NOTIFY_NEEDS_ACTION] = next.notifyNeedsAction
-            prefs[Keys.NOTIFY_CHAT_MESSAGES] = next.notifyChatMessages
             prefs[Keys.NOTIFICATION_QUIET_ENABLED] = next.notificationQuietHoursEnabled
             prefs[Keys.NOTIFICATION_QUIET_START] = next.notificationQuietStartMinute.coerceIn(0, 1439)
             prefs[Keys.NOTIFICATION_QUIET_END] = next.notificationQuietEndMinute.coerceIn(0, 1439)

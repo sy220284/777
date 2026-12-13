@@ -324,33 +324,39 @@ internal class ChatDiaryStore(
     @Synchronized
     fun detachSourceSessions(sessionIds: Set<String>): Int {
         if (sessionIds.isEmpty()) return 0
-        val entries = documents.read().entries.toMutableList()
+        val document = documents.read()
         val now = System.currentTimeMillis()
         var changed = 0
-        entries.indices.forEach { index ->
-            val entry = entries[index]
-            if (!entry.active || entry.sources.none { it.sessionId in sessionIds }) return@forEach
-            val revisions = ChatDiaryEntryPolicy.revisionsOf(entry)
-            val remaining = revisions.filterNot { revision ->
-                revision.sources.any { it.sessionId in sessionIds }
-            }
-            if (remaining.size != revisions.size) {
-                entries[index] = if (remaining.isEmpty()) {
-                    entry.copy(
-                        active = false,
-                        sources = emptyList(),
-                        revisions = emptyList(),
-                        updatedAt = now,
-                    )
-                } else {
-                    ChatDiaryEntryPolicy.rebuild(entry, remaining, now)
+        val entries = document.entries.map { entry ->
+            // Older documents can have a partial flattened index. Disabled entries must
+            // stay disabled, but their source pointers must be detached too.
+            if (entry.sources.none { it.sessionId in sessionIds } &&
+                entry.revisions.none { revision -> revision.sources.any { it.sessionId in sessionIds } }
+            ) return@map entry
+            val remaining = ChatDiaryEntryPolicy.revisionsOf(entry).mapNotNull { revision ->
+                val sources = revision.sources.filterNot { it.sessionId in sessionIds }
+                when {
+                    sources.size == revision.sources.size -> revision
+                    sources.isEmpty() -> null
+                    else -> revision.copy(sources = sources)
                 }
-                changed++
+            }
+            changed++
+            val updatedAt = maxOf(now, entry.updatedAt + 1L)
+            if (remaining.isEmpty()) {
+                entry.copy(active = false, sources = emptyList(), revisions = emptyList(), updatedAt = updatedAt)
+            } else {
+                ChatDiaryEntryPolicy.rebuild(entry, remaining, updatedAt)
             }
         }
-        if (changed > 0) {
-            documents.write(documents.read().copy(entries = ChatDiarySupersessionPolicy.repairLinks(entries)))
-        }
+        val invalidations = document.invalidatedSourceRefs.filterNot { it.sessionId in sessionIds }
+        val retained = if (changed > 0 || invalidations.size != document.invalidatedSourceRefs.size) {
+            document.copy(
+                entries = if (changed > 0) ChatDiarySupersessionPolicy.repairLinks(entries) else entries,
+                invalidatedSourceRefs = invalidations,
+            ).also(documents::write)
+        } else document
+        documents.confirmDetachment(retained)
         return changed
     }
 

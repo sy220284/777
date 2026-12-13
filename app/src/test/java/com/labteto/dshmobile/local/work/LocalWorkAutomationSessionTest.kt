@@ -30,6 +30,22 @@ class LocalWorkAutomationSessionTest {
             assertTrue(repository.summaries().isEmpty())
         } finally { root.deleteRecursively() }
     }
+    @Test fun groupPayloadAlwaysOverridesAConflictingWorkTagEvenWithNoRoster() = runTest {
+        val root = kotlin.io.path.createTempDirectory("automation-archive-").toFile()
+        try {
+            val repository = LocalSessionRepository(root, Json, backgroundScope, {}, {})
+            val payload = kotlinx.serialization.json.buildJsonObject {
+                put("mode", kotlinx.serialization.json.JsonPrimitive("GROUP"))
+            }
+            val mixed = LocalHarnessSession(id = "mixed", usageMode = LocalUsageMode.WORK, groupChatPayload = payload)
+            repository.writeNow(mixed)
+            val result = runCatching { resolveLocalWorkAutomationSession(mixed.id, "测试", coordinator(repository),
+                hasEvents = { error("a classified snapshot must not be replayed") }) }
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(payload, coordinator(repository).read(mixed.id)?.groupChatPayload)
+            assertEquals(listOf(mixed.id), repository.summaries().map { it.id })
+        } finally { root.deleteRecursively() }
+    }
     @Test fun existingChatSessionCannotBeReplacedByAWorkSession() = runTest {
         val root = kotlin.io.path.createTempDirectory("automation-chat-").toFile()
         try {

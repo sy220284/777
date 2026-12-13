@@ -3,6 +3,7 @@ package com.labteto.dshmobile.automation
 import java.util.Calendar
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,7 +35,7 @@ class AutomationMonthlyScheduleTest {
         assertEquals(timestamp(2026, 1, 31, 16), nextMonthlyAnchoredRun(anchor, timestamp(2026, 1, 1)))
     }
 
-    @Test fun workAndChatBothUseCalendarChaining() {
+    @Test fun onlyWorkUsesCalendarChaining() {
         val task = AutomationTask(
             id = "monthly", prompt = "audit", createdAt = 1L, nextRunAt = 100L,
             recurringMinutes = 30L * 24L * 60L,
@@ -42,6 +43,6 @@ class AutomationMonthlyScheduleTest {
             mode = AutomationMode.WORK,
         )
         assertTrue(usesChainedAutomationScheduling(task))
-        assertTrue(usesChainedAutomationScheduling(task.copy(mode = AutomationMode.CHAT)))
+        assertFalse(usesChainedAutomationScheduling(task.copy(mode = AutomationMode.CHAT)))
     }
 }

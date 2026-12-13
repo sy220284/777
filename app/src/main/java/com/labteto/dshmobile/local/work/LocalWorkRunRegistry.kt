@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.foregroundAction
 import com.labteto.dshmobile.local.interaction.LocalApprovalPreferences
 import android.content.Context
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
@@ -180,7 +182,9 @@ class LocalWorkRunRegistry internal constructor(
                     }
                 },
                 onQueued = {
-                    if (prepared.steerCurrentRun) {
+                    if (prepared.steerCurrentRun && binding.activeAction != LocalForegroundAction.REPLY &&
+                        pending.snapshot().firstOrNull()?.foregroundAction() == LocalForegroundAction.STEER
+                    ) {
                         binding.steeringRevision.update { it + 1L }
                     }
                     binding.state.update { current ->
@@ -298,6 +302,7 @@ class LocalWorkRunRegistry internal constructor(
             }
             refreshBindingContextMetrics(binding)
             persistDerivedBinding(binding)
+            binding.activeAction = next.foregroundAction()
             successor = startNext(next, binding)
             binding.runHandle.job = successor
             successor

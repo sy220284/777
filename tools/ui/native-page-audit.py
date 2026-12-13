@@ -65,7 +65,7 @@ def snapshot(name):
  (out/'coverage.json').write_text(json.dumps({'apk_sha256':digest,'package':a.package,'captured':visited},ensure_ascii=False,indent=2))
 
 def drawer_visible(t):
- return all(candidates(t,strings[key]) for key in ['local_usage_chat','local_usage_work','settings_title'])
+ return all(candidates(t,strings[key]) for key in ['tasks_title','chatlist_workspace_files','settings_title'])
 
 def drawer():
  # A successful input tap is asynchronous; verify the drawer is visible
@@ -86,18 +86,9 @@ def home():
   return not drawer_visible(t) and bool(candidates(t,strings['app_open_navigation']))
  t=tree()
  if is_conversation(t):return
- # A sidebar destination can be a top-level Android screen. Prefer in-app
- # navigation; Back may intentionally finish the activity and show the launcher.
+ # Back dismisses a drawer or returns from a feature without changing the live session.
  for _ in range(4):
-  if drawer_visible(t):
-   # The currently selected Work item may leave the drawer expanded.
-   # Android Back dismisses the drawer before navigating away.
-   adb('shell','-n','input','keyevent','4')
-  elif candidates(t,strings['app_open_navigation']):
-   drawer()
-   tap(strings['local_usage_work'])
-  else:
-   adb('shell','-n','input','keyevent','4')
+  adb('shell','-n','input','keyevent','4')
   deadline=time.monotonic()+4
   while time.monotonic()<deadline:
    t=tree()
@@ -166,11 +157,9 @@ while time.monotonic()<end:
  time.sleep(.5)
 else:
  raise RuntimeError('Conversation shell did not become ready after first-launch navigation')
-snapshot('home-initial');drawer();tap(strings['local_usage_work']);home();snapshot('home-work')
+snapshot('home-initial');snapshot('home-work')
 drawer();snapshot('sidebar-work');home()
 page('chatlist_workspace_files','workspace');page('tasks_title','tasks-work');page('tools_title','tools');page('settings_title','settings-root')
-drawer();tap(strings['local_usage_chat']);home();snapshot('home-chat')
-drawer();snapshot('sidebar-chat');home()
-page('persona_gallery_title','personas');page('chat_diary_title','diary');page('tasks_chat_title','tasks-chat')
+page('persona_gallery_title','personas');page('chat_diary_title','diary')
 adb('shell','-n','am','force-stop',a.package)
 print(json.dumps({'installed':metadata,'pages':visited},ensure_ascii=False),flush=True)

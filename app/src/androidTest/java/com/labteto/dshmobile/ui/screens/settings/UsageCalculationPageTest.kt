@@ -22,6 +22,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.web.LocalSearchUsageSnapshot
 import com.labteto.dshmobile.local.web.LocalSearchUsageDay
+import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.TokenUsageDailyBucket
+import com.labteto.dshmobile.local.TokenUsageGroupKind
+import com.labteto.dshmobile.local.TokenUsageGroupSummary
 import com.labteto.dshmobile.local.TokenUsageAggregate
 import com.labteto.dshmobile.local.TokenUsageAnalyticsSnapshot
 import com.labteto.dshmobile.local.TokenUsageRecord
@@ -76,7 +80,9 @@ class UsageCalculationPageTest {
                 }
             }
         }
-        compose.onNodeWithText(context.getString(R.string.usage_mode_search)).performClick()
+        compose.onNodeWithText(context.getString(R.string.usage_search_tab)).performClick()
+        compose.onNodeWithText(context.getString(R.string.usage_device_total)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.usage_model_filter_label)).assertDoesNotExist()
         compose.onNodeWithTag("usage-search-total").assertExists()
         compose.onNodeWithTag("usage-search-today").assertExists()
         compose.onNodeWithTag("usage-search-fee").assertExists()
@@ -94,6 +100,39 @@ class UsageCalculationPageTest {
                     UsageCalculationPage(usage, onOpenPricing)
                 }
             }
+        }
+    }
+
+    @Test
+    fun historyIsOneListWithDistinctSourceDestinationsAndNoModePicker() {
+        val today = java.time.LocalDate.now().toEpochDay()
+        val archived = TokenUsageGroupSummary(
+            "same-key", "归档资料", LocalUsageMode.CHAT, TokenUsageAggregate(inputTokens = 23), 1L,
+        )
+        val task = archived.copy(mode = LocalUsageMode.WORK, title = "整理记录", lastUsedAt = 5L)
+        val calls = mutableListOf<Pair<TokenUsageGroupKind, String>>()
+        val snapshot = TokenUsageAnalyticsSnapshot(
+            sessions = listOf(archived), tasks = listOf(task),
+            days = listOf(TokenUsageDailyBucket(today, archived.aggregate, task.aggregate,
+                TokenUsageAggregate(outputTokens = 2))),
+        )
+        compose.setContent {
+            DshTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    UsageCalculationPage(
+                        usage = DeepSeekUsageSnapshot(inputTokens = 46, outputTokens = 2), onOpenPricing = {},
+                        analytics = snapshot, onOpenGroup = { kind, key, _ -> calls += kind to key },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("聊天模式").assertDoesNotExist()
+        compose.onNodeWithText("工作模式").assertDoesNotExist()
+        compose.onAllNodesWithText("48").assertCountEquals(2)
+        compose.onNodeWithText(task.title).performScrollTo().performClick()
+        compose.onNodeWithText(archived.title).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(TokenUsageGroupKind.TASK to task.key, TokenUsageGroupKind.SESSION to archived.key), calls)
         }
     }
 

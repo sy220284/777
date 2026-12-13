@@ -29,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,26 +36,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
-import com.labteto.dshmobile.local.chat.LocalChatMode
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.shenyan.designsystem.components.SyIconBox
 import com.labteto.dshmobile.ui.shenyan.LocalSyPalette
 import com.shenyan.designsystem.components.SyCheckboxControl
-import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 import com.labteto.dshmobile.ui.shenyan.SyContextActionMenu
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
-import com.labteto.dshmobile.ui.components.relativeTime
-import com.labteto.dshmobile.ui.theme.SyAnimations
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
@@ -100,16 +101,14 @@ internal data class LocalDrawerSessionSections(
 
 internal fun localDrawerSessionSections(
     sessions: List<LocalSessionSummary>,
-    usageMode: LocalUsageMode,
     pinnedSessionIds: Set<String>,
     query: String,
     sessionTitleOverrides: Map<String, String>,
-    includeOtherModes: Boolean = false,
     preSortedByUpdatedAt: Boolean = false,
 ): LocalDrawerSessionSections {
     val normalizedQuery = query.trim()
     val filtered = sessions.asSequence()
-        .filter { !it.blank && (includeOtherModes || it.usageMode == usageMode) }
+        .filter { !it.blank }
         .filter { session ->
             normalizedQuery.isEmpty() ||
                 (sessionTitleOverrides[session.id] ?: session.title)
@@ -127,56 +126,58 @@ internal fun localDrawerSessionSections(
 
 @Composable
 internal fun DrawerQuickActions(
-    usageMode: LocalUsageMode,
-    onOpenGroupChat: () -> Unit,
     onOpenPersonaGallery: () -> Unit,
     onOpenDiary: () -> Unit,
     onTasks: () -> Unit,
     onWorkspaceFiles: () -> Unit,
     onTools: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-            if (usageMode == LocalUsageMode.CHAT) {
-                DrawerQuickAction(
-                    icon = SyEntryIcons.Gallery,
-                    title = stringResource(R.string.persona_gallery_title),
-                    onClick = onOpenPersonaGallery,
-                )
-                DrawerQuickAction(
-                    icon = SyEntryIcons.GroupChat,
-                    title = stringResource(R.string.local_group_chat_title),
-                    onClick = onOpenGroupChat,
-                )
-                DrawerQuickAction(
-                    icon = SyEntryIcons.Diary,
-                    title = stringResource(R.string.chat_diary_title),
-                    onClick = onOpenDiary,
-                )
-                DrawerQuickAction(
-                    icon = SyEntryIcons.Tasks,
-                    title = stringResource(R.string.tasks_chat_title),
-                    onClick = onTasks,
-                )
-            } else {
-                DrawerQuickAction(
-                    icon = SyEntryIcons.WorkspaceFiles,
-                    title = stringResource(R.string.chatlist_workspace_files),
-                    onClick = onWorkspaceFiles,
-                )
-                DrawerQuickAction(
-                    icon = SyEntryIcons.Tasks,
-                    title = stringResource(R.string.tasks_title),
-                    onClick = onTasks,
-                )
-                DrawerQuickAction(
-                    icon = SyEntryIcons.Tools,
-                    title = stringResource(R.string.tools_title),
-                    onClick = onTools,
-                )
-            }
+    val files = stringResource(R.string.chatlist_workspace_files)
+    val tasks = stringResource(R.string.tasks_title)
+    val tools = stringResource(R.string.tools_title)
+    val gallery = stringResource(R.string.persona_gallery_title)
+    val diary = stringResource(R.string.chat_diary_title)
+    val style = SyType.drawerItem.withReadingWeight()
+    val measure = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // The two secondary pairs share a baseline only if every label fits without compression.
+        val widest = listOf(tasks, tools, gallery, diary).maxOf {
+            measure.measure(it, style = style, softWrap = false, maxLines = 1).size.width
+        }
+        val pairFits = with(density) {
+            constraints.maxWidth >= 2 * (widest + 32.dp.roundToPx() + SyMetric.gapMd.roundToPx() * 3)
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+        ) {
+            DrawerQuickAction(SyEntryIcons.WorkspaceFiles, files, onWorkspaceFiles)
+            DrawerActionPair(pairFits, SyEntryIcons.Tasks, tasks, onTasks, SyEntryIcons.Tools, tools, onTools)
+            DrawerActionPair(pairFits, SyEntryIcons.Gallery, gallery, onOpenPersonaGallery,
+                SyEntryIcons.Diary, diary, onOpenDiary)
+        }
+    }
+}
+
+@Composable
+private fun DrawerActionPair(
+    sideBySide: Boolean,
+    firstIcon: ImageVector,
+    firstTitle: String,
+    onFirst: () -> Unit,
+    secondIcon: ImageVector,
+    secondTitle: String,
+    onSecond: () -> Unit,
+) {
+    if (sideBySide) {
+        Row(Modifier.fillMaxWidth()) {
+            DrawerQuickAction(firstIcon, firstTitle, onFirst, Modifier.weight(1f))
+            DrawerQuickAction(secondIcon, secondTitle, onSecond, Modifier.weight(1f))
+        }
+    } else {
+        DrawerQuickAction(firstIcon, firstTitle, onFirst)
+        DrawerQuickAction(secondIcon, secondTitle, onSecond)
     }
 }
 
@@ -217,6 +218,7 @@ internal fun DrawerQuickAction(
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
+                role = Role.Button,
                 onClick = onClick,
             )
             .padding(horizontal = SyMetric.gapMd),
@@ -228,7 +230,7 @@ internal fun DrawerQuickAction(
             title,
             style = SyType.drawerItem.withReadingWeight(),
             color = colors.text,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -243,7 +245,8 @@ internal fun DrawerSectionTitle(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = SyMetric.gapMd, top = SyMetric.gapLg, bottom = SyMetric.gapXs),
+            .semantics(mergeDescendants = true) { heading() }
+            .padding(start = SyMetric.gapMd, end = SyMetric.gapMd, top = SyMetric.gapLg, bottom = SyMetric.gapXs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -267,7 +270,6 @@ internal fun DrawerSectionTitle(
 internal fun LocalSessionDrawerRow(
     session: LocalSessionSummary,
     displayTitle: String,
-    galleryEntry: PersonaGalleryEntry?,
     current: Boolean,
     pinned: Boolean,
     running: Boolean,
@@ -278,7 +280,7 @@ internal fun LocalSessionDrawerRow(
     onRename: () -> Unit,
     onTogglePinned: () -> Unit,
     onDelete: () -> Unit,
-    searchModeLabel: String? = null,
+    archived: Boolean = false,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     var menuOpen by remember(session.id) { mutableStateOf(false) }
@@ -287,7 +289,10 @@ internal fun LocalSessionDrawerRow(
     Box(Modifier.fillMaxWidth().clip(SyShapes.row)) {
         Row(
             modifier = pressAnchor.observe(Modifier)
+                .semantics { if (!selectionOpen) this.selected = current }
                 .combinedClickable(
+                    role = Role.Button,
+                    onLongClickLabel = stringResource(R.string.local_session_actions),
                     onClick = onClick,
                     onLongClick = { menuAnchor = pressAnchor.point; menuOpen = true },
                 )
@@ -297,8 +302,8 @@ internal fun LocalSessionDrawerRow(
                 .background(
                     animateColorAsState(
                         targetValue = when {
-                            selected -> colors.selected.copy(alpha = .32f)
-                            current -> colors.selected.copy(alpha = .18f)
+                            selected -> colors.selected
+                            current -> colors.selected.copy(alpha = .72f)
                             else -> Color.Transparent
                         },
                         animationSpec = tween(
@@ -311,11 +316,20 @@ internal fun LocalSessionDrawerRow(
                         label = "sessionRowBackground",
                     ).value,
                 )
-                .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapMd),
+                .currentSessionMark(current)
+                .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectionOpen) {
                 SyCheckboxControl(checked = selected, onCheckedChange = { onClick() })
+            } else {
+                Icon(
+                    if (archived) FeatherIcons.Archive else FeatherIcons.MessageCircle,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(SyMetric.gapMd))
             }
 
             Column(
@@ -329,29 +343,22 @@ internal fun LocalSessionDrawerRow(
                 ) {
                     Text(
                         displayTitle,
-                        style = SyType.drawerSession.copy(fontWeight = if (current) SyType.drawerItem.fontWeight else SyType.drawerSession.fontWeight).withReadingWeight(),
+                        style = (if (current) SyType.std14Strong else SyType.drawerSession).withReadingWeight(),
                         color = colors.text,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     if (pinned) {
                         Icon(
                             FeatherIcons.Pin,
-                            contentDescription = null,
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(14.dp),
+                            contentDescription = stringResource(R.string.local_drawer_pinned),
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
-                searchModeLabel?.let { mode ->
-                    Text(
-                        mode,
-                        style = SyType.caption11.withReadingWeight(),
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                    )
-                }
+                DrawerSessionDetail(current, running, archived)
             }
         }
         SyContextActionMenu(

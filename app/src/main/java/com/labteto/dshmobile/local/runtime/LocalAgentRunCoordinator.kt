@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.local.runtime
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.recoveredForegroundMessage
 import com.labteto.dshmobile.harness.agent.AgentRunIdentity
 import com.labteto.dshmobile.harness.agent.AgentRunOwnership
 import com.labteto.dshmobile.harness.session.ToolAttemptLedger
@@ -385,6 +387,10 @@ internal class LocalAgentRunCoordinator(
                 )
             }
         }
+        // A reply has no automatic task to resume. Unknown side effects have already been
+        // reconciled above; do not convert a stopped text response into a new execution.
+        val foreground = kind == LocalAgentRunKind.FOREGROUND && recoveryUsageMode == LocalUsageMode.WORK
+        if (foreground && data["foreground_action"] == JsonPrimitive(LocalForegroundAction.REPLY.wire)) return null
         if (status == LocalAgentRunCheckpointStatus.RECOVERY_QUEUED.name.lowercase()) {
             val continuation = recoveryContinuationPrompt(log, recoveryUsageMode, contextPolicy)
                 ?: return recoveryContextFailure(runId, route)
@@ -394,6 +400,7 @@ internal class LocalAgentRunCoordinator(
                     id = "run-recovery:$runId",
                     content = continuation,
                     memoryInput = continuation,
+                    modelMessage = if (foreground) recoveredForegroundMessage(data, continuation) else null,
                 ),
                 route = route,
             )
@@ -453,6 +460,7 @@ internal class LocalAgentRunCoordinator(
             id = "run-recovery:$runId",
             content = continuationPrompt,
             memoryInput = originalInput.ifBlank { continuationPrompt },
+            modelMessage = if (foreground) recoveredForegroundMessage(data, continuationPrompt) else null,
         )
         return LocalAgentRunRecoveryDecision(runId = runId, queuedInput = continuation, route = route)
     }
@@ -552,6 +560,7 @@ internal class LocalAgentRunCoordinator(
                 context.routeFingerprint?.let { put("route_fingerprint", it) }
                 put("plan_mode", context.planMode)
                 put("safe_auto_approval", context.safeAutoApprovalEnabled)
+                context.policy.foregroundAction?.let { put("foreground_action", it.wire) }
                 put("tools_enabled", context.policy.toolsEnabled)
                 put("allow_tool_execution", context.policy.allowToolExecution)
                 put("allow_mutation", context.allowMutation)

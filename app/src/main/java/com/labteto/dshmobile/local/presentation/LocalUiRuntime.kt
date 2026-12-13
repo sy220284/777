@@ -1,6 +1,6 @@
 package com.labteto.dshmobile.local.presentation
 
-import com.labteto.dshmobile.local.chat.LocalChatRuntime
+import com.labteto.dshmobile.local.chat.LocalPersonaArchiveOwner
 import com.labteto.dshmobile.local.model.LocalModelRuntime
 import com.labteto.dshmobile.local.session.LocalSessionRuntime
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
@@ -12,7 +12,7 @@ import javax.inject.Singleton
 @Singleton
 class LocalUiRuntime @Inject constructor(
     internal val session: LocalSessionRuntime,
-    internal val chat: LocalChatRuntime,
+    internal val archive: LocalPersonaArchiveOwner,
     internal val work: LocalWorkRuntime,
     internal val model: LocalModelRuntime,
     runtimeStateStore: LocalRuntimeStateStore,

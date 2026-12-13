@@ -1,6 +1,5 @@
 package com.labteto.dshmobile.local.model
 
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.presentation.LocalReasoningControls
 import com.labteto.dshmobile.local.presentation.LocalReasoningUiMode
 import org.junit.Assert.assertEquals
@@ -127,29 +126,30 @@ class LocalReasoningModeStoreTest {
         }
     }
 
-    @Test fun newChatDefaultsToFastWithoutChangingWorkOrExplicitSelections() {
-        val session = "new-chat-fast-default-20261009"
-        val deepSeek = LocalModelProfile("chat-default-ds", "deepseek-flash", "https://api.deepseek.com")
-        val mandatory = LocalModelProfile("chat-default-astra", "gpt-6-astra", "https://api.openai.com/v1",
+    @Test fun unsetPreferenceNeverForcesFastAndExplicitChoicesRemainAuthoritative() {
+        val session = "capability-defaults"
+        val optional = LocalModelProfile("ds", "deepseek-flash", "https://api.deepseek.com")
+        val mandatory = LocalModelProfile("astra", "gpt-6-astra", "https://api.openai.com/v1",
             protocol = LocalModelProtocol.RESPONSES)
-        val unsupported = LocalModelProfile("chat-default-custom", "custom", "https://example.com")
-        // No stored preference: Chat disables optional thinking; Work still uses provider default.
-        assertEquals(LocalReasoningMode.FAST, LocalReasoningModeStore.mode(session, defaultChatFast = true))
-        assertEquals(LocalReasoningUiMode.FAST, LocalReasoningControls.mode(session, LocalUsageMode.CHAT))
-        assertEquals(LocalReasoningUiMode.DEFAULT, LocalReasoningControls.mode(session, LocalUsageMode.WORK))
-        assertEquals("none", LocalReasoningModeStore.effortFor(session, deepSeek, defaultChatFast = true))
-        assertNull(LocalReasoningModeStore.effortFor(session, deepSeek))
-        assertEquals("low", LocalReasoningModeStore.effortFor(session, mandatory, defaultChatFast = true))
-        assertNull(LocalReasoningModeStore.effortFor(session, unsupported, defaultChatFast = true))
-        // Manually restoring provider DEFAULT must be distinct from the unset Chat default.
+        val unknown = LocalModelProfile("unknown", "custom", "https://example.com")
+        assertEquals(LocalReasoningMode.DEFAULT, LocalReasoningModeStore.mode(session))
+        assertEquals(LocalReasoningUiMode.DEFAULT, LocalReasoningControls.mode(session))
         try {
-            LocalReasoningControls.setMode(session, LocalReasoningUiMode.DEFAULT)
-            assertEquals(LocalReasoningUiMode.DEFAULT, LocalReasoningControls.mode(session, LocalUsageMode.CHAT))
-            assertNull(LocalReasoningModeStore.effortFor(session, deepSeek, defaultChatFast = true))
-            LocalReasoningControls.setMode(session, LocalReasoningUiMode.DEEP)
-            assertEquals("high", LocalReasoningModeStore.effortFor(session, deepSeek, defaultChatFast = true))
-            LocalReasoningControls.setMode(session, LocalReasoningUiMode.FAST)
-            assertEquals("none", LocalReasoningModeStore.effortFor(session, deepSeek, defaultChatFast = true))
+            for (withTools in listOf(false, true)) {
+                for (route in listOf(optional, mandatory, unknown)) {
+                    assertNull(LocalReasoningModeStore.effortFor(session, route, withTools))
+                }
+                LocalReasoningControls.setMode(session, LocalReasoningUiMode.DEEP)
+                assertEquals("high", LocalReasoningModeStore.effortFor(session, optional, withTools))
+                LocalReasoningControls.setMode(session, LocalReasoningUiMode.FAST)
+                assertEquals(LocalReasoningUiMode.FAST, LocalReasoningControls.mode(session))
+                assertEquals("none", LocalReasoningModeStore.effortFor(session, optional, withTools))
+                assertEquals("low", LocalReasoningModeStore.effortFor(session, mandatory, withTools))
+                assertNull(LocalReasoningModeStore.effortFor(session, unknown, withTools))
+                LocalReasoningControls.restoreDefault(session)
+                assertEquals(LocalReasoningUiMode.DEFAULT, LocalReasoningControls.mode(session))
+                assertNull(LocalReasoningModeStore.effortFor(session, optional, withTools))
+            }
         } finally {
             LocalReasoningControls.restoreDefault(session)
         }
@@ -168,7 +168,7 @@ class LocalReasoningModeStoreTest {
                         authKind = auth, protocol = LocalModelProtocol.RESPONSES,
                         credentialRef = if (auth == LocalModelAuthKind.CHATGPT_PLAN) "account-a" else null,
                     )
-                    val modes = LocalReasoningControls.availableModes(profile, LocalUsageMode.WORK)
+                    val modes = LocalReasoningControls.availableModes(profile, withTools = true)
                     assertEquals(LocalReasoningUiMode.DEFAULT, modes.first())
                     assertEquals(LocalReasoningUiMode.MAX, modes.last())
                     assertEquals(model !in mandatory, LocalReasoningUiMode.LOW in modes)
@@ -264,7 +264,7 @@ class LocalReasoningModeStoreTest {
         assertEquals("max", LocalReasoningModeStore.effortFor(session, openAi))
         assertEquals(listOf(LocalReasoningUiMode.DEFAULT, LocalReasoningUiMode.FAST, LocalReasoningUiMode.LOW,
             LocalReasoningUiMode.DEEP, LocalReasoningUiMode.MAX),
-            LocalReasoningControls.availableModes(route, LocalUsageMode.CHAT))
+            LocalReasoningControls.availableModes(route, withTools = false))
     }
 
     @Test fun switchingRoutesProjectsUnsupportedSavedEffortToDefaultWithoutLosingChoice() {
@@ -273,11 +273,11 @@ class LocalReasoningModeStoreTest {
         val session = "reasoning-route-projection-test"
         LocalReasoningControls.setMode(session, LocalReasoningUiMode.MAX)
         try {
-            for (usageMode in LocalUsageMode.entries) {
+            for (withTools in listOf(false, true)) {
                 for (route in listOf(deepSeek, openAi, openAi.copy(model = "unknown-model"))) {
-                    val modes = LocalReasoningControls.availableModes(route, usageMode)
+                    val modes = LocalReasoningControls.availableModes(route, withTools)
                     val effective = LocalReasoningControls.effectiveMode(LocalReasoningControls.mode(session), modes)
-                    val effort = LocalReasoningModeStore.effortFor(session, route, usageMode == LocalUsageMode.WORK)
+                    val effort = LocalReasoningModeStore.effortFor(session, route, withTools)
                     assertEquals(if (effort == "max") LocalReasoningUiMode.MAX else LocalReasoningUiMode.DEFAULT, effective)
                 }
             }
@@ -293,12 +293,12 @@ class LocalReasoningModeStoreTest {
         val route = LocalModelProfile("basic", "gpt-6-astra", "https://api.openai.com/v1", protocol = LocalModelProtocol.RESPONSES)
         LocalReasoningControls.setMode(session, LocalReasoningUiMode.LOW)
         try {
-            for (usageMode in LocalUsageMode.entries) {
+            for (withTools in listOf(false, true)) {
                 assertEquals(LocalReasoningUiMode.FAST, LocalReasoningControls.effectiveMode(
-                    LocalReasoningControls.mode(session), LocalReasoningControls.availableModes(route, usageMode),
-                    LocalReasoningControls.requiresBasicReasoning(route, usageMode),
+                    LocalReasoningControls.mode(session), LocalReasoningControls.availableModes(route, withTools),
+                    LocalReasoningControls.requiresBasicReasoning(route, withTools),
                 ))
-                assertEquals("low", LocalReasoningModeStore.effortFor(session, route, usageMode == LocalUsageMode.WORK))
+                assertEquals("low", LocalReasoningModeStore.effortFor(session, route, withTools))
             }
         } finally {
             LocalReasoningControls.restoreDefault(session)
@@ -314,14 +314,14 @@ class LocalReasoningModeStoreTest {
         )
         try {
             for (route in routes) {
-                for (usageMode in LocalUsageMode.entries) {
-                    val modes = LocalReasoningControls.availableModes(route, usageMode)
+                for (withTools in listOf(false, true)) {
+                    val modes = LocalReasoningControls.availableModes(route, withTools)
                     assertEquals(LocalReasoningUiMode.DEFAULT, modes.first())
                     LocalReasoningControls.setMode(session, LocalReasoningUiMode.DEEP)
-                    assertEquals("high", LocalReasoningModeStore.effortFor(session, route, usageMode == LocalUsageMode.WORK))
+                    assertEquals("high", LocalReasoningModeStore.effortFor(session, route, withTools))
                     LocalReasoningControls.setMode(session, modes.first())
                     assertEquals(LocalReasoningUiMode.DEFAULT, LocalReasoningControls.mode(session))
-                    assertNull(LocalReasoningModeStore.effortFor(session, route, usageMode == LocalUsageMode.WORK))
+                    assertNull(LocalReasoningModeStore.effortFor(session, route, withTools))
                 }
             }
         } finally {
@@ -332,7 +332,9 @@ class LocalReasoningModeStoreTest {
     @Test fun chatCompletionWithToolsIsNotExposedAsHighReasoning() {
         val sol = LocalModelProfile("sol", "gpt-6-sol", "https://api.openai.com/v1")
         assertTrue(LocalReasoningModeStore.isSupported(sol))
+        assertTrue(LocalReasoningControls.availableModes(sol, withTools = false).isNotEmpty())
         assertFalse(LocalReasoningModeStore.isSupported(sol, withTools = true))
+        assertTrue(LocalReasoningControls.availableModes(sol, withTools = true).isEmpty())
         assertNull(LocalReasoningModeStore.effortFor("work-turn", sol, withTools = true))
         val responses = sol.copy(protocol = LocalModelProtocol.RESPONSES)
         assertTrue(LocalReasoningModeStore.isSupported(responses, withTools = true))

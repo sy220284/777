@@ -78,8 +78,8 @@ internal fun LocalQueuedUserQueueSheet(
     var busy by remember(port, sessionId) { mutableStateOf(false) }
     var error by remember(port, sessionId) { mutableStateOf<String?>(null) }
     var confirmRemoval by rememberSaveable(sessionId) { mutableStateOf<String?>(null) }
-    var editingId by rememberSaveable(sessionId) { mutableStateOf<String?>(null) }
-    var editingText by rememberSaveable(sessionId) { mutableStateOf("") }
+    var editingId by remember(port, sessionId) { mutableStateOf<String?>(null) }
+    var editingText by remember(port, sessionId) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
 
@@ -199,7 +199,7 @@ internal fun LocalQueuedUserQueueSheet(
                 Column(Modifier.fillMaxWidth().padding(SyMetric.gapSm),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(input.preview.ifBlank { "附件消息" },
+                        Text(input.preview.take(4_096).ifBlank { "附件消息" },
                             style = SyType.small13.withReadingWeight(), color = colors.text,
                             maxLines = 3, modifier = Modifier.weight(1f))
                         Box(

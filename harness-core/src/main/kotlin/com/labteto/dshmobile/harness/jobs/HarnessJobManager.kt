@@ -1153,7 +1153,10 @@ class HarnessJobManager(
      * Cancel and forget every job owned by the supplied conversations without touching jobs from
      * other sessions. Session deletion uses this instead of the old global non-persistent stop.
      */
-    suspend fun removeOwnedAndJoin(ownerIds: Set<String>) {
+    suspend fun removeOwnedAndJoin(
+        ownerIds: Set<String>,
+        persistRemoval: (List<JobSnapshot>) -> Unit = onSnapshotsChanged,
+    ) {
         if (ownerIds.isEmpty()) return
         val jobs = synchronized(lock) {
             check(ownerIds.none { it in removingOwners }) { "会话任务正在移除" }
@@ -1163,12 +1166,45 @@ class HarnessJobManager(
         try {
             jobs.forEach { it.cancel() }
             jobs.joinAll()
-            synchronized(lock) {
-                records.entries.removeAll { it.value.ownerId in ownerIds }
-            }
-            publish()
+            commitOwnerRemoval(ownerIds, persistRemoval)
         } finally {
             synchronized(lock) { removingOwners.removeAll(ownerIds) }
+        }
+    }
+
+    /** The Session owner has already joined the jobs, or boot has not started recovery yet. */
+    fun removeStoppedOwned(
+        ownerIds: Set<String>,
+        persistRemoval: (List<JobSnapshot>) -> Unit = onSnapshotsChanged,
+    ) {
+        if (ownerIds.isEmpty()) return
+        synchronized(lock) {
+            check(ownerIds.none { it in removingOwners }) { "会话任务正在移除" }
+            check(records.values.none { it.ownerId in ownerIds && it.occupiesSlot() }) { "会话任务尚未停止" }
+            removingOwners.addAll(ownerIds)
+        }
+        try {
+            commitOwnerRemoval(ownerIds, persistRemoval)
+        } finally {
+            synchronized(lock) { removingOwners.removeAll(ownerIds) }
+        }
+    }
+
+    // Serialize against normal publication. A confirmed session deletion is irreversible:
+    // even on I/O failure, never offer these jobs for recovery. Replay must persist again
+    // when the in-memory records are already gone or only the recovery copy is stale.
+    private fun commitOwnerRemoval(
+        ownerIds: Set<String>,
+        persistRemoval: (List<JobSnapshot>) -> Unit,
+    ) = synchronized(publicationLock) {
+        val retained = synchronized(lock) {
+            records.entries.removeAll { it.value.ownerId in ownerIds }
+            records.values.map(::snapshot)
+        }
+        try {
+            persistRemoval(retained)
+        } finally {
+            notifyChanged()
         }
     }
 

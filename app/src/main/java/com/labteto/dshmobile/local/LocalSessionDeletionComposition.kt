@@ -1,10 +1,12 @@
 package com.labteto.dshmobile.local
 
 import android.content.Context
+import com.labteto.dshmobile.local.chat.ChatDiaryStore
 import com.labteto.dshmobile.local.chat.LocalChatPersistence
 import com.labteto.dshmobile.local.memory.MemoryStore
 import com.labteto.dshmobile.local.persistence.LocalHarnessPreferences
 import com.labteto.dshmobile.local.presentation.LocalConversationUiStateStore
+import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionStorageRuntime
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
 import com.labteto.dshmobile.local.session.LocalSessionDeletionCleanup
@@ -22,6 +24,7 @@ import javax.inject.Singleton
 internal class LocalSessionDeletionComposition @Inject constructor(
     @ApplicationContext context: Context,
     storage: LocalSessionStorageRuntime,
+    runtime: LocalRuntimeStateStore,
     tools: LocalToolCompositionRoot,
     pending: LocalPendingSessionRegistry,
     memory: MemoryStore,
@@ -32,25 +35,33 @@ internal class LocalSessionDeletionComposition @Inject constructor(
 ) {
     val cleanup = LocalSessionDeletionCleanup(
         sessionsRoot = File(context.filesDir, "local-harness/sessions"),
+        clearJobs = runtime.jobManager::removeStoppedOwned,
         clearEvents = storage.eventLogs::clearAndEvict,
         clearToolOutputs = tools.toolOutputStore::deleteSession,
         persistedSnapshotExists = storage.coordinator::hasDurableSnapshot,
-        clearReferences = { id ->
-            val ids = setOf(id)
+        clearReferenceBatch = { ids ->
             storage.files.coordinator.invalidate(ids)
-            LocalSessionDraftKeys.clear(context, id)
+            val ui = presentation.get()
+            ids.forEach { id ->
+                LocalSessionDraftKeys.clear(context, id)
+                ui.forgetDeletedSession(id)
+            }
             pending.forget(ids, durable = true)
-            presentation.get().forgetDeletedSession(id)
             sections.get().forgetDeletedSessions(ids)
             projects.get().forgetDeletedSessions(ids)
-            memory.detachSourceSessions(ids)
-            chat.diaryStore.detachSourceSessions(ids)
+            // Finish the derived consumer before acknowledging its memory outbox references.
+            detachDeletedSessionSources(ids, memory, chat.diaryStore)
             // Process death between cleanup and activating the replacement must not reuse this ID.
             val prefs = LocalHarnessPreferences.from(context)
             val key = LocalSessionLifecycleCoordinator.SESSION_ID_PREFERENCE
-            if (prefs.getString(key, null) == id) {
+            if (prefs.getString(key, null) in ids) {
                 check(prefs.edit().remove(key).commit()) { "已删除会话的启动记录清理失败" }
             }
         },
     )
+}
+
+internal fun detachDeletedSessionSources(ids: Set<String>, memory: MemoryStore, diary: ChatDiaryStore) {
+    diary.detachSourceSessions(ids)
+    memory.detachSourceSessions(ids)
 }

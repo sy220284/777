@@ -21,10 +21,10 @@ class MemoryStore internal constructor(
     private var lastConsolidatedAt: Long = 0L
 
     /** Monotonic memory revision, independent of wall-clock corrections. */
-    private fun nextUpdatedAt(records: List<MemoryRecord>): Long {
-        val latest = records.maxOfOrNull(MemoryRecord::updatedAt) ?: 0L
-        return maxOf(System.currentTimeMillis(), latest + 1L)
-    }
+    private fun nextUpdatedAt(records: List<MemoryRecord>): Long =
+        nextUpdatedAt(records.maxOfOrNull(MemoryRecord::updatedAt) ?: 0L)
+
+    private fun nextUpdatedAt(latest: Long): Long = maxOf(System.currentTimeMillis(), latest + 1L)
 
     @Synchronized
     fun remember(
@@ -347,23 +347,32 @@ class MemoryStore internal constructor(
     @Synchronized
     fun detachSourceSessions(sessionIds: Set<String>): Int {
         if (sessionIds.isEmpty()) return 0
-        val records = documents.read().records.toMutableList()
-        val now = nextUpdatedAt(records)
-        var changed = 0
-        records.indices.forEach { index ->
-            val current = records[index]
-            val remainingSources = current.sourceMessages.filterNot { it.sessionId in sessionIds }
-            if (current.sourceSessionId in sessionIds || remainingSources.size != current.sourceMessages.size) {
-                records[index] = current.copy(
-                    sourceSessionId = current.sourceSessionId.takeUnless { it in sessionIds },
-                    sourceMessages = remainingSources,
-                    updatedAt = now,
-                )
-                changed++
-            }
+        val document = documents.read()
+        val changed = mutableListOf<Int>()
+        var latest = 0L
+        // One source-index pass per batch; derive the monotonic revision in the same pass.
+        val records = document.records.mapIndexedTo(ArrayList(document.records.size)) { index, record ->
+            latest = maxOf(latest, record.updatedAt)
+            if (record.sourceSessionId in sessionIds ||
+                record.sourceMessages.any { it.sessionId in sessionIds } ||
+                record.pendingSourceInvalidations.any { it.sessionId in sessionIds }
+            ) changed += index
+            record
         }
-        if (changed > 0) documents.write(MemoryDocument(records = records))
-        return changed
+        if (changed.isEmpty()) return 0
+        val now = nextUpdatedAt(latest)
+        changed.forEach { index ->
+            val current = records[index]
+            records[index] = current.copy(
+                sourceSessionId = current.sourceSessionId.takeUnless { it in sessionIds },
+                sourceMessages = current.sourceMessages.filterNot { it.sessionId in sessionIds },
+                // The caller commits diary detachment first. Keep every other pending correction.
+                pendingSourceInvalidations = current.pendingSourceInvalidations.filterNot { it.sessionId in sessionIds },
+                updatedAt = now,
+            )
+        }
+        documents.write(document.copy(records = records))
+        return changed.size
     }
 
     @Synchronized

@@ -3,7 +3,7 @@ package com.labteto.dshmobile.automation
 
 /** A scheduled Worker may claim only a fresh schedule or an interrupted, durable run. */
 internal fun mayStartScheduledAutomation(task: AutomationTask, generation: Long): Boolean =
-    task.scheduleGeneration == generation &&
+    !task.isReadOnlyArchive && task.scheduleGeneration == generation &&
         task.status in setOf(AutomationStatus.SCHEDULED, AutomationStatus.RUNNING)
 
 /**
@@ -21,7 +21,7 @@ internal fun ownsAutomationSettlement(
     startedAt: Long,
     manualRun: Boolean,
     manualExecutionId: String? = null,
-): Boolean = task.scheduleGeneration == generation &&
+): Boolean = !task.isReadOnlyArchive && task.scheduleGeneration == generation &&
     (if (manualRun) {
         !manualExecutionId.isNullOrBlank() && task.activeManualRunId == manualExecutionId &&
             task.activeManualStartedAt == startedAt
@@ -34,6 +34,6 @@ internal fun mayEnqueueNextAfterAutomationSettlement(
     manualRun: Boolean,
     updated: AutomationTask?,
     nextRunAt: Long?,
-): Boolean = !manualRun && updated?.status == AutomationStatus.SCHEDULED &&
+): Boolean = !manualRun && updated?.status == AutomationStatus.SCHEDULED && !updated.isReadOnlyArchive &&
     nextRunAt != null &&
     (usesChainedAutomationScheduling(updated) || updated.recurringMinutes == null)

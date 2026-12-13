@@ -6,6 +6,8 @@ import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 
 import com.labteto.dshmobile.harness.agent.AgentInputQueue
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
+import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
+import com.labteto.dshmobile.local.send.prepareLocalSend
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import com.labteto.dshmobile.local.session.LocalSessionTranscriptPager
@@ -67,6 +69,64 @@ class LocalQueuedUserMessageEditorTest {
             log.close()
             directory.deleteRecursively()
         }
+    }
+
+    @Test fun editSourceIsTheCompleteUserTextNotAnExcerptOrAttachmentLabel() {
+        val longText = "甲".repeat(4095) + "🌙\n末尾仍需保留"
+        val queue = AgentInputQueue()
+        assertTrue(queue.offer(QueuedAgentInput(longText, id = "long")))
+        assertTrue(queue.offer(QueuedAgentInput("internal attachment path", memoryInput = "", id = "file")))
+        val inputs = queue.userPreviews()
+        assertEquals(listOf("long", "file"), inputs.map { it.id })
+        assertEquals(longText.length, inputs.first().text.length)
+        assertEquals(longText, inputs.first().text)
+        assertEquals("", inputs.last().text)
+    }
+
+    @Test fun textEditPreservesTheAdmittedEnvelopeAndAttachmentsThroughReplay() {
+        val directory = Files.createTempDirectory("queued-edit-payload-").toFile()
+        val log = LocalSessionEventLog(directory.resolve("events.jsonl"), json)
+        try {
+            val file = LocalImportedAttachment("manual.pdf", "docs/manual.pdf", "application/pdf", 12L,
+                attachmentId = "doc-1", pdfPages = listOf(2, 4))
+            val original = requireNotNull(prepareLocalSend("原问题", listOf(file)))
+            val envelope = buildJsonObject {
+                LocalForegroundAction.TEAM.mark(original.modelMessage).forEach { (key, value) -> put(key, value) }
+                put("input_context", buildJsonObject { put("reference", "origin-7") })
+            }
+            val input = QueuedAgentInput(original.content, original.memoryInput, envelope, "message")
+            val queue = AgentInputQueue()
+            assertTrue(queue.offer(input))
+            val row = LocalHarnessMessage("message", "user", original.visibleContent, createdAt = 100,
+                blocks = original.blocks)
+            log.append(LOCAL_AGENT_INBOX_EVENT_TYPE, encodeLocalAgentInboxEvent(
+                action = "queued", pending = queue.snapshot(), affected = listOf(input), transcript = listOf(row),
+            ))
+            val replacement = "修订".repeat(2500) + "。末尾"
+            val edited = requireNotNull(LocalQueuedUserMessageEditor(log, queue).edit(input.id, replacement))
+            val updated = queue.snapshot().single()
+            val message = requireNotNull(updated.modelMessage)
+            assertEquals(envelope - "content", message - "content")
+            assertEquals(LocalForegroundAction.TEAM, updated.foregroundAction())
+            assertEquals(replacement, updated.memoryInput)
+            assertEquals(replacement, edited.messages.single().content)
+            assertEquals(original.blocks.last(), edited.messages.single().blocks.last())
+            assertEquals(requireNotNull(prepareLocalSend(replacement, listOf(file))).modelMessage["content"],
+                message["content"])
+            val saved = requireNotNull(log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE))
+            assertEquals(listOf(updated), decodeLocalAgentInboxPending(saved.data))
+            assertEquals(edited.messages, LocalSessionTranscriptPager(log).all())
+        } finally {
+            log.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun editingOrdinaryTextNeverCreatesAnAction() = withQueue { _, queue, editor ->
+        requireNotNull(editor.edit("user-1", "/steer 一句话"))
+        val updated = queue.snapshot().first()
+        assertEquals("/steer 一句话", updated.memoryInput)
+        assertEquals(LocalForegroundAction.REPLY, updated.foregroundAction())
     }
 
     @Test fun editPreservesIdentityAndModelPayloadAcrossCrashReplay() = withQueue { log, queue, editor ->

@@ -15,9 +15,7 @@ internal data class SettingsSearchEntry(
 )
 
 internal val settingsPageEntries = listOf(
-    SettingsSearchEntry("session", SettingsDestination.SESSION, R.string.settings_page_session, listOf("对话", "conversation")),
     SettingsSearchEntry("appearance", SettingsDestination.APPEARANCE, R.string.settings_page_appearance, listOf("appearance", "theme")),
-    SettingsSearchEntry("chat", SettingsDestination.CHAT, R.string.settings_page_chat, listOf("角色", "文风", "chat")),
     SettingsSearchEntry("models", SettingsDestination.MODELS, R.string.settings_page_models, listOf("model", "供应商", "provider")),
     SettingsSearchEntry("performance", SettingsDestination.MODEL_PERFORMANCE, R.string.settings_model_performance_title, listOf("思考", "reasoning", "温度", "temperature", "上下文摘要")),
     SettingsSearchEntry("account", SettingsDestination.ACCOUNT, R.string.chatgpt_account_title, listOf("登录", "ChatGPT", "订阅", "account")),
@@ -59,8 +57,6 @@ internal val settingsSearchEntries = settingsPageEntries + listOf(
     row("quiet-hours", SettingsDestination.NOTIFICATIONS, R.string.settings_notification_quiet_title, "免打扰", "静音", "quiet hours"),
     row("reasoning", SettingsDestination.MODEL_PERFORMANCE, R.string.settings_model_performance_reasoning, "推理深度", "思考档位", "reasoning effort"),
     row("temperature", SettingsDestination.MODEL_PERFORMANCE, R.string.settings_model_performance_temperature, "温度", "表达变化", "temperature"),
-    row("chat-intimacy-mode", SettingsDestination.CHAT, R.string.settings_chat_intimacy_mode,
-        "亲密互动", "亲密开关", "恋爱", "intimacy"),
 )
 
 internal fun settingsPageEntry(page: SettingsDestination): SettingsSearchEntry? =

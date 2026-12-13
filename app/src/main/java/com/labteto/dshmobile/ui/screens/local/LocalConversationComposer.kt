@@ -62,13 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.ui.components.rememberHapticPulse
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
-import com.labteto.dshmobile.local.chat.LocalGroupChatMember
-import com.labteto.dshmobile.local.presentation.composerGroupSpeakerLabel
 import com.labteto.dshmobile.local.presentation.canSelectPdfPages
-import com.labteto.dshmobile.local.presentation.composerDirectedGroupInput
-import com.labteto.dshmobile.local.presentation.isUnboundChatPersona
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.presentation.LocalReasoningControls
 import com.labteto.dshmobile.local.presentation.LocalModelPerformanceControls
@@ -89,7 +84,6 @@ import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.theme.SyAnimations
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.local.model.LocalModelPresets
 import com.labteto.dshmobile.ui.theme.AppBackgroundState
 import com.labteto.dshmobile.ui.theme.BackgroundRegion
 import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
@@ -130,8 +124,7 @@ internal fun LocalConversationComposer(
     onClearAttachments: () -> Unit,
     onOpenAttachmentPicker: () -> Unit,
     onOpenModelPicker: () -> Unit = {},
-    onShowReplySuggestions: () -> Unit,
-    onGenerateReplySuggestions: suspend () -> Boolean,
+    onSendTask: (suspend (String, List<LocalImportedAttachment>) -> LocalSendResult)? = null,
     onSend: suspend (String, List<LocalImportedAttachment>) -> LocalSendResult,
     onSendTeam: suspend (String, List<LocalImportedAttachment>) -> LocalSendResult = onSend,
     teamDispatchSelected: Boolean = false,
@@ -144,7 +137,6 @@ internal fun LocalConversationComposer(
     temperatureEnabled: Boolean = true,
     temperatureSaveFailed: Boolean = false,
     temperatureSaving: Boolean = false,
-    temperatureGroupChat: Boolean = false,
     onTemperatureLevelChange: (Int) -> Unit = {},
     onPlanModeChange: (Boolean) -> Unit,
     onFocusChanged: (Boolean) -> Unit = {},
@@ -167,7 +159,6 @@ internal fun LocalConversationComposer(
     var submissionPending by remember { mutableStateOf(false) }
     var submissionUnconfirmed by remember(state.sessionId) { mutableStateOf(false) }
     var capabilityPanel by remember(state.sessionId) { mutableStateOf<String?>(null) }
-    var replySuggestionsLoading by remember(state.sessionId) { mutableStateOf(false) }
     var steerCurrentRun by remember(state.sessionId) { mutableStateOf(false) }
     var steeringChoiceDismissed by remember(state.sessionId) { mutableStateOf(false) }
     LaunchedEffect(state.running, input.isBlank()) {
@@ -179,9 +170,7 @@ internal fun LocalConversationComposer(
         }
     }
 
-    // Opening the input reveals the two capabilities; idle chats retain their compact row.
-    val expanded = state.usageMode == LocalUsageMode.WORK || focused || input.contains('\n') || attachments.isNotEmpty() ||
-        teamDispatchSelected || capabilityPanel != null
+    val expanded = true
     val composerTransition = updateTransition(expanded, label = "composerExpansion")
     val density = LocalDensity.current
     val windowHeight = LocalWindowInfo.current.containerSize.height
@@ -192,91 +181,36 @@ internal fun LocalConversationComposer(
     val lineHeight = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp().value }
     val editorMaxLines = localComposerMaxLines(availableHeight, lineHeight)
     val modelLimits by LocalModelPerformanceControls.state.collectAsStateWithLifecycle()
-    val modes = LocalReasoningControls.availableModes(activeModelProfile, state.usageMode, modelLimits.reasoningCeiling)
+    val withTools = teamDispatchSelected || (state.running && steerCurrentRun)
+    val modes = LocalReasoningControls.availableModes(activeModelProfile, withTools, modelLimits.reasoningCeiling)
     val reasoningLabel = stringResource(composerReasoningLabel(reasoningMode, modes,
-        LocalReasoningControls.requiresBasicReasoning(activeModelProfile, state.usageMode)))
+        LocalReasoningControls.requiresBasicReasoning(activeModelProfile, withTools)))
     val modelLabel = activeModelProfile?.let { it.displayName?.takeIf(String::isNotBlank) ?: it.model }
         ?: stringResource(R.string.models_title)
-    var groupSpeakerPickerOpen by remember(state.sessionId) { mutableStateOf(false) }
-    var groupAllSpeakers by remember(state.sessionId) { mutableStateOf(false) }
-    var groupRequestedSpeakerId by remember(state.sessionId) { mutableStateOf<String?>(null) }
-    val groupRoster = state.groupChat.members
-    val groupRequestedSpeaker = groupRoster.firstOrNull { it.galleryId == groupRequestedSpeakerId }
-    val groupChatReady = !state.groupChat.enabled || state.groupChat.members.size >= 2
-    // A chat temperature change is committed asynchronously. Do not submit the next
-    // turn with the old sampling value while the new persona setting is still saving.
-    val temperatureWritePending = state.usageMode == LocalUsageMode.CHAT && temperatureSaving
-    val containsVisualInput = attachments.any { file ->
-        file.mediaType.startsWith("image/") || file.pdfPages.isNotEmpty()
-    }
-    val knownUnsupportedVisualInput = state.usageMode == LocalUsageMode.CHAT &&
-        activeModelProfile != null && containsVisualInput &&
-        LocalModelPresets.documentedImageInputSupport(
-            activeModelProfile.model, activeModelProfile.baseUrl) == false
     val canSend = composerBound && !submissionPending && !state.loading && attachmentImportProgress == null &&
-        !knownUnsupportedVisualInput &&
-        !temperatureWritePending &&
-        groupChatReady &&
         (input.isNotBlank() || attachments.isNotEmpty())
     val moreActionsLabel = stringResource(R.string.local_composer_more_actions)
-    val replySuggestionsLabel = stringResource(R.string.local_reply_suggestions_open)
-    val replySuggestionsAvailable =
-        state.usageMode == LocalUsageMode.CHAT &&
-            !state.groupChat.enabled &&
-            state.messages.any { it.role == "assistant" && it.content.isNotBlank() }
-
-    fun openReplySuggestions() {
-        if (!replySuggestionsAvailable || replySuggestionsLoading || state.running) return
-        if (state.replySuggestions.any { it.text.isNotBlank() }) {
-            onShowReplySuggestions()
-            return
-        }
-        replySuggestionsLoading = true
-        scope.launch {
-            val generated = try {
-                onGenerateReplySuggestions()
-            } finally {
-                replySuggestionsLoading = false
-            }
-            if (generated) onShowReplySuggestions()
-        }
-    }
-
-    fun submit() {
+    // This argument belongs to this click alone, never a remembered mode or a slash-command guess.
+    fun submit(explicitTask: Boolean = false) {
         if (!canSend || submissionPending) return
-        // Bare slash commands are aliases for the same explicit reply-suggestion action
-        // as the composer button; never inject a coaching instruction into character chat.
-        if (state.usageMode == LocalUsageMode.CHAT && !teamDispatchSelected &&
-            attachments.isEmpty() && input.trim() in setOf("/reply", "/回复建议") &&
-            replySuggestionsAvailable && !replySuggestionsLoading && !state.running
-        ) {
-            openReplySuggestions()
-            capabilityPanel = null
-            onInputChange("")
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-            return
-        }
         // Capture the draft and send intent before suspending. A late receipt must never
         // clear a different session or a draft the user edited while this send was pending.
         val submittedSessionId = state.sessionId
         val submittedInput = input
         val submittedAttachments = attachments.toList()
         val sendTeam = teamDispatchSelected
-        val text = when {
-            sendTeam -> submittedInput
-            state.usageMode == LocalUsageMode.WORK && state.running && steerCurrentRun ->
-                "/steer " + submittedInput
-            state.groupChat.enabled && (groupAllSpeakers || groupRequestedSpeaker != null) ->
-                composerDirectedGroupInput(submittedInput, groupRoster, groupRequestedSpeaker)
-            else -> submittedInput
-        }
+        val steering = state.running && steerCurrentRun && !sendTeam
+        val taskAction = if (!sendTeam && (steering || explicitTask)) onSendTask ?: return else null
+        val text = if (steering) "/steer " + submittedInput else submittedInput
         submissionPending = true
         submissionUnconfirmed = false
         scope.launch {
             val result = try {
-                if (sendTeam) onSendTeam(text, submittedAttachments)
-                else onSend(text, submittedAttachments)
+                when {
+                    sendTeam -> onSendTeam(text, submittedAttachments)
+                    taskAction != null -> taskAction(text, submittedAttachments)
+                    else -> onSend(text, submittedAttachments)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -285,14 +219,13 @@ internal fun LocalConversationComposer(
             } finally {
                 submissionPending = false
             }
-            if (!result.accepted || currentSessionId != submittedSessionId ||
-                currentInput != submittedInput || currentAttachments != submittedAttachments
-            ) return@launch
-            groupAllSpeakers = false
-            groupRequestedSpeakerId = null
-            capabilityPanel = null
+            if (!result.accepted || currentSessionId != submittedSessionId) return@launch
+            // A confirmed action is consumed even if a new draft arrived during submission.
+            // The in-flight action choices remain frozen; only unchanged content is cleared.
             steerCurrentRun = false
             onTeamDispatchChange(false)
+            if (currentInput != submittedInput || currentAttachments != submittedAttachments) return@launch
+            capabilityPanel = null
             onInputChange("")
             onClearAttachments()
             focusManager.clearFocus(force = true)
@@ -302,7 +235,7 @@ internal fun LocalConversationComposer(
 
     @Composable
     fun AttachmentControl() {
-        if (state.running && state.usageMode == LocalUsageMode.WORK) return
+        if (state.running) return
         SyComposerAction(
             icon = null,
             iconPainter = painterResource(R.drawable.ic_ui_add),
@@ -349,44 +282,20 @@ internal fun LocalConversationComposer(
     }
 
     @Composable
-    fun ReplySuggestionsControl() {
-        if (!replySuggestionsAvailable) return
-        SyComposerAction(
-            icon = FeatherIcons.Activity,
-            contentDescription = if (replySuggestionsLoading) {
-                stringResource(R.string.common_loading)
-            } else {
-                replySuggestionsLabel
-            },
-            onClick = ::openReplySuggestions,
-            enabled = !state.running && !replySuggestionsLoading,
-            tint = if (replySuggestionsLoading) colors.textTertiary else colors.textSecondary,
-            containerColor = Color.Transparent,
+    fun TaskControl() {
+        if (onSendTask == null || teamDispatchSelected || steerCurrentRun) return
+        SyButton(
+            text = stringResource(R.string.local_execute_once),
+            variant = SyButtonVariant.Outline,
+            enabled = canSend,
+            onClick = { submit(explicitTask = true) },
+            size = SyButtonSize.Small,
+            modifier = Modifier.testTag("composer-execute-once"),
         )
     }
-
-    // Chat can queue the next user turn while the current response streams. Stop is
-    // a separate persistent action; Work keeps its established single primary stop.
-    @Composable
-    fun StopControl() {
-        if (state.usageMode != LocalUsageMode.CHAT || !state.running) return
-        SyComposerAction(
-            icon = null,
-            iconPainter = painterResource(R.drawable.ic_ui_button_stop_glyph),
-            iconSize = 28.dp,
-            tint = colors.dangerInk,
-            contentDescription = stringResource(R.string.chat_composer_stop),
-            onClick = onStop,
-            enabled = composerBound,
-            containerColor = Color.Transparent,
-            visualSize = 32.dp,
-        )
-    }
-
     @Composable
     fun PrimaryActionControl() {
-        val stopPrimary = state.running && state.usageMode == LocalUsageMode.WORK
-        val queuedChat = state.running && state.usageMode == LocalUsageMode.CHAT
+        val stopPrimary = state.running
         SyComposerAction(
             icon = null,
             iconPainter = painterResource(
@@ -396,11 +305,10 @@ internal fun LocalConversationComposer(
             iconSize = 32.dp,
             tint = if ((stopPrimary && composerBound) || canSend) colors.onPrimary else colors.text,
             contentDescription = when {
-                queuedChat -> "加入待发送队列"
                 stopPrimary -> stringResource(R.string.chat_composer_stop)
                 else -> stringResource(R.string.chat_composer_send)
             },
-            onClick = if (stopPrimary) onStop else ::submit,
+            onClick = if (stopPrimary) onStop else { { submit() } },
             enabled = (stopPrimary && composerBound) || canSend,
             containerColor = colors.primary,
             visualSize = 32.dp,
@@ -430,32 +338,12 @@ internal fun LocalConversationComposer(
                 color = colors.dangerInk,
             )
         }
-        if (state.usageMode == LocalUsageMode.CHAT && state.groupChat.enabled && groupChatReady) {
-            val speakerChoice = when {
-                groupAllSpeakers -> stringResource(R.string.local_group_speakers_all)
-                groupRequestedSpeaker != null -> composerGroupSpeakerLabel(groupRequestedSpeaker, groupRoster)
-                else -> stringResource(R.string.local_group_speakers_auto)
-            }
-            SyButton(
-                text = stringResource(R.string.local_group_speakers_choice, speakerChoice),
-                onClick = { groupSpeakerPickerOpen = true },
-                size = SyButtonSize.Small,
-                variant = SyButtonVariant.Ghost,
-            )
-            if (groupSpeakerPickerOpen) {
-                LocalGroupSpeakerPicker(groupRoster, onDismiss = { groupSpeakerPickerOpen = false }) { all, member ->
-                    groupAllSpeakers = all
-                    groupRequestedSpeakerId = member?.galleryId
-                    groupSpeakerPickerOpen = false
-                }
-            }
-        }
-        if (state.usageMode == LocalUsageMode.WORK && state.planMode) {
+        if (state.planMode) {
             Text(stringResource(R.string.composer_plan_active),
                 modifier = Modifier.testTag("composer-plan-state"),
                 style = SyType.caption11.withReadingWeight(), color = colors.primaryPressed)
         }
-        if (state.usageMode == LocalUsageMode.WORK && state.running &&
+        if (!submissionPending && state.running &&
             (input.isNotBlank() || attachments.isNotEmpty())) {
             LocalWorkSteeringChoice(
                 selected = steerCurrentRun,
@@ -467,7 +355,7 @@ internal fun LocalConversationComposer(
                     dismissed = steeringChoiceDismissed,
                 ),
                 onToggle = { steerCurrentRun = !steerCurrentRun },
-                onSubmit = if (canSend) ::submit else null,
+                onSubmit = if (canSend) { { submit() } } else null,
                 onDismiss = {
                     steerCurrentRun = false // Closing always restores safe default next-turn queueing.
                     steeringChoiceDismissed = true
@@ -491,20 +379,6 @@ internal fun LocalConversationComposer(
                     SyButton("清空", onClearAttachments,
                         variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
                 }
-            }
-        }
-        if (knownUnsupportedVisualInput) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("当前模型预设不支持图片或选定的扫描 PDF 页面，请先换用图像模型。",
-                    style = SyType.small13.withReadingWeight(),
-                    color = colors.dangerInk,
-                    modifier = Modifier.weight(1f))
-                SyButton("切换模型", onOpenModelPicker,
-                    variant = SyButtonVariant.Outline, size = SyButtonSize.Small)
             }
         }
         if (attachments.isNotEmpty()) {
@@ -533,50 +407,17 @@ internal fun LocalConversationComposer(
             }
         }
 
-        val motion = com.shenyan.designsystem.foundation.SyMotion
-        val reducedMotion = com.shenyan.designsystem.foundation.LocalSyReduceMotion.current
-        val tempo = com.shenyan.designsystem.foundation.LocalSyMotionTempo.current
-        val composerRevealSpec = tween<IntSize>(
-            motion.duration(motion.composerRevealMs, reducedMotion, tempo), easing = motion.ease
-        )
-        val composerFadeSpec = tween<Float>(
-            motion.duration(motion.composerFadeMs, reducedMotion, tempo), easing = motion.ease
-        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
         ) {
-            composerTransition.AnimatedVisibility(
-                visible = { !it },
-                enter = expandHorizontally(composerRevealSpec) + fadeIn(composerFadeSpec),
-                exit = shrinkHorizontally(composerRevealSpec) + fadeOut(composerFadeSpec),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
-                    AttachmentControl()
-                    ReplySuggestionsControl()
-                }
-            }
             SyComposerField(
                 value = input,
                 onValueChange = onInputChange,
-                visualTransformation = if (state.usageMode == LocalUsageMode.WORK) {
-                    skillCallTransformation
-                } else {
-                    androidx.compose.ui.text.input.VisualTransformation.None
-                },
-                placeholder = when {
-                    state.usageMode == LocalUsageMode.WORK && teamDispatchSelected ->
-                        stringResource(R.string.local_team_input_hint)
-                    state.usageMode == LocalUsageMode.WORK ->
-                        stringResource(R.string.local_work_composer_hint)
-                    state.groupChat.enabled ->
-                        stringResource(R.string.local_group_chat_composer_hint)
-                    state.chatPersona.isUnboundChatPersona() ->
-                        stringResource(R.string.local_chat_composer_no_persona_hint)
-                    else ->
-                        stringResource(R.string.local_chat_composer_persona_hint, state.chatPersona.name)
-                },
+                visualTransformation = skillCallTransformation,
+                placeholder = stringResource(if (teamDispatchSelected) R.string.local_team_input_hint
+                    else R.string.local_message_hint),
                 modifier = Modifier.weight(1f),
                 maxLines = editorMaxLines,
                 onFocusedChange = {
@@ -584,7 +425,7 @@ internal fun LocalConversationComposer(
                     onFocusChanged(it)
                 },
             )
-            if (state.usageMode == LocalUsageMode.WORK) {
+            if (!state.running) {
                 val modeLabel = stringResource(
                     if (teamDispatchSelected) R.string.local_team_selected_hint else R.string.local_team_mode_single,
                 )
@@ -593,7 +434,7 @@ internal fun LocalConversationComposer(
                     text = stringResource(R.string.local_team_mode_short),
                     icon = if (teamDispatchSelected) FeatherIcons.Check else FeatherIcons.Users,
                     onClick = { pulse(); onTeamDispatchChange(!teamDispatchSelected) },
-                    enabled = !state.running,
+                    enabled = !state.running && !submissionPending,
                     variant = if (teamDispatchSelected) SyButtonVariant.Outline else SyButtonVariant.Ghost,
                     size = SyButtonSize.Small,
                     modifier = Modifier.testTag("composer-team-toggle").semantics {
@@ -601,17 +442,6 @@ internal fun LocalConversationComposer(
                         stateDescription = modeLabel
                     },
                 )
-            } else {
-                composerTransition.AnimatedVisibility(
-                    visible = { !it },
-                    enter = expandHorizontally(composerRevealSpec) + fadeIn(composerFadeSpec),
-                    exit = shrinkHorizontally(composerRevealSpec) + fadeOut(composerFadeSpec),
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
-                        StopControl()
-                        PrimaryActionControl()
-                    }
-                }
             }
         }
 
@@ -619,28 +449,25 @@ internal fun LocalConversationComposer(
             expansion = composerTransition,
             menuControl = { AttachmentControl() },
             modelControl = { ModelControl() },
-            replySuggestionsControl = { ReplySuggestionsControl() },
+            taskControl = { TaskControl() },
             planControl = {
-                if (state.usageMode == LocalUsageMode.WORK) {
                     LocalComposerPlanAction(
                         selected = state.planMode,
                         enabled = !state.running,
                         waitingForApproval = state.pendingQuestion?.let(::localPlanReviewOf) != null,
                         onToggle = { onPlanModeChange(!state.planMode) },
                     )
-                }
             },
             capabilityControls = { showLabels ->
                 LocalComposerCapabilityActions(
                     profile = activeModelProfile,
-                    usageMode = state.usageMode,
+                    withTools = withTools,
                     reasoningMode = reasoningMode,
                     temperatureLevel = temperatureLevel,
                     temperaturePosition = temperaturePosition,
                     temperatureEnabled = temperatureEnabled,
                     temperatureSaveFailed = temperatureSaveFailed,
                     temperatureSaving = temperatureSaving,
-                    temperatureGroupChat = temperatureGroupChat,
                     onTemperatureLevelChange = {
                         if (!state.running) onTemperatureLevelChange(it)
                     },
@@ -651,12 +478,7 @@ internal fun LocalConversationComposer(
                     onReasoningModeChange = { if (!state.running) onReasoningModeChange(it) },
                 )
             },
-            primaryAction = {
-                Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
-                    StopControl()
-                    PrimaryActionControl()
-                }
-            },
+            primaryAction = { PrimaryActionControl() },
         )
     }
 }
@@ -781,33 +603,5 @@ private fun ImportedAttachmentRow(
             iconSize = 16.dp,
             tint = colors.textSecondary,
         )
-    }
-}
-
-
-@Composable
-private fun LocalGroupSpeakerPicker(
-    roster: List<LocalGroupChatMember>,
-    onDismiss: () -> Unit,
-    onSelect: (Boolean, LocalGroupChatMember?) -> Unit,
-) {
-    SyDialog(title = stringResource(R.string.local_group_speakers_title), onDismiss = onDismiss) {
-        SyButton(
-            text = stringResource(R.string.local_group_speakers_auto),
-            onClick = { onSelect(false, null) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        SyButton(
-            text = stringResource(R.string.local_group_speakers_all),
-            onClick = { onSelect(true, null) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        roster.forEach { member ->
-            SyButton(
-                text = composerGroupSpeakerLabel(member, roster),
-                onClick = { onSelect(false, member) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
     }
 }

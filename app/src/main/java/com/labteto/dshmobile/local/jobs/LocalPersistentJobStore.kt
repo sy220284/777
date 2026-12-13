@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.local.jobs
 
+import com.labteto.dshmobile.local.persistence.DurableFileCommit
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.jobs.JobInboxContract
@@ -38,9 +39,10 @@ internal class LocalPersistentJobStore(
     private val backup = File(file.parentFile, "${file.name}.bak")
 
     fun read(): List<JobSnapshot> = synchronized(lock) {
-        if (!file.isFile) {
-            return@synchronized if (backup.isFile) readFrom(backup) else emptyList()
+        if (Files.notExists(file.toPath())) {
+            return@synchronized if (Files.notExists(backup.toPath())) emptyList() else readFrom(backup)
         }
+        check(file.isFile) { "后台任务快照不可读" }
         try {
             readFrom(file)
         } catch (primaryError: Exception) {
@@ -65,9 +67,8 @@ internal class LocalPersistentJobStore(
         }
     }
 
-    fun write(snapshots: List<JobSnapshot>) = synchronized(lock) {
-        file.parentFile?.mkdirs()
-        val payload = buildJsonArray {
+    private fun encode(snapshots: List<JobSnapshot>): String =
+        buildJsonArray {
             snapshots.takeLast(MAX_RECORDS).forEach { snapshot ->
                 add(buildJsonObject {
                     put("id", snapshot.id)
@@ -102,6 +103,27 @@ internal class LocalPersistentJobStore(
             }
         }.toString()
 
+    // A normal write keeps the previous generation. For deletion that would reintroduce
+    // removed jobs on fallback. Both names must resolve to the same retained generation.
+    fun writeAfterOwnerRemoval(retained: List<JobSnapshot>) = synchronized(lock) {
+        check(retained.size <= MAX_RECORDS) { "删除后任务快照超过容量，禁止截断其他会话回执" }
+        // Do not overwrite an unreadable authority. Normal load handles backup recovery.
+        when {
+            !Files.notExists(file.toPath()) -> readFrom(file)
+            !Files.notExists(backup.toPath()) -> readFrom(backup)
+        }
+        val payload = encode(retained)
+        readFromText(payload)
+        val bytes = payload.toByteArray(StandardCharsets.UTF_8)
+        for (target in listOf(file, backup)) {
+            DurableFileCommit.replace(target, bytes)
+            check(target.readText() == payload) { "任务删除快照持久校验失败" }
+        }
+    }
+
+    fun write(snapshots: List<JobSnapshot>) = synchronized(lock) {
+        file.parentFile?.mkdirs()
+        val payload = encode(snapshots)
         // Preserve the last known-good generation before replacing the primary.
         if (file.isFile) {
             val existing = file.readText()

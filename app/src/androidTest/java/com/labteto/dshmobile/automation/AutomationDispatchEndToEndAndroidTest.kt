@@ -18,7 +18,7 @@ import org.junit.Test
 
 /**
  * Actual WorkManager -> Hilt Worker -> durable task receipt, without paid model calls.
- * CHAT with a deliberately absent target has a deterministic fail-closed outcome.
+ * A persisted Work task with an empty prompt fails input validation before opening a session.
  * This is dispatch-and-settlement E2E, not successful AI task completion latency.
  */
 class AutomationDispatchEndToEndAndroidTest {
@@ -44,11 +44,14 @@ class AutomationDispatchEndToEndAndroidTest {
             repeat(samplesPerInvocation) { index ->
                 val id = "$prefix-$index"
                 val start = SystemClock.elapsedRealtimeNanos()
-                scheduler.scheduleOnce(
-                    id = id, prompt = "e2e validation: no target session, no model calls",
-                    triggerAtMillis = System.currentTimeMillis(),
-                    notify = false, mode = AutomationMode.CHAT, targetSessionId = null,
-                )
+                // The public editor rejects blank input. Exercise recovery of a malformed
+                // pre-existing Work definition via the real dispatch and settlement path.
+                val admitted = store.upsert(AutomationTask(
+                    id = id, prompt = "", createdAt = System.currentTimeMillis(),
+                    nextRunAt = System.currentTimeMillis(), scheduleType = AutomationScheduleType.ONCE,
+                    notify = false,
+                )).admitted
+                enqueueAutomationOneTime(manager, id, admitted.scheduleGeneration, admitted.nextRunAt)
                 val workName = HarnessAutomationScheduler.workName(
                     id, requireNotNull(store.get(id)).scheduleGeneration
                 )
@@ -83,7 +86,8 @@ class AutomationDispatchEndToEndAndroidTest {
                 }
                 assertEquals(1, task.runReceipts.size)
                 assertNotNull(task.lastError)
-                assertTrue(task.lastError!!.contains("目标会话"))
+                assertTrue(task.lastError!!.contains("提示词不能为空"))
+                assertEquals(null, task.workSessionId)
                 val infos = manager.getWorkInfosForUniqueWork(
                     HarnessAutomationScheduler.workName(id, task.scheduleGeneration)
                 ).get()

@@ -12,10 +12,11 @@ class LocalSessionUiPortTest {
     private class Owner : LocalSessionLifecyclePort {
         var creates = 0
         var deleted = emptySet<String>()
-        override fun createSession(mode: LocalConversationMode, usageMode: LocalUsageMode, domainSpec: LocalSessionDomainCreateSpec?, handoffSummaryOverride: String?): Boolean { creates++; return true }
+        override fun createSession(mode: LocalConversationMode, handoffSummaryOverride: String?): Boolean {
+            creates++
+            return true
+        }
         override fun currentHandoffSummary() = "owner summary"
-        override fun switchDomainMode(command: LocalSessionDomainModeCommand) = Unit
-        override fun switchUsageMode(mode: LocalUsageMode) = Unit
         override fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>?) = sessionId == "known"
         override suspend fun deleteSessionIds(ids: Set<String>): Set<String> { deleted = ids; return ids.intersect(setOf("known")) }
     }
@@ -50,10 +51,13 @@ class LocalSessionUiPortTest {
         val port = LocalSessionUiPortComposition(state, owner)
         val identity = requireNotNull(port.snapshot().identity)
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), port.submit(SessionUiCommand.Create(
-            identity.copy(activationId = "old"), LocalConversationMode.CONTINUATION, LocalUsageMode.WORK)))
+            identity.copy(activationId = "old"), LocalConversationMode.CONTINUATION)))
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.UNSUPPORTED), port.submit(SessionUiCommand.Create(
-            identity, LocalConversationMode.PROJECT, LocalUsageMode.WORK)))
+            identity, LocalConversationMode.PROJECT)))
         assertEquals(0, owner.creates)
+        assertEquals(UiCommandReceipt.Accepted,
+            port.submit(SessionUiCommand.Create(identity, LocalConversationMode.INDEPENDENT)))
+        assertEquals(1, owner.creates)
         assertNull(port.handoffSummary(identity.copy(activationId = "old")))
         assertEquals("owner summary", port.handoffSummary(identity))
     }
@@ -76,6 +80,31 @@ class LocalSessionUiPortTest {
         assertEquals(listOf("background"), durable)
         assertEquals(listOf("background"), cleared)
         assertFalse("failed current deletion must retain its event log", "current" in cleared)
+    }
+
+    @Test fun failedThirdUnlinkClearsOnlyTheTwoConfirmedIdentitiesAsOneBatch() {
+        val commits = mutableListOf<Set<String>>()
+        val attempted = mutableListOf<String>()
+        val failedUnlink = IllegalStateException("unlink")
+        val failedLedger = IllegalStateException("ledger")
+        val error = assertThrows(IllegalStateException::class.java) {
+            commitOrderedSessionDeletions(
+                ids = linkedSetOf("current", "one", "two", "three", "four"),
+                currentSessionId = "current",
+                deleteDurably = {
+                    attempted += it
+                    if (it == "three") throw failedUnlink
+                },
+                cleanupCommitted = {
+                    commits.add(it)
+                    throw failedLedger
+                },
+            )
+        }
+        assertSame(failedUnlink, error)
+        assertEquals(listOf(failedLedger), error.suppressed.toList())
+        assertEquals(listOf("one", "two", "three"), attempted)
+        assertEquals(listOf(setOf("one", "two")), commits)
     }
 
     @Test fun partialBatchDeletionAlwaysKeepsCurrentSessionForLast() {

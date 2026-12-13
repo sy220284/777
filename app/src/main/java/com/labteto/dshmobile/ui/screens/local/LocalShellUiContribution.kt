@@ -8,7 +8,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.LocalUsageMode
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.feature.LocalFeatureModuleId
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
@@ -24,11 +23,9 @@ internal fun localShellFeatureUiContribution(
     state: StateFlow<LocalConversationSurfaceState>,
     activeModelProfile: LocalModelProfile?,
     sendFeedback: LocalSendFeedbackState,
-    gallery: List<PersonaGalleryEntry>,
     transcriptHistory: LocalTranscriptHistoryState,
     transcriptJumpTarget: LocalTranscriptJumpTarget?,
     onTranscriptJumpConsumed: (LocalTranscriptJumpTarget) -> Unit,
-    modeIntro: LocalModeIntro?,
     pinnedSessionIds: Set<String>,
     sessionTitleOverrides: Map<String, String>,
     actions: LocalShellFeatureUiActions,
@@ -40,13 +37,10 @@ internal fun localShellFeatureUiContribution(
     onNewSession: () -> Unit,
     composerHandoff: List<String>,
     skillDisplayNames: Map<String, String>,
-    onUseWorkCapability: (String) -> Unit,
     onLocateMemoryForMessage: (String) -> Unit,
-    onOpenRecallSource: (String, String) -> Unit,
     onConsumeComposerHandoff: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenGlobalSearch: () -> Unit,
-    onOpenPersonaGallery: () -> Unit,
     onOpenWorkspaceFiles: () -> Unit,
     onOpenNativeDocuments: () -> Unit,
 ): LocalFeatureUiContribution {
@@ -76,27 +70,24 @@ internal fun localShellFeatureUiContribution(
             loadUsageRequest = actions.requestUsage,
             composerHandoff = composerHandoff,
             skillDisplayNames = skillDisplayNames,
-            onUseWorkCapability = onUseWorkCapability,
             onConsumeComposerHandoff = onConsumeComposerHandoff,
             onOpenDrawer = onOpenDrawer,
             onOpenGlobalSearch = onOpenGlobalSearch,
-            onOpenPersonaGallery = onOpenPersonaGallery,
             onOpenWorkspaceFiles = onOpenWorkspaceFiles,
             onOpenNativeDocuments = onOpenNativeDocuments,
             activeModelProfile = activeModelProfile,
             sendFeedback = sendFeedback,
             streamingState = actions.streamingState,
-            gallery = gallery,
             transcriptHistory = transcriptHistory,
             transcriptJumpTarget = transcriptJumpTarget,
             onTranscriptJumpConsumed = onTranscriptJumpConsumed,
-            modeIntro = modeIntro,
             onConfigure = {
                 onSettingsDestinationChange(SettingsDestination.ROOT)
                 onPushFeature(LocalFeaturePage.SETTINGS)
             },
             onSelectModel = actions.selectModel,
-            onSend = { text, files -> actions.send(binding, text, files) },
+            onSend = { text, files -> actions.send(binding, text, files, false) },
+            onSendTask = { text, files -> actions.send(binding, text, files, true) },
             onSendTeam = { text, files -> actions.sendWithTeam(binding, text, files) },
             onTeamMemberOutput = actions.teamMemberOutput,
             onSendTeamMemberMessage = actions.sendTeamMemberMessage,
@@ -104,20 +95,13 @@ internal fun localShellFeatureUiContribution(
             onStopTeam = actions.stopTeam,
             onEditAndResend = actions.editAndResend,
             onLocateMemoryForMessage = onLocateMemoryForMessage,
-            onReadChatRecallEvidence = actions.recallEvidence,
-            onOpenRecallSource = onOpenRecallSource,
-            onSelectMessageVariant = actions.selectMessageVariant,
             onRegenerate = actions.regenerate,
-            onRetryFailedGroupReply = actions.retryFailedGroupReply,
-            onResumeGroupPending = actions.resumeGroupPending,
-            onGenerateReplySuggestions = actions.generateReplySuggestions,
             onSampleSession = actions.sampleSession,
             searchTranscript = actions.searchTranscript,
             onLoadOlderTranscript = actions.loadOlderTranscript,
             onImportAttachment = actions.importAttachment,
             onStop = { actions.stop(binding) },
             onNewSession = onNewSession,
-            onExitGroupChat = actions.exitGroupChat,
             sessionTitle = sessionTitleOverrides[surface.sessionId]
                 ?: shell.sessions.firstOrNull { it.id == surface.sessionId }?.title
                 ?: stringResource(R.string.chatlist_new_session),
@@ -125,12 +109,6 @@ internal fun localShellFeatureUiContribution(
             onTogglePinSession = { actions.toggleSessionPinned(surface.sessionId) },
             onRenameSession = { title -> actions.renameSession(surface.sessionId, title) },
             onDeleteSession = { scope.launch { actions.deleteSessions(setOf(frame.sessionId)) } },
-            onConfigureChatPersona = actions.configureChatPersona,
-            onConfigureGroupMembers = actions.configureGroupMembers,
-            onSelectGalleryPersona = actions.selectGalleryPersona,
-            onAutoFillChatPersona = actions.autoFillChatPersona,
-            onSaveGroupAnnouncement = actions.saveGroupAnnouncement,
-            onUndoPersonaCorrection = actions.undoPersonaCorrection,
             onPlanModeChange = actions.setPlanMode,
             onApprove = actions.approve,
             onDeny = actions.deny,

@@ -1,6 +1,7 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.chat.LocalChatComposition
+import com.labteto.dshmobile.local.session.isArchivedRecord
+
 import com.labteto.dshmobile.local.work.LocalRuntimeOwnershipPolicy
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeLease
@@ -15,25 +16,23 @@ import kotlinx.coroutines.Job
 /**
  * App-level wake router for a recovered foreground inbox.
  *
- * Chat and Work each own how a turn starts. This coordinator only selects the product owner from
- * the already-authoritative visible usage mode and never executes a product turn itself.
+ * Resume the visible conversation only. Archived records have no execution owner.
  */
 @Singleton
 internal class LocalForegroundTurnWakeCoordinator @Inject constructor(
     private val runtimeStateStore: LocalRuntimeStateStore,
-    private val chat: LocalChatComposition,
     private val work: LocalWorkComposition,
     private val workRuns: LocalWorkRunRegistry,
 ) {
     internal fun startNextIfIdle(): Job? {
         val handle = runtimeStateStore.foregroundRunHandle
         if (handle.recoveryBlockedReason != null || handle.cancellationRequested) return null
-        val snapshot = runtimeStateStore.state.value
-        if (snapshot.usageMode == LocalUsageMode.CHAT) {
-            return chat.queue.startNextIfIdle()
-        }
         return synchronized(handle.lock) {
+            val snapshot = runtimeStateStore.state.value
             val sessionId = runtimeStateStore.currentSessionId
+            if (snapshot.sessionId != sessionId || snapshot.usageMode != LocalUsageMode.WORK ||
+                snapshot.loading || snapshot.sessions.any { it.id == sessionId && it.isArchivedRecord() }
+            ) return@synchronized null
             if (
                 !LocalRuntimeOwnershipPolicy.allowVisibleQueuedTurn(
                     sessionTransitioning = runtimeStateStore.sessionTransitioning,

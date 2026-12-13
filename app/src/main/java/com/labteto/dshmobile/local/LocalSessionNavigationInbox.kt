@@ -1,34 +1,57 @@
 package com.labteto.dshmobile.local
 
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
-import com.labteto.dshmobile.local.session.LocalSessionDomainModeCommand
 
-/** Latest tap wins across the mode tabs and conversation history. */
-internal sealed interface LocalSessionNavigationRequest {
-    data class Mode(val value: LocalUsageMode) : LocalSessionNavigationRequest
-    data class Session(
-        val id: String,
-        val settled: CompletableDeferred<Unit>? = null,
-    ) : LocalSessionNavigationRequest
-    data class ChatDomain(val command: LocalSessionDomainModeCommand) : LocalSessionNavigationRequest
+/** A preview tracks one tap. Equal session IDs must never stand in for one another. */
+internal data class LocalSessionNavigationRequest(
+    val id: String,
+    val settled: CompletableDeferred<Unit>? = null,
+) {
+    fun settlePreview() { settled?.complete(Unit) }
 }
 
-/** A preview tracks this exact tap, not the destination or a transient loading flag. */
-internal fun LocalSessionNavigationRequest.settlePreview() {
-    if (this is LocalSessionNavigationRequest.Session) settled?.complete(Unit)
-}
-
+/** One requested destination, retained through restore. Never perform IO or callbacks under lock. */
 internal class LocalSessionNavigationInbox {
-    private val latest = AtomicReference<LocalSessionNavigationRequest?>(null)
+    private var latest: LocalSessionNavigationRequest? = null
+    private var pending = false
+
     fun offer(request: LocalSessionNavigationRequest) {
-        latest.getAndSet(request)?.settlePreview()
+        val discarded = synchronized(this) {
+            val prior = latest.takeIf { pending }
+            latest = request
+            pending = true
+            prior
+        }
+        discarded?.settlePreview()
     }
-    fun take(): LocalSessionNavigationRequest? = latest.getAndSet(null)
-    /** Non-consuming hint: a new tap supersedes an in-flight, not-yet-activated target. */
-    fun hasPending(): Boolean = latest.get() != null
-    fun clear() { take()?.settlePreview() }
+
+    @Synchronized fun take(): LocalSessionNavigationRequest? {
+        if (!pending) return null
+        pending = false
+        return latest
+    }
+
+    @Synchronized fun isCurrent(request: LocalSessionNavigationRequest): Boolean = latest === request
+    @Synchronized fun hasPending(): Boolean = pending
+
+    fun clear() {
+        val discarded = synchronized(this) {
+            val prior = latest
+            latest = null
+            pending = false
+            prior
+        }
+        discarded?.settlePreview()
+    }
+
     fun offerIfEmpty(request: LocalSessionNavigationRequest) {
-        if (!latest.compareAndSet(null, request)) request.settlePreview()
+        synchronized(this) {
+            if (!pending && (latest == null || latest === request)) {
+                latest = request
+                pending = true
+                return
+            }
+        }
+        request.settlePreview()
     }
 }

@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.local.runtime.owningLocalRun
 import com.labteto.dshmobile.local.LocalUsageMode
@@ -40,8 +41,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -66,7 +65,7 @@ internal fun prepareLocalAgentTeamSend(
 ): LocalPreparedSend? {
     val prepared = prepareLocalSend(text, attachments) ?: return null
     return prepared.copy(
-        modelMessage = JsonObject(prepared.modelMessage + (LOCAL_WORK_EXECUTION_MODE_KEY to JsonPrimitive("agent_team"))),
+        modelMessage = LocalForegroundAction.TEAM.mark(prepared.modelMessage),
     )
 }
 
@@ -273,9 +272,19 @@ internal class LocalWorkExecutionCoordinator internal constructor(
         text: String,
         attachments: List<LocalImportedAttachment>,
     ): LocalSendResult {
+        // Text (including a literal /steer prefix) never grants tool access.
+        val prepared = prepareLocalSend(text, attachments) ?: return LocalSendResult.Empty
+        return sendPrepared(prepared)
+    }
+
+    override fun sendTask(
+        text: String,
+        attachments: List<LocalImportedAttachment>,
+    ): LocalSendResult {
         val prepared = prepareLocalSend(text, attachments, allowSteeringDirective = true)
             ?: return LocalSendResult.Empty
-        return sendPrepared(prepared)
+        val action = if (prepared.steerCurrentRun) LocalForegroundAction.STEER else LocalForegroundAction.TASK
+        return sendPrepared(prepared.copy(modelMessage = action.mark(prepared.modelMessage)))
     }
 
     override fun sendWithTeam(
@@ -284,7 +293,7 @@ internal class LocalWorkExecutionCoordinator internal constructor(
     ): LocalSendResult {
         val snapshot = runtimeStateStore.state.value
         if (snapshot.usageMode != LocalUsageMode.WORK) {
-            runtimeStateStore.projection.publishError("团队请求只支持工作模式，请切换回原工作会话后发送；草稿与附件已保留")
+            runtimeStateStore.projection.publishError("归档会话只读，请在可用会话中发起团队任务。草稿与附件已保留")
             return reject(snapshot.sessionId, LocalSendResult.rejected(LocalSendRejectReason.SESSION_TRANSITION))
         }
         val prepared = prepareLocalAgentTeamSend(text, attachments) ?: return LocalSendResult.Empty
@@ -448,49 +457,67 @@ internal class LocalWorkExecutionCoordinator internal constructor(
             changed
         }
 
+    override fun editQueuedUserInput(
+        messageId: String,
+        replacement: String,
+    ): LocalUserMessageEditResult = synchronized(runtimeStateStore.foregroundRunHandle.lock) {
+        val state = runtimeStateStore.state.value
+        if (state.usageMode != LocalUsageMode.WORK) return@synchronized LocalUserMessageEditResult.WRONG_MODE
+        if (state.loading || runtimeStateStore.sessionTransitioning) return@synchronized LocalUserMessageEditResult.BUSY
+        val binding = workRunRegistry[state.sessionId]
+        val handle = binding?.runHandle ?: runtimeStateStore.foregroundRunHandle
+        // A consumed or removed input is never a request to rewind history. A second check in
+        // the editor's queue CAS also protects against consumption during transcript loading.
+        val original = handle.pendingInputs.snapshot().firstOrNull {
+            it.id == messageId && it.kind == QueuedAgentInputKind.USER && messageId.isNotBlank()
+        } ?: return@synchronized LocalUserMessageEditResult.MESSAGE_MISSING
+        if (original.memoryInput == replacement.trim()) return@synchronized LocalUserMessageEditResult.UNCHANGED
+
+        var committed = false
+        try {
+            val edited = LocalQueuedUserMessageEditor(
+                eventLogFor(state.sessionId), handle.pendingInputs,
+            ).edit(messageId, replacement)
+                ?: return@synchronized LocalUserMessageEditResult.MESSAGE_MISSING
+            committed = true
+            handle.transcriptProjectionCursor =
+                maxOf(handle.transcriptProjectionCursor ?: -1L, edited.eventSequence)
+            binding?.state?.update { running ->
+                running.copy(
+                    messages = edited.hotMessages(),
+                    transcriptIndex = edited.transcriptIndex,
+                    kernel = running.kernel.copy(queuedInputCount = edited.pendingCount),
+                )
+            }
+            runtimeStateStore.projection.projectWorkQueuedUserTimeline(
+                sessionId = state.sessionId,
+                messages = edited.hotMessages(),
+                index = edited.transcriptIndex,
+                pendingCount = edited.pendingCount,
+                clearError = true,
+            )
+            if (!enqueueSnapshot(state.sessionId)) {
+                runtimeStateStore.projection.publishError(
+                    "排队消息已持久保存，当前快照保存失败；重新打开会话可从事件记录恢复",
+                )
+            }
+            LocalUserMessageEditResult.SENT
+        } catch (error: Exception) {
+            runtimeStateStore.projection.publishError(
+                (if (committed) "排队消息已保存，但界面更新失败" else "排队消息修改失败") +
+                    "：${error.message ?: error::class.java.simpleName}",
+            )
+            if (committed) LocalUserMessageEditResult.COMMITTED_NOT_STARTED
+            else LocalUserMessageEditResult.FAILED
+        }
+    }
+
     override fun editAndResendUserMessage(
         messageId: String,
         replacement: String,
     ): LocalUserMessageEditResult = synchronized(runtimeStateStore.foregroundRunHandle.lock) {
         var committed = false
         try {
-            val state = runtimeStateStore.state.value
-            if (state.usageMode == LocalUsageMode.WORK && !state.loading &&
-                !runtimeStateStore.sessionTransitioning) {
-                val binding = workRunRegistry[state.sessionId]
-                val runHandle = binding?.runHandle ?: runtimeStateStore.foregroundRunHandle
-                if (runHandle.pendingInputs.snapshot().any {
-                    it.id == messageId && it.kind == QueuedAgentInputKind.USER
-                }) {
-                    val edited = LocalQueuedUserMessageEditor(
-                        eventLogFor(state.sessionId), runHandle.pendingInputs,
-                    ).edit(messageId, replacement)
-                        ?: return@synchronized LocalUserMessageEditResult.UNCHANGED
-                    committed = true
-                    runHandle.transcriptProjectionCursor =
-                        maxOf(runHandle.transcriptProjectionCursor ?: -1L, edited.eventSequence)
-                    binding?.state?.update { running ->
-                        running.copy(
-                            messages = edited.hotMessages(),
-                            transcriptIndex = edited.transcriptIndex,
-                            kernel = running.kernel.copy(queuedInputCount = edited.pendingCount),
-                        )
-                    }
-                    runtimeStateStore.projection.projectWorkQueuedUserTimeline(
-                        sessionId = state.sessionId,
-                        messages = edited.hotMessages(),
-                        index = edited.transcriptIndex,
-                        pendingCount = edited.pendingCount,
-                        clearError = true,
-                    )
-                    if (!enqueueSnapshot(state.sessionId)) {
-                        runtimeStateStore.projection.publishError(
-                            "排队消息已持久保存，当前快照保存失败；重新打开会话可从事件记录恢复",
-                        )
-                    }
-                    return@synchronized LocalUserMessageEditResult.SENT
-                }
-            }
             when (val edit = prepareEditedTurn(messageId, replacement)) {
                 is LocalWorkMessageEditPreparation.Rejected -> edit.reason
                 is LocalWorkMessageEditPreparation.Ready -> {

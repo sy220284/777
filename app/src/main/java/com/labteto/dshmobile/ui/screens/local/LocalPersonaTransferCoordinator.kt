@@ -16,7 +16,7 @@ internal class LocalPersonaTransferCoordinator(
 ) {
     suspend fun export(id: String, format: PersonaTransferFormat): PersonaTransferDocument =
         withContext(Dispatchers.IO) {
-            val diaryEntries = runtime.chat.diaryEntriesForTransfer("gallery:$id")
+            val diaryEntries = runtime.archive.diaryEntriesForTransfer("gallery:$id")
             chatUi.exportPersonaDocument(id, format, diaryEntries)
         }
 
@@ -27,7 +27,7 @@ internal class LocalPersonaTransferCoordinator(
     ): PersonaGalleryEntry = withContext(Dispatchers.IO) {
         when (val prepared = chatUi.preparePersonaDocumentImport(bytes, fileName, mimeType)) {
             is PersonaGalleryPreparedImport.Share -> chatUi.commitPersonaDocumentImport(prepared)
-            is PersonaGalleryPreparedImport.Archive -> runtime.chat.importDiaryEntriesForTransfer(
+            is PersonaGalleryPreparedImport.Archive -> runtime.archive.importDiaryEntriesForTransfer(
                 subjectKey = "gallery:${prepared.entry.id}",
                 personaName = prepared.entry.persona.name,
                 entries = prepared.diaryEntries,

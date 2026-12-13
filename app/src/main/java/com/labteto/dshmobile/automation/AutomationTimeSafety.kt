@@ -77,31 +77,8 @@ internal fun nextIntervalAnchoredRun(
 internal fun nextAnchoredAutomationRun(
     task: AutomationTask,
     afterMillis: Long,
-    suggestedRunAt: Long? = null,
 ): Long? {
-    if (task.scheduleType == AutomationScheduleType.WINDOW) {
-        val constrainedAfter = maxOf(
-            afterMillis,
-            suggestedRunAt?.let {
-                checkedAutomationAddMillis(it, -60_000L, "建议执行时间")
-            } ?: afterMillis,
-        )
-        return nextDailyWindowRun(
-            previousScheduledAt = task.nextRunAt,
-            afterMillis = constrainedAfter,
-            startMinuteOfDay = task.windowStartMinuteOfDay ?: return null,
-            endMinuteOfDay = task.windowEndMinuteOfDay ?: return null,
-        )
-    }
-
-    suggestedRunAt?.takeIf { it > afterMillis }?.let { return it }
-
-    if (task.scheduleType == AutomationScheduleType.SILENCE) {
-        return task.silenceMinutes?.let {
-            checkedAutomationFutureMillis(afterMillis, it, "沉默触发间隔")
-        }
-    }
-
+    if (task.isReadOnlyArchive) return null
     val anchor = task.scheduleAnchorAt ?: task.nextRunAt
     return when (task.scheduleType) {
         AutomationScheduleType.DAILY ->

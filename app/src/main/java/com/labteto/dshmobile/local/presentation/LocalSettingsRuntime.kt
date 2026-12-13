@@ -4,8 +4,6 @@ import com.labteto.dshmobile.local.model.LocalModelProbe
 import com.labteto.dshmobile.local.LocalWebProvider
 import com.labteto.dshmobile.local.security.LocalManagedExecutionPolicy
 import com.labteto.dshmobile.uicontract.UiExecutionPolicySnapshot
-import com.labteto.dshmobile.local.chat.LocalChatStyleGuardSettingsPort
-import com.labteto.dshmobile.local.chat.LocalChatIntimacySettingsPort
 import com.labteto.dshmobile.local.interaction.LocalApprovalMode
 import com.labteto.dshmobile.local.interaction.LocalApprovalPreferences
 import com.labteto.dshmobile.local.model.LocalImageInputMode
@@ -41,8 +39,6 @@ class LocalSettingsRuntime @Inject internal constructor(
     private val miniMaxQuota: MiniMaxProviderQuotaClient,
     private val modelSettings: LocalModelSettingsCoordinator,
     private val settingsCoordinator: LocalHarnessSettingsCoordinator,
-    private val chatStyleGuardSettings: LocalChatStyleGuardSettingsPort,
-    private val chatIntimacySettings: LocalChatIntimacySettingsPort,
     private val web: LocalWebProvider,
     private val sessionStorage: LocalSessionStorageRuntime,
     private val approvalPreferences: LocalApprovalPreferences,
@@ -54,7 +50,6 @@ class LocalSettingsRuntime @Inject internal constructor(
     override val initialState get() = runtimeState.value.toSettingsUiState().toNeutralSnapshot()
     override val apiModelPresets get() = LocalModelPresets.entries
     override val chatGptState: StateFlow<ChatGptUiState> = chatGpt.state
-    override val chatStyleGuardBuiltInPhrases: List<String> get() = chatStyleGuardSettings.builtInPhrases
     override val approvalMode: StateFlow<LocalApprovalMode> = approvalPreferences.approvalMode
 
     override fun configureApprovalMode(mode: LocalApprovalMode) = approvalPreferences.setApprovalMode(mode)
@@ -88,12 +83,6 @@ class LocalSettingsRuntime @Inject internal constructor(
         settingsCoordinator.configurePersonalization(rules, autoRecall, autoMemory)
     override suspend fun savePersonalization(rules: String, autoRecall: Boolean, autoMemory: Boolean): Boolean =
         settingsCoordinator.savePersonalization(rules, autoRecall, autoMemory)
-    override fun configureChatStyleGuard(enabled: Boolean) = chatStyleGuardSettings.configureEnabled(enabled)
-    override fun configureChatIntimacyMode(enabled: Boolean): Boolean =
-        chatIntimacySettings.configureEnabled(enabled)
-    override fun addChatStyleGuardPhrase(value: String) = chatStyleGuardSettings.addPhrase(value)
-    override fun removeChatStyleGuardPhrase(value: String) = chatStyleGuardSettings.removePhrase(value)
-    override fun clearChatStyleGuardHits() = chatStyleGuardSettings.clearHits()
     override suspend fun diagnoseNetwork(target: String) = web.diagnose(target)
     override suspend fun sessionStorageStatus(): LocalSessionStorageStatus = sessionStorage.storageStatus()
     override suspend fun compactSessionStorage() = sessionStorage.compactStorage()
@@ -132,9 +121,7 @@ class LocalSettingsRuntime @Inject internal constructor(
 
 private fun LocalHarnessSettingsState.toNeutralSnapshot() = com.labteto.dshmobile.uicontract.UiSettingsSnapshot(
     loading, model, baseUrl, modelSelection, mainMaxSteps, subagentMaxSteps, modelAttempts,
-    imageInputMode, userRules, autoRecall, autoMemory, chatStyleGuardEnabled, chatStyleGuardCustomPhrases,
-    styleGuardHits, chatPersona.name, usage, error, miniMaxQuotaProfile, chatPersona.bannedPhrases,
-    chatIntimacyModeEnabled = chatIntimacyModeEnabled,
+    imageInputMode, userRules, autoRecall, autoMemory, usage, error, miniMaxQuotaProfile,
 )
 
 @dagger.Module

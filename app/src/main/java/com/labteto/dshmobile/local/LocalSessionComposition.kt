@@ -3,23 +3,17 @@ package com.labteto.dshmobile.local
 import com.labteto.dshmobile.local.persistence.LocalHarnessPreferences
 import android.content.Context
 import com.labteto.dshmobile.harness.session.ConversationHandoffBuilder
-import com.labteto.dshmobile.local.chat.LocalChatComposition
-import com.labteto.dshmobile.local.chat.LocalChatPersistence
-import com.labteto.dshmobile.local.chat.LocalChatSessionLifecyclePlanner
 import com.labteto.dshmobile.local.interaction.LocalApprovalPreferences
 import com.labteto.dshmobile.local.model.recordLocalModelSelection
 import com.labteto.dshmobile.local.runtime.MAX_HANDOFF_CHARS
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionStorageRuntime
 import com.labteto.dshmobile.local.session.LocalConversationMode
-import com.labteto.dshmobile.local.session.LocalSessionDomainCreateSpec
-import com.labteto.dshmobile.local.session.LocalSessionDomainModeCommand
 import com.labteto.dshmobile.local.session.LocalSessionLifecyclePort
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
 import com.labteto.dshmobile.local.work.LocalWorkComposition
 import com.labteto.dshmobile.local.work.LocalWorkRunRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
@@ -37,8 +31,6 @@ internal class LocalSessionComposition @Inject constructor(
     @ApplicationContext context: Context,
     private val runtimeStateStore: LocalRuntimeStateStore,
     sessionStorage: LocalSessionStorageRuntime,
-    chatPersistence: LocalChatPersistence,
-    private val chatComposition: LocalChatComposition,
     approvalPreferences: LocalApprovalPreferences,
     private val workRuns: LocalWorkRunRegistry,
     private val workComposition: LocalWorkComposition,
@@ -48,7 +40,6 @@ internal class LocalSessionComposition @Inject constructor(
     pendingSessions: LocalPendingSessionRegistry,
 ) : LocalSessionLifecyclePort {
     private val preferences = LocalHarnessPreferences.from(context)
-    private val sessionsRoot = File(context.filesDir, "local-harness/sessions").apply { mkdirs() }
     private val transitionMutex = Mutex()
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
@@ -65,14 +56,10 @@ internal class LocalSessionComposition @Inject constructor(
         jobs = runtimeStateStore.jobManager,
         sessionCoordinator = sessionStorage.coordinator,
         pendingSessions = pendingSessions,
-        chatSessionLifecycle = LocalChatSessionLifecyclePlanner(
-            chatPersistence.personaStore, sessionStorage.eventLogs::get,
-        ),
         approvalPreferences = approvalPreferences,
         resourceScheduler = runtimeStateStore.resourceScheduler,
         handoffBuilder = ConversationHandoffBuilder(MAX_HANDOFF_CHARS),
         deletionCleanup = deletions.cleanup,
-        sessionsRoot = sessionsRoot,
         currentSessionId = runtimeStateStore::currentSessionId,
         activateSession = { id, transcriptCursor ->
             runtimeStateStore.activateSession(id)
@@ -81,11 +68,7 @@ internal class LocalSessionComposition @Inject constructor(
                 .apply()
             runtimeStateStore.foregroundRunHandle.transcriptProjectionCursor = transcriptCursor
         },
-        beginTransition = {
-            runtimeStateStore.beginSessionTransition().also { started ->
-                if (started) chatComposition.cancelPostTurn()
-            }
-        },
+        beginTransition = runtimeStateStore::beginSessionTransition,
         endTransition = runtimeStateStore::endSessionTransition,
         navigationBusy = {
             val handle = runtimeStateStore.foregroundRunHandle
@@ -103,7 +86,7 @@ internal class LocalSessionComposition @Inject constructor(
         cancelWorkRunsAndJoin = { sessionIds -> cancelWorkRunsAndJoin(sessionIds) },
         resetModelHistory = { runtimeStateStore.foregroundRunHandle.modelHistory.reset() },
         persist = { loader.persistCurrent() },
-        loadSession = loader::loadSession,
+        loadSession = { id, current -> loader.loadSession(id, canPublish = current) },
         restartInterruptedSafeJobs = workComposition::schedulePersistentRecovery,
         startNextQueuedTurnIfIdle = wake::startNextIfIdle,
         sessionSummaries = loader::summaries,
@@ -114,20 +97,10 @@ internal class LocalSessionComposition @Inject constructor(
 
     override fun createSession(
         mode: LocalConversationMode,
-        usageMode: LocalUsageMode,
-        domainSpec: LocalSessionDomainCreateSpec?,
         handoffSummaryOverride: String?,
-    ): Boolean = coordinator.createSession(mode, usageMode, domainSpec, handoffSummaryOverride)
+    ): Boolean = coordinator.createSession(mode, handoffSummaryOverride)
 
     override fun currentHandoffSummary(): String = coordinator.currentHandoffSummary()
-
-    override fun switchDomainMode(command: LocalSessionDomainModeCommand) {
-        coordinator.switchDomainMode(command)
-    }
-
-    override fun switchUsageMode(mode: LocalUsageMode) {
-        coordinator.switchUsageMode(mode)
-    }
 
     override fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>?): Boolean =
         coordinator.switchSession(sessionId, settled)

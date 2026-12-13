@@ -2,38 +2,21 @@ package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.components.SyDivider
 import com.shenyan.designsystem.foundation.SyMetric
-
-
-
-import android.graphics.BitmapFactory
-import android.provider.OpenableColumns
-import java.io.File
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import com.shenyan.designsystem.components.SyFlatSurface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,38 +24,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.uicontract.UiMessageSnapshot
+import com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt
 import com.shenyan.designsystem.components.SyTextField
 import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.chat.PersonaGalleryStory
 import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
-import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.presentation.MAX_PERSONA_TRANSFER_BYTES
 import com.labteto.dshmobile.local.presentation.PERSONA_WORD_MIME
 import com.labteto.dshmobile.local.chat.PersonaTransferDocument
 import com.labteto.dshmobile.local.chat.PersonaTransferFormat
-import com.labteto.dshmobile.local.presentation.galleryMessageArchiveKey
 import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.labteto.dshmobile.ui.shenyan.SyGlassCard
@@ -92,112 +64,26 @@ private const val PERSONA_GALLERY_UI_PREFS = "persona_gallery_ui"
 private const val HIDDEN_PERSONA_PRESET_IDS = "hidden_persona_preset_ids"
 
 @Composable
-internal fun PersonaGallerySavePromptDialog(
-    persona: PersonaProfile,
-    isUpdate: Boolean,
-    canSave: Boolean,
-    onSaveCurrent: suspend () -> Result<com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt.Saved>,
-    onContinue: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val saveFailedText = stringResource(R.string.persona_gallery_save_failed)
-
-    SyResponsiveSheet(
-        title = stringResource(
-            if (isUpdate) R.string.persona_gallery_unsaved_update_title
-            else R.string.persona_gallery_new_character_title,
-        ),
-        onDismiss = { if (!busy) onDismiss() },
-        dismissEnabled = !busy,
-        scrollable = true,
-        footer = {
-            SyButton(
-                text = if (busy) {
-                    stringResource(R.string.persona_gallery_saving)
-                } else {
-                    stringResource(
-                        if (isUpdate) R.string.persona_gallery_save_update_enter
-                        else R.string.persona_gallery_save_enter,
-                    )
-                },
-                onClick = {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        onSaveCurrent()
-                            .onSuccess { onContinue() }
-                            .onFailure { error = it.message ?: saveFailedText }
-                        busy = false
-                    }
-                },
-                enabled = canSave && !busy,
-                modifier = Modifier.fillMaxWidth(),
-                size = SyButtonSize.Large,
-            )
-            SyButton(
-                text = stringResource(R.string.persona_gallery_skip_save),
-                onClick = onContinue,
-                variant = SyButtonVariant.Ghost,
-                modifier = Modifier.fillMaxWidth(),
-                size = SyButtonSize.Large,
-                enabled = !busy,
-            )
-            error?.let {
-                Text(it, style = SyType.small13.withReadingWeight(), color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk)
-            }
-        },
-    ) {
-        PersonaHero(
-            persona = persona,
-            subtitle = stringResource(
-                if (isUpdate) R.string.persona_gallery_unsaved_update_subtitle
-                else R.string.persona_gallery_new_character_subtitle,
-            ),
-        )
-        Text(
-            stringResource(
-                if (isUpdate) R.string.persona_gallery_unsaved_update_hint
-                else R.string.persona_gallery_new_character_hint,
-            ),
-            style = SyType.small13.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-        )
-
-    }
-}
-
-@Composable
 internal fun PersonaGalleryScreen(
     entries: List<PersonaGalleryEntry>,
     initialEntryId: String? = null,
     entryOpenVersion: Int = 0,
     presets: List<PersonaPreset>,
-    currentPersona: PersonaProfile,
-    currentGalleryId: String?,
-    currentGalleryStoryId: String?,
-    currentHasUnsavedChanges: Boolean,
-    currentSessionId: String,
     workspacePath: String = "",
-    canSave: Boolean,
-    onSaveCurrent: suspend (String, String?, String?, Boolean) -> Result<com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt.Saved>,
     onReload: suspend () -> Result<Unit>,
-    onHistory: suspend (String, String, String?) -> com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt,
+    onHistory: suspend (String, String, String?) -> UiPersonaGalleryHistoryReceipt,
     onEditStoryDetails: suspend (String, String, String, String) -> Result<Unit>,
     onRenameStory: suspend (String, String, String) -> Result<Unit>,
     onInspect: suspend (String, String?) -> Result<UiPersonaInspection>,
     onApplySuggestions: suspend (String, Long, List<UiPersonaSuggestion>) -> Result<Unit>,
     onDelete: suspend (String) -> Result<Unit>,
     onDeleteStory: suspend (String, String) -> Result<Unit>,
-    onDeleteHistoryMessage: suspend (String, String, String) -> Result<Unit>,
     onExport: suspend (String, PersonaTransferFormat) -> Result<PersonaTransferDocument>,
     onImport: suspend (ByteArray, String?, String?) -> Result<PersonaGalleryEntry>,
     onInstallPreset: suspend (String) -> Result<Unit>,
     onSetPortrait: suspend (String, android.net.Uri) -> Result<Unit>,
     onRemovePortrait: suspend (String) -> Result<Unit>,
-    onStart: (String, String?, Boolean) -> Unit,
+    onOpenArchive: (String) -> Boolean,
     onCreate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -234,39 +120,52 @@ internal fun PersonaGalleryScreen(
     var pendingPresetDeleteId by remember { mutableStateOf<String?>(null) }
     var showHistory by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryOpenVersion, selectedId, selectedStoryId)
     var error by remember { mutableStateOf<String?>(null) }
-    var historyMessages by remember(selectedId, selectedStoryId) { mutableStateOf(emptyList<com.labteto.dshmobile.uicontract.UiMessageSnapshot>()) }
-    var historyCursor by remember(selectedId, selectedStoryId) { mutableStateOf<String?>(null) }
-    var historyLoaded by remember(selectedId, selectedStoryId) { mutableStateOf(false) }
-    var historyLoading by remember(selectedId, selectedStoryId) { mutableStateOf(false) }
+    var historyMessages by remember(selectedId, selectedStoryId, selectedStory?.updatedAt) { mutableStateOf(emptyList<UiMessageSnapshot>()) }
+    var historyCursor by remember(selectedId, selectedStoryId, selectedStory?.updatedAt) { mutableStateOf<String?>(null) }
+    var historyLoaded by remember(selectedId, selectedStoryId, selectedStory?.updatedAt) { mutableStateOf(false) }
+    var historyLoading by remember(selectedId, selectedStoryId, selectedStory?.updatedAt) { mutableStateOf(false) }
+    var historyError by remember(selectedId, selectedStoryId, selectedStory?.updatedAt) { mutableStateOf(false) }
     suspend fun loadHistory(cursor: String?) {
         val id = selectedId ?: return
         val storyId = selectedStoryId ?: return
-        if (historyLoading) return
+        if (historyLoading || selectedStory?.id != storyId) return
         historyLoading = true
+        historyError = false
+        fun clearPage() {
+            historyMessages = emptyList()
+            historyCursor = null
+            historyLoaded = false
+        }
         try {
             val first = onHistory(id, storyId, cursor)
-            val result = if (first == com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt.Stale) onHistory(id, storyId, null) else first
-            when (result) {
-                is com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt.Available -> {
-                    historyMessages = if (cursor == null || first == com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt.Stale) result.page.messages else result.page.messages + historyMessages
+            val stale = first == UiPersonaGalleryHistoryReceipt.Stale
+            // Never combine pages from different archive revisions, even if the retry fails.
+            if (stale) clearPage()
+            when (val result = if (stale) onHistory(id, storyId, null) else first) {
+                is UiPersonaGalleryHistoryReceipt.Available -> {
+                    historyMessages = if (cursor == null || stale) result.page.messages
+                        else result.page.messages + historyMessages
                     historyCursor = result.page.olderCursor
                     historyLoaded = true
                 }
-                com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt.Stale -> {
-                    historyMessages = emptyList(); historyCursor = null; historyLoaded = false
+                UiPersonaGalleryHistoryReceipt.Stale, UiPersonaGalleryHistoryReceipt.Missing -> {
+                    clearPage()
+                    historyError = true
                 }
-                else -> { historyLoaded = false; error = "加载故事历史失败，请关闭后重试" }
+                is UiPersonaGalleryHistoryReceipt.Failed -> historyError = true
             }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
-        } catch (failure: Exception) {
-            error = failure.message ?: "加载故事历史失败，请重试"
-        } finally { historyLoading = false }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            historyError = true
+        } finally {
+            historyLoading = false
+        }
     }
-    LaunchedEffect(showHistory, selectedId, selectedStoryId, historyLoaded) {
+    LaunchedEffect(showHistory, selectedId, selectedStoryId, selectedStory?.updatedAt) {
         if (showHistory && !historyLoaded && !historyLoading) loadHistory(null)
     }
 
-    var pendingHistoryDeleteKey by remember(selectedId, selectedStoryId) { mutableStateOf<String?>(null) }
     var notice by remember(selectedId, selectedStoryId) { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         onReload().onFailure { error = it.message ?: "读取图集失败，请重新读取" }
@@ -293,12 +192,9 @@ internal fun PersonaGalleryScreen(
     val appendFailedText = stringResource(R.string.persona_gallery_append_failed)
     val updateFailedText = stringResource(R.string.persona_gallery_update_failed)
     val deleteFailedText = stringResource(R.string.persona_gallery_delete_failed)
-    val mergedNoticeText = stringResource(R.string.persona_gallery_merged_notice)
     val appendDoneText = stringResource(R.string.persona_gallery_append_done)
     val storySavedText = stringResource(R.string.persona_gallery_story_saved)
     val storyRenamedText = stringResource(R.string.persona_gallery_story_renamed)
-    val mergeDoneText = stringResource(R.string.persona_gallery_merge_done)
-    val archiveDeletedText = stringResource(R.string.persona_gallery_archive_deleted)
     val saveEditsBeforeSwitchText = stringResource(R.string.persona_gallery_save_edits_before_switch)
     val exportFailedText = stringResource(R.string.persona_gallery_export_failed)
     val importFailedText = stringResource(R.string.persona_gallery_import_failed)
@@ -394,15 +290,10 @@ internal fun PersonaGalleryScreen(
         }
     }
 
-    LaunchedEffect(selectedId, selected?.stories, currentGalleryId, currentGalleryStoryId) {
+    LaunchedEffect(selectedId, selected?.stories) {
         val entry = selected ?: return@LaunchedEffect
         if (entry.stories.none { it.id == selectedStoryId }) {
-            selectedStoryId = if (currentGalleryId == entry.id) {
-                currentGalleryStoryId?.takeIf { id -> entry.stories.any { it.id == id } }
-                    ?: entry.stories.maxByOrNull(PersonaGalleryStory::updatedAt)?.id
-            } else {
-                entry.stories.maxByOrNull(PersonaGalleryStory::updatedAt)?.id
-            }
+            selectedStoryId = entry.stories.maxByOrNull(PersonaGalleryStory::updatedAt)?.id
         }
     }
 
@@ -584,58 +475,6 @@ internal fun PersonaGalleryScreen(
                         enabled = !busy && !inspecting,
                     )
                 }
-                if (
-                    canSave &&
-                    currentGalleryId == selected.id &&
-                    currentGalleryStoryId == story.id &&
-                    currentHasUnsavedChanges
-                ) {
-                    SySheetChoiceRow(
-                        title = stringResource(R.string.persona_gallery_save_progress),
-                        onClick = {
-                            busy = true
-                            error = null
-                            scope.launch {
-                                onSaveCurrent(notes, selected.id, story.id, false)
-                                    .onSuccess {
-                                        notice = mergeDoneText
-                                        showMoreActions = false
-                                    }
-                                    .onFailure { error = it.message ?: updateFailedText }
-                                busy = false
-                            }
-                        },
-                        icon = FeatherIcons.Archive,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy,
-                    )
-                }
-            }
-            if (
-                currentGalleryId == selected.id &&
-                currentGalleryStoryId == null &&
-                currentHasUnsavedChanges &&
-                canSave
-            ) {
-                SySheetChoiceRow(
-                    title = stringResource(R.string.persona_gallery_save_current_new_story),
-                    onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            onSaveCurrent("", selected.id, null, true)
-                                .onSuccess {
-                                    selectedStoryId = it.storyId
-                                    notice = mergeDoneText
-                                    showMoreActions = false
-                                }
-                                .onFailure { error = it.message ?: saveFailedText }
-                            busy = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                )
             }
 
             Text(
@@ -658,13 +497,19 @@ internal fun PersonaGalleryScreen(
                     },
                     onClick = {
                         dismissMoreActions()
+                        personaDesignSection = 3
+                        showHistory = false
                         inspecting = true
+                        inspection = null
                         error = null
                         notice = null
                         selectedSuggestionKeys.clear()
                         scope.launch {
                             onInspect(selected.id, story.id)
-                                .onSuccess { inspection = it }
+                                .onSuccess { result ->
+                                    if (result.matchesArchive(selected)) inspection = result
+                                    else error = context.getString(R.string.persona_gallery_inspection_changed)
+                                }
                                 .onFailure { error = it.message ?: inspectFailedText }
                             inspecting = false
                         }
@@ -839,10 +684,6 @@ internal fun PersonaGalleryScreen(
                     entries = entries,
                     presets = presets,
                     hiddenPresetIds = hiddenPresetIds,
-                    currentPersona = currentPersona,
-                    currentGalleryId = currentGalleryId,
-                    currentHasUnsavedChanges = currentHasUnsavedChanges,
-                    canSave = canSave,
                     busy = busy,
                     errorMessage = error,
                     animateCards = !galleryCascadeSeen,
@@ -877,20 +718,6 @@ internal fun PersonaGalleryScreen(
                     onRequestHidePreset = { presetId ->
                         pendingPresetDeleteId = presetId
                         error = null
-                    },
-                    onSyncCurrent = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            onSaveCurrent("", currentGalleryId, currentGalleryStoryId, false)
-                                .onSuccess {
-                                    selectedId = it.galleryId
-                                    selectedStoryId = it.storyId
-                                    notice = mergedNoticeText
-                                }
-                                .onFailure { error = it.message ?: saveFailedText }
-                            busy = false
-                        }
                     },
                     onDeleteSelected = { ids ->
                         var firstFailure: Throwable? = null
@@ -933,11 +760,11 @@ internal fun PersonaGalleryScreen(
                         selected = personaDesignSection, onSelect = { personaDesignSection = it },
                         tag = "personaDesignSection",
                     )
-                    if (selected.stories.size > 1) {
+                    if (selected.stories.size > 1 && personaDesignSection != 3) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
                             selected.stories.sortedByDescending(PersonaGalleryStory::updatedAt).forEach { story ->
-                                SyButton(story.title, {
+                                SyButton(story.title.ifBlank { stringResource(R.string.persona_gallery_untitled_story) }, {
                                     if (!hasLocalStoryEdits || story.id == selectedStoryId) selectedStoryId = story.id
                                     else error = saveEditsBeforeSwitchText
                                 }, enabled = !busy && !inspecting,
@@ -945,12 +772,35 @@ internal fun PersonaGalleryScreen(
                             }
                         }
                     }
+                    selectedStory?.let { story ->
+                        GalleryArchiveSection(
+                            entry = selected,
+                            story = story,
+                            showHistory = showHistory,
+                            onToggleHistory = { showHistory = !showHistory },
+                            history = historyMessages,
+                            workspacePath = workspacePath,
+                            hasOlderHistory = historyCursor != null,
+                            onMoreHistory = { historyCursor?.let { cursor -> scope.launch { loadHistory(cursor) } } },
+                            historyLoading = historyLoading,
+                            historyLoaded = historyLoaded,
+                            historyError = historyError,
+                            busy = busy || inspecting,
+                            onOpenArchive = story.archiveSourceId()?.let { source ->
+                                {
+                                    if (hasLocalStoryEdits) error = saveEditsBeforeSwitchText
+                                    else if (!onOpenArchive(source)) {
+                                        error = context.getString(R.string.local_archived_session_failure)
+                                    }
+                                }
+                            },
+                        )
+                    }
                     if (personaDesignSection != 3) {
                         FluidSectionSwap(personaDesignSection) { section ->
                             FluidPersonaStorySection(selectedStory, section)
                         }
                     }
-
 
                     notice?.let {
                         SyFlatSurface(
@@ -992,9 +842,6 @@ internal fun PersonaGalleryScreen(
                                 GalleryStoryCard(
                                     story = story,
                                     selected = story.id == selectedStoryId,
-                                    unsaved = selected.id == currentGalleryId &&
-                                        story.id == currentGalleryStoryId &&
-                                        currentHasUnsavedChanges,
                                     onClick = {
                                         if (busy || inspecting) return@GalleryStoryCard
                                         if (hasLocalStoryEdits && story.id != selectedStoryId) {
@@ -1017,47 +864,13 @@ internal fun PersonaGalleryScreen(
                             color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
                         )
                     }
-                    if (
-                        canSave && currentGalleryId == selected.id && currentHasUnsavedChanges &&
-                        (currentGalleryStoryId == null || currentGalleryStoryId == selectedStoryId)
-                    ) {
-                        SyButton(
-                            text = stringResource(R.string.persona_gallery_pending_progress),
-                            onClick = { showMoreActions = true },
-                            variant = SyButtonVariant.Ghost,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !busy && !inspecting,
-                        )
-                    }
                     selectedStory?.let { story ->
                         StoryDetailSection(
                             entry = selected,
                             story = story,
                             notes = notes,
                             onNotesChange = { notes = it },
-                            showHistory = showHistory,
-                            onToggleHistory = { showHistory = !showHistory },
-                            history = historyMessages,
-                            workspacePath = workspacePath,
-                            hasOlderHistory = historyCursor != null,
-                            onMoreHistory = { historyCursor?.let { cursor -> scope.launch { loadHistory(cursor) } } },
-                            pendingHistoryDeleteKey = pendingHistoryDeleteKey,
-                            onPendingHistoryDelete = { pendingHistoryDeleteKey = it },
                             busy = busy || inspecting,
-                            onDeleteHistoryMessage = { messageKey ->
-                                busy = true
-                                error = null
-                                scope.launch {
-                                    onDeleteHistoryMessage(selected.id, story.id, messageKey)
-                                        .onSuccess {
-                                            pendingHistoryDeleteKey = null
-                                            historyLoaded = false
-                                            notice = archiveDeletedText
-                                        }
-                                        .onFailure { error = deleteFailedText }
-                                    busy = false
-                                }
-                            },
                         )
 
                         SyTextField(
@@ -1187,31 +1000,6 @@ internal fun PersonaGalleryScreen(
                         color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk,
                         modifier = Modifier.padding(top = SyMetric.gapMd),
                     )
-                }
-            }
-            selected?.let { entry ->
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(
-                        horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-                ) {
-                        selectedStory?.let { story ->
-                            SyButton(
-                                text = stringResource(R.string.persona_gallery_continue_story),
-                                onClick = { onStart(entry.id, story.id, false) },
-                                modifier = Modifier.fillMaxWidth(),
-                                size = SyButtonSize.Large,
-                                enabled = canSave && !busy && !inspecting && !hasLocalStoryEdits,
-                            )
-                        }
-                        SyButton(
-                            text = stringResource(R.string.persona_gallery_start_fresh_story),
-                            onClick = { onStart(entry.id, null, true) },
-                            modifier = Modifier.fillMaxWidth(),
-                            variant = if (selectedStory == null) SyButtonVariant.Primary else SyButtonVariant.Ghost,
-                            enabled = canSave && !busy && !inspecting && !hasLocalStoryEdits,
-                        )
                 }
             }
         }

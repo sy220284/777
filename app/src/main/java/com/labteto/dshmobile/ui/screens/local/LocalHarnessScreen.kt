@@ -85,7 +85,6 @@ import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.presentation.chatBranchInfo
 import com.labteto.dshmobile.local.presentation.isUnboundChatPersona
 import com.labteto.dshmobile.local.feature.LocalFeatureCatalog
 import com.labteto.dshmobile.local.model.LocalHarnessStreamingState
@@ -95,10 +94,8 @@ import com.labteto.dshmobile.local.send.LocalSendFeedbackState
 import com.labteto.dshmobile.local.send.LocalSendRejectReason
 import com.labteto.dshmobile.local.send.LocalSendResult
 import com.labteto.dshmobile.local.session.LocalConversationMode
+import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
-import com.labteto.dshmobile.local.session.workHandoffDialogueCandidates
-import com.labteto.dshmobile.local.session.workHandoffSummaryWithSelectedMessages
-import com.labteto.dshmobile.local.session.workHandoffFullDocument
 import com.labteto.dshmobile.ui.components.ConversationScrollShortcut
 import com.labteto.dshmobile.ui.components.ConversationScrollTarget
 import com.labteto.dshmobile.ui.shenyan.SyButton
@@ -130,12 +127,6 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Only a committed session can move the selected tab. */
-@Suppress("UNUSED_PARAMETER")
-internal fun localHarnessDrawerUsageMode(
-    current: LocalUsageMode,
-    pending: LocalUsageMode?,
-): LocalUsageMode = current
 @Composable
 internal fun localSendRejectMessage(reason: LocalSendRejectReason, limit: Int?): String = when (reason) {
     LocalSendRejectReason.EMPTY -> stringResource(R.string.local_send_rejected_empty)
@@ -161,7 +152,7 @@ fun LocalHarnessScreen(
     val searchTaskViewModel: TasksViewModel = hiltViewModel()
     val searchTaskState by searchTaskViewModel.state.collectAsStateWithLifecycle()
     val shell by viewModel.shellState.collectAsStateWithLifecycle()
-    val chatSurface by viewModel.chatSurfaceState.collectAsStateWithLifecycle()
+    val conversation by viewModel.workSurfaceState.collectAsStateWithLifecycle()
     val activeModelProfile by viewModel.activeModelProfile.collectAsStateWithLifecycle()
     val networkSearchEnabled by viewModel.networkSearchEnabled.collectAsStateWithLifecycle()
     val sendFeedback by viewModel.sendFeedbackState.collectAsStateWithLifecycle()
@@ -194,7 +185,6 @@ fun LocalHarnessScreen(
     val resources = LocalResources.current
     val drawerFocusManager = LocalFocusManager.current
     val drawerKeyboard = LocalSoftwareKeyboardController.current
-    val modeIntroPreferences = remember(context) { context.getSharedPreferences("local_mode_intro", android.content.Context.MODE_PRIVATE) }
     val onboardingPreferences = remember(context) {
         context.getSharedPreferences("shenyan_first_launch", android.content.Context.MODE_PRIVATE)
     }
@@ -216,12 +206,9 @@ fun LocalHarnessScreen(
     }
     var showNewSessionMode by rememberSaveable { mutableStateOf(false) }
     var newSessionOpenedFromDrawer by rememberSaveable { mutableStateOf(false) }
-    var groupSetupOpenedFromDrawer by rememberSaveable { mutableStateOf(false) }
+    var archiveSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var featureStack by rememberSaveable { mutableStateOf(localFeatureHome()) }
     var settledSessionId by rememberSaveable { mutableStateOf("") }
-    var settledUsageMode by rememberSaveable { mutableStateOf("") }
-    // Only explicit mode-tab selections keep the drawer and underlying feature in place.
-    var drawerModeSwitchTarget by remember { mutableStateOf<LocalUsageMode?>(null) }
     // Foreground navigation is visual immediately; the heavy runtime restore may follow.
     // Never render the previously active transcript under the newly chosen session title.
     var pendingDrawer by remember { mutableStateOf<LocalDrawerSessionRequest?>(null) }
@@ -256,53 +243,9 @@ fun LocalHarnessScreen(
     var composerHandoff by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var showNativeDocuments by rememberSaveable(shell.sessionId) { mutableStateOf(false) }
     var installedSkillDisplayNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var pendingWorkCapability by rememberSaveable { mutableStateOf<String?>(null) }
-    var workHandoffSourceSessionId by rememberSaveable { mutableStateOf("") }
-    var workHandoffSummary by rememberSaveable { mutableStateOf("") }
-    var workHandoffMessageIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var workHandoffSearch by rememberSaveable { mutableStateOf("") }
-    var workHandoffSubmitting by remember { mutableStateOf(false) }
-    var workCapabilityConfirmed by rememberSaveable { mutableStateOf(false) }
-    var workCapabilityFailed by rememberSaveable { mutableStateOf(false) }
-    var workCapabilityOpenVersion by remember { mutableIntStateOf(0) }
-    var workCapabilityConfiguring by rememberSaveable { mutableStateOf(false) }
-    var githubConfiguredForHandoff by remember { mutableStateOf<Boolean?>(null) }
-    var externalReadinessForHandoff by remember { mutableStateOf<Pair<Boolean?, Boolean?>>(null to null) }
-    var deviceReadinessForHandoff by remember { mutableStateOf<Pair<Boolean?, Boolean?>>(null to null) }
-    LaunchedEffect(workCapabilityOpenVersion, pendingWorkCapability != null, workCapabilityConfiguring) {
-        if (pendingWorkCapability != null && !workCapabilityConfiguring) {
-            githubConfiguredForHandoff = null
-            externalReadinessForHandoff = null to null
-            deviceReadinessForHandoff = viewModel.deviceReadinessForHandoff()
-            githubConfiguredForHandoff = viewModel.githubConfiguredForHandoff()
-            externalReadinessForHandoff = viewModel.externalReadinessForHandoff()
-        }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (pendingWorkCapability != null && !workCapabilityConfiguring) workCapabilityOpenVersion += 1
-    }
     var capabilityDestination by rememberSaveable { mutableStateOf(CapabilityDestination.OVERVIEW) }
-    var showGroupSetup by rememberSaveable { mutableStateOf(false) }
-    var returnToGroupAfterPersona by rememberSaveable { mutableStateOf(false) }
-    var showPersonaGallerySavePrompt by rememberSaveable { mutableStateOf(false) }
     var showNewPersona by rememberSaveable { mutableStateOf(false) }
-    var modeIntro by remember { mutableStateOf<LocalUsageMode?>(null) }
-    var pendingUsageMode by remember { mutableStateOf<LocalUsageMode?>(null) }
     val featurePage = localFeatureCurrent(featureStack)
-    var onboardingModeAfterSettings by rememberSaveable { mutableStateOf<LocalUsageMode?>(null) }
-    LaunchedEffect(featurePage, onboardingModeAfterSettings, shell.loading) {
-        if (featurePage == LocalFeaturePage.HOME && !shell.loading) {
-            val selectedMode = onboardingModeAfterSettings ?: return@LaunchedEffect
-            onboardingModeAfterSettings = null
-            if (selectedMode != shell.usageMode) viewModel.switchUsageMode(selectedMode)
-        }
-    }
-    LaunchedEffect(featurePage, workCapabilityConfiguring) {
-        if (workCapabilityConfiguring &&
-            featurePage != LocalFeaturePage.TOOLS && featurePage != LocalFeaturePage.SETTINGS) {
-            workCapabilityConfiguring = false
-        }
-    }
     LaunchedEffect(featurePage, shell.sessionId) {
         if (featurePage == LocalFeaturePage.HOME) {
             installedSkillDisplayNames = runCatching { viewModel.installedSkillDisplayNames() }
@@ -386,7 +329,12 @@ fun LocalHarnessScreen(
         // Selecting a concrete conversation always navigates to that conversation.
         // Drawer entries must still belong to the current session list.
         if (fromDrawer && shell.sessions.none { it.id == sessionId }) return false
-        drawerModeSwitchTarget = null
+        if (shell.sessions.firstOrNull { it.id == sessionId }?.isArchivedRecord() == true) {
+            archiveSessionId = sessionId
+            scope.launch { closeDrawerPromptly() }
+            return true
+        }
+        archiveSessionId = null
         val request = if (fromDrawer && (sessionId != shell.sessionId || shell.loading)) {
             LocalDrawerSessionRequest(sessionId)
         } else null
@@ -410,37 +358,22 @@ fun LocalHarnessScreen(
         return accepted
     }
 
-    // Only a settled session/mode transition commits navigation. This covers every entry point,
-    // including tasks, gallery, notifications and drawer history.
-    LaunchedEffect(shell.sessionId, shell.usageMode, shell.loading) {
+    // Opening an archive never rebinds or resets the active conversation.
+    LaunchedEffect(shell.sessionId, shell.loading) {
         if (!shell.loading && shell.sessionId.isNotBlank()) {
-            if (settledSessionId.isNotBlank() &&
-                (settledSessionId != shell.sessionId || settledUsageMode != shell.usageMode.name)
-            ) {
-                val keepDrawer = localModeTabPreservesNavigation(
-                    requestedMode = drawerModeSwitchTarget,
-                    previousModeName = settledUsageMode,
-                    activeMode = shell.usageMode,
-                )
-                if (!keepDrawer) {
-                    resetFeatureNavigation()
-                    memorySourceSessionId = null
-                    memorySourceMessageId = null
-                    settingsDestination = SettingsDestination.ROOT
-                    taskMode = null
-                    searchedTaskId = null
-                    requestedFilePath = null
-                    filesMode = LocalFilesMode.WORKSPACE
-                    composerHandoff = emptyList()
-                    if (drawerState.isOpen) closeDrawerPromptly()
-                }
-                // Intermediate queued mode changes must not close the drawer either.
-                if (!keepDrawer || drawerModeSwitchTarget == shell.usageMode) {
-                    drawerModeSwitchTarget = null
-                }
+            if (settledSessionId.isNotBlank() && settledSessionId != shell.sessionId) {
+                resetFeatureNavigation()
+                memorySourceSessionId = null
+                memorySourceMessageId = null
+                settingsDestination = SettingsDestination.ROOT
+                taskMode = null
+                searchedTaskId = null
+                requestedFilePath = null
+                filesMode = LocalFilesMode.WORKSPACE
+                composerHandoff = emptyList()
+                if (drawerState.isOpen) closeDrawerPromptly()
             }
             settledSessionId = shell.sessionId
-            settledUsageMode = shell.usageMode.name
         }
     }
 
@@ -457,11 +390,6 @@ fun LocalHarnessScreen(
                 filesMode = LocalFilesMode.WORKSPACE
                 requestedFilePath = null
                 composerHandoff = emptyList()
-                pendingWorkCapability = null
-                workCapabilityConfirmed = false
-                workCapabilityConfiguring = false
-                pendingUsageMode = null
-                showGroupSetup = false
                 showNewSessionMode = false
                 closeDrawerPromptly()
             } else if (deleted.isEmpty()) {
@@ -480,28 +408,12 @@ fun LocalHarnessScreen(
         }
     }
 
-    fun handoffWorkCapability(prompt: String) {
+    fun useCapabilityInConversation(prompt: String) {
+        if (shell.loading || shell.sessionId.isBlank()) return
         composerHandoff = listOf(shell.sessionId, prompt)
         taskMode = null
         capabilityDestination = CapabilityDestination.OVERVIEW
         resetFeatureNavigation()
-    }
-
-    fun useWorkCapability(prompt: String) {
-        if (shell.usageMode == LocalUsageMode.WORK && !shell.loading) {
-            handoffWorkCapability(prompt)
-        } else {
-            pendingWorkCapability = prompt
-            workHandoffSourceSessionId = shell.sessionId
-            workHandoffSummary = viewModel.workHandoffSummary()
-            workHandoffMessageIds = emptyList()
-            workHandoffSearch = ""
-            workCapabilityConfirmed = false
-            workCapabilityFailed = false
-            workCapabilityConfiguring = false
-            githubConfiguredForHandoff = null
-            workCapabilityOpenVersion += 1
-        }
     }
 
     val shellActions = LocalShellFeatureUiActions(
@@ -515,27 +427,15 @@ fun LocalHarnessScreen(
         stopTeamMember = viewModel::stopTeamMember,
         stopTeam = viewModel::stopTeam,
         editAndResend = viewModel::editAndResendUserMessage,
-        selectMessageVariant = viewModel::selectChatMessageVariant,
         regenerate = viewModel::regenerateReply,
-        retryFailedGroupReply = viewModel::retryFailedGroupReply,
-        resumeGroupPending = viewModel::resumeGroupPending,
-        recallEvidence = viewModel::chatRecallEvidence,
-        generateReplySuggestions = viewModel::generateReplySuggestions,
         sampleSession = viewModel::sampleSession,
         searchTranscript = viewModel::searchTranscript,
         loadOlderTranscript = viewModel::loadOlderTranscript,
         importAttachment = viewModel::importAttachment,
         stop = viewModel::stop,
-        exitGroupChat = viewModel::leaveGroupChatMode,
         toggleSessionPinned = viewModel::toggleSessionPinned,
         renameSession = viewModel::renameSession,
         deleteSessions = ::deleteSessionsAndNavigate,
-        configureChatPersona = viewModel::configureChatPersona,
-        configureGroupMembers = viewModel::configureGroupChatMembers,
-        selectGalleryPersona = viewModel::selectGalleryPersonaForCurrentChat,
-        autoFillChatPersona = viewModel::autoFillChatPersona,
-        saveGroupAnnouncement = viewModel::setGroupChatAnnouncement,
-        undoPersonaCorrection = viewModel::undoChatPersonaCorrection,
         setPlanMode = viewModel::setPlanMode,
         approve = viewModel::approve,
         deny = viewModel::deny,
@@ -553,15 +453,12 @@ fun LocalHarnessScreen(
         turnUsage = viewModel::turnUsage,
         requestUsage = viewModel::requestUsage,
     )
-    val chatActions = LocalChatFeatureUiActions(
+    val libraryActions = LocalLibraryFeatureUiActions(
         personaPresets = viewModel.personaPresets,
         diaryEntries = viewModel::diaryEntries,
         correctDiaryEntry = viewModel::correctDiaryEntry,
         deactivateDiaryEntry = viewModel::deactivateDiaryEntry,
-        hasUnsavedCurrentPersona = viewModel::hasUnsavedCurrentPersona,
-        currentGalleryHasUnsavedChanges = viewModel::currentGalleryHasUnsavedChanges,
         reloadGallery = viewModel::reloadGallery,
-        saveCurrentToGallery = viewModel::saveCurrentToGallery,
         galleryHistory = viewModel::galleryHistory,
         editGalleryStoryDetails = viewModel::editGalleryStoryDetails,
         renameGalleryStory = viewModel::renameGalleryStory,
@@ -569,13 +466,11 @@ fun LocalHarnessScreen(
         applyGallerySuggestions = viewModel::applyGallerySuggestions,
         deleteGalleryEntry = viewModel::deleteGalleryEntry,
         deleteGalleryStory = viewModel::deleteGalleryStory,
-        deleteGalleryHistoryMessage = viewModel::deleteGalleryHistoryMessage,
         exportGalleryPersona = viewModel::exportGalleryPersona,
         importGalleryPersona = viewModel::importGalleryPersona,
         installPersonaPreset = viewModel::installPersonaPreset,
         setGalleryPortrait = viewModel::setGalleryPortrait,
         removeGalleryPortrait = viewModel::removeGalleryPortrait,
-        startFromGallery = viewModel::startFromGallery,
     )
     val workActions = LocalWorkFeatureUiActions(
         workState = viewModel.workState,
@@ -628,10 +523,7 @@ fun LocalHarnessScreen(
     val automationActions = LocalAutomationFeatureUiActions(
         switchSession = { switchToSessionAndShowConversation(it) },
     )
-    val activeConversationState = when (shell.usageMode) {
-        LocalUsageMode.CHAT -> viewModel.chatSurfaceState
-        LocalUsageMode.WORK -> viewModel.workSurfaceState
-    }
+    val activeConversationState = viewModel.workSurfaceState
 
     val featureContributions = listOf(
         localShellFeatureUiContribution(
@@ -639,7 +531,6 @@ fun LocalHarnessScreen(
             state = activeConversationState,
             activeModelProfile = activeModelProfile,
             sendFeedback = sendFeedback,
-            gallery = gallery,
             transcriptHistory = transcriptHistory,
             transcriptJumpTarget = diarySourceMessageId.takeIf(String::isNotBlank)?.let { messageId ->
                 LocalTranscriptJumpTarget(diarySourceSessionId, messageId)
@@ -650,7 +541,6 @@ fun LocalHarnessScreen(
                     diarySourceMessageId = ""
                 }
             },
-            modeIntro = modeIntro?.let(::LocalModeIntro),
             pinnedSessionIds = pinnedSessionIds,
             sessionTitleOverrides = sessionTitleOverrides,
             actions = shellActions,
@@ -672,23 +562,12 @@ fun LocalHarnessScreen(
                 openGlobalSearchRequest++
                 scope.launch { openDrawerPromptly() }
             },
-            onOpenPersonaGallery = {
-                // Preserve the same unsaved-persona guard used by the drawer.
-                if (viewModel.hasUnsavedCurrentPersona()) {
-                    showPersonaGallerySavePrompt = true
-                } else {
-                    drawerGalleryTargetId = shell.galleryId
-                    drawerGalleryEntryVersion++
-                    pushFeature(LocalFeaturePage.PERSONA_GALLERY)
-                }
-            },
             onOpenNativeDocuments = { showNativeDocuments = true },
             onOpenWorkspaceFiles = {
                 filesMode = LocalFilesMode.WORKSPACE
                 requestedFilePath = null
                 pushFeature(LocalFeaturePage.WORKSPACE)
             },
-            onUseWorkCapability = ::useWorkCapability,
             onLocateMemoryForMessage = { messageId ->
                 memorySourceSessionId = shell.sessionId
                 memorySourceMessageId = messageId
@@ -696,33 +575,25 @@ fun LocalHarnessScreen(
                 settingsEntryRequest++
                 pushFeature(LocalFeaturePage.SETTINGS)
             },
-            onOpenRecallSource = { sourceSessionId, sourceMessageId ->
-                if (sourceSessionId.isNotBlank() && sourceMessageId.isNotBlank()) {
-                    switchToSessionAndShowConversation(sourceSessionId, sourceMessageId = sourceMessageId)
-                }
-            },
             composerHandoff = composerHandoff,
             skillDisplayNames = installedSkillDisplayNames,
             onConsumeComposerHandoff = { composerHandoff = emptyList() },
         ),
-        localChatFeatureUiContribution(
+        localLibraryFeatureUiContribution(
             gallery = gallery,
             initialGalleryEntryId = drawerGalleryTargetId,
             galleryEntryOpenVersion = drawerGalleryEntryVersion,
-            state = viewModel.chatSurfaceState,
-            actions = chatActions,
+            state = viewModel.workSurfaceState,
+            actions = libraryActions,
+            onOpenArchive = { id ->
+                shell.sessions.any { it.id == id && it.isArchivedRecord() } &&
+                    switchToSessionAndShowConversation(id)
+            },
             onNewPersona = { showNewPersona = true },
             onPopFeature = ::popFeature,
-            sessions = shell.sessions,
             onSwitchSession = { sessionId, messageId ->
                 switchToSessionAndShowConversation(sessionId, sourceMessageId = messageId)
             },
-            onSwitchSessionFromDrawer = { switchToSessionAndShowConversation(it, fromDrawer = true) },
-            onOpenGroupSetup = {
-                groupSetupOpenedFromDrawer = true
-                showGroupSetup = true
-            },
-            onPromptPersonaSave = { showPersonaGallerySavePrompt = true },
             onOpenFromDrawer = ::openFeatureFromDrawer,
             onCloseDrawer = { scope.launch { closeDrawerPromptly() } },
         ),
@@ -749,7 +620,7 @@ fun LocalHarnessScreen(
             taskMode = taskMode,
             searchedTaskId = searchedTaskId,
             entryRequest = taskEntryRequest,
-            onCreateViaChat = ::useWorkCapability,
+            onCreateViaChat = ::useCapabilityInConversation,
             actions = automationActions,
             onTaskModeChange = { taskMode = it },
             onPopFeature = ::popFeature,
@@ -758,7 +629,7 @@ fun LocalHarnessScreen(
         ),
         localToolsFeatureUiContribution(
             destination = capabilityDestination,
-            onUseCapability = ::useWorkCapability,
+            onUseCapability = ::useCapabilityInConversation,
             onSettingsDestinationChange = ::prepareSettingsEntry,
             onPushFeature = ::pushFeature,
             onPopFeature = { capabilityDestination = CapabilityDestination.OVERVIEW; popFeature() },
@@ -784,9 +655,7 @@ fun LocalHarnessScreen(
             searchedTaskId = null
             taskEntryRequest++
         }
-        if (entry == LocalFeatureDrawerEntry.PERSONA_GALLERY ||
-            entry == LocalFeatureDrawerEntry.PERSONA_GALLERY_CONTINUE
-        ) {
+        if (entry == LocalFeatureDrawerEntry.PERSONA_GALLERY) {
             // All ordinary gallery entries must clear a previous search's selected persona.
             // Only the explicit search-result entry carries its own target.
             drawerGalleryTargetId = galleryTargetId
@@ -810,34 +679,6 @@ fun LocalHarnessScreen(
         if (restoredOrigin != drawerFeatureOriginStack) drawerFeatureOriginStack = restoredOrigin
     }
 
-    LaunchedEffect(modeIntro) { if (modeIntro != null) { delay(6_000); modeIntro = null } }
-
-    LaunchedEffect(pendingUsageMode, shell.loading, shell.usageMode) {
-        val pending = pendingUsageMode ?: return@LaunchedEffect
-        when {
-            shell.usageMode == pending && !shell.loading -> pendingUsageMode = null
-            !shell.loading -> {
-                // A rejected/no-op transition should not leave the sidebar showing a phantom mode.
-                // Give the runtime transition one frame window to publish loading=true before rolling back.
-                delay(250)
-                if (!shell.loading && shell.usageMode != pending) pendingUsageMode = null
-            }
-        }
-    }
-
-    LaunchedEffect(workCapabilityConfirmed, pendingUsageMode, shell.loading, shell.usageMode, shell.sessionId) {
-        val prompt = pendingWorkCapability ?: return@LaunchedEffect
-        if (!workCapabilityConfirmed) return@LaunchedEffect
-        if (shell.usageMode == LocalUsageMode.WORK && !shell.loading) {
-            handoffWorkCapability(prompt)
-            pendingWorkCapability = null
-            workCapabilityConfirmed = false
-        } else if (pendingUsageMode == null && !shell.loading) {
-            workCapabilityConfirmed = false
-            workCapabilityFailed = true
-        }
-    }
-
     LaunchedEffect(shell.sessionId) {
         viewModel.prepareTranscriptHistory(shell.sessionId)
     }
@@ -850,32 +691,6 @@ fun LocalHarnessScreen(
         }
     }
 
-    fun switchUsageMode(target: LocalUsageMode) {
-        val returningFromGroupToSingle =
-            target == LocalUsageMode.CHAT &&
-                shell.usageMode == LocalUsageMode.CHAT &&
-                shell.groupChat.enabled
-        if (target == shell.usageMode && !returningFromGroupToSingle && !shell.loading) {
-            // This tap must cancel a previously queued switch back to the other mode.
-            drawerModeSwitchTarget = null
-            viewModel.switchUsageMode(target)
-            return
-        }
-        if (target != shell.usageMode) {
-            val key = "shown_" + target.name.lowercase()
-            if (!modeIntroPreferences.getBoolean(key, false)) {
-                modeIntroPreferences.edit().putBoolean(key, true).apply()
-                modeIntro = target
-            }
-        }
-        // Changing a mode tab filters the drawer's content, not the current feature page.
-        // The session behind the drawer still changes, but the drawer stays visible.
-        drawerModeSwitchTarget = target
-        // Work capability handoff owns pendingUsageMode; ordinary taps use the
-        // runtime navigation inbox, keeping the drawer tied to the real session.
-        viewModel.switchUsageMode(target)
-    }
-
     LaunchedEffect(requestedSessionId, shell.sessions, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
         if (shell.loading || shell.sessionId.isBlank()) return@LaunchedEffect
@@ -884,7 +699,7 @@ fun LocalHarnessScreen(
             targetSessionId = target,
             sessions = shell.sessions,
             onConsumed = onSessionRequestConsumed,
-            switchSession = { viewModel.switchSession(it) },
+            switchSession = { switchToSessionAndShowConversation(it) },
         )
         if (!accepted) {
             android.widget.Toast.makeText(
@@ -951,13 +766,10 @@ fun LocalHarnessScreen(
     // V5: only the mobile/tablet presentation is modal. At >=1024dp, real
     // sessions and business routes remain reachable through a persistent 258dp rail.
     val syDrawerContent: @Composable () -> Unit = {
-            LocalModeDrawer(
+            LocalSessionDrawer(
                 currentSessionId = shell.sessionId,
                 sessions = shell.sessions,
                 gallery = gallery,
-                usageMode = localHarnessDrawerUsageMode(shell.usageMode, pendingUsageMode),
-                modeSwitchEnabled = shell.sessionId.isNotBlank() &&
-                    localHarnessModeSwitchEnabled(shell.usageMode, shell.running),
                 drawerOpen = syWideViewport || drawerState.targetValue == DrawerValue.Open || drawerState.isOpen,
                 globalSearchOpenRequest = openGlobalSearchRequest,
                 pinnedSessionIds = pinnedSessionIds,
@@ -968,18 +780,7 @@ fun LocalHarnessScreen(
                 onDeleteSection = viewModel::deleteSessionSection,
                 onMoveSection = viewModel::moveSessionSection,
                 onAssignSessionSection = viewModel::assignSessionSection,
-                currentGalleryId = shell.galleryId,
-                currentGalleryStoryId = shell.galleryStoryId,
-                currentPersonaName = shell.chatPersona.name,
-                currentPersonaIdentity = shell.chatPersona.coreIdentity,
-                workModelLabel = activeModelProfile?.displayName
-                    ?: activeModelProfile?.model
-                    ?: stringResource(R.string.local_model_setup),
-                groupChatEnabled = shell.groupChat.enabled,
                 running = shell.running,
-                onUsageModeChange = {
-                    switchUsageMode(it)
-                },
                 onNewSession = {
                     scope.launch { closeDrawerPromptly() }
                     newSessionOpenedFromDrawer = true
@@ -1006,7 +807,6 @@ fun LocalHarnessScreen(
                     filesMode = LocalFilesMode.WORKSPACE
                     requestedFilePath = path
                 },
-                onOpenGroupChat = { openDrawerEntry(LocalFeatureDrawerEntry.GROUP_CHAT) },
                 onOpenPersonaGallery = {
                     openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY)
                 },
@@ -1115,15 +915,9 @@ fun LocalHarnessScreen(
     } else if (presentFirstLaunch) {
         FirstLaunchOnboarding(
             onSkip = ::finishFirstLaunch,
-            onStart = { selectedMode ->
+            onStart = { finishFirstLaunch() },
+            onConfigureModel = {
                 finishFirstLaunch()
-                if (selectedMode != shell.usageMode) viewModel.switchUsageMode(selectedMode)
-            },
-            onConfigureModel = { selectedMode ->
-                onboardingModeAfterSettings = selectedMode
-                finishFirstLaunch()
-                // Model settings are global. Switching sessions here would complete later
-                // and reset navigation after the user has already entered configuration.
                 prepareSettingsEntry(SettingsDestination.MODELS)
                 pushFeature(LocalFeaturePage.SETTINGS)
             },
@@ -1143,7 +937,8 @@ fun LocalHarnessScreen(
                 ) {
                     Text(stringResource(R.string.sy_v5_session_current), color = syInk.text, style = SyType.headline17)
                     Text(
-                        text = shell.chatPersona.name.ifBlank { stringResource(R.string.sy_v5_persona_unbound) },
+                        text = sessionTitleOverrides[shell.sessionId]
+                            ?: shell.sessions.firstOrNull { it.id == shell.sessionId }?.title.orEmpty(),
                         color = syInk.secondaryText,
                         style = SyType.std14,
                     )
@@ -1152,11 +947,6 @@ fun LocalHarnessScreen(
                             ?: activeModelProfile?.model
                             ?: stringResource(R.string.sy_v5_model_unconfigured),
                         color = syInk.tertiaryText,
-                        style = SyType.small13,
-                    )
-                    Text(
-                        text = if (shell.usageMode == LocalUsageMode.CHAT) stringResource(R.string.sy_v5_chat_mode) else stringResource(R.string.sy_v5_work_mode),
-                        color = syInk.secondaryText,
                         style = SyType.small13,
                     )
                     SyButton(
@@ -1189,248 +979,53 @@ fun LocalHarnessScreen(
         }
     }
 
-    if (pendingWorkCapability != null && !workCapabilityConfiguring) {
-        val handoffQuery = workHandoffSearch.trim()
-        val handoffSource = workHandoffSourceSessionId
-        val visibleSession = shell.sessionId
-        val archive = rememberWorkHandoffArchive(
-            sourceSessionId = handoffSource,
-            query = handoffQuery,
-            enabled = handoffSource == visibleSession,
-            search = viewModel::searchWorkHandoff,
-        )
-        val loadedMessages = if (workHandoffSourceSessionId == shell.sessionId &&
-            transcriptHistory.sessionId == shell.sessionId
-        ) workHandoffDialogueCandidates(transcriptHistory.olderMessages, chatSurface.messages)
-        else if (workHandoffSourceSessionId == shell.sessionId)
-            workHandoffDialogueCandidates(emptyList(), chatSurface.messages)
-        else emptyList()
-        LocalWorkCapabilitySheet(
-            switching = workCapabilityConfirmed || workHandoffSubmitting,
-            failed = workCapabilityFailed,
-            enabled = !shell.loading && localHarnessModeSwitchEnabled(shell.usageMode, shell.running),
-            prompt = pendingWorkCapability.orEmpty(),
-            summary = workHandoffSummary,
-            selectableMessages = loadedMessages,
-            archivedMatches = archive.matches,
-            selectedMessageIds = workHandoffMessageIds,
-            onSelectedMessageIdsChange = { workHandoffMessageIds = it },
-            messageSearch = workHandoffSearch,
-            onMessageSearchChange = { workHandoffSearch = it },
-            hasEarlierMessages = workHandoffSourceSessionId == shell.sessionId &&
-                transcriptHistory.sessionId == shell.sessionId && transcriptHistory.hasMore,
-            loadingEarlierMessages = transcriptHistory.loading,
-            archiveSearchError = archive.error,
-            archiveSearching = archive.loading,
-            onLoadMoreArchive = archive.loadMore,
-            onLoadEarlierMessages = {
-                if (workHandoffSourceSessionId == shell.sessionId) {
-                    scope.launch { viewModel.loadOlderTranscript(workHandoffSourceSessionId) }
-                }
-            },
-            capabilities = viewModel.workHandoffCapabilityReadiness(
-                task = pendingWorkCapability.orEmpty(),
-                githubConfigured = githubConfiguredForHandoff,
-                networkSearchEnabled = networkSearchEnabled,
-                modelConfigured = chatSurface.configured,
-                mcpToolsAvailable = externalReadinessForHandoff.first,
-                pluginsInstalled = externalReadinessForHandoff.second,
-                accessibilityActive = deviceReadinessForHandoff.first,
-                notificationAccessActive = deviceReadinessForHandoff.second,
-            ),
-            onPromptChange = { pendingWorkCapability = it },
-            onSummaryChange = { workHandoffSummary = it },
-            onConfigureCapabilities = { kind ->
-                capabilityDestination = when (kind) {
-                    LocalTaskCapabilityKind.GITHUB -> CapabilityDestination.GITHUB
-                    LocalTaskCapabilityKind.MCP -> CapabilityDestination.MCP
-                    LocalTaskCapabilityKind.PLUGINS -> CapabilityDestination.PLUGINS
-                    LocalTaskCapabilityKind.WEB_SEARCH -> CapabilityDestination.SETTINGS
-                    else -> CapabilityDestination.OVERVIEW
-                }
-                workCapabilityConfiguring = true
-                pushFeature(LocalFeaturePage.TOOLS)
-            },
-            onRefreshCapabilities = { workCapabilityOpenVersion += 1 },
-            onConfigureModel = {
-                workCapabilityConfiguring = true
-                prepareSettingsEntry(SettingsDestination.MODELS)
-                pushFeature(LocalFeaturePage.SETTINGS)
-            },
-            onConfigureDevice = {
-                workCapabilityConfiguring = true
-                prepareSettingsEntry(SettingsDestination.PERMISSIONS)
-                pushFeature(LocalFeaturePage.SETTINGS)
-            },
-            onContinue = {
-                workCapabilityFailed = false
-                workHandoffSubmitting = true
-                val ids = workHandoffMessageIds.toList()
-                val summary = workHandoffSummary
-                scope.launch {
-                    try {
-                        val live = chatSurface.messages
-                        val liveIds = live.mapTo(hashSetOf()) { it.id }
-                        val archived = viewModel.loadWorkHandoffReferences(handoffSource, ids.toSet() - liveIds)
-                        val candidates = workHandoffDialogueCandidates(archived, live)
-                        check(ids.all { selected -> candidates.any { it.id == selected } }) {
-                            "所选消息已变化，请重新选择"
-                        }
-                        val documentPath = if (ids.isEmpty()) null else {
-                            val fullText = workHandoffFullDocument(handoffSource, candidates, ids)
-                            viewModel.saveWorkHandoffDocument(handoffSource, fullText)
-                        }
-                        workCapabilityConfirmed = viewModel.createWorkContinuation(
-                            handoffSource,
-                            workHandoffSummaryWithSelectedMessages(
-                                summary, handoffSource, candidates, ids,
-                                fullTextReference = documentPath,
-                            ),
-                        )
-                        if (workCapabilityConfirmed) pendingUsageMode = LocalUsageMode.WORK
-                        else workCapabilityFailed = true
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        workCapabilityFailed = true
-                        android.widget.Toast.makeText(context, error.message ?: "无法读取所选消息",
-                            android.widget.Toast.LENGTH_SHORT).show()
-                    } finally {
-                        workHandoffSubmitting = false
-                    }
-                }
-            },
-            onDismiss = {
-                pendingWorkCapability = null
-                workCapabilityConfirmed = false
-            },
-        )
-    }
-
     fun dismissNewSessionMode() {
         showNewSessionMode = false
         reopenDrawerWhenModalReturns(newSessionOpenedFromDrawer)
         newSessionOpenedFromDrawer = false
     }
 
-    if (showNewSessionMode) {
-        if (shell.usageMode == LocalUsageMode.CHAT) {
-            ChatNextNewSessionSheet(
-                onDismiss = ::dismissNewSessionMode,
-                onFreeChat = {
-                    if (viewModel.createSingleChatSession()) {
-                        showNewSessionMode = false
-                        conversationOpenedFromDrawer = newSessionOpenedFromDrawer
-                        newSessionOpenedFromDrawer = false
-                    }
-                },
-                onChoosePersona = {
-                    // Selecting a character happens in the existing gallery's story
-                    // flow. Do not allocate a blank Chat Session before selection.
-                    showNewSessionMode = false
-                    newSessionOpenedFromDrawer = false
-                    if (viewModel.hasUnsavedCurrentPersona()) {
-                        showPersonaGallerySavePrompt = true
-                    } else {
-                        drawerGalleryTargetId = null
-                        drawerGalleryEntryVersion++
-                        pushFeature(LocalFeaturePage.PERSONA_GALLERY)
-                    }
-                },
-                onNewGroup = {
-                    showNewSessionMode = false
-                    groupSetupOpenedFromDrawer = newSessionOpenedFromDrawer
-                    newSessionOpenedFromDrawer = false
-                    showGroupSetup = true
-                },
-                onContinueCurrent = {
-                    if (viewModel.createSession(LocalConversationMode.CONTINUATION)) {
-                        showNewSessionMode = false
-                        conversationOpenedFromDrawer = newSessionOpenedFromDrawer
-                        newSessionOpenedFromDrawer = false
-                    }
-                },
-                canContinueCurrent = chatSurface.messages.any { it.role == "user" || it.role == "assistant" },
-            )
-        } else {
-            NewSessionModeDialog(
-                usageMode = shell.usageMode,
-                onDismiss = ::dismissNewSessionMode,
-                onSelect = { mode ->
-                    if (viewModel.createSession(mode)) {
-                        showNewSessionMode = false
-                        conversationOpenedFromDrawer = newSessionOpenedFromDrawer
-                        newSessionOpenedFromDrawer = false
+    archiveSessionId?.let { id ->
+        val record = shell.sessions.firstOrNull { it.id == id && it.isArchivedRecord() }
+        if (record != null) {
+            ArchivedSessionSheet(
+                sessionId = id,
+                title = sessionTitleOverrides[id] ?: record.title,
+                read = viewModel::archivedPage,
+                onDismiss = { archiveSessionId = null },
+                onNewSession = {
+                    if (viewModel.createSession(LocalConversationMode.INDEPENDENT)) {
+                        archiveSessionId = null
+                        resetFeatureNavigation()
                     }
                 },
             )
+        } else if (!shell.loading) {
+            LaunchedEffect(id) { archiveSessionId = null }
         }
     }
+    if (showNewSessionMode) {
+        NewSessionModeDialog(
+            onDismiss = ::dismissNewSessionMode,
+            onSelect = { mode ->
+                if (viewModel.createSession(mode)) {
+                    showNewSessionMode = false
+                    conversationOpenedFromDrawer = newSessionOpenedFromDrawer
+                    newSessionOpenedFromDrawer = false
+                }
+            },
+        )
+    }
 
-    if (showNewPersona && shell.usageMode == LocalUsageMode.CHAT) {
+    if (showNewPersona) {
         ChatPersonaDialog(
             profile = remember { PersonaProfile(name = "") },
             onSave = { profile -> viewModel.createGalleryPersona(profile).map { Unit } },
             onAutoFill = viewModel::autoFillNewPersona,
             onDismiss = {
                 showNewPersona = false
-                if (returnToGroupAfterPersona) {
-                    returnToGroupAfterPersona = false
-                    showGroupSetup = true
-                }
             },
             creatingNew = true,
-        )
-    }
-
-    if (showGroupSetup) {
-        GroupChatMemberPickerSheet(
-            entries = gallery,
-            currentIds = emptyList(),
-            enabled = !shell.loading && !shell.running,
-            onCreatePersona = {
-                showGroupSetup = false
-                returnToGroupAfterPersona = true
-                showNewPersona = true
-            },
-            onSave = { ids ->
-                val created = viewModel.createGroupChatSession(ids)
-                if (created) {
-                    showGroupSetup = false
-                    conversationOpenedFromDrawer = groupSetupOpenedFromDrawer
-                    groupSetupOpenedFromDrawer = false
-                    // Wait for the committed group session before resetting feature navigation.
-                }
-                created
-            },
-            onDismiss = {
-                showGroupSetup = false
-                reopenDrawerWhenModalReturns(groupSetupOpenedFromDrawer)
-                groupSetupOpenedFromDrawer = false
-            },
-        )
-    }
-
-    if (showPersonaGallerySavePrompt && shell.usageMode == LocalUsageMode.CHAT) {
-        PersonaGallerySavePromptDialog(
-            persona = shell.chatPersona,
-            isUpdate = viewModel.currentGalleryNeedsUpdate(),
-            canSave = !shell.loading && !shell.running,
-            onSaveCurrent = {
-                viewModel.saveCurrentToGallery(
-                    notes = "",
-                    existingId = shell.galleryId,
-                    existingStoryId = shell.galleryStoryId,
-                )
-            },
-            onContinue = {
-                showPersonaGallerySavePrompt = false
-                openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY_CONTINUE)
-            },
-            onDismiss = {
-                showPersonaGallerySavePrompt = false
-                reopenDrawerWhenModalReturns(true)
-            },
         )
     }
 

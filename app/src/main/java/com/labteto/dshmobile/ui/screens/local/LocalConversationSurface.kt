@@ -1,10 +1,6 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import com.shenyan.designsystem.components.SyUndoSnackbarHost
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarDuration
 import com.shenyan.designsystem.foundation.SyMetric
 
 import com.shenyan.designsystem.components.SyMaterialTier
@@ -86,11 +82,6 @@ import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.local.chat.ChatContextState
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.presentation.chatBranchInfoIndex
-import com.labteto.dshmobile.local.presentation.isUnboundChatPersona
 import com.labteto.dshmobile.local.model.LocalHarnessStreamingState
 import com.labteto.dshmobile.local.model.LocalMediaRevisionDraft
 import com.labteto.dshmobile.local.model.visibleAssistantText
@@ -148,8 +139,6 @@ internal fun localComposerAttachmentFailureMessage(error: Exception, fallback: S
     if (error is java.io.IOException || error is SecurityException) fallback
     else error.message ?: fallback
 
-/** Optional introduction is wrapped so Compose never tracks a nullable enum via ordinal(). */
-internal data class LocalModeIntro(val usageMode: LocalUsageMode)
 internal data class LocalTranscriptJumpTarget(val sessionId: String, val messageId: String)
 
 /** Parameter boundary for the 61-argument Compose shell. Keeps the original public
@@ -165,14 +154,13 @@ internal class LocalConversationSurfaceArgs(
     val activeModelProfile: LocalModelProfile?,
     val sendFeedback: LocalSendFeedbackState,
     val streamingState: StateFlow<LocalHarnessStreamingState>,
-    val gallery: List<PersonaGalleryEntry>,
     val transcriptHistory: LocalTranscriptHistoryState,
     val transcriptJumpTarget: LocalTranscriptJumpTarget?,
     val onTranscriptJumpConsumed: (LocalTranscriptJumpTarget) -> Unit,
-    val modeIntro: LocalModeIntro?,
     val onConfigure: () -> Unit,
     val onSelectModel: (String) -> Unit,
     val onSend: (String, List<LocalImportedAttachment>) -> LocalSendResult,
+    val onSendTask: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     val onSendTeam: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     val onTeamMemberOutput: (String) -> String,
     val onSendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
@@ -180,31 +168,18 @@ internal class LocalConversationSurfaceArgs(
     val onStopTeam: suspend () -> LocalWorkUiActionResult,
     val onEditAndResend: suspend (String, String) -> LocalChatUserEditResult,
     val onLocateMemoryForMessage: (String) -> Unit,
-    val onReadChatRecallEvidence: (String) -> List<com.labteto.dshmobile.local.chat.ChatRecallEvidence>,
-    val onOpenRecallSource: (String, String) -> Unit,
-    val onSelectMessageVariant: suspend (String, Int) -> Boolean,
     val onRegenerate: (String) -> Boolean,
-    val onRetryFailedGroupReply: (String) -> Boolean,
-    val onResumeGroupPending: () -> Boolean,
-    val onGenerateReplySuggestions: suspend () -> Boolean,
     val onSampleSession: (suspend (String, String) -> com.labteto.dshmobile.local.model.LocalConversationSampleResult)?,
     val searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     val onLoadOlderTranscript: suspend (String) -> Result<Int>,
     val onImportAttachment: suspend (android.net.Uri) -> LocalImportedAttachment,
     val onStop: () -> Unit,
     val onNewSession: () -> Unit,
-    val onExitGroupChat: () -> Unit,
     val sessionTitle: String,
     val sessionPinned: Boolean,
     val onTogglePinSession: () -> Unit,
     val onRenameSession: (String) -> Boolean,
     val onDeleteSession: () -> Unit,
-    val onConfigureChatPersona: suspend (PersonaProfile) -> Result<Unit>,
-    val onConfigureGroupMembers: (List<String>) -> Boolean,
-    val onSelectGalleryPersona: (String) -> Boolean,
-    val onAutoFillChatPersona: suspend (PersonaProfile, String) -> Result<PersonaProfile>,
-    val onSaveGroupAnnouncement: suspend (String) -> Result<Unit>,
-    val onUndoPersonaCorrection: (Long, String, String) -> Unit,
     val onPlanModeChange: (Boolean) -> Unit,
     val onApprove: (String) -> Unit,
     val onDeny: (String) -> Unit,
@@ -218,10 +193,8 @@ internal class LocalConversationSurfaceArgs(
     val onConsumeComposerHandoff: () -> Unit,
     val onOpenDrawer: (() -> Unit)?,
     val onOpenGlobalSearch: () -> Unit,
-    val onOpenPersonaGallery: () -> Unit,
     val onOpenWorkspaceFiles: () -> Unit,
     val onOpenNativeDocuments: () -> Unit,
-    val onUseWorkCapability: ((String) -> Unit)?,
     val usageRevision: StateFlow<Long>?,
     val loadTurnSummaries: (String) -> Map<String, com.labteto.dshmobile.local.TokenUsageAggregate>,
     val loadTurnUsage: (String, String) -> com.labteto.dshmobile.local.TokenUsageGroupDetail?,
@@ -238,14 +211,13 @@ internal fun LocalConversationSurface(
     activeModelProfile: LocalModelProfile?,
     sendFeedback: LocalSendFeedbackState,
     streamingState: StateFlow<LocalHarnessStreamingState>,
-    gallery: List<PersonaGalleryEntry>,
     transcriptHistory: LocalTranscriptHistoryState,
     transcriptJumpTarget: LocalTranscriptJumpTarget? = null,
     onTranscriptJumpConsumed: (LocalTranscriptJumpTarget) -> Unit = {},
-    modeIntro: LocalModeIntro?,
     onConfigure: () -> Unit,
     onSelectModel: (String) -> Unit,
     onSend: (String, List<LocalImportedAttachment>) -> LocalSendResult,
+    onSendTask: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     onSendTeam: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     onTeamMemberOutput: (String) -> String,
     onSendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
@@ -253,31 +225,18 @@ internal fun LocalConversationSurface(
     onStopTeam: suspend () -> LocalWorkUiActionResult,
     onEditAndResend: suspend (String, String) -> LocalChatUserEditResult,
     onLocateMemoryForMessage: (String) -> Unit = {},
-    onReadChatRecallEvidence: (String) -> List<com.labteto.dshmobile.local.chat.ChatRecallEvidence> = { emptyList() },
-    onOpenRecallSource: (String, String) -> Unit = { _, _ -> },
-    onSelectMessageVariant: suspend (String, Int) -> Boolean,
     onRegenerate: (String) -> Boolean,
-    onRetryFailedGroupReply: (String) -> Boolean = { false },
-    onResumeGroupPending: () -> Boolean = { false },
-    onGenerateReplySuggestions: suspend () -> Boolean,
     onSampleSession: (suspend (String, String) -> com.labteto.dshmobile.local.model.LocalConversationSampleResult)? = null,
     searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     onLoadOlderTranscript: suspend (String) -> Result<Int>,
     onImportAttachment: suspend (android.net.Uri) -> LocalImportedAttachment,
     onStop: () -> Unit,
     onNewSession: () -> Unit,
-    onExitGroupChat: () -> Unit,
     sessionTitle: String,
     sessionPinned: Boolean,
     onTogglePinSession: () -> Unit,
     onRenameSession: (String) -> Boolean,
     onDeleteSession: () -> Unit,
-    onConfigureChatPersona: suspend (PersonaProfile) -> Result<Unit>,
-    onConfigureGroupMembers: (List<String>) -> Boolean,
-    onSelectGalleryPersona: (String) -> Boolean,
-    onAutoFillChatPersona: suspend (PersonaProfile, String) -> Result<PersonaProfile>,
-    onSaveGroupAnnouncement: suspend (String) -> Result<Unit>,
-    onUndoPersonaCorrection: (Long, String, String) -> Unit,
     onPlanModeChange: (Boolean) -> Unit,
     onApprove: (String) -> Unit,
     onDeny: (String) -> Unit,
@@ -291,10 +250,8 @@ internal fun LocalConversationSurface(
     onConsumeComposerHandoff: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
     onOpenGlobalSearch: () -> Unit = {},
-    onOpenPersonaGallery: () -> Unit = {},
     onOpenWorkspaceFiles: () -> Unit = {},
     onOpenNativeDocuments: () -> Unit = {},
-    onUseWorkCapability: ((String) -> Unit)? = null,
     usageRevision: StateFlow<Long>? = null,
     loadTurnSummaries: (String) -> Map<String, com.labteto.dshmobile.local.TokenUsageAggregate> = { emptyMap() },
     loadTurnUsage: (String, String) -> com.labteto.dshmobile.local.TokenUsageGroupDetail? = { _, _ -> null },
@@ -309,14 +266,13 @@ internal fun LocalConversationSurface(
         activeModelProfile = activeModelProfile,
         sendFeedback = sendFeedback,
         streamingState = streamingState,
-        gallery = gallery,
         transcriptHistory = transcriptHistory,
         transcriptJumpTarget = transcriptJumpTarget,
         onTranscriptJumpConsumed = onTranscriptJumpConsumed,
-        modeIntro = modeIntro,
         onConfigure = onConfigure,
         onSelectModel = onSelectModel,
         onSend = onSend,
+        onSendTask = onSendTask,
         onSendTeam = onSendTeam,
         onTeamMemberOutput = onTeamMemberOutput,
         onSendTeamMemberMessage = onSendTeamMemberMessage,
@@ -324,31 +280,18 @@ internal fun LocalConversationSurface(
         onStopTeam = onStopTeam,
         onEditAndResend = onEditAndResend,
         onLocateMemoryForMessage = onLocateMemoryForMessage,
-        onReadChatRecallEvidence = onReadChatRecallEvidence,
-        onOpenRecallSource = onOpenRecallSource,
-        onSelectMessageVariant = onSelectMessageVariant,
         onRegenerate = onRegenerate,
-        onRetryFailedGroupReply = onRetryFailedGroupReply,
-        onResumeGroupPending = onResumeGroupPending,
-        onGenerateReplySuggestions = onGenerateReplySuggestions,
         onSampleSession = onSampleSession,
         searchTranscript = searchTranscript,
         onLoadOlderTranscript = onLoadOlderTranscript,
         onImportAttachment = onImportAttachment,
         onStop = onStop,
         onNewSession = onNewSession,
-        onExitGroupChat = onExitGroupChat,
         sessionTitle = sessionTitle,
         sessionPinned = sessionPinned,
         onTogglePinSession = onTogglePinSession,
         onRenameSession = onRenameSession,
         onDeleteSession = onDeleteSession,
-        onConfigureChatPersona = onConfigureChatPersona,
-        onConfigureGroupMembers = onConfigureGroupMembers,
-        onSelectGalleryPersona = onSelectGalleryPersona,
-        onAutoFillChatPersona = onAutoFillChatPersona,
-        onSaveGroupAnnouncement = onSaveGroupAnnouncement,
-        onUndoPersonaCorrection = onUndoPersonaCorrection,
         onPlanModeChange = onPlanModeChange,
         onApprove = onApprove,
         onDeny = onDeny,
@@ -362,10 +305,8 @@ internal fun LocalConversationSurface(
         onConsumeComposerHandoff = onConsumeComposerHandoff,
         onOpenDrawer = onOpenDrawer,
         onOpenGlobalSearch = onOpenGlobalSearch,
-        onOpenPersonaGallery = onOpenPersonaGallery,
         onOpenWorkspaceFiles = onOpenWorkspaceFiles,
         onOpenNativeDocuments = onOpenNativeDocuments,
-        onUseWorkCapability = onUseWorkCapability,
         usageRevision = usageRevision,
         loadTurnSummaries = loadTurnSummaries,
         loadTurnUsage = loadTurnUsage,
@@ -389,15 +330,14 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val activeModelProfile = args.activeModelProfile
     val sendFeedback = args.sendFeedback
     val streamingState = args.streamingState
-    val gallery = args.gallery
     val transcriptHistory = args.transcriptHistory
     var searchJumpTarget by remember(state.sessionId) { mutableStateOf<LocalTranscriptJumpTarget?>(null) }
     val transcriptJumpTarget = searchJumpTarget ?: args.transcriptJumpTarget
     val onTranscriptJumpConsumed = args.onTranscriptJumpConsumed
-    val modeIntro = args.modeIntro
     val onConfigure = args.onConfigure
     val onSelectModel = args.onSelectModel
     val onSend = args.onSend
+    val onSendTask = args.onSendTask
     val onSendTeam = args.onSendTeam
     val onTeamMemberOutput = args.onTeamMemberOutput
     val onSendTeamMemberMessage = args.onSendTeamMemberMessage
@@ -405,30 +345,17 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val onStopTeam = args.onStopTeam
     val onEditAndResend = args.onEditAndResend
     val onLocateMemoryForMessage = args.onLocateMemoryForMessage
-    val onReadChatRecallEvidence = args.onReadChatRecallEvidence
-    val onOpenRecallSource = args.onOpenRecallSource
-    val onSelectMessageVariant = args.onSelectMessageVariant
     val onRegenerate = args.onRegenerate
-    val onRetryFailedGroupReply = args.onRetryFailedGroupReply
-    val onResumeGroupPending = args.onResumeGroupPending
-    val onGenerateReplySuggestions = args.onGenerateReplySuggestions
     val onSampleSession = args.onSampleSession
     val onLoadOlderTranscript = args.onLoadOlderTranscript
     val onImportAttachment = args.onImportAttachment
     val onStop = args.onStop
     val onNewSession = args.onNewSession
-    val onExitGroupChat = args.onExitGroupChat
     val sessionTitle = args.sessionTitle
     val sessionPinned = args.sessionPinned
     val onTogglePinSession = args.onTogglePinSession
     val onRenameSession = args.onRenameSession
     val onDeleteSession = args.onDeleteSession
-    val onConfigureChatPersona = args.onConfigureChatPersona
-    val onConfigureGroupMembers = args.onConfigureGroupMembers
-    val onSelectGalleryPersona = args.onSelectGalleryPersona
-    val onAutoFillChatPersona = args.onAutoFillChatPersona
-    val onSaveGroupAnnouncement = args.onSaveGroupAnnouncement
-    val onUndoPersonaCorrection = args.onUndoPersonaCorrection
     val onPlanModeChange = args.onPlanModeChange
     val onApprove = args.onApprove
     val onDeny = args.onDeny
@@ -442,18 +369,16 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val onConsumeComposerHandoff = args.onConsumeComposerHandoff
     val onOpenDrawer = args.onOpenDrawer
     val onOpenGlobalSearch = args.onOpenGlobalSearch
-    val onOpenPersonaGallery = args.onOpenPersonaGallery
     val onOpenWorkspaceFiles = args.onOpenWorkspaceFiles
     val onOpenNativeDocuments = args.onOpenNativeDocuments
-    val onUseWorkCapability = args.onUseWorkCapability
     val usageRevision = args.usageRevision
     val loadTurnSummaries = args.loadTurnSummaries
     val loadTurnUsage = args.loadTurnUsage
     val loadUsageRequest = args.loadUsageRequest
 
-    val turnUsage = LocalChatTurnUsageController(
+    val turnUsage = LocalTurnUsageController(
         sessionId = state.sessionId,
-        enabled = state.usageMode == LocalUsageMode.CHAT,
+        enabled = true,
         revision = usageRevision,
         loadSummaries = loadTurnSummaries,
         loadTurn = loadTurnUsage,
@@ -461,8 +386,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     )
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val rootSurfaceColor = colors.rootSurface()
-    // Custom wallpapers remain visible behind the chat toolbar; work mode still gets its
-    // stable root work surface from rootSurfaceColor above.
     // Background is painted once by the app scene, not in a separate header slab.
     val scope = rememberCoroutineScope()
     val appContext = LocalContext.current
@@ -473,9 +396,12 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val performanceCeiling = LocalModelPerformanceControls.state.collectAsStateWithLifecycle().value.temperatureCeiling
     var reasoningMode by remember(state.sessionId, state.usageMode) {
         LocalReasoningControls.attach(appContext)
-        mutableStateOf(LocalReasoningControls.mode(state.sessionId, state.usageMode))
+        mutableStateOf(LocalReasoningControls.mode(state.sessionId))
     }
-    val temperatureUi = localConversationTemperatureUi(activeModelProfile, reasoningMode == LocalReasoningUiMode.FAST)
+    var teamDispatchSelected by rememberSaveable(state.sessionId) { mutableStateOf(false) }
+    val temperatureUi = localConversationTemperatureUi(
+        activeModelProfile, reasoningMode == LocalReasoningUiMode.FAST, withTools = teamDispatchSelected,
+    )
     val workTemperatureRange = temperatureUi.range
     var workTemperatureLevel by remember(state.sessionId, activeModelProfile?.id, workTemperatureRange, performanceCeiling) {
         LocalWorkTemperatureControls.attach(appContext)
@@ -483,8 +409,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             LocalWorkTemperatureControls.level(state.sessionId, workTemperatureRange),
         )
     }
-    var temperatureSaving by remember(state.sessionId) { mutableStateOf(false) }
-    var temperatureSaveFailed by remember(state.sessionId) { mutableStateOf(false) }
     val drafts = rememberSaveable(
         saver = listSaver(
             save = { cache -> cache.save() },
@@ -510,7 +434,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     var mediaInitialKind by rememberSaveable(state.sessionId) {
         mutableStateOf(com.labteto.dshmobile.local.model.LocalMediaKind.IMAGE.name)
     }
-    var teamDispatchSelected by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var teamLaunchPending by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var teamLaunchSawRunning by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var showTeamPanel by rememberSaveable(state.sessionId) { mutableStateOf(false) }
@@ -518,21 +441,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     var approvalNoticeExpanded by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
     val loadedSearchState = rememberV6LoadedConversationSearchState(state.sessionId)
-    var showPersonaPicker by rememberSaveable { mutableStateOf(false) }
-    var showChatStoryContext by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var showChatStoryOverview by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var recallSheetMessageId by rememberSaveable(state.sessionId) { mutableStateOf<String?>(null) }
-    var recallSheetItems by remember(state.sessionId) {
-        mutableStateOf(emptyList<com.labteto.dshmobile.local.chat.ChatRecallEvidence>())
-    }
-    val latestChatSessionId by androidx.compose.runtime.rememberUpdatedState(state.sessionId)
     var showWorkEvidence by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var showCharacterTuning by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var showGroupMemberPicker by rememberSaveable { mutableStateOf(false) }
-    var showGroupAnnouncement by rememberSaveable { mutableStateOf(false) }
-    var showPersonaEditor by rememberSaveable { mutableStateOf(false) }
-    var personaEditorDraft by remember { mutableStateOf<PersonaProfile?>(null) }
-    var showReplySuggestions by rememberSaveable { mutableStateOf(false) }
     var showSessionSample by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var editingUserMessage by remember { mutableStateOf<LocalHarnessMessage?>(null) }
     var renameSessionOpen by rememberSaveable(state.sessionId) { mutableStateOf(false) }
@@ -779,16 +688,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         usageMode = state.usageMode,
         transcriptEmpty = transcriptItems.isEmpty(),
     )
-    val showChatPersonaWelcome = shouldShowChatPersonaWelcome(
-        usageMode = state.usageMode,
-        transcriptEmpty = transcriptItems.isEmpty(),
-        groupChatEnabled = state.groupChat.enabled,
-        personaUnbound = state.chatPersona.isUnboundChatPersona(),
-    )
-    val showEmptyGuide = showEmptyWorkbench || showChatPersonaWelcome
-    val showEmptyGroupSetup = transcriptItems.isEmpty() &&
-        state.usageMode == LocalUsageMode.CHAT && state.groupChat.enabled &&
-        state.groupChat.members.size < 2
     val showStreamingTail = shouldShowWorkStreamingTail(
         running = state.running,
         usageMode = state.usageMode,
@@ -797,50 +696,19 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val transcriptLastListIndex = localTranscriptLastListIndex(
         transcriptItemCount = transcriptItems.size,
         showPagingRow = showTranscriptPagingRow,
-        showEmptyWorkbench = showEmptyGuide,
-        showEmptyGroupSetup = showEmptyGroupSetup,
+        showEmptyWorkbench = showEmptyWorkbench,
+        showEmptyGroupSetup = false,
         showPlanReview = planReview != null,
         showStreamingTail = showStreamingTail,
     )
     val messageEditingEnabled = true
-    val messageBranchingEnabled = state.usageMode == LocalUsageMode.CHAT
-    // One branch lookup index per changed graph; row composition must stay O(1).
-    val branchInfoByMessageId = remember(state.chatBranches, messageBranchingEnabled, state.groupChat.enabled) {
-        if (messageBranchingEnabled && !state.groupChat.enabled) chatBranchInfoIndex(state.chatBranches)
-        else emptyMap()
-    }
     val messageActionsEnabled =
         state.configured &&
             !state.loading &&
             !state.running &&
             state.queuedInputCount == 0
-    val currentGalleryEntry = remember(gallery, state.galleryId) {
-        state.galleryId?.let { id -> gallery.firstOrNull { it.id == id } }
-    }
-    val currentGalleryStory = remember(currentGalleryEntry, state.galleryStoryId) {
-        state.galleryStoryId?.let { id ->
-            currentGalleryEntry?.stories?.firstOrNull { it.id == id }
-        }
-    }
-    LaunchedEffect(
-        state.sessionId,
-        state.usageMode,
-        state.groupChat.enabled,
-        state.groupChat.members.size,
-    ) {
-        if (
-            state.usageMode == LocalUsageMode.CHAT &&
-            state.groupChat.enabled &&
-            state.groupChat.members.size < 2
-        ) {
-            showGroupMemberPicker = true
-        }
-    }
     LaunchedEffect(state.sessionId, state.usageMode) {
-        showReplySuggestions = false
         showSessionSample = false
-        showPersonaPicker = false
-        if (!state.groupChat.enabled) showGroupMemberPicker = false
         editingUserMessage = null
         teamDispatchSelected = false
         teamLaunchPending = false
@@ -965,7 +833,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         scrollHint.hide()
         // Keep the session-scoped cached attachment draft across navigation.
         attachmentError = null
-        showReplySuggestions = false
     }
     LocalTranscriptInitialPositioner(
         sessionId = state.sessionId,
@@ -995,32 +862,18 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     LocalWorkStreamingTailFollower(
         listState = listState,
         enabled = showStreamingTail && !workTailFollowing.value &&
-            (state.usageMode != LocalUsageMode.WORK || !workReaderPaused.value),
+            !workReaderPaused.value,
     )
-    if (state.usageMode == LocalUsageMode.WORK) {
-        LocalWorkTimelineAutoScroller(
-            listState = listState,
-            sessionId = state.sessionId,
-            tailIndex = transcriptLastListIndex,
-            tailKey = if (showStreamingTail) "work-streaming:${state.sessionId}"
-                else transcriptItems.lastOrNull()?.key.orEmpty(),
-            isReady = transcriptInitialPositionReady,
-            isCatchingUp = workTailFollowing,
-            isReaderPaused = workReaderPaused,
-        )
-    } else {
-        // Chat mode retains its established scrolling behavior.
-        var previousChatTailIndex by remember(state.sessionId) { mutableStateOf(-1) }
-        LaunchedEffect(state.messages.size, transcriptItems.size, state.running) {
-            if (transcriptItems.isNotEmpty()) {
-                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                val wasNearTail = previousChatTailIndex < 0 ||
-                    lastVisible >= previousChatTailIndex - 2
-                previousChatTailIndex = transcriptLastListIndex
-                if (wasNearTail && !locatingDiarySource) listState.animateScrollToItem(transcriptLastListIndex)
-            }
-        }
-    }
+    LocalWorkTimelineAutoScroller(
+        listState = listState,
+        sessionId = state.sessionId,
+        tailIndex = transcriptLastListIndex,
+        tailKey = if (showStreamingTail) "work-streaming:${state.sessionId}"
+            else transcriptItems.lastOrNull()?.key.orEmpty(),
+        isReady = transcriptInitialPositionReady,
+        isCatchingUp = workTailFollowing,
+        isReaderPaused = workReaderPaused,
+    )
 
     val toastFeedback = com.labteto.dshmobile.ui.shenyan.rememberSyToast()
     Box(Modifier.fillMaxSize()) {
@@ -1044,81 +897,43 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                     bare = true,
                 )
                 Column(Modifier.weight(1f)) {
-                    if (state.usageMode == LocalUsageMode.CHAT) {
-                        val hasSelectedPersona = !state.chatPersona.isUnboundChatPersona()
-                        val personaDisplayName = if (hasSelectedPersona) {
-                            state.chatPersona.name
-                        } else {
-                            stringResource(R.string.local_chat_no_persona)
-                        }
-                        ChatSurfaceHeader(
-                            personaName = if (state.groupChat.enabled) sessionTitle else personaDisplayName,
-                            portraitPath = currentGalleryEntry?.portraitPath.orEmpty(),
-                            secondary = currentGalleryStory?.title?.takeIf(String::isNotBlank)
-                                ?: if (state.conversationMode == LocalConversationMode.INDEPENDENT) {
-                                    stringResource(R.string.local_new_session_chat_new)
-                                } else {
-                                    localConversationModeLabel(state.conversationMode)
-                                },
-                            groupEnabled = state.groupChat.enabled,
-                            groupMembers = state.groupChat.members,
-                            activeSpeakerName = state.groupActiveSpeakerName,
-                            running = state.running || state.loading,
-                            onContextClick = {
-                                showChatStoryContext = true
-                            },
-                            onExitGroupChat = onExitGroupChat,
-                            onNewSession = onNewSession,
-                            sessionPinned = sessionPinned,
-                            onTogglePin = onTogglePinSession,
-                            onRenameSession = { renameSessionOpen = true },
-                            onDeleteSession = onDeleteSession,
-                            onSearchMessages = if (state.sessionId.isNotBlank() && !state.loading) {
-                                { loadedSearchState.open = true }
-                            } else null,
-                            onOpenSample = onSampleSession?.takeIf {
-                                state.configured && !state.running && !state.loading && state.messages.isNotEmpty()
-                            }?.let { { showSessionSample = true } },
-                        )
-                    } else {
-                        WorkSurfaceHeader(
-                            sessionTitle = sessionTitle,
-                            statusText = when {
-                                state.pendingApproval != null -> "等待工具授权"
-                                state.pendingQuestion != null -> "等待确认"
-                                workToolReadFailures > 0 -> "执行状态读取异常"
-                                state.running && currentRunningTool != null -> {
-                                    val action = workToolActionLabel(
-                                        currentRunningTool.name, currentRunningTool.argumentsPreview,
-                                    )
-                                    if (currentRunningCount > 1) stringResource(
-                                        R.string.work_header_running_count, currentRunningCount, action,
-                                    ) else stringResource(R.string.work_header_running_action, action)
-                                }
-                                state.running -> stringResource(R.string.work_header_running)
-                                state.loading -> "正在加载"
-                                !state.error.isNullOrBlank() -> "执行异常 · " + state.error
-                                workToolActivities.lastOrNull()?.phase ==
-                                    com.labteto.dshmobile.local.presentation.LocalToolUiPhase.FAILED ->
-                                        "任务步骤失败 · 可查看工作记录"
-                                !state.configured -> "未配置模型"
-                                else -> "就绪"
-                            },
-                            onNewSession = onNewSession,
-                            sessionPinned = sessionPinned,
-                            onTogglePin = onTogglePinSession,
-                            onRenameSession = { renameSessionOpen = true },
-                            onDeleteSession = onDeleteSession,
-                            onOpenWorkEvidence = workActions?.let { { showWorkEvidence = true } },
-                            onOpenDocuments = if (state.sessionId.isNotBlank() && !state.loading) onOpenNativeDocuments else null,
-                            onSearchMessages = if (state.sessionId.isNotBlank() && !state.loading) {
-                                { loadedSearchState.open = true }
-                            } else null,
-                            onOpenSample = onSampleSession?.takeIf {
-                                state.configured && !state.running && !state.loading && state.messages.isNotEmpty()
-                            }?.let { { showSessionSample = true } },
-                        )
-                    }
+                    WorkSurfaceHeader(
+                        sessionTitle = sessionTitle,
+                        statusText = when {
+                            state.pendingApproval != null -> "等待工具授权"
+                            state.pendingQuestion != null -> "等待确认"
+                            workToolReadFailures > 0 -> "执行状态读取异常"
+                            state.running && currentRunningTool != null -> {
+                                val action = workToolActionLabel(
+                                    currentRunningTool.name, currentRunningTool.argumentsPreview,
+                                )
+                                if (currentRunningCount > 1) stringResource(
+                                    R.string.work_header_running_count, currentRunningCount, action,
+                                ) else stringResource(R.string.work_header_running_action, action)
+                            }
+                            state.running -> stringResource(R.string.work_header_running)
+                            state.loading -> "正在加载"
+                            !state.error.isNullOrBlank() -> "执行异常 · " + state.error
+                            workToolActivities.lastOrNull()?.phase ==
+                                com.labteto.dshmobile.local.presentation.LocalToolUiPhase.FAILED ->
+                                    "任务步骤失败 · 可查看工作记录"
+                            !state.configured -> "未配置模型"
+                            else -> "就绪"
+                        },
+                        onNewSession = onNewSession,
+                        sessionPinned = sessionPinned,
+                        onTogglePin = onTogglePinSession,
+                        onRenameSession = { renameSessionOpen = true },
+                        onDeleteSession = onDeleteSession,
+                        onOpenWorkEvidence = workActions?.let { { showWorkEvidence = true } },
+                        onOpenDocuments = if (state.sessionId.isNotBlank() && !state.loading) onOpenNativeDocuments else null,
+                        onSearchMessages = if (state.sessionId.isNotBlank() && !state.loading) {
+                            { loadedSearchState.open = true }
+                        } else null,
+                        onOpenSample = onSampleSession?.takeIf {
+                            state.configured && !state.running && !state.loading && state.messages.isNotEmpty()
+                        }?.let { { showSessionSample = true } },
+                    )
                 }
                 // 隐藏大卡片后仍可从顶部直接查看，不占用聊天记录和输入区。
                 if (state.usageMode == LocalUsageMode.WORK &&
@@ -1131,15 +946,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                     )
                 }
             }
-        }
-
-        LocalModeIntroBanner(modeIntro)
-
-        if (state.usageMode == LocalUsageMode.CHAT && state.groupChat.enabled) {
-            GroupAnnouncementCard(
-                announcement = state.groupChat.announcement,
-                onClick = { showGroupAnnouncement = true },
-            )
         }
 
         if (state.usageMode == LocalUsageMode.WORK && state.deviceApprovalLease) {
@@ -1189,12 +995,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             }
         }
 
-        GroupChatRecoveryNotices(
-            state = state,
-            onRetryFailedGroupReply = onRetryFailedGroupReply,
-            onResumeGroupPending = onResumeGroupPending,
-            onFeedback = toastFeedback.second,
-        )
         Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(scrollConnection)) {
             val transcriptBody: @Composable () -> Unit = {
             LazyColumn(
@@ -1207,7 +1007,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                     bottom = SyMetric.gapPage,
                 ),
                 verticalArrangement = Arrangement.spacedBy(
-                    if (state.usageMode == LocalUsageMode.WORK) 0.dp else SyMetric.gapSection,
+                    0.dp,
                 ),
             ) {
                 if (mediaPage.unavailable) {
@@ -1241,12 +1041,10 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd, Alignment.CenterVertically),
                         ) {
-                            val work = state.usageMode == LocalUsageMode.WORK
-                            Text(stringResource(if (work) R.string.local_work_start_title else R.string.local_chat_start_title),
+                            Text(stringResource(R.string.local_work_start_title),
                                 style = SyType.large20.withReadingWeight(), color = colors.text,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Text(stringResource(if (work) R.string.local_work_start_connect
-                                else R.string.local_chat_start_connect),
+                            Text(stringResource(R.string.local_work_start_connect),
                                 style = SyType.small13.withReadingWeight(), color = colors.textSecondary,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 modifier = Modifier.widthIn(max = 280.dp))
@@ -1255,50 +1053,12 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                             })
                         }
                     }
-                } else if (showEmptyGuide) {
+                } else if (showEmptyWorkbench) {
                     item(key = "local-empty-guide") {
                         Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                            if (showChatPersonaWelcome) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp)
-                                        .widthIn(max = 300.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.local_chat_persona_welcome_title),
-                                        style = SyType.large20.withReadingWeight(),
-                                        color = colors.text,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    )
-                                    Text("可以直接发送消息，也可以选择人物开始一个独立故事。",
-                                        style = SyType.small13.withReadingWeight(),
-                                        color = colors.textSecondary,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                    SyButton(text = "选择人物", onClick = onOpenPersonaGallery,
-                                        variant = SyButtonVariant.Outline)
-                                }
-                            } else {
                                 EmptyLocalHarness { suggestion ->
                                     drafts.putLocalDraft(state.sessionId, suggestion)
                                 }
-                            }
-                        }
-                    }
-                }
-                if (showEmptyGroupSetup) {
-                    item {
-                        SyGlassCard {
-                            Text(
-                                stringResource(R.string.local_group_chat_setup_required),
-                                style = SyType.std14.withReadingWeight(),
-                                color = colors.textSecondary,
-                            )
-                            SyButton(
-                                text = stringResource(R.string.local_group_chat_manage_members),
-                                onClick = { showGroupMemberPicker = true },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
                     }
                 }
@@ -1333,35 +1093,21 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 items(transcriptItems, key = { it.key }) { transcriptItem ->
                     when (transcriptItem) {
                         is LocalTranscriptItem.Message -> Column(
-                            modifier = Modifier.padding(vertical =
-                                if (state.usageMode == LocalUsageMode.WORK) SyMetric.gapMd else 0.dp),
+                            modifier = Modifier.padding(vertical = SyMetric.gapMd),
                         ) {
                             LocalMessageRow(
                                 message = if (transcriptItem.message.role == "assistant")
                                     transcriptItem.message.copy(content = visibleAssistantText(transcriptItem.message.content))
                                 else transcriptItem.message,
-                                chatMode = state.usageMode == LocalUsageMode.CHAT,
-                                isLatestAssistant = transcriptItem.message.role == "assistant" &&
-                                    state.messages.lastOrNull { it.role == "assistant" }?.id == transcriptItem.message.id,
                                 workspacePath = state.workspacePath,
                                 onFeedback = toastFeedback.second,
                                 skillDisplayNames = skillDisplayNames,
-                                groupMode = state.groupChat.enabled,
                                 canEdit = messageEditingEnabled &&
                                     messageActionsEnabled &&
                                     transcriptItem.message.role == "user",
-                                canRegenerate = !state.groupChat.enabled &&
-                                    messageActionsEnabled &&
+                                canRegenerate = messageActionsEnabled &&
                                     !transcriptItem.message.proactive &&
                                     state.messages.lastOrNull()?.id == transcriptItem.message.id,
-                                canSelectVariant = messageBranchingEnabled &&
-                                    messageActionsEnabled &&
-                                    !state.groupChat.enabled,
-                                branchInfo = if (messageBranchingEnabled && !state.groupChat.enabled) {
-                                    branchInfoByMessageId[transcriptItem.message.id]
-                                } else {
-                                    null
-                                },
                                 onEdit = { message -> editingUserMessage = message },
                                 onEditGeneratedImage = { message ->
                                     val generated = editableGeneratedImage(message.visibleBlocks())
@@ -1400,40 +1146,17 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                                     mediaSourceMessageId = message.id
                                     mediaInitialPrompt = mediaCreativeDraft(
                                         kind, message.content,
-                                        if (state.usageMode == LocalUsageMode.CHAT && !state.groupChat.enabled) state.chatPersona.name else "",
-                                        if (state.usageMode == LocalUsageMode.CHAT && !state.groupChat.enabled) state.chatPersona.coreIdentity else "",
+                                        "", "",
                                     )
                                     mediaInitialKind = kind.name
                                     showMediaStudio = true
                                 },
-                                onConvertToWork = if (state.usageMode == LocalUsageMode.CHAT &&
-                                    onUseWorkCapability != null && !state.loading && !state.running
-                                ) { message -> onUseWorkCapability(message.content) } else null,
                                  onCreateDocument = if (state.usageMode == LocalUsageMode.WORK &&
                                      nativeDocuments != null && messageActionsEnabled &&
                                     transcriptItem.message.role == "assistant" &&
                                     state.messages.any { it.id == transcriptItem.message.id }
                                 ) { message -> documentGenerationMessageId = message.id } else null,
-                                onLocateSourceMemory = { message ->
-                                    if (state.usageMode != LocalUsageMode.CHAT || message.role != "assistant") {
-                                        onLocateMemoryForMessage(message.id)
-                                    } else {
-                                        val originSessionId = state.sessionId
-                                        scope.launch {
-                                            val recorded = withContext(Dispatchers.IO) {
-                                                onReadChatRecallEvidence(message.id)
-                                            }
-                                            if (latestChatSessionId != originSessionId) return@launch
-                                            if (recorded.isEmpty()) {
-                                                onLocateMemoryForMessage(message.id)
-                                            } else {
-                                                recallSheetItems = recorded
-                                                recallSheetMessageId = message.id
-                                            }
-                                        }
-                                    }
-                                },
-                                onSelectVariant = onSelectMessageVariant,
+                                onLocateSourceMemory = { message -> onLocateMemoryForMessage(message.id) },
                                 onRegenerate = onRegenerate,
                             )
                             val isHistoricalDocumentSource = state.messages.none { it.id == transcriptItem.message.id }
@@ -1463,9 +1186,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                                     },
                                 )
                             }
-                            if (state.usageMode == LocalUsageMode.CHAT && transcriptItem.message.role == "user") {
+                            if (transcriptItem.message.role == "user") {
                                 turnUsage.summaries[transcriptItem.message.id]?.let { aggregate ->
-                                    LocalChatTurnUsageButton(aggregate) { turnUsage.open(transcriptItem.message.id) }
+                                    LocalTurnUsageButton(aggregate) { turnUsage.open(transcriptItem.message.id) }
                                 }
                             }
                         }
@@ -1574,14 +1297,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                     }
                 }
                 if (showStreamingTail) {
-                    if (state.usageMode == LocalUsageMode.CHAT) {
-                        item(key = "streaming:${state.sessionId}") {
-                            LocalStreamingChatTurn(
-                                sessionId = state.sessionId,
-                                streamingState = streamingState,
-                            )
-                        }
-                    } else {
                         item(key = "work-streaming:${state.sessionId}") {
                             LocalStreamingWorkPreview(
                                 sessionId = state.sessionId,
@@ -1590,7 +1305,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                                 lastDurableNarrative = latestDurableWorkNarrativeInCurrentTurn(transcriptMessages),
                             )
                         }
-                    }
                 }
             }
             }
@@ -1618,24 +1332,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             )
         }
 
-        state.personaCorrectionNotice?.takeIf {
-            state.usageMode == LocalUsageMode.CHAT && !state.groupChat.enabled
-        }?.let { notice ->
-            val host = remember(state.sessionId) { SnackbarHostState() }
-            val undo = rememberUpdatedState(onUndoPersonaCorrection)
-            val message = stringResource(R.string.local_persona_correction_recorded)
-            val undoLabel = stringResource(R.string.local_persona_correction_undo)
-            LaunchedEffect(host, notice.id, message, undoLabel) {
-                // The conversation expires the notice. The snackbar uses that same lifetime.
-                if (host.showSnackbar(message, undoLabel, duration = SnackbarDuration.Indefinite) ==
-                    SnackbarResult.ActionPerformed
-                ) {
-                    undo.value(notice.id, notice.personaId, notice.correction)
-                }
-            }
-            SyUndoSnackbarHost(host)
-        }
-
         val sendRejectMessage = sendFeedback.rejectReason
             ?.takeIf { sendFeedback.sessionId == state.sessionId }
             ?.let { reason -> localSendRejectMessage(reason, sendFeedback.rejectLimit) }
@@ -1659,48 +1355,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             )
         }
 
-        if (
-            state.usageMode == LocalUsageMode.CHAT &&
-            !state.groupChat.enabled &&
-            !state.running &&
-            state.replySuggestions.any { it.text.isNotBlank() }
-        ) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = SyMetric.gapLg),
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-            ) {
-                items(
-                    items = state.replySuggestions.filter { it.text.isNotBlank() }.take(3),
-                    key = { suggestion -> suggestion.label + "|" + suggestion.text },
-                ) { suggestion ->
-                    SyMaterialSurface(
-                        onClick = {
-                            val previous = drafts[state.sessionId].orEmpty()
-                            drafts.putLocalDraft(state.sessionId,
-                                listOf(previous, suggestion.text).filter(String::isNotBlank).joinToString("\n"))
-                        },
-                        shape = SyShapes.pillFull,
-                        tier = SyMaterialTier.L4_OVERLAY,
-                        border = BorderStroke(1.dp, colors.border),
-                    ) {
-                        Text(
-                            suggestion.label.ifBlank {
-                                suggestion.text.take(18)
-                            },
-                            style = SyType.small13.withReadingWeight(),
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(
-                                horizontal = SyMetric.gapLg,
-                                vertical = SyMetric.gapSm,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
         LocalAgentTeamStatusBar(
             team = state.team,
             launchPending = teamLaunchPending,
@@ -1714,13 +1368,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             ),
         )
 
-        if (state.usageMode == LocalUsageMode.CHAT && !state.groupChat.enabled &&
-            !state.running && !state.loading && state.configured &&
-            state.queuedInputCount == 0 && state.messages.lastOrNull()?.role == "user") {
-            val lastUser = state.messages.last()
-            SyButton("重试本轮回复", onClick = { onRegenerate(lastUser.id) },
-                modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Outline)
-        }
         if (state.queuedInputCount > 0 && queuedUserPort != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
@@ -1755,10 +1402,11 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             onOpenModelPicker = {
                 if (state.modelProfiles.isNotEmpty()) showModelPicker = true else onConfigure()
             },
-            onShowReplySuggestions = { showReplySuggestions = true },
-            onGenerateReplySuggestions = onGenerateReplySuggestions,
             onSend = { text, files ->
                 withContext(Dispatchers.IO) { onSend(text, files) }
+            },
+            onSendTask = { text, files ->
+                withContext(Dispatchers.IO) { onSendTask(text, files) }
             },
             onSendTeam = { text, files ->
                 withContext(Dispatchers.IO) { onSendTeam(text, files) }.also { result ->
@@ -1773,48 +1421,15 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             onTeamDispatchChange = { teamDispatchSelected = it },
             onStop = onStop,
             reasoningMode = reasoningMode,
-            temperatureLevel = if (state.usageMode == LocalUsageMode.WORK) {
-                workTemperatureLevel
-            } else {
-                state.chatState.behaviorTuning.composerTemperatureLevel(
-                    temperatureUi.range,
-                )
-            },
-            temperaturePosition = if (state.usageMode == LocalUsageMode.CHAT) {
-                temperatureUi.range?.let { state.chatState.behaviorTuning.temperaturePosition(it) }
-            } else null,
-            temperatureSaveFailed = temperatureSaveFailed,
-            temperatureSaving = temperatureSaving,
-            temperatureGroupChat = state.groupChat.enabled,
-            temperatureEnabled = state.usageMode == LocalUsageMode.WORK ||
-                (!state.groupChat.enabled && !temperatureSaving && !state.loading && !state.running),
+            temperatureLevel = workTemperatureLevel,
+            temperatureEnabled = !state.loading && !state.running,
             onTemperatureLevelChange = { level ->
-                if (state.usageMode == LocalUsageMode.WORK) {
-                    LocalWorkTemperatureControls.setLevel(state.sessionId, level)
-                    workTemperatureLevel = LocalWorkTemperatureControls.level(state.sessionId, workTemperatureRange)
-                } else if (!state.groupChat.enabled && !temperatureSaving &&
-                    !state.loading && !state.running) {
-                    temperatureSaving = true
-                    temperatureSaveFailed = false
-                    scope.launch {
-                        try {
-                            val proposed = state.chatPersona.copy(
-                                behaviorTuning = state.chatState.behaviorTuning.withComposerTemperatureLevel(level),
-                            )
-                            temperatureSaveFailed = onConfigureChatPersona(proposed).isFailure
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            temperatureSaveFailed = true
-                        } finally {
-                            temperatureSaving = false
-                        }
-                    }
-                }
+                LocalWorkTemperatureControls.setLevel(state.sessionId, level)
+                workTemperatureLevel = LocalWorkTemperatureControls.level(state.sessionId, workTemperatureRange)
             },
             onReasoningModeChange = { mode ->
                 LocalReasoningControls.setMode(state.sessionId, mode)
-                reasoningMode = LocalReasoningControls.mode(state.sessionId, state.usageMode)
+                reasoningMode = LocalReasoningControls.mode(state.sessionId)
             },
             onPlanModeChange = onPlanModeChange,
             onFocusChanged = { focused ->
@@ -1884,156 +1499,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             questionId = question.callId,
         )
     }
-    if (
-        showGroupMemberPicker &&
-        state.usageMode == LocalUsageMode.CHAT &&
-        state.groupChat.enabled
-    ) {
-        GroupChatMemberPickerSheet(
-            entries = gallery,
-            currentIds = state.groupChat.members.map { it.galleryId },
-            enabled = !state.running,
-            onSave = onConfigureGroupMembers,
-            onCreatePersona = {
-                showGroupMemberPicker = false
-                onOpenPersonaGallery()
-            },
-            onDismiss = { showGroupMemberPicker = false },
-        )
-    }
-    if (showGroupAnnouncement && state.usageMode == LocalUsageMode.CHAT && state.groupChat.enabled) {
-        GroupAnnouncementSheet(
-            sessionId = state.sessionId,
-            announcement = state.groupChat.announcement,
-            enabled = !state.running,
-            onSave = onSaveGroupAnnouncement,
-            onDismiss = { showGroupAnnouncement = false },
-        )
-    }
-    CharacterBehaviorTuningDialogHost(
-        visible = showCharacterTuning &&
-            state.usageMode == LocalUsageMode.CHAT &&
-            !state.groupChat.enabled,
-        persona = state.chatPersona,
-        portraitPath = currentGalleryEntry?.portraitPath.orEmpty(),
-        state = state.chatState,
-        temperatureTuningAvailable = temperatureUi.tuningAvailable,
-        temperatureRange = temperatureUi.range,
-        onConfigurePersona = onConfigureChatPersona,
-        onDismiss = { showCharacterTuning = false },
-    )
-    if (showChatStoryContext && state.usageMode == LocalUsageMode.CHAT) {
-        SyResponsiveSheet(title = if (state.groupChat.enabled) "群聊与场景" else "人物与故事",
-            onDismiss = { showChatStoryContext = false }) {
-            Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                Text(if (state.groupChat.enabled) sessionTitle else state.chatPersona.name,
-                    style = SyType.base16Strong.withReadingWeight(), color = colors.text)
-                if (!state.groupChat.enabled) {
-                    Text(currentGalleryStory?.title ?: "尚未选择人物故事",
-                        style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-                    currentGalleryStory?.notes?.takeIf(String::isNotBlank)?.let { notes ->
-                        Text(notes.take(300), style = SyType.small13.withReadingWeight(),
-                            color = colors.textSecondary)
-                    }
-                    SyButton("故事概览与重要事件", onClick = {
-                        showChatStoryContext = false
-                        showChatStoryOverview = true
-                    }, modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Outline)
-                    SyButton("选择人物", onClick = {
-                        showChatStoryContext = false
-                        showPersonaPicker = true
-                    }, modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Outline)
-                    SyButton("查看人物故事", onClick = {
-                        showChatStoryContext = false
-                        onOpenPersonaGallery()
-                    }, modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Ghost)
-                    SyButton("开始新故事", onClick = {
-                        showChatStoryContext = false
-                        onNewSession()
-                    }, modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Ghost)
-                } else {
-                    Text("成员：" + state.groupChat.members.joinToString("、") { it.displayName },
-                        style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-                    state.groupChat.announcement.takeIf(String::isNotBlank)?.let { summary ->
-                        Text(summary.take(240), style = SyType.small13.withReadingWeight(),
-                            color = colors.textSecondary)
-                    }
-                    SyButton("查看共同经历", onClick = {
-                        showChatStoryContext = false
-                        showChatStoryOverview = true
-                    }, modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Outline)
-                    SyButton("管理群聊成员", onClick = {
-                        showChatStoryContext = false
-                        showGroupMemberPicker = true
-                    }, modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Outline)
-                    SyButton("编辑公开场景", onClick = {
-                        showChatStoryContext = false
-                        showGroupAnnouncement = true
-                    }, modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Ghost)
-                }
-            }
-        }
-    }
-    if (recallSheetMessageId != null && state.usageMode == LocalUsageMode.CHAT) {
-        ChatRecallEvidenceSheet(
-            items = recallSheetItems,
-            onOpenSource = { sourceSessionId, messageId ->
-                recallSheetMessageId = null
-                onOpenRecallSource(sourceSessionId, messageId)
-            },
-            onDismiss = { recallSheetMessageId = null },
-        )
-    }
-    if (showChatStoryOverview && state.usageMode == LocalUsageMode.CHAT) {
-        ChatStoryOverviewSheet(
-            storyTitle = currentGalleryStory?.title ?: sessionTitle,
-            context = if (state.groupChat.enabled) state.groupChat.context else state.chatContext,
-            onLocateMessage = { messageId ->
-                showChatStoryOverview = false
-                searchJumpTarget = LocalTranscriptJumpTarget(state.sessionId, messageId)
-            },
-            onDismiss = { showChatStoryOverview = false },
-        )
-    }
-    if (
-        showPersonaPicker &&
-        state.usageMode == LocalUsageMode.CHAT &&
-        !state.groupChat.enabled
-    ) {
-        ChatPersonaPickerDialog(
-            entries = gallery,
-            currentPersona = state.chatPersona,
-            currentGalleryId = state.galleryId,
-            canSwitchPersona = !state.running &&
-                state.messages.none { it.role == "user" || it.role == "assistant" },
-            onSelect = onSelectGalleryPersona,
-            onEditCurrent = {
-                showPersonaPicker = false
-                personaEditorDraft = state.chatPersona
-                showPersonaEditor = true
-            },
-            onOpenTuning = if (state.chatPersona.isUnboundChatPersona()) null else {
-                {
-                    showPersonaPicker = false
-                    showCharacterTuning = true
-                }
-            },
-            onDismiss = { showPersonaPicker = false },
-        )
-    }
-    if (showPersonaEditor) {
-        ChatPersonaDialog(
-            profile = personaEditorDraft ?: state.chatPersona,
-            onSave = { profile ->
-                onConfigureChatPersona(profile).onSuccess { personaEditorDraft = null }
-            },
-            onAutoFill = onAutoFillChatPersona,
-            onDismiss = {
-                showPersonaEditor = false
-                personaEditorDraft = null
-            },
-        )
-    }
     if (queuedMessagesOpen && queuedUserPort != null) {
         LocalQueuedUserQueueSheet(
             port = queuedUserPort,
@@ -2044,9 +1509,8 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     }
 
     editingUserMessage?.let { message ->
-        LocalChatEditMessageSheet(
+        LocalEditMessageSheet(
             message = message,
-            workMode = state.usageMode == LocalUsageMode.WORK,
             actionsEnabled = messageActionsEnabled,
             onEditAndResend = onEditAndResend,
             onDismiss = { editingUserMessage = null },
@@ -2070,70 +1534,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             onSample = onSampleSession,
             onDismiss = { showSessionSample = false },
         )
-    }
-    if (
-        showReplySuggestions &&
-        state.usageMode == LocalUsageMode.CHAT &&
-        !state.groupChat.enabled &&
-        state.replySuggestions.any { it.text.isNotBlank() }
-    ) {
-        SyResponsiveSheet(
-            title = stringResource(R.string.local_reply_suggestions_title),
-            onDismiss = { showReplySuggestions = false },
-            seamlessBackground = true,
-        ) {
-            Text(
-                stringResource(R.string.local_reply_suggestions_hint),
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            state.replySuggestions.filter { it.text.isNotBlank() }.forEach { suggestion ->
-                SyFlatSurface(
-                    onClick = {
-                        val previous = drafts[state.sessionId].orEmpty()
-                        drafts.putLocalDraft(state.sessionId,
-                            listOf(previous, suggestion.text).filter(String::isNotBlank).joinToString("\n"))
-                        showReplySuggestions = false
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.running,
-                    shape = SyShapes.row,
-                    color = Color.Transparent,
-                ) {
-                    Column(
-                        Modifier.heightIn(min = SyMetric.touch)
-                            .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-                        verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                suggestion.label,
-                                style = SyType.std14Strong.withReadingWeight(),
-                                color = colors.text,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (suggestion.style.isNotBlank() || suggestion.bold) {
-                                Text(
-                                    if (suggestion.bold) stringResource(R.string.local_reply_suggestions_bold)
-                                    else suggestion.style,
-                                    style = SyType.caption11.withReadingWeight(),
-                                    color = if (suggestion.bold) colors.warningInk else colors.textTertiary,
-                                )
-                            }
-                        }
-                        Text(
-                            suggestion.text,
-                            style = SyType.small13.withReadingWeight(),
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
-            }
-        }
     }
     if (showModelPicker) {
         LocalModelPickerSheet(
@@ -2196,16 +1596,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                     },
                 )
             }
-            if (state.usageMode == LocalUsageMode.CHAT && !state.groupChat.enabled) {
-                SySheetChoiceRow(
-                    title = stringResource(R.string.local_persona_picker_title),
-                    icon = com.labteto.dshmobile.ui.components.SyEntryIcons.Persona,
-                    onClick = {
-                        showAttachmentPicker = false
-                        showPersonaPicker = true
-                    },
-                )
-            }
         }
     }
 
@@ -2227,9 +1617,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 initialPrompt = mediaInitialPrompt,
                 sourceMessageId = mediaSourceMessageId,
                 revision = mediaRevision,
-                personaVoiceStyle = if (state.usageMode == LocalUsageMode.CHAT && !state.groupChat.enabled)
-                    state.chatPersona.facts.filter { it.category == "voiceStyle" }.joinToString("；") { it.content }
-                else "",
+                personaVoiceStyle = "",
                 initialKind = com.labteto.dshmobile.local.model.LocalMediaKind.valueOf(mediaInitialKind),
                 onInsertTranscript = { transcription ->
                     val previous = drafts[state.sessionId].orEmpty()
@@ -2311,15 +1699,6 @@ internal fun shouldShowEmptyLocalHarness(
     usageMode: LocalUsageMode,
     transcriptEmpty: Boolean,
 ): Boolean = usageMode == LocalUsageMode.WORK && transcriptEmpty
-
-/** Unbound one-to-one Chat gets only the persona invitation, never Work quick-start actions. */
-internal fun shouldShowChatPersonaWelcome(
-    usageMode: LocalUsageMode,
-    transcriptEmpty: Boolean,
-    groupChatEnabled: Boolean,
-    personaUnbound: Boolean,
-): Boolean = usageMode == LocalUsageMode.CHAT && transcriptEmpty &&
-    !groupChatEnabled && personaUnbound
 
 @Composable
 private fun EmptyLocalHarness(

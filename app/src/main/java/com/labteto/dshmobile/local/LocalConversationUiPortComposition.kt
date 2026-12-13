@@ -1,8 +1,5 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.chat.LocalChatExecutionPort
-import com.labteto.dshmobile.local.chat.chatBranchInfoIndex
-import com.labteto.dshmobile.local.chat.LocalChatBranchState
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.presentation.projectTranscriptHistoryMessage
 import com.labteto.dshmobile.local.uiBindingIdentity
@@ -13,9 +10,6 @@ import com.labteto.dshmobile.local.send.LocalSendRejectReason
 import com.labteto.dshmobile.local.send.LocalSendResult
 import com.labteto.dshmobile.local.work.LocalWorkExecutionPort
 import com.labteto.dshmobile.local.work.LocalWorkApprovalUiPort
-import com.labteto.dshmobile.uicontract.ChatSceneSnapshot
-import com.labteto.dshmobile.uicontract.ChatUiCommand
-import com.labteto.dshmobile.uicontract.ChatUiPort
 import com.labteto.dshmobile.uicontract.UiActionAvailability
 import com.labteto.dshmobile.uicontract.UiApprovalSnapshot
 import com.labteto.dshmobile.uicontract.UiApprovalImpact
@@ -58,14 +52,13 @@ internal data class LocalConversationDocumentFacts(
 
 /**
  * Application composition adapter for conversation commands and real interaction waiters. All writes still go to
- * Chat/Work owners. The shared foreground lock makes identity checking and owner admission atomic
+ * conversation owner. The shared foreground lock makes identity checking and owner admission atomic
  * with session transitions. UI receives no runtime, mutable domain object or executor.
  */
 @Singleton
-// FEATURE_TREE: {"id":"ui.conversation.ports","path":"第一层｜产品功能与界面 / 应用外壳与统一交互 / 会话通用交互 / 强类型会话发送、分支与交互端口（迁移中）","entry":"LocalConversationUiPortComposition","owner":"SHELL","test":"app/src/test/java/com/labteto/dshmobile/local/LocalConversationUiPortTest.kt#staleActivationTransitionAndModeCannotInvokeEitherOwner"}
+// FEATURE_TREE: {"id":"ui.conversation.ports","path":"第一层｜产品功能与界面 / 应用外壳与统一交互 / 会话通用交互 / 强类型会话发送、分支与交互端口（迁移中）","entry":"LocalConversationUiPortComposition","owner":"SHELL","test":"app/src/test/java/com/labteto/dshmobile/local/LocalConversationUiPortTest.kt#staleActivationAndArchiveCannotInvokeOwner"}
 class LocalConversationUiPortComposition @Inject internal constructor(
     private val stateStore: LocalRuntimeStateStore,
-    private val chatOwner: LocalChatExecutionPort,
     private val workOwner: LocalWorkExecutionPort,
     private val approvalOwner: LocalWorkApprovalUiPort,
 ) {
@@ -132,13 +125,10 @@ class LocalConversationUiPortComposition @Inject internal constructor(
     val queuedUsers: UiQueuedUserPort = object : UiQueuedUserPort {
         override fun snapshot(): UiQueuedUserSnapshot = synchronized(stateStore.foregroundRunHandle.lock) {
             val current = stateStore.state.value
-            if (current.loading || stateStore.sessionTransitioning) {
+            if (current.usageMode != LocalUsageMode.WORK || current.loading || stateStore.sessionTransitioning) {
                 UiQueuedUserSnapshot(null, emptyList())
             } else {
-                val pending = when (current.usageMode) {
-                    LocalUsageMode.CHAT -> chatOwner.queuedUserInputs()
-                    LocalUsageMode.WORK -> workOwner.queuedUserInputs()
-                }
+                val pending = workOwner.queuedUserInputs()
                 UiQueuedUserSnapshot(
                     identity = identity(current),
                     inputs = pending.map { UiQueuedUserInput(it.id, it.text) },
@@ -152,13 +142,10 @@ class LocalConversationUiPortComposition @Inject internal constructor(
             replacement: String,
         ): UiCommandReceipt = synchronized(stateStore.foregroundRunHandle.lock) {
             val current = stateStore.state.value
-            admission(current, identity, current.usageMode)?.let { return@synchronized it }
+            admission(current, identity)?.let { return@synchronized it }
             if (current.loading) return@synchronized UiCommandReceipt.Rejected(UiCommandRejection.LOADING)
             val outcome = try {
-                when (current.usageMode) {
-                    LocalUsageMode.CHAT -> chatOwner.editAndResendUserMessage(messageId, replacement)
-                    LocalUsageMode.WORK -> workOwner.editAndResendUserMessage(messageId, replacement)
-                }
+                workOwner.editQueuedUserInput(messageId, replacement)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -183,28 +170,18 @@ class LocalConversationUiPortComposition @Inject internal constructor(
         }
 
         override fun remove(identity: UiSessionIdentity, messageId: String): UiCommandReceipt =
-            mutate(identity) {
-                when (it) {
-                    LocalUsageMode.CHAT -> chatOwner.removeQueuedUserInput(messageId)
-                    LocalUsageMode.WORK -> workOwner.removeQueuedUserInput(messageId)
-                }
-            }
+            mutate(identity) { workOwner.removeQueuedUserInput(messageId) }
 
         override fun reorder(identity: UiSessionIdentity, orderedIds: List<String>): UiCommandReceipt =
-            mutate(identity) {
-                when (it) {
-                    LocalUsageMode.CHAT -> chatOwner.reorderQueuedUserInputs(orderedIds)
-                    LocalUsageMode.WORK -> workOwner.reorderQueuedUserInputs(orderedIds)
-                }
-            }
+            mutate(identity) { workOwner.reorderQueuedUserInputs(orderedIds) }
 
-        private fun mutate(identity: UiSessionIdentity, mutation: (LocalUsageMode) -> Boolean):
+        private fun mutate(identity: UiSessionIdentity, mutation: () -> Boolean):
             UiCommandReceipt = synchronized(stateStore.foregroundRunHandle.lock) {
             val current = stateStore.state.value
-            admission(current, identity, current.usageMode)?.let { return@synchronized it }
+            admission(current, identity)?.let { return@synchronized it }
             if (current.loading) return@synchronized UiCommandReceipt.Rejected(UiCommandRejection.LOADING)
             try {
-                if (mutation(current.usageMode)) UiCommandReceipt.Accepted
+                if (mutation()) UiCommandReceipt.Accepted
                 else UiCommandReceipt.NotAdmitted
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -225,47 +202,6 @@ class LocalConversationUiPortComposition @Inject internal constructor(
         return preview.takeIf { it.sessionId == state.sessionId &&
             it.usageMode == mode && it.requestId.isNotBlank() && it.assistant.isNotBlank()
         }?.let { com.labteto.dshmobile.uicontract.UiStreamingReplyPreview(it.requestId, it.assistant) }
-    }
-
-    val chat: ChatUiPort = object : ChatUiPort {
-        override val snapshots: Flow<ChatSceneSnapshot> = combine(stateStore.state, stateStore.streamingPreviewStore.state) { _, _ -> snapshot() }.distinctUntilChanged()
-        override fun snapshot(): ChatSceneSnapshot = synchronized(stateStore.foregroundRunHandle.lock) {
-            val state = stateStore.state.value
-            val active = state.usageMode == LocalUsageMode.CHAT
-            ChatSceneSnapshot(
-                identity = identity(state).takeIf { active },
-                status = if (active) status(state) else UiSceneStatus.EMPTY,
-                phase = if (active && state.kernel.running) UiExecutionPhase.RUNNING else UiExecutionPhase.IDLE,
-                messages = if (active) projectedMessages.project(state) else emptyList(),
-                queuedInputCount = if (active) state.kernel.queuedInputCount else 0,
-                send = availability(state, active),
-                error = state.error.takeIf { active },
-                group = state.chat.groupChat.takeIf { active && it.enabled }?.let { group ->
-                    com.labteto.dshmobile.uicontract.UiChatGroupSummary(
-                        memberNames = group.members.map { it.displayName },
-                    )
-                },
-                livePreview = liveConversationPreview(state, LocalUsageMode.CHAT),
-            )
-        }
-        override fun submit(command: ChatUiCommand): UiCommandReceipt = synchronized(stateStore.foregroundRunHandle.lock) {
-            val state = stateStore.state.value
-            val rejection = admission(state, command.identity(), LocalUsageMode.CHAT)
-            if (rejection != null) {
-                if (command.identity().sessionId == state.sessionId &&
-                    (command is ChatUiCommand.SendText || command is ChatUiCommand.SendMessage)
-                ) publishSendIdentityRejection(state.sessionId)
-                return@synchronized rejection
-            }
-            when (command) {
-                is ChatUiCommand.SelectVariant -> operationReceipt(chatOwner.selectMessageVariant(command.messageId, command.targetIndex))
-                is ChatUiCommand.SendMessage -> chatOwner.send(command.text, command.attachments).toUiReceipt()
-                is ChatUiCommand.SendText -> chatOwner.send(command.text).toUiReceipt()
-                is ChatUiCommand.EditUserMessage -> UiCommandReceipt.MessageEdited(chatOwner.editAndResendUserMessage(command.messageId, command.replacement).toUiEditOutcome())
-                is ChatUiCommand.RegenerateReply -> operationReceipt(chatOwner.regenerateReply(command.messageId))
-                is ChatUiCommand.Stop -> stopReceipt { chatOwner.cancel(command.identity.sessionId) }
-            }
-        }
     }
 
     val work: WorkConversationUiPort = object : WorkConversationUiPort {
@@ -304,7 +240,7 @@ class LocalConversationUiPortComposition @Inject internal constructor(
                 is WorkConversationUiCommand.Stop -> command.identity
                 is WorkConversationUiCommand.AnswerApproval -> command.identity
             }
-            val rejection = admission(state, expected, LocalUsageMode.WORK)
+            val rejection = admission(state, expected)
             if (rejection != null) {
                 if (expected.sessionId == state.sessionId &&
                     (command is WorkConversationUiCommand.SendText || command is WorkConversationUiCommand.SendMessage ||
@@ -313,7 +249,11 @@ class LocalConversationUiPortComposition @Inject internal constructor(
                 return@synchronized rejection
             }
             when (command) {
-                is WorkConversationUiCommand.SendMessage -> workOwner.send(command.text, command.attachments).toUiReceipt()
+                is WorkConversationUiCommand.SendMessage -> if (command.explicitTask) {
+                    workOwner.sendTask(command.text, command.attachments).toUiReceipt()
+                } else {
+                    workOwner.send(command.text, command.attachments).toUiReceipt()
+                }
                 is WorkConversationUiCommand.SendWithTeam -> workOwner.sendWithTeam(command.text, command.attachments).toUiReceipt()
                 is WorkConversationUiCommand.AnswerQuestion -> {
                     if (state.work.pendingQuestion?.requestId != command.pendingId || !approvalOwner.answerQuestion(command.pendingId, command.answer))
@@ -350,9 +290,9 @@ class LocalConversationUiPortComposition @Inject internal constructor(
 
     private fun identity(state: LocalHarnessState): UiSessionIdentity? = stateStore.uiBindingIdentity(state)
 
-    private fun admission(state: LocalHarnessState, expected: UiSessionIdentity, mode: LocalUsageMode): UiCommandReceipt.Rejected? = when {
+    private fun admission(state: LocalHarnessState, expected: UiSessionIdentity): UiCommandReceipt.Rejected? = when {
         stateStore.sessionTransitioning -> UiCommandReceipt.Rejected(UiCommandRejection.SESSION_TRANSITION)
-        state.usageMode != mode || identity(state) != expected -> UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY)
+        state.usageMode != LocalUsageMode.WORK || identity(state) != expected -> UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY)
         else -> null // Capability visibility is a hint; original owners repeat all execution admission.
     }
 
@@ -365,15 +305,6 @@ class LocalConversationUiPortComposition @Inject internal constructor(
     }
 }
 
-private fun ChatUiCommand.identity(): UiSessionIdentity = when (this) {
-    is ChatUiCommand.SelectVariant -> identity
-    is ChatUiCommand.SendMessage -> identity
-    is ChatUiCommand.SendText -> identity
-    is ChatUiCommand.EditUserMessage -> identity
-    is ChatUiCommand.RegenerateReply -> identity
-    is ChatUiCommand.Stop -> identity
-}
-
 private fun status(state: LocalHarnessState): UiSceneStatus = when {
     state.loading -> UiSceneStatus.LOADING
     state.error != null -> UiSceneStatus.ERROR
@@ -384,43 +315,26 @@ private fun status(state: LocalHarnessState): UiSceneStatus = when {
 /**
  * A single, bounded projection for the visible transcript only.
  *
- * Runtime updates publish new message/branch lists rather than mutating a published list.
- * Referencing the same list and branch state therefore means an unrelated state update.
+ * Runtime updates replace the full immutable message list.
  * Never key by message count or session ID alone: edits and A -> B -> A must invalidate.
  * This object is accessed solely under the foreground run lock.
  */
 internal class LocalConversationMessageProjectionCache {
     private var sessionId: String? = null
-    private var usageMode: LocalUsageMode? = null
     private var sourceMessages: List<LocalHarnessMessage>? = null
-    private var sourceBranches: LocalChatBranchState? = null
-    private var groupChatEnabled: Boolean? = null
     private var cached: List<UiMessageSnapshot> = emptyList()
 
     fun project(state: LocalHarnessState): List<UiMessageSnapshot> {
-        val branches = if (state.usageMode == LocalUsageMode.CHAT && !state.chat.groupChat.enabled)
-            state.chat.chatBranches else null
-        if (sessionId == state.sessionId && usageMode == state.usageMode &&
-            sourceMessages === state.messages && sourceBranches === branches &&
-            groupChatEnabled == state.chat.groupChat.enabled) return cached
-
-        val branchIndex = branches?.let(::chatBranchInfoIndex).orEmpty()
+        if (sessionId == state.sessionId && sourceMessages === state.messages) return cached
         val projected = state.messages.map { message ->
-            val info = branchIndex[message.id]
             projectTranscriptHistoryMessage(
                 message,
                 editableText = if (message.role == "user")
                     com.labteto.dshmobile.local.chat.editableChatUserText(message) else null,
-                branch = info?.let {
-                    com.labteto.dshmobile.uicontract.UiMessageBranch(it.index, it.count)
-                },
             )
         }
         sessionId = state.sessionId
-        usageMode = state.usageMode
         sourceMessages = state.messages
-        sourceBranches = branches
-        groupChatEnabled = state.chat.groupChat.enabled
         cached = projected
         return projected
     }

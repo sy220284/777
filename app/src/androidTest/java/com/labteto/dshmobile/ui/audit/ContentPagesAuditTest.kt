@@ -23,8 +23,8 @@ import org.junit.Assert.assertTrue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.automation.AutomationTask
-import com.labteto.dshmobile.local.LocalUsageMode
-import com.labteto.dshmobile.local.TokenUsageAggregate
+import com.labteto.dshmobile.local.TokenUsageAnalyticsSnapshot
+import com.labteto.dshmobile.local.model.DeepSeekUsageSnapshot
 import com.labteto.dshmobile.local.TokenUsageModeAnalytics
 import com.labteto.dshmobile.ui.screens.settings.UsageEfficiency
 import com.labteto.dshmobile.local.chat.ChatDiaryEntry
@@ -71,10 +71,7 @@ class ContentPagesAuditTest(
                         when (page) {
                             "persona-detail" -> PersonaGalleryScreen(
                                 entries = listOf(entry), initialEntryId = entry.id,
-                                presets = emptyList(), currentPersona = persona,
-                                currentGalleryId = entry.id, currentGalleryStoryId = null,
-                                currentHasUnsavedChanges = false, currentSessionId = "ui-audit", canSave = false,
-                                onSaveCurrent = { _, _, _, _ -> error("视觉样例") },
+                                presets = emptyList(),
                                 onReload = { Result.success(Unit) },
                                 onHistory = { _, _, _ -> com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt.Missing },
                                 onEditStoryDetails = { _, _, _, _ -> error("视觉样例") },
@@ -82,10 +79,10 @@ class ContentPagesAuditTest(
                                 onInspect = { _, _ -> error("视觉样例") },
                                 onApplySuggestions = { _, _, _ -> error("视觉样例") },
                                 onDelete = { error("视觉样例") }, onDeleteStory = { _, _ -> error("视觉样例") },
-                                onDeleteHistoryMessage = { _, _, _ -> error("视觉样例") },
+                                onOpenArchive = { false },
                                 onExport = { _, _ -> error("视觉样例") }, onImport = { _, _, _ -> error("视觉样例") },
                                 onInstallPreset = { error("视觉样例") }, onSetPortrait = { _, _ -> error("视觉样例") },
-                                onRemovePortrait = { error("视觉样例") }, onStart = { _, _, _ -> },
+                                onRemovePortrait = { error("视觉样例") },
                                 onCreate = {}, onDismiss = {},
                             )
                             "persona-presets" -> PersonaGalleryAddPanel(
@@ -93,7 +90,7 @@ class ContentPagesAuditTest(
                                 onBack = {}, onCreate = {}, onImport = {}, onInstallPreset = {}, onRequestHidePreset = {},
                             )
                             "diary-content" -> CharacterDiaryScreen(
-                                gallery = listOf(entry), currentPersona = persona, currentGalleryId = entry.id,
+                                gallery = listOf(entry),
                                 loadEntries = { key -> listOf(ChatDiaryEntry(
                                     id = "ui-audit", subjectKey = key, personaName = persona.name,
                                     event = "我们一起走过雨后的长街，聊起各自仍然惦记的地方。",
@@ -109,10 +106,12 @@ class ContentPagesAuditTest(
                                         createdAt = now, nextRunAt = now + 3600000),
                                     onCancel = {}, onPause = {}, onResume = {}, onRunNow = {}, onEdit = {}, onOpenSession = {},
                                 ) else if (page == "usage-content") UsageEfficiency(
-                                    LocalUsageMode.WORK, TokenUsageModeAnalytics(
-                                        mainTokens = 987654321, subagentTokens = 876543210,
-                                        averageInputPerTurn = 12345678,
-                                        aggregate = TokenUsageAggregate(cacheHitTokens = 10000),
+                                    usage = DeepSeekUsageSnapshot(cacheHitTokens = 10000),
+                                    analytics = TokenUsageAnalyticsSnapshot(
+                                        work = TokenUsageModeAnalytics(
+                                            mainTokens = 987654321, subagentTokens = 876543210, turnCount = 5,
+                                            averageInputPerTurn = 12345678, averageOutputPerTurn = 9876543,
+                                        ),
                                     ),
                                 ) else ExtensionCatalogCard(
                                     id = "ui-audit", title = "资料整理与内容检索助手",

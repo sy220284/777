@@ -3,7 +3,7 @@ package com.labteto.dshmobile.local.feature
 /** Top-level product ownership boundary used by Architecture 3.0 feature composition. */
 internal enum class LocalFeatureModuleId {
     SHELL,
-    CHAT,
+    LIBRARY,
     WORK,
     AUTOMATION,
     TOOLS,
@@ -42,7 +42,7 @@ internal object LocalFeatureCatalog {
     val modules: List<LocalFeatureModule> = listOf(
         LocalFeatureModule(LocalFeatureModuleId.SHELL, listOf(LocalFeatureRoute.HOME)),
         LocalFeatureModule(
-            LocalFeatureModuleId.CHAT,
+            LocalFeatureModuleId.LIBRARY,
             listOf(LocalFeatureRoute.PERSONA_GALLERY, LocalFeatureRoute.DIARY),
         ),
         LocalFeatureModule(

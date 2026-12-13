@@ -169,8 +169,7 @@ internal class SqliteSessionStorageManager(
     @Synchronized
     fun stageLegacyRestore(archive: InputStream): Int {
         require(!pendingRoot.exists()) { "存在尚未生效的恢复，请先处理" }
-        check(snapshots.readSummaries().isEmpty() &&
-            restorableEmptyEditor(events.readableDatabase)) {
+        check(isEmptyDatabase(snapshotFile) && isEmptyDatabase(eventFile, allowLocalProgress = true)) {
             "旧版会话 ZIP 只能导入空的 SQLite 会话库，不能覆盖本机资料"
         }
         val key = UUID.randomUUID().toString().replace("-", "")
@@ -241,10 +240,6 @@ internal class SqliteSessionStorageManager(
     @Synchronized
     fun stageRestore(archive: InputStream): Int {
         require(!pendingRoot.exists()) { "已有待恢复数据，请重启应用处理" }
-        // Existing sessions are preserved by an additive, durable merge at the next
-        // process-start boundary. The old empty-target restore contract remains intact.
-        val merging = snapshots.readSummaries().isNotEmpty() ||
-            !restorableEmptyEditor(events.readableDatabase)
         val staging = File(context.filesDir, "local-harness/.sqlite-restore-${UUID.randomUUID()}")
         check(staging.mkdirs()) { "无法建立 SQLite 恢复隔离目录" }
         try {
@@ -306,6 +301,8 @@ internal class SqliteSessionStorageManager(
                 "旧 SQLite 备份不含图片原文件；请导出完整媒体备份"
             }
             val completeStudio = validateArchiveScope(staging, names)
+            validateSessionPair(staging, names)
+            val merging = !isEmptyDatabase(snapshotFile) || !isEmptyDatabase(eventFile)
             // Media Studio can hold valuable paid records even when the Session
             // editor is empty. Its presence also requires an additive merge.
             val mediaDatabase = context.getDatabasePath("local_media_v1.db")
@@ -318,19 +315,16 @@ internal class SqliteSessionStorageManager(
             if (completeStudio) {
                 requireNotNull(studioReceiver) { "完整备份缺少媒体工作室数据库与文件清单" }
                     .validateStaged()
+                validateStudioTables(staging)
                 if (!willMerge) LocalMediaStudioBackupInstaller(context, studioJson).validateDestination(
                     File(staging, STUDIO_STAGE_DIR),
                 )
             } else {
                 require(studioReceiver == null) { "会话备份范围声明不包含媒体工作室，但归档含媒体数据" }
             }
-            mediaBackup.validateStaged(staging, names)
-            mediaBackup.validateDestination(staging)
-            validateTables(File(staging, SNAPSHOT_ENTRY), "session_snapshots")
-            validateTables(File(staging, EVENT_ENTRY), "session_events")
-            validateSnapshotEventCursors(
-                File(staging, SNAPSHOT_ENTRY), File(staging, EVENT_ENTRY),
-            )
+            // Only after all read-only checks pass. A merge imports portable rows only;
+            // an empty-device install must also leave device migration progress behind.
+            if (!willMerge) SqliteRestorePreflight.clearForeignReceipts(File(staging, EVENT_ENTRY))
             val sessions = countRows(File(staging, SNAPSHOT_ENTRY), "session_snapshots")
             // READY must never outlive the archive bytes it authorizes. Flush the verified
             // tree before exposing the plan; a later status/count read is not its commit.
@@ -389,6 +383,28 @@ internal class SqliteSessionStorageManager(
             "未知的 SQLite 恢复版本"
         }
         val completeStudio = restoreVersion.startsWith("sqlite-v3-studio")
+        // Re-read both the staged files and the live catalogs before any WAL checkpoint,
+        // attachment installation or merge. Either could have changed since admission.
+        val mediaNames = buildSet {
+            add(SNAPSHOT_ENTRY)
+            add(EVENT_ENTRY)
+            add(SqliteSessionMediaArchive.MANIFEST_ENTRY)
+            if (File(pendingRoot, SCOPE_ENTRY).isFile) add(SCOPE_ENTRY)
+            File(pendingRoot, SqliteSessionMediaArchive.STAGED_MEDIA_DIR)
+                .listFiles().orEmpty().forEach { add(SqliteSessionMediaArchive.MEDIA_PREFIX + it.name) }
+        }
+        check(validateArchiveScope(pendingRoot, mediaNames) == completeStudio) {
+            "SQLite 恢复计划与完整备份范围不一致"
+        }
+        if (completeStudio) {
+            LocalMediaStudioBackupSnapshot(context, studioJson).validate(
+                File(pendingRoot, STUDIO_STAGE_DIR),
+            )
+            validateStudioTables(pendingRoot)
+        }
+        validateDatabase(File(pendingRoot, SNAPSHOT_ENTRY))
+        validateDatabase(File(pendingRoot, EVENT_ENTRY))
+        validateSessionPair(pendingRoot, mediaNames)
         if (restoreVersion.endsWith("-merge")) {
             // All original files stay untouched until an immutable merged pair is
             // prepared. Interrupted installs replay from the same verified images.
@@ -407,37 +423,24 @@ internal class SqliteSessionStorageManager(
             File(pendingRoot, SNAPSHOT_ENTRY) to snapshotFile,
             File(pendingRoot, EVENT_ENTRY) to eventFile,
         )
+        // Older, already staged ZIPs may still contain foreign process migration rows.
+        // Do not edit bytes belonging to a partially installed transaction.
+        if (!File(pendingRoot, "INSTALLING").exists()) {
+            val eventImage = File(pendingRoot, EVENT_ENTRY)
+            SqliteRestorePreflight.clearForeignReceipts(eventImage)
+            DurableFileCommit.syncFile(eventImage)
+        }
         sources.forEach { (src, dst) ->
-            validateDatabase(src)
-            // Never replace a live/user-owned database. Already installed bytes
-            // are safe only when identical to the staged, verified source.
-            if (dst.exists()) {
-                // A killed process can leave a valid EMPTY WAL database with sidecars.
-                // Let SQLite recover/checkpoint it; never discard a WAL before reading it.
-                settleStoppedWal(dst)
-                if (!sameBytes(src, dst)) {
-                    require(isEmptyDatabase(dst)) { "已有 SQLite 会话数据，恢复拒绝覆盖" }
-                }
+            if (dst.exists() && !sameBytes(src, dst)) {
+                require(isEmptyDatabase(dst)) { "已有 SQLite 会话数据，恢复拒绝覆盖" }
             }
         }
-        val mediaNames = buildSet {
-            add(SNAPSHOT_ENTRY)
-            add(EVENT_ENTRY)
-            add(SqliteSessionMediaArchive.MANIFEST_ENTRY)
-            if (File(pendingRoot, SCOPE_ENTRY).isFile) add(SCOPE_ENTRY)
-            File(pendingRoot, SqliteSessionMediaArchive.STAGED_MEDIA_DIR)
-                .listFiles().orEmpty().forEach { add(SqliteSessionMediaArchive.MEDIA_PREFIX + it.name) }
+        sources.forEach { (src, dst) ->
+            if (dst.exists()) {
+                settleStoppedWal(dst)
+                require(sameBytes(src, dst) || isEmptyDatabase(dst)) { "已有 SQLite 会话数据，恢复拒绝覆盖" }
+            }
         }
-        check(validateArchiveScope(pendingRoot, mediaNames) == completeStudio) {
-            "SQLite 恢复计划与完整备份范围不一致"
-        }
-        if (completeStudio) {
-            LocalMediaStudioBackupSnapshot(context, studioJson).validate(
-                File(pendingRoot, STUDIO_STAGE_DIR),
-            )
-        }
-        mediaBackup.validateStaged(pendingRoot, mediaNames)
-        mediaBackup.validateDestination(pendingRoot)
         // Durable fence: never allow UI cancellation after any installed media/DB bytes.
         val installing = File(pendingRoot, "INSTALLING")
         DurableFileCommit.replace(installing, byteArrayOf(1))
@@ -534,13 +537,22 @@ internal class SqliteSessionStorageManager(
         }
     }
 
-    private fun validateTables(file: File, table: String) {
-        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                arrayOf(table),
-            ).use { rows -> require(rows.moveToFirst()) { "SQLite 备份缺少必要数据表 $table" } }
-        }
+    private fun validateSessionPair(root: File, names: Set<String>) {
+        val snapshot = File(root, SNAPSHOT_ENTRY)
+        val log = File(root, EVENT_ENTRY)
+        mediaBackup.validateStaged(root, names)
+        mediaBackup.validateDestination(root)
+        SqliteRestorePreflight.validate(snapshot, snapshotFile, SqliteRestorePreflight.snapshots)
+        SqliteRestorePreflight.validate(log, eventFile, SqliteRestorePreflight.events)
+        validateSnapshotEventCursors(snapshot, log)
+    }
+
+    private fun validateStudioTables(root: File) {
+        SqliteRestorePreflight.validate(
+            File(root, "$STUDIO_STAGE_DIR/media-studio.sqlite"),
+            context.getDatabasePath("local_media_v1.db"),
+            SqliteRestorePreflight.studio,
+        )
     }
 
     private fun countRows(file: File, table: String): Int =
@@ -597,7 +609,7 @@ internal class SqliteSessionStorageManager(
         ).use { !it.moveToFirst() }
     }
 
-    private fun isEmptyDatabase(file: File): Boolean {
+    private fun isEmptyDatabase(file: File, allowLocalProgress: Boolean = false): Boolean {
         if (!file.exists()) return true
         // Only a recognized, genuinely empty session database may be replaced.
         // An arbitrary SQLite file with other tables must never count as empty.
@@ -612,12 +624,11 @@ internal class SqliteSessionStorageManager(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
                     arrayOf(requiredTable),
                 ).use { exists ->
-                    if (!exists.moveToFirst()) false else {
-                        db.rawQuery("SELECT 1 FROM $requiredTable LIMIT 1", null).use { rows ->
-                            !rows.moveToFirst() ||
-                                (requiredTable == "session_events" && restorableEmptyEditor(db))
-                        }
-                    }
+                    if (!exists.moveToFirst()) false
+                    else if (requiredTable == "session_events") {
+                        restorableEmptyEditor(db) && (allowLocalProgress ||
+                            (!hasRegisteredAssets(db) && !SqliteRestorePreflight.ownsMigrationState(db)))
+                    } else db.rawQuery("SELECT 1 FROM $requiredTable LIMIT 1", null).use { !it.moveToFirst() }
                 }
             }
         }.getOrDefault(false)

@@ -1,6 +1,5 @@
 package com.labteto.dshmobile.local.session
 
-import com.labteto.dshmobile.local.LocalUsageMode
 import kotlinx.coroutines.CompletableDeferred
 
 /**
@@ -12,16 +11,10 @@ import kotlinx.coroutines.CompletableDeferred
 internal interface LocalSessionLifecyclePort {
     fun createSession(
         mode: LocalConversationMode,
-        usageMode: LocalUsageMode,
-        domainSpec: LocalSessionDomainCreateSpec? = null,
         handoffSummaryOverride: String? = null,
     ): Boolean
 
     fun currentHandoffSummary(): String
-
-    fun switchDomainMode(command: LocalSessionDomainModeCommand)
-
-    fun switchUsageMode(mode: LocalUsageMode)
 
     fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null): Boolean
 

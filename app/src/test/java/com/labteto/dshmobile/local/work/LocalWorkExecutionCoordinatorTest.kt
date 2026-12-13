@@ -1,5 +1,10 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.harness.agent.QueuedAgentInput
+import com.labteto.dshmobile.local.agent.decodeLocalAgentInboxPending
+import com.labteto.dshmobile.local.agent.encodeLocalAgentInboxEvent
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.foregroundActionOf
 import com.labteto.dshmobile.local.LocalHarnessState
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.model.LocalModelState
@@ -9,7 +14,10 @@ import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeRegistry
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeKind
 import com.labteto.dshmobile.local.send.LocalPreparedSend
 import com.labteto.dshmobile.local.send.LocalSendResult
+import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
+import com.labteto.dshmobile.local.session.LocalSessionEventLog
+import com.labteto.dshmobile.local.session.LocalUserMessageEditResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -100,10 +108,10 @@ class LocalWorkExecutionCoordinatorTest {
     }
 
     @Test
-    fun teamRequestNeverFallsBackToOrdinaryChatAfterModeSwitch() {
+    fun teamRequestNeverRunsInAnArchivedConversation() {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(LocalHarnessState(
-            sessionId = "chat-mode", loading = false, usageMode = LocalUsageMode.CHAT,
+            sessionId = "legacy-archive", loading = false, usageMode = LocalUsageMode.CHAT,
             modelState = LocalModelState(configured = true),
         ))
         val fake = RecordingTurnPort()
@@ -111,7 +119,24 @@ class LocalWorkExecutionCoordinatorTest {
         assertFalse(result.accepted)
         assertEquals(com.labteto.dshmobile.local.send.LocalSendRejectReason.SESSION_TRANSITION, result.rejectReason)
         assertEquals(0, fake.startCalls)
-        assertTrue(runtime.state.value.error.orEmpty().contains("工作模式"))
+        assertTrue(runtime.state.value.error.orEmpty().contains("归档会话"))
+    }
+
+    @Test
+    fun ordinarySendAndTaskUseTheSameTurnBridgeWithoutSharingPermissions() {
+        fun sent(explicit: Boolean, text: String): LocalPreparedSend {
+            val fake = RecordingTurnPort()
+            val execution = coordinator(fake)
+            val result = if (explicit) execution.sendTask(text) else execution.send(text)
+            assertEquals(LocalSendResult.Started, result)
+            return requireNotNull(fake.lastPrepared)
+        }
+        val plain = sent(false, "/steer hello")
+        assertEquals("/steer hello", plain.content)
+        assertFalse(plain.steerCurrentRun)
+        assertEquals(LocalForegroundAction.REPLY, foregroundActionOf(plain.modelMessage))
+        assertEquals(LocalForegroundAction.TASK, foregroundActionOf(sent(true, "hello").modelMessage))
+        assertEquals(LocalForegroundAction.STEER, foregroundActionOf(sent(true, "/steer hello").modelMessage))
     }
 
     @Test
@@ -191,6 +216,85 @@ class LocalWorkExecutionCoordinatorTest {
     }
 
     @Test
+    fun staleQueueEditCannotRewriteHistoryAndAnExplicitResendStillWorks() {
+        val fake = RecordingTurnPort()
+        val runtime = defaultRuntime()
+        val input = QueuedAgentInput(content = "等候输入", id = "user-1")
+        val queue = runtime.foregroundRunHandle.pendingInputs
+        assertTrue(queue.offer(input))
+        var rewrites = 0
+        val owner = coordinator(fake, runtime, prepareEditedTurn = { _, text ->
+            rewrites++
+            LocalWorkMessageEditPreparation.Ready(
+                requireNotNull(com.labteto.dshmobile.local.send.prepareLocalSend(text, emptyList())),
+                requireNotNull(LocalSessionRuntimeRegistry.tryAcquire(
+                    runtime.state.value.sessionId, LocalSessionRuntimeKind.FOREGROUND,
+                )),
+            )
+        })
+        val id = owner.queuedUserInputs().single().id
+        assertTrue(runtime.beginSessionTransition())
+        try {
+            assertEquals(LocalUserMessageEditResult.BUSY, owner.editQueuedUserInput(id, "切换时编辑"))
+            assertEquals(listOf(input), queue.snapshot())
+        } finally {
+            runtime.endSessionTransition()
+        }
+        assertEquals(input, queue.poll())
+        val result = owner.editQueuedUserInput(id, "过期编辑")
+        assertEquals(0, rewrites)
+        assertEquals(0, fake.startCalls)
+        assertEquals(LocalUserMessageEditResult.MESSAGE_MISSING, result)
+        assertEquals(LocalUserMessageEditResult.SENT, owner.editAndResendUserMessage(id, "明确重新发送"))
+        assertEquals(1, rewrites)
+        assertEquals(1, fake.startCalls)
+        assertEquals("明确重新发送", fake.lastPrepared?.memoryInput)
+    }
+
+    @Test
+    fun editingPendingInputOnlyChangesThatQueueItemAndPersistsItsOriginalAction() {
+        val directory = java.nio.file.Files.createTempDirectory("work-queue-owner-").toFile()
+        val log = LocalSessionEventLog(directory.resolve("session.events.jsonl"), kotlinx.serialization.json.Json)
+        try {
+            val runtime = defaultRuntime()
+            val fake = RecordingTurnPort()
+            val queue = runtime.foregroundRunHandle.pendingInputs
+            val model = LocalForegroundAction.TASK.mark(buildJsonObject {
+                put("role", "user"); put("content", "待处理")
+            })
+            val input = QueuedAgentInput("待处理", modelMessage = model, id = "pending-1")
+            val next = QueuedAgentInput("下一句", id = "pending-2")
+            assertTrue(queue.offer(input))
+            assertTrue(queue.offer(next))
+            log.append(LOCAL_AGENT_INBOX_EVENT_TYPE, encodeLocalAgentInboxEvent(
+                action = "queued", pending = queue.snapshot(), affected = queue.snapshot(),
+                transcript = listOf(
+                    LocalHarnessMessage(input.id, "user", input.content, createdAt = 1L),
+                    LocalHarnessMessage(next.id, "user", next.content, createdAt = 2L),
+                ),
+            ))
+            var saves = 0
+            val owner = coordinator(fake, runtime, eventLogFor = { log }, enqueueSnapshot = { saves++; true },
+                prepareEditedTurn = { _, _ -> error("排队消息不允许历史重写") })
+            assertEquals(LocalUserMessageEditResult.SENT, owner.editQueuedUserInput(input.id, "更新后"))
+            val current = queue.snapshot()
+            assertEquals(2, current.size)
+            assertEquals(input.id, current.first().id)
+            assertEquals("更新后", current.first().memoryInput)
+            assertEquals(LocalForegroundAction.TASK, foregroundActionOf(current.first().modelMessage))
+            assertEquals(next, current.last())
+            assertEquals(LocalUserMessageEditResult.UNCHANGED, owner.editQueuedUserInput(input.id, "更新后"))
+            assertEquals(1, saves)
+            assertEquals(current, decodeLocalAgentInboxPending(requireNotNull(log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE)).data))
+            assertEquals(listOf("更新后", "下一句"), runtime.state.value.messages.map { it.content })
+            assertEquals(0, fake.startCalls)
+        } finally {
+            log.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun workEditUsesItsOwnExecutionPortAndStartsOneNewWorkTurn() {
         val fake = RecordingTurnPort()
         val runtime = defaultRuntime()
@@ -259,6 +363,8 @@ class LocalWorkExecutionCoordinatorTest {
     private fun coordinator(
         turn: RecordingTurnPort,
         runtime: LocalRuntimeStateStore = defaultRuntime(),
+        eventLogFor: (String) -> LocalSessionEventLog = { error("首轮启动不得绕回持久事件日志入口") },
+        enqueueSnapshot: (String) -> Boolean = { error("首轮启动不得写排队快照") },
         prepareDetachedSession: suspend (String, String?, Boolean) -> String = { _, preferred, _ ->
             preferred ?: "detached-test"
         },
@@ -273,8 +379,8 @@ class LocalWorkExecutionCoordinatorTest {
         LocalWorkExecutionCoordinator(
             workRunRegistry = LocalWorkRunRegistry(runtime),
             runtimeStateStore = runtime,
-            eventLogFor = { error("首轮启动不得绕回持久事件日志入口") },
-            enqueueSnapshot = { error("首轮启动不得写排队快照") },
+            eventLogFor = eventLogFor,
+            enqueueSnapshot = enqueueSnapshot,
             startPreparedTurn = turn::startPrepared,
             startRegeneration = turn::startRegeneration,
             prepareEditedTurn = prepareEditedTurn,

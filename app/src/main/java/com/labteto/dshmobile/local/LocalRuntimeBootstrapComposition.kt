@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.local
 
+import com.labteto.dshmobile.local.session.canActivateSession
+
 import com.labteto.dshmobile.local.model.DeepSeekUsageTracker
 import com.labteto.dshmobile.local.runtime.LocalBundledRuntimeManager
 import com.labteto.dshmobile.local.runtime.LocalRuntimeBootstrapPort
@@ -8,8 +10,6 @@ import com.labteto.dshmobile.local.runtime.LocalSessionStorageRuntime
 import com.labteto.dshmobile.local.runtime.prepareLocalHarnessStartup
 import com.labteto.dshmobile.local.session.LocalSessionDraftKeys
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
-import com.labteto.dshmobile.local.chat.LocalChatStyleGuardSettingsPort
-import com.labteto.dshmobile.local.chat.LocalChatIntimacySettingsPort
 import com.labteto.dshmobile.local.work.LocalWorkComposition
 import java.util.UUID
 import javax.inject.Inject
@@ -32,25 +32,17 @@ internal class LocalRuntimeBootstrapComposition @Inject constructor(
     private val work: LocalWorkComposition,
     private val foregroundWake: LocalForegroundTurnWakeCoordinator,
     private val foregroundSessionLoader: LocalForegroundSessionLoader,
-    private val chatStyleGuardSettings: LocalChatStyleGuardSettingsPort,
-    private val chatIntimacySettings: LocalChatIntimacySettingsPort,
     private val chatMemoryProjection: com.labteto.dshmobile.local.chat.LocalChatMemoryProjectionPort,
 ) : LocalRuntimeBootstrapPort {
     private val workspace get() = sessionStorage.files.workspace
 
     override fun initialize(scope: CoroutineScope, initialSessionId: String) {
-        val chatGuard = chatStyleGuardSettings.initialSettings()
         runtimeStateStore.initialize(
             LocalHarnessState(
                 workspacePath = workspace.path,
                 // A failed boot must never allow a blank editor to persist over the failed target.
                 sessionId = UUID.randomUUID().toString(),
                 usage = usageTracker.state.value,
-                chat = com.labteto.dshmobile.local.chat.LocalChatState(
-                    chatStyleGuardEnabled = chatGuard.enabled,
-                    chatIntimacyModeEnabled = chatIntimacySettings.initialEnabled(),
-                    chatStyleGuardCustomPhrases = chatGuard.customPhrases,
-                ),
             ),
         )
         scope.launch {
@@ -76,7 +68,7 @@ internal class LocalRuntimeBootstrapComposition @Inject constructor(
                 com.labteto.dshmobile.observability.AppLog.warn("MemoryDiaryRecovery", "关联日记清理待恢复：${it.message}")
             }
         }
-        // Resolve durable deletion intents BEFORE any foreground Chat/Work restore.
+        // Resolve durable deletion intents BEFORE any foreground restore.
         // A deleted snapshot's leftover events must never be repaired or admitted as
         // a new active conversation on the same startup.
         val deletionFailures = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -90,11 +82,17 @@ internal class LocalRuntimeBootstrapComposition @Inject constructor(
         check(deletionFailures.none { it.first == initialSessionId }) {
             "当前会话仍有未完成的删除清理；已停止恢复以避免重放已删除事件"
         }
-        val target = if (LocalSessionDraftKeys.isDeleted(initialSessionId)) {
-            UUID.randomUUID().toString()
-        } else initialSessionId
-        if (sessionStorage.coordinator.read(target) == null && pendingSessions.modeFor(target) == null) {
-            pendingSessions.remember(target, runtimeStateStore.state.value.usageMode)
+        val target = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val deleted = LocalSessionDraftKeys.isDeleted(initialSessionId)
+            val stored = if (deleted) null else sessionStorage.coordinator.read(initialSessionId)
+            val pending = pendingSessions.modeFor(initialSessionId)
+            // Only a verified live owner may be rebound. Unclassified IDs can still have
+            // old events, checkpoints or drafts even when their snapshot was lost.
+            val id = if (deleted || !canActivateSession(stored, pending)) {
+                UUID.randomUUID().toString()
+            } else initialSessionId
+            if (id != initialSessionId) pendingSessions.remember(id, LocalUsageMode.WORK)
+            id
         }
         prepareLocalHarnessStartup(
             prepareRuntime = bundledRuntimeManager::prepare,

@@ -26,9 +26,6 @@
     <string name="persona_gallery_search_empty_title">没有找到人物</string>
     <string name="persona_gallery_search_empty_body">换个关键词，或清除搜索后查看全部人物。</string>
     <string name="persona_gallery_clear_search">清除搜索</string>
-    <string name="persona_gallery_current_unsaved">当前对话人物尚未保存</string>
-    <string name="persona_gallery_current_changed">当前对话人物有新变化</string>
-    <string name="persona_gallery_save_current_short">保存</string>
     <string name="persona_gallery_manage_hint">拖动右侧手柄排序；可置顶、选择多个后删除。</string>
     <string name="persona_gallery_preset_hide">隐藏这个预置人物</string>
     <string name="persona_gallery_compact_meta">%1$d 条故事 · %2$d 条对白</string>

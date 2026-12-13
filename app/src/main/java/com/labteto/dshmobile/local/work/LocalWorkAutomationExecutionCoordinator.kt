@@ -4,7 +4,6 @@ import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.LocalHarnessState
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.local.LocalForegroundTurnWakeCoordinator
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.agent.LocalSubagentResult
 import com.labteto.dshmobile.local.agent.LocalSubagentCapabilities
 import com.labteto.dshmobile.local.agent.LocalSubagentHistoryMode
@@ -23,6 +22,7 @@ import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeKind
 import com.labteto.dshmobile.local.runtime.MAX_EVENT_CHARS
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.session.LocalHarnessSession
+import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeLease
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeRegistry
@@ -439,7 +439,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
 
     private fun requireWorkAutomationSession(session: LocalHarnessSession?): LocalHarnessSession {
         val current = session ?: error("后台任务会话已不存在")
-        require(current.usageMode == LocalUsageMode.WORK) { "后台任务会话已不在工作模式" }
+        require(!current.isArchivedRecord()) { "当前会话只读，后台任务已停止" }
         return current
     }
 

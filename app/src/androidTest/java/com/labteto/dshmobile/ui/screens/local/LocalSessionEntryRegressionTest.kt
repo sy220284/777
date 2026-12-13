@@ -22,17 +22,8 @@ import com.labteto.dshmobile.uicontract.UiMessageSearchReceipt
 import com.labteto.dshmobile.uicontract.UiMessageSnapshot
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.LocalUsageMode
-import com.labteto.dshmobile.local.chat.ChatContextState
-import com.labteto.dshmobile.local.chat.GroupReplyRetrySource
-import com.labteto.dshmobile.local.chat.LocalChatMode
-import com.labteto.dshmobile.local.chat.LocalGroupChatMember
-import com.labteto.dshmobile.local.chat.LocalGroupChatState
-import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
+import com.labteto.dshmobile.local.session.ArchivedPage
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
-import com.labteto.dshmobile.local.tools.LocalTaskCapabilityState
-import com.labteto.dshmobile.local.tools.LocalTaskCapabilityReadiness
-import com.labteto.dshmobile.local.tools.LocalTaskCapabilityKind
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import org.junit.Assert.assertEquals
@@ -43,74 +34,32 @@ import org.junit.Test
 class LocalSessionEntryRegressionTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun pendingGroupContextCanResumeIndependentlyOfReplyFailures() {
-        val pending = ChatContextState(processedThroughSequence = 5L, pendingThroughSequence = 8L)
-        val group = LocalGroupChatState(
-            mode = LocalChatMode.GROUP, context = pending,
-            members = listOf(
-                LocalGroupChatMember("one", "p1", "小雪"),
-                LocalGroupChatMember("two", "p2", "小雨"),
-            ),
-        )
-        val ready = LocalConversationSurfaceState(
-            usageMode = LocalUsageMode.CHAT, sessionId = "group", groupChat = group,
-            messages = listOf(LocalHarnessMessage("m1", "user", "早安", createdAt = 1L)),
-            loading = false, configured = true,
-        )
-        val state = mutableStateOf(ready)
-        val retried = mutableListOf<String>()
-        val feedback = mutableListOf<String>()
-        var resumed = 0
+    @Test fun archivedGroupDisplaysOldSpeakersButCannotSendOrResume() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        var created = 0
         compose.setContent {
             DshTheme {
-                Column {
-                    GroupChatRecoveryNotices(
-                        state = state.value,
-                        onRetryFailedGroupReply = { retried.add(it) },
-                        onResumeGroupPending = { ++resumed == 1 },
-                        onFeedback = { feedback.add(it) },
-                    )
-                }
+                ArchivedSessionSheet(
+                    sessionId = "old-group", title = "存档",
+                    read = { id, _, _ ->
+                        check(id == "old-group")
+                        ArchivedPage(listOf(LocalHarnessMessage(
+                            id = "m", role = "assistant", content = "过去的记录", createdAt = 1L,
+                            speakerName = "小雪",
+                        )), null)
+                    },
+                    onDismiss = {}, onNewSession = { created++ },
+                )
             }
         }
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val partial = context.getString(R.string.audit_group_partial)
-        val retry = context.getString(R.string.audit_group_retry_member, "小雨")
-        compose.onNodeWithText(partial).assertDoesNotExist()
-        compose.onNodeWithText("继续整理").assertIsDisplayed().performClick()
-        compose.runOnIdle {
-            assertEquals(1, resumed)
-            assertEquals("已请求继续整理", feedback.single())
-            assertEquals(emptyList<String>(), retried)
-        }
-        compose.onNodeWithText("继续整理").performClick()
-        compose.runOnIdle { assertEquals("暂时无法整理，请稍后重试", feedback.last()) }
-        for (blocked in listOf(
-            ready.copy(running = true), ready.copy(loading = true), ready.copy(configured = false),
-            ready.copy(groupChat = group.copy(mode = LocalChatMode.SINGLE)),
-            ready.copy(usageMode = LocalUsageMode.WORK),
-        )) {
-            compose.runOnIdle { state.value = blocked }
-            compose.onNodeWithText("继续整理").assertDoesNotExist()
-        }
-        val partialGroup = group.copy(
-            failedReplyMemberIds = listOf("two"),
-            failedReplySources = mapOf("two" to GroupReplyRetrySource("m1", "早安")),
-        )
-        compose.runOnIdle { state.value = ready.copy(groupChat = partialGroup) }
-        compose.onNodeWithText("继续整理").assertIsDisplayed()
-        compose.onNodeWithText(retry).assertIsDisplayed().performClick()
-        compose.runOnIdle {
-            assertEquals(listOf("two"), retried)
-            assertEquals(2, resumed)
-            state.value = ready.copy(groupChat = partialGroup.copy(
-                context = pending.copy(processedThroughSequence = 8L),
-            ))
-        }
+        compose.onNodeWithText("小雪").assertExists()
+        compose.onNodeWithText("过去的记录").assertExists()
         compose.onNodeWithText("继续整理").assertDoesNotExist()
-        compose.onNodeWithText(retry).assertIsDisplayed()
+        compose.onNodeWithTag("composer-execute-once").assertDoesNotExist()
+        compose.onNodeWithContentDescription(ctx.getString(R.string.chat_composer_send)).assertDoesNotExist()
+        compose.onNodeWithText(ctx.getString(R.string.local_archived_session_new)).performClick()
+        compose.runOnIdle { assertEquals(1, created) }
     }
-
     @Test fun renamePinAndDeleteConfirmationRemainUsable() {
         var renamed = 0
         var pinned = 0
@@ -201,34 +150,6 @@ class LocalSessionEntryRegressionTest {
         compose.runOnIdle { assertEquals(1, searched) }
     }
 
-
-    @Test fun workHandoffOpensTheMissingCapabilityWithoutSubmittingTheDraft() {
-        var selected: LocalTaskCapabilityKind? = null
-        var continued = 0
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val github = LocalTaskCapabilityKind.GITHUB
-        val draft = "整理仓库本周的讨论"
-        compose.setContent {
-            DshTheme {
-                LocalWorkCapabilitySheet(
-                    switching = false, failed = false, enabled = true,
-                    onContinue = { continued++ }, onDismiss = {},
-                    prompt = draft,
-                    capabilities = listOf(LocalTaskCapabilityReadiness(
-                        github, LocalTaskCapabilityState.CONNECTION_REQUIRED,
-                    )),
-                    onConfigureCapabilities = { selected = it },
-                )
-            }
-        }
-        compose.onNodeWithText(draft).assertExists()
-        compose.onNodeWithText(context.getString(R.string.work_capability_configure_item, "GitHub"))
-            .performScrollTo().performClick()
-        compose.runOnIdle {
-            assertEquals(github, selected)
-            assertEquals(0, continued)
-        }
-    }
 
     @Test fun modelConfigurationEntryClosesPickerThenOpensSettings() {
         var closed = 0

@@ -1,9 +1,10 @@
 package com.labteto.dshmobile.local
 
+import com.labteto.dshmobile.local.session.isArchivedRecord
+
 import com.labteto.dshmobile.harness.resource.HarnessResourceScheduler
 import com.labteto.dshmobile.harness.session.ConversationHandoffBuilder
-import com.labteto.dshmobile.local.chat.LocalChatSessionLifecyclePlanner
-import com.labteto.dshmobile.local.chat.LocalChatSessionModeRoute
+import com.labteto.dshmobile.harness.session.HandoffMessage
 import com.labteto.dshmobile.local.interaction.LocalApprovalPreferences
 import com.labteto.dshmobile.local.jobs.LocalJobManager
 import com.labteto.dshmobile.local.runtime.LocalKernelState
@@ -12,15 +13,12 @@ import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeLease
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeRegistry
 import com.labteto.dshmobile.local.runtime.toLocalHarnessResourceState
 import com.labteto.dshmobile.local.session.LocalConversationMode
-import com.labteto.dshmobile.local.session.LocalSessionDomainCreateSpec
-import com.labteto.dshmobile.local.session.LocalSessionDomainModeCommand
 import com.labteto.dshmobile.local.session.LocalSessionCoordinator
 import com.labteto.dshmobile.local.session.LocalSessionDeletionCleanup
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
 import com.labteto.dshmobile.local.work.LocalWorkSessionLifecyclePlanner
 import com.labteto.dshmobile.local.session.LocalTranscriptRuntimeIndex
-import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -35,7 +33,7 @@ import kotlinx.coroutines.withContext
  * Session navigation only waits for the visible runtime or another session transition.
  *
  * Session-owned Work runs are deliberately excluded so they can keep running after the user moves
- * to Chat or another conversation.
+ * to another conversation.
  */
 internal fun localSessionNavigationBusy(
     sessionTransitioning: Boolean,
@@ -46,8 +44,7 @@ internal fun localSessionNavigationBusy(
 internal fun localDeletedCurrentSessionMode(
     currentSessionId: String,
     deletedIds: Set<String>,
-    usageMode: LocalUsageMode,
-): LocalUsageMode? = usageMode.takeIf { currentSessionId in deletedIds }
+): LocalUsageMode? = LocalUsageMode.WORK.takeIf { currentSessionId in deletedIds }
 
 /** Delete background identities first: a partial failure must not delete the visible session. */
 internal fun localSessionDeletionOrder(ids: Set<String>, currentSessionId: String): List<String> =
@@ -58,12 +55,23 @@ internal fun commitOrderedSessionDeletions(
     ids: Set<String>,
     currentSessionId: String,
     deleteDurably: (String) -> Unit,
-    cleanupCommitted: (String) -> Unit,
+    cleanupCommitted: (Set<String>) -> Unit,
 ) {
-    localSessionDeletionOrder(ids, currentSessionId).forEach { id ->
-        deleteDurably(id)
-        cleanupCommitted(id)
+    val confirmed = linkedSetOf<String>()
+    try {
+        localSessionDeletionOrder(ids, currentSessionId).forEach { id ->
+            deleteDurably(id)
+            confirmed += id
+        }
+    } catch (failure: Exception) {
+        try {
+            if (confirmed.isNotEmpty()) cleanupCommitted(confirmed.toSet())
+        } catch (cleanup: Exception) {
+            if (failure !== cleanup) failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
+    if (confirmed.isNotEmpty()) cleanupCommitted(confirmed.toSet())
 }
 
 internal class LocalSessionLifecycleCoordinator(
@@ -73,12 +81,10 @@ internal class LocalSessionLifecycleCoordinator(
     private val jobs: LocalJobManager,
     private val sessionCoordinator: LocalSessionCoordinator,
     private val pendingSessions: LocalPendingSessionRegistry,
-    private val chatSessionLifecycle: LocalChatSessionLifecyclePlanner,
     private val approvalPreferences: LocalApprovalPreferences,
     private val resourceScheduler: HarnessResourceScheduler,
     private val handoffBuilder: ConversationHandoffBuilder,
     private val deletionCleanup: LocalSessionDeletionCleanup,
-    private val sessionsRoot: File,
     private val currentSessionId: () -> String,
     private val activateSession: (String, Long?) -> Unit,
     private val beginTransition: () -> Boolean,
@@ -88,13 +94,13 @@ internal class LocalSessionLifecycleCoordinator(
     private val cancelWorkRunsAndJoin: suspend (Set<String>) -> Unit,
     private val resetModelHistory: () -> Unit,
     private val persist: () -> Unit,
-    private val loadSession: suspend (String) -> Unit,
+    private val loadSession: suspend (String, () -> Boolean) -> Boolean,
     private val restartInterruptedSafeJobs: () -> Unit,
     private val startNextQueuedTurnIfIdle: () -> Job?,
     private val sessionSummaries: () -> List<LocalSessionSummary>,
     private val recordInitialModelSelection: (String, String) -> Unit = { _, _ -> },
 ) {
-    // Mode and history taps share the same latest destination while a session is restored.
+    // Session navigation serializes restore and retains only the latest requested destination.
     private val navigationLock = Any()
     private val navigationInbox = LocalSessionNavigationInbox()
 
@@ -102,23 +108,11 @@ internal class LocalSessionLifecycleCoordinator(
         synchronized(navigationLock) {
             if (state.value.loading) return
             val request = navigationInbox.take() ?: return
-            val snapshot = state.value
-            if (request is LocalSessionNavigationRequest.Mode &&
-                snapshot.kernel.running && snapshot.usageMode == LocalUsageMode.CHAT &&
-                request.value != LocalUsageMode.CHAT
-            ) {
-                state.update { it.copy(error = "请先结束当前聊天回复再切换模式") }
-                return
-            }
-            val started = when (request) {
-                is LocalSessionNavigationRequest.Mode -> startUsageModeSwitch(request.value)
-                is LocalSessionNavigationRequest.Session -> try {
-                    startSessionSwitch(request.id, request)
-                } catch (failure: Exception) {
-                    request.settlePreview()
-                    throw failure
-                }
-                is LocalSessionNavigationRequest.ChatDomain -> startChatDomainModeSwitch(request.command)
+            val started = try {
+                startSessionSwitch(request.id, request)
+            } catch (failure: Exception) {
+                request.settlePreview()
+                throw failure
             }
             if (!started) {
                 if (state.value.loading || navigationBusy()) {
@@ -131,16 +125,12 @@ internal class LocalSessionLifecycleCoordinator(
         }
     }
 
-    fun createSession(mode: LocalConversationMode) =
-        createSession(mode, state.value.usageMode)
-
     fun createSession(
         mode: LocalConversationMode,
-        usageMode: LocalUsageMode,
-        domainSpec: LocalSessionDomainCreateSpec? = null,
         handoffSummaryOverride: String? = null,
     ): Boolean {
-        if (!chatSessionLifecycle.acceptsCreateSpec(usageMode, domainSpec)) return false
+        if (mode == LocalConversationMode.PROJECT || state.value.usageMode != LocalUsageMode.WORK) return false
+        val usageMode = LocalUsageMode.WORK
         if (!beginTransition()) return false
         val sourceId = currentSessionId()
         val sourceState = state.value
@@ -158,12 +148,8 @@ internal class LocalSessionLifecycleCoordinator(
             try {
                 transitionMutex.withLock {
                     try {
-                    // A Work turn owns its own session-bound runtime. Creating another conversation
-                    // must not tear it down; it simply becomes a background run. Chat still uses the
-                    // visible single-session runtime and keeps the old cancellation boundary.
-                    val preserveWorkRun =
-                        sourceState.usageMode == LocalUsageMode.WORK && sourceState.kernel.running
-                    if (!preserveWorkRun) {
+                    // Session-owned runs retain their original owner in the background.
+                    if (!sourceState.kernel.running) {
                         cancelActiveRunAndJoin()
                         jobs.stopOwnedNonPersistentAndJoin(setOf(sourceId))
                     }
@@ -181,26 +167,11 @@ internal class LocalSessionLifecycleCoordinator(
                         LocalConversationMode.PROJECT -> null // 兼容历史模式，不再创建项目归属。
                         LocalConversationMode.CONTINUATION -> sourceState.projectId
                     }
-                    val chatPlan = chatSessionLifecycle.prepareCreate(
-                        mode = mode,
-                        usageMode = usageMode,
-                        domainSpec = domainSpec,
-                        sourceSessionId = sourceId,
-                        nextSessionId = nextSessionId,
-                        sourceUsageMode = sourceState.usageMode,
-                        sourceChat = sourceState.chat,
-                        sessionsRoot = sessionsRoot,
-                    )
                     val handoff = if (mode == LocalConversationMode.CONTINUATION && handoffSummaryOverride != null) {
                         handoffSummaryOverride.trim().takeIf(String::isNotBlank)
-                    } else when (val override = chatPlan.handoffOverride) {
-                        null -> if (mode == LocalConversationMode.CONTINUATION) {
-                            buildHandoffSummary(sourceState)
-                        } else {
-                            null
-                        }
-                        else -> override.value
-                    }
+                    } else if (mode == LocalConversationMode.CONTINUATION) {
+                        buildHandoffSummary(sourceState)
+                    } else null
                     sourceState.modelState.modelSelection.activeProfileId?.let { id ->
                         recordInitialModelSelection(nextSessionId, id)
                     }
@@ -212,7 +183,6 @@ internal class LocalSessionLifecycleCoordinator(
                             loading = false,
                             sessionId = nextSessionId,
                             usageMode = usageMode,
-                            chat = chatPlan.chat,
                             conversationMode = mode,
                             parentSessionId = sourceId.takeIf {
                                 mode == LocalConversationMode.CONTINUATION
@@ -249,86 +219,6 @@ internal class LocalSessionLifecycleCoordinator(
         return true
     }
 
-    fun switchDomainMode(command: LocalSessionDomainModeCommand) {
-        // Group/single switches also supersede any older mode or session tap.
-        if (state.value.kernel.running && !state.value.loading) {
-            state.update { it.copy(error = "请先结束当前回复，再切换单聊或群聊") }
-            return
-        }
-        navigationInbox.offer(LocalSessionNavigationRequest.ChatDomain(command))
-        // Admission may read an older session snapshot; never do that disk work on the tap thread.
-        scope.launch { continueQueuedNavigation() }
-    }
-
-    private fun startChatDomainModeSwitch(command: LocalSessionDomainModeCommand): Boolean {
-        val snapshot = state.value
-        if (snapshot.loading || snapshot.kernel.running) return false
-        return when (val route = chatSessionLifecycle.resolveModeCommand(
-            command = command,
-            usageMode = snapshot.usageMode,
-            chat = snapshot.chat,
-            sessions = snapshot.sessions,
-        )) {
-            null, LocalChatSessionModeRoute.Noop -> true
-            is LocalChatSessionModeRoute.Switch -> startSessionSwitch(route.sessionId)
-            is LocalChatSessionModeRoute.Create -> createSession(
-                mode = LocalConversationMode.INDEPENDENT,
-                usageMode = LocalUsageMode.CHAT,
-                domainSpec = route.spec,
-            )
-        }
-    }
-
-    private fun applyChatModeRoute(route: LocalChatSessionModeRoute?) {
-        when (route) {
-            null,
-            LocalChatSessionModeRoute.Noop -> Unit
-            is LocalChatSessionModeRoute.Switch -> switchSession(route.sessionId)
-            is LocalChatSessionModeRoute.Create -> createSession(
-                mode = LocalConversationMode.INDEPENDENT,
-                usageMode = LocalUsageMode.CHAT,
-                domainSpec = route.spec,
-            )
-        }
-    }
-
-    fun switchUsageMode(mode: LocalUsageMode) {
-        navigationInbox.offer(LocalSessionNavigationRequest.Mode(mode))
-        // Resolve the latest destination on Session's IO owner, not Compose's main thread.
-        scope.launch { continueQueuedNavigation() }
-    }
-
-    private fun startUsageModeSwitch(mode: LocalUsageMode): Boolean {
-        val snapshot = state.value
-        if (snapshot.loading) return false
-        // Work execution is session-owned and survives a change of visible mode.
-        if (snapshot.kernel.running && snapshot.usageMode != LocalUsageMode.WORK &&
-            mode != snapshot.usageMode
-        ) return false
-        if (snapshot.usageMode == mode &&
-            !(mode == LocalUsageMode.CHAT && snapshot.chat.groupChat.enabled)
-        ) return true
-        // Prefer the most recent pending editor, not an old completed conversation.
-        val pendingId = pendingSessions.latestFor(mode)
-            ?.takeIf { candidate ->
-                val stored = sessionCoordinator.read(candidate)
-                stored == null || (stored.usageMode == mode &&
-                    stored.transcriptIndex.totalMessageCount == 0L &&
-                    stored.transcriptWindow.isEmpty())
-            }
-        return if (pendingId != null) {
-            startSessionSwitch(pendingId)
-        } else {
-            createSession(
-                mode = LocalConversationMode.INDEPENDENT,
-                usageMode = mode,
-                domainSpec = if (mode == LocalUsageMode.CHAT) {
-                    chatSessionLifecycle.singleCreateSpec()
-                } else null,
-            )
-        }
-    }
-
     private fun isKnownSession(sessionId: String): Boolean =
         pendingSessions.modeFor(sessionId) != null ||
             state.value.sessions.any { it.id == sessionId } ||
@@ -340,28 +230,32 @@ internal class LocalSessionLifecycleCoordinator(
         // Validating a cold deep link may scan session JSON and must run on the Session IO
         // owner with the rest of navigation, never while the UI command lock is held.
         // A queued receipt means "will be resolved", not that the session exists.
-        navigationInbox.offer(LocalSessionNavigationRequest.Session(sessionId, settled))
+        navigationInbox.offer(LocalSessionNavigationRequest(sessionId, settled))
         scope.launch { continueQueuedNavigation() }
         return true
     }
 
     private fun startSessionSwitch(
         sessionId: String,
-        request: LocalSessionNavigationRequest.Session? = null,
+        request: LocalSessionNavigationRequest,
     ): Boolean {
         if (state.value.loading) return false
         if (sessionId == currentSessionId()) {
-            request?.settlePreview()
+            request.settlePreview()
+            return true
+        }
+        if (state.value.sessions.any { it.id == sessionId && it.isArchivedRecord() } ||
+            pendingSessions.modeFor(sessionId) == LocalUsageMode.CHAT
+        ) {
+            request.settlePreview()
+            state.update { it.copy(error = "请从历史记录查看已归档的会话") }
             return true
         }
         if (!isKnownSession(sessionId)) {
-            if (request == null) return false
             state.update { it.copy(error = "目标会话已不存在，请从历史记录重新选择") }
             request.settlePreview()
             return true
         }
-        // The visible Chat run is cancelled; detached Work runs keep their ownership.
-        val cancelVisibleChatRun = navigationBusy()
         if (!beginTransition()) return false
         state.update { it.copy(loading = true) }
         scope.launch {
@@ -377,13 +271,12 @@ internal class LocalSessionLifecycleCoordinator(
                         // transition mutex or catalog check. Do not start an
                         // expensive restore the user will never see.
                         if (navigationInbox.hasPending()) return@withLock
-                        if (cancelVisibleChatRun) cancelActiveRunAndJoin()
                         persist()
                         // Persisting the outgoing session may perform IO. Prefer the
                         // last requested destination before changing runtime identity.
                         if (navigationInbox.hasPending()) return@withLock
                         // The loader publishes the new identity only after every restore check passes.
-                        loadSession(sessionId)
+                        if (!loadSession(sessionId) { navigationInbox.isCurrent(request) }) return@withLock
                         restartInterruptedSafeJobs()
                     } finally {
                         endTransition()
@@ -396,7 +289,7 @@ internal class LocalSessionLifecycleCoordinator(
             } finally {
                 // Failures leave the old session live. Release the exact preview even
                 // when the target remains listed and loading was conflated by StateFlow.
-                request?.settlePreview()
+                request.settlePreview()
                 continueQueuedNavigation()
             }
         }
@@ -430,28 +323,13 @@ internal class LocalSessionLifecycleCoordinator(
                     val previous = state.value
                     val sourceId = currentSessionId()
                     val freshUsageMode = localDeletedCurrentSessionMode(
-                        sourceId, ids, previous.usageMode,
+                        sourceId, ids,
                     )
                     // A replacement may be prepared, but must not become visible
                     // before the durable deletion of its predecessor has completed.
-                    val preparedReplacement = freshUsageMode?.let { usageMode ->
-                        val nextSessionId = UUID.randomUUID().toString()
-                        val chatPlan = chatSessionLifecycle.prepareCreate(
-                            mode = LocalConversationMode.INDEPENDENT,
-                            usageMode = usageMode,
-                            domainSpec = if (usageMode == LocalUsageMode.CHAT) {
-                                chatSessionLifecycle.singleCreateSpec()
-                            } else null,
-                            sourceSessionId = sourceId,
-                            nextSessionId = nextSessionId,
-                            sourceUsageMode = previous.usageMode,
-                            sourceChat = previous.chat,
-                            sessionsRoot = sessionsRoot,
-                        )
-                        nextSessionId to chatPlan
-                    }
+                    val preparedReplacement = freshUsageMode?.let { UUID.randomUUID().toString() }
                     fun activateReplacementIfNeeded() {
-                        val (nextSessionId, chatPlan) = preparedReplacement ?: return
+                        val nextSessionId = preparedReplacement ?: return
                         if (currentSessionId() != sourceId) return
                         val mode = requireNotNull(freshUsageMode)
                         pendingSessions.remember(nextSessionId, mode)
@@ -464,7 +342,6 @@ internal class LocalSessionLifecycleCoordinator(
                             it.copy(
                                 sessionId = nextSessionId,
                                 usageMode = mode,
-                                chat = chatPlan.chat,
                                 conversationMode = LocalConversationMode.INDEPENDENT,
                                 parentSessionId = null,
                                 lineageId = UUID.randomUUID().toString(),
@@ -499,26 +376,15 @@ internal class LocalSessionLifecycleCoordinator(
                                     sessionCoordinator.delete(id)
                                     durableDeletedIds += id
                                 },
-                                cleanupCommitted = deletionCleanup::cleanupCommitted,
+                                cleanupCommitted = deletionCleanup::cleanupCommittedBatch,
                             )
                         }
-                        // Forget jobs only for identities confirmed deleted on disk.
-                        jobs.removeOwnedAndJoin(durableDeletedIds)
                         activateReplacementIfNeeded()
                         state.update { it.copy(sessions = sessionSummaries()) }
                         persist()
                         durableDeletedIds.toSet()
                     } catch (failure: Exception) {
-                        // Some background sessions may already be deleted. Reconcile ONLY these
-                        // committed identities; otherwise stale caches/pending objects may still
-                        // expose a deleted conversation in this process.
-                        if (durableDeletedIds.isNotEmpty()) {
-                            try {
-                                jobs.removeOwnedAndJoin(durableDeletedIds)
-                            } catch (cleanupFailure: Exception) {
-                                failure.addSuppressed(cleanupFailure)
-                            }
-                        }
+                        // The ledger receives the committed subset once, including on partial failure.
                         if (sourceId in durableDeletedIds) activateReplacementIfNeeded()
                         state.update {
                             it.copy(
@@ -536,7 +402,7 @@ internal class LocalSessionLifecycleCoordinator(
                 }
             }
         } finally {
-            // A mode tap queued during deletion must not navigate to an old session later.
+            // Do not reactivate a destination invalidated while the deletion held the transition.
             navigationInbox.clear()
             endTransition()
             state.update { it.copy(loading = false) }
@@ -549,10 +415,7 @@ internal class LocalSessionLifecycleCoordinator(
         handoffBuilder.build(
             LocalWorkSessionLifecyclePlanner.handoffState(
                 work = snapshot.work,
-                messages = chatSessionLifecycle.handoffMessages(
-                    chat = snapshot.chat,
-                    messages = snapshot.messages,
-                ),
+                messages = snapshot.messages.map { HandoffMessage(it.role, it.content) },
             ),
         )
 

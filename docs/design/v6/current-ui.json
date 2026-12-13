@@ -8,10 +8,9 @@
     {
       "id": "HOME",
       "owner": "SHELL",
-      "label": "聊天／工作",
+      "label": "会话",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalConversationSurface.kt",
       "features": [
-        "CHAT",
         "WORK"
       ],
       "entries": [
@@ -28,18 +27,18 @@
     },
     {
       "id": "PERSONA_GALLERY",
-      "owner": "CHAT",
+      "owner": "LIBRARY",
       "label": "人物图集",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/PersonaGalleryOverviewV3.kt",
       "entries": [
         "人物选择",
         "人物详情／编辑",
-        "返回会话"
+        "只读来源记录"
       ]
     },
     {
       "id": "DIARY",
-      "owner": "CHAT",
+      "owner": "LIBRARY",
       "label": "人物日记",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/CharacterDiaryScreen.kt",
       "entries": [
@@ -105,9 +104,7 @@
   "settingsDestinations": [
     "ROOT",
     "SEARCH",
-    "SESSION",
     "APPEARANCE",
-    "CHAT",
     "MODELS",
     "MODEL_PERFORMANCE",
     "ACCOUNT",
@@ -128,9 +125,7 @@
   ],
   "drawerActions": [
     "WORKSPACE",
-    "GROUP_CHAT",
     "PERSONA_GALLERY",
-    "PERSONA_GALLERY_CONTINUE",
     "DIARY",
     "TASKS",
     "TOOLS",

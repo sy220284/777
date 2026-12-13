@@ -522,10 +522,7 @@ internal class LocalUiDocumentUiAdapter(
                         action.submit && !request.confirmed -> UiDocumentReceipt.Rejected(UiCommandRejection.UNSUPPORTED)
                         action.submit -> UiDocumentReceipt.OwnerReceipt(
                             store.submitActionOnce(request) {
-                                if (workMode) conversations.work.submit(
-                                    WorkConversationUiCommand.SendText(identity, text))
-                                else conversations.chat.submit(
-                                    com.labteto.dshmobile.uicontract.ChatUiCommand.SendText(identity, text))
+                                conversations.work.submit(WorkConversationUiCommand.SendText(identity, text))
                             },
                         )
                         else -> { drafts.updateDraft(identity.sessionId, text); UiDocumentReceipt.DraftPrepared }

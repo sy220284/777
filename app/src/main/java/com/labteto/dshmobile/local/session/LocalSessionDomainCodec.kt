@@ -42,7 +42,8 @@ internal fun normalizeLocalSessionDomains(
     session: LocalHarnessSession,
     domainCodecs: List<LocalSessionDomainCodec>,
 ): LocalHarnessSession =
-    domainCodecs.fold(session) { current, codec -> codec.normalizeLoaded(current) }
+    if (session.isArchivedRecord()) session
+    else domainCodecs.fold(session) { current, codec -> codec.normalizeLoaded(current) }
 
 internal fun projectLocalSessionSummary(
     session: LocalHarnessSession,
@@ -63,6 +64,7 @@ internal fun projectLocalSessionSummary(
         projectId = normalized.projectId,
         lineageId = normalized.lineageId.ifBlank { normalized.id },
     )
+    if (normalized.isArchivedRecord()) return normalized.archiveSummary(base)
     return domainCodecs.fold(base) { current, codec ->
         codec.projectSummary(normalized, current)
     }
@@ -79,4 +81,7 @@ internal fun isUnstartedSessionSnapshot(
         snapshot.handoffSummary.isNullOrBlank() &&
         snapshot.plan.isEmpty() && snapshot.todosPayload.isEmpty() &&
         snapshot.goalPayload == null && !snapshot.planMode &&
-        domainCodecs.none { it.hasSessionWork(snapshot) }
+        if (snapshot.isArchivedRecord()) {
+            snapshot.legacyChatMode != "GROUP" && snapshot.galleryId == null &&
+                snapshot.galleryStoryId == null && snapshot.personaId == "default"
+        } else domainCodecs.none { it.hasSessionWork(snapshot) }

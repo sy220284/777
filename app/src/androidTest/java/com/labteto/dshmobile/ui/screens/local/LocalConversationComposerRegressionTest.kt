@@ -41,7 +41,7 @@ class LocalConversationComposerRegressionTest {
         val draft = mutableStateOf("留给原会话的内容")
         val ready = mutableStateOf(false)
         val frame = mutableStateOf(LocalConversationSurfaceState(
-            loading = false, configured = true, sessionId = "binding", usageMode = LocalUsageMode.CHAT,
+            loading = false, configured = true, sessionId = "binding", usageMode = LocalUsageMode.WORK,
         ))
         compose.setContent {
             DshTheme {
@@ -50,7 +50,6 @@ class LocalConversationComposerRegressionTest {
                     activeModelProfile = null, input = draft.value, attachments = emptyList(),
                     onInputChange = { draft.value = it }, onRemoveAttachment = {},
                     onClearAttachments = {}, onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {}, onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> error("未就绪时不能发送") },
                     onStop = { error("未就绪时不能停止") }, onPlanModeChange = {},
                 )
@@ -61,12 +60,12 @@ class LocalConversationComposerRegressionTest {
         compose.onNodeWithTag("composer-binding-sync").assertIsDisplayed()
         compose.onNodeWithContentDescription(send).assertIsNotEnabled()
         compose.runOnIdle { frame.value = frame.value.copy(running = true) }
-        compose.onNodeWithContentDescription("加入待发送队列").assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.local_work_submit_queue)).assertExists()
         compose.onNodeWithContentDescription(stop).assertIsNotEnabled()
         compose.runOnIdle { frame.value = frame.value.copy(usageMode = LocalUsageMode.WORK) }
         compose.onNodeWithContentDescription(stop).assertIsNotEnabled()
         compose.runOnIdle {
-            frame.value = frame.value.copy(usageMode = LocalUsageMode.CHAT, running = false)
+            frame.value = frame.value.copy(usageMode = LocalUsageMode.WORK, running = false)
             ready.value = true
         }
         compose.onNodeWithTag("composer-binding-sync").assertDoesNotExist()
@@ -82,12 +81,11 @@ class LocalConversationComposerRegressionTest {
                 LocalConversationComposer(
                     state = LocalConversationSurfaceState(
                         loading = false, configured = true, sessionId = "failed-send",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                     ),
                     activeModelProfile = null, input = draft.value, attachments = emptyList(),
                     onInputChange = { draft.value = it }, onRemoveAttachment = {},
                     onClearAttachments = {}, onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {}, onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> throw IllegalStateException("storage unavailable") },
                     onStop = {}, onPlanModeChange = {},
                 )
@@ -107,12 +105,11 @@ class LocalConversationComposerRegressionTest {
                 LocalConversationComposer(
                     state = LocalConversationSurfaceState(
                         loading = false, configured = true, sessionId = "pending-send",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                     ),
                     activeModelProfile = null, input = draft.value, attachments = emptyList(),
                     onInputChange = { draft.value = it }, onRemoveAttachment = {},
                     onClearAttachments = {}, onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {}, onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> receipt.await() },
                     onStop = {}, onPlanModeChange = {},
                 )
@@ -158,8 +155,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = {},
                     onPlanModeChange = {},
@@ -185,7 +180,7 @@ class LocalConversationComposerRegressionTest {
                         loading = false,
                         configured = true,
                         sessionId = "attachment-direct",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                     ),
                     activeModelProfile = null,
                     input = "",
@@ -194,8 +189,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = { attachmentPickerOpenCount++ },
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = {},
                     onPlanModeChange = {},
@@ -225,7 +218,7 @@ class LocalConversationComposerRegressionTest {
                         loading = false,
                         configured = true,
                         sessionId = "attachment-focused",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                     ),
                     activeModelProfile = null,
                     input = draft,
@@ -234,8 +227,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = { openCount++ },
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = {},
                     onPlanModeChange = {},
@@ -279,8 +270,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = { openCount++ },
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = {},
                     onPlanModeChange = {},
@@ -307,7 +296,7 @@ class LocalConversationComposerRegressionTest {
                         loading = false,
                         configured = true,
                         sessionId = "focus-forward",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                     ),
                     activeModelProfile = null,
                     input = "",
@@ -316,8 +305,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = {},
                     onPlanModeChange = {},
@@ -334,8 +321,26 @@ class LocalConversationComposerRegressionTest {
         }
     }
     @Test
-    fun unconfiguredChatSendKeepsDraftAndDoesNotNavigate() {
-        verifyUnconfiguredSend(LocalUsageMode.CHAT)
+    fun explicitTaskIsConsumedOnceAndTheNextTextRemainsOrdinary() {
+        val draft = mutableStateOf("这一次执行")
+        val deliveries = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(loading = false, configured = true, sessionId = "ordinary"),
+                    activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                    onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                    onClearAttachments = {}, onOpenAttachmentPicker = {},
+                    onSend = { text, _ -> deliveries += "ordinary:$text"; LocalSendResult.Started },
+                    onSendTask = { text, _ -> deliveries += "task:$text"; LocalSendResult.Started },
+                    onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("composer-execute-once").performClick()
+        compose.runOnIdle { assertEquals("", draft.value); draft.value = "/steer 仅文本" }
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send)).performClick()
+        compose.runOnIdle { assertEquals(listOf("task:这一次执行", "ordinary:/steer 仅文本"), deliveries) }
     }
 
     @Test
@@ -363,8 +368,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = { attachmentsCleared++ },
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { text, _ ->
                         sent += text
                         LocalSendResult.rejected(LocalSendRejectReason.UNCONFIGURED)
@@ -416,7 +419,7 @@ class LocalConversationComposerRegressionTest {
                         loading = false,
                         configured = true,
                         sessionId = "chatgpt-plan-composer",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                     ),
                     activeModelProfile = LocalModelProfile(
                         id = "plan",
@@ -430,8 +433,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = {},
                     onPlanModeChange = {},
@@ -469,7 +470,7 @@ class LocalConversationComposerRegressionTest {
                     state = LocalConversationSurfaceState(
                         loading = false, configured = true,
                         sessionId = "reasoning-focus",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                     ),
                     activeModelProfile = null,
                     input = draft,
@@ -478,8 +479,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = {},
                     onPlanModeChange = {},
@@ -522,8 +521,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { text, _ ->
                         submissions += text
                         LocalSendResult.Empty
@@ -555,7 +552,7 @@ class LocalConversationComposerRegressionTest {
     }
 
     @Test
-    fun runningChatCanQueueAnotherTurnWhileStopRemainsAvailable() {
+    fun runningConversationCanQueueAnotherTurnWhileStopRemainsAvailable() {
         val sent = mutableListOf<String>()
         var stopped = 0
         compose.setContent {
@@ -564,7 +561,7 @@ class LocalConversationComposerRegressionTest {
                     state = LocalConversationSurfaceState(
                         loading = false, configured = true,
                         sessionId = "chat-queued-draft",
-                        usageMode = LocalUsageMode.CHAT, running = true,
+                        usageMode = LocalUsageMode.WORK, running = true,
                     ),
                     activeModelProfile = null,
                     input = "下一轮再说这个",
@@ -573,8 +570,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { text, _ ->
                         sent += text
                         LocalSendResult.Queued
@@ -584,7 +579,7 @@ class LocalConversationComposerRegressionTest {
                 )
             }
         }
-        compose.onNodeWithContentDescription("加入待发送队列").performClick()
+        compose.onNodeWithText(context.getString(R.string.local_work_submit_queue)).performClick()
         compose.runOnIdle {
             assertEquals(listOf("下一轮再说这个"), sent)
             assertEquals(0, stopped)
@@ -596,7 +591,7 @@ class LocalConversationComposerRegressionTest {
     }
 
     @Test
-    fun runningChatCompactComposerOnlyShowsStop() {
+    fun runningConversationCompactComposerOnlyShowsStop() {
         var stopped = 0
         compose.setContent {
             DshTheme {
@@ -605,7 +600,7 @@ class LocalConversationComposerRegressionTest {
                         loading = false,
                         configured = true,
                         sessionId = "single-chat-action",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                         running = true,
                     ),
                     activeModelProfile = null,
@@ -615,8 +610,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> LocalSendResult.Empty },
                     onStop = { stopped++ },
                     onPlanModeChange = {},
@@ -630,7 +623,7 @@ class LocalConversationComposerRegressionTest {
 
 
     @Test
-    fun chatComposerRestoresSendAfterStopWithoutExtraAction() {
+    fun composerRestoresSendAfterStopWithoutExtraAction() {
         val running = mutableStateOf(false)
         var sends = 0
         var stops = 0
@@ -643,7 +636,7 @@ class LocalConversationComposerRegressionTest {
                         loading = false,
                         configured = true,
                         sessionId = "chat-action-full-cycle",
-                        usageMode = LocalUsageMode.CHAT,
+                        usageMode = LocalUsageMode.WORK,
                         running = running.value,
                     ),
                     activeModelProfile = null,
@@ -653,8 +646,6 @@ class LocalConversationComposerRegressionTest {
                     onRemoveAttachment = {},
                     onClearAttachments = {},
                     onOpenAttachmentPicker = {},
-                    onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false },
                     onSend = { _, _ -> sends++; LocalSendResult.Empty },
                     onStop = { stops++ },
                     onPlanModeChange = {},
@@ -692,8 +683,7 @@ class LocalConversationComposerRegressionTest {
                         displayName = "我的工作模型"),
                     input = "保留这份草稿", attachments = emptyList(), onInputChange = {},
                     onRemoveAttachment = {}, onClearAttachments = {}, onOpenAttachmentPicker = {},
-                    onOpenModelPicker = { selected++ }, onShowReplySuggestions = {},
-                    onGenerateReplySuggestions = { false }, onSend = { _, _ -> LocalSendResult.Empty },
+                    onOpenModelPicker = { selected++ }, onSend = { _, _ -> error("unexpected send") },
                     onStop = {}, onPlanModeChange = {},
                 )
             }

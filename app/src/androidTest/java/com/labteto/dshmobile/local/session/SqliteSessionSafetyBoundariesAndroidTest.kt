@@ -2,11 +2,11 @@ package com.labteto.dshmobile.local.session
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.labteto.dshmobile.local.chat.ChatContextState
+import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.chat.ChatPendingTurn
-import com.labteto.dshmobile.local.chat.continuePendingInSession
-import com.labteto.dshmobile.local.chat.enqueuePendingDurably
-import com.labteto.dshmobile.local.chat.loadPendingBatch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.json.Json
@@ -64,7 +64,7 @@ class SqliteSessionSafetyBoundariesAndroidTest {
         }
     }
 
-    @Test fun chatContinuationWritesPendingFactsOnlyToSqliteAuthority() {
+    @Test fun archivedPendingFactsStayOnTheOriginalSqliteLogWithoutJoiningANewSession() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val suffix = UUID.randomUUID().toString()
         val databaseName = "continue-safety-$suffix.db"
@@ -76,20 +76,24 @@ class SqliteSessionSafetyBoundariesAndroidTest {
                 val to = LocalSessionEventLog(
                     File(root, "target.events.jsonl"), Json, sessionId = "target", sqlite = events)
                 val sourceMessage = from.append("assistant/message", buildJsonObject {})
-                val original = ChatContextState().enqueuePendingDurably(
-                    ChatPendingTurn(
-                        sequence = sourceMessage.sequence,
-                        assistantMessageId = "reply-1",
-                        assistantMessage = "unfinished",
-                    ), from,
+                // Seed the historical wire format directly. The retired continuation writer is
+                // deliberately absent from production and must not be needed to read this record.
+                val pending = ChatPendingTurn(
+                    sequence = sourceMessage.sequence,
+                    assistantMessageId = "reply-1",
+                    assistantMessage = "unfinished",
                 )
-                val moved = original.continuePendingInSession(
-                    root, "source", "target", "direct",
-                    eventLogFor = { id -> if (id == "source") from else to },
-                )
-                assertEquals(1L, events.latestSequence("target"))
-                assertEquals("chat/pending-turn", events.latest("target", "chat/pending-turn")?.type)
-                assertEquals("reply-1", moved.loadPendingBatch(to, 8).single().assistantMessageId)
+                val payload = Json.encodeToJsonElement(ChatPendingTurn.serializer(), pending).jsonObject
+                from.append("chat/pending-turn", JsonObject(payload + ("scope" to JsonPrimitive("direct"))))
+                val archived = LocalHarnessSession(id = "source", usageMode = LocalUsageMode.CHAT)
+                assertFalse(canActivateSession(archived, LocalUsageMode.WORK))
+                LocalSessionTranscriptPager(from).page(limit = 16)
+                val preserved = requireNotNull(from.latest("chat/pending-turn"))
+                assertEquals(pending, Json.decodeFromJsonElement(ChatPendingTurn.serializer(),
+                    JsonObject(preserved.data - "scope")))
+                assertEquals(1L, from.latestSequence())
+                assertEquals(-1L, to.latestSequence())
+                assertEquals(null, events.latest("target", "chat/pending-turn"))
                 assertFalse(File(root, "source.events.jsonl").exists())
                 assertFalse(File(root, "target.events.jsonl").exists())
             }

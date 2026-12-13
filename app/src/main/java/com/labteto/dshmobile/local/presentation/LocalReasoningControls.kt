@@ -1,7 +1,6 @@
 package com.labteto.dshmobile.local.presentation
 
 import android.content.Context
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.LocalReasoningMode
 import com.labteto.dshmobile.local.model.LocalEffectiveModelContracts
@@ -15,7 +14,7 @@ import com.labteto.dshmobile.local.model.ModelReasoningCeiling
  */
 internal enum class LocalReasoningUiMode { DEFAULT, FAST, LOW, DEEP, MAX }
 
-/** Presentation boundary for Work sampling; UI never imports the persistence implementation. */
+/** Presentation boundary for conversation sampling; UI never imports the persistence implementation. */
 internal object LocalWorkTemperatureControls {
     fun attach(context: Context) =
         com.labteto.dshmobile.local.model.LocalWorkTemperatureStore.attach(context)
@@ -30,8 +29,8 @@ internal object LocalWorkTemperatureControls {
 }
 
 internal object LocalReasoningControls {
-    fun mode(sessionId: String, usageMode: LocalUsageMode? = null): LocalReasoningUiMode =
-        when (LocalReasoningModeStore.mode(sessionId, defaultChatFast = usageMode == LocalUsageMode.CHAT)) {
+    fun mode(sessionId: String): LocalReasoningUiMode =
+        when (LocalReasoningModeStore.mode(sessionId)) {
             LocalReasoningMode.DEFAULT -> LocalReasoningUiMode.DEFAULT
             LocalReasoningMode.FAST -> LocalReasoningUiMode.FAST
             LocalReasoningMode.LOW -> LocalReasoningUiMode.LOW
@@ -41,11 +40,11 @@ internal object LocalReasoningControls {
 
     fun availableModes(
         profile: LocalModelProfile?,
-        mode: LocalUsageMode,
+        withTools: Boolean = false,
         ceiling: ModelReasoningCeiling = LocalModelPerformanceStore.current().reasoningCeiling,
     ): List<LocalReasoningUiMode> {
         val supported = profile ?: return emptyList()
-        val policy = LocalEffectiveModelContracts.forProfile(supported, mode == LocalUsageMode.WORK).reasoning
+        val policy = LocalEffectiveModelContracts.forProfile(supported, withTools).reasoning
             ?: return emptyList()
         return buildList {
             // Default means no request override, independently of the provider's current default.
@@ -94,16 +93,16 @@ internal object LocalReasoningControls {
 
     fun restoreDefault(sessionId: String) = LocalReasoningModeStore.setMode(sessionId, LocalReasoningMode.DEFAULT)
 
-    fun requiresBasicReasoning(profile: LocalModelProfile?, mode: LocalUsageMode): Boolean =
+    fun requiresBasicReasoning(profile: LocalModelProfile?, withTools: Boolean = false): Boolean =
         profile?.let {
-            LocalEffectiveModelContracts.forProfile(it, mode == LocalUsageMode.WORK).reasoning?.disabledEffort == "low"
+            LocalEffectiveModelContracts.forProfile(it, withTools).reasoning?.disabledEffort == "low"
         } ?: false
     fun attach(context: Context) = LocalReasoningModeStore.attach(context)
 
     fun enabled(sessionId: String): Boolean = LocalReasoningModeStore.enabled(sessionId)
 
-    fun isSupported(profile: LocalModelProfile?, mode: LocalUsageMode): Boolean =
-        LocalReasoningModeStore.isSupported(profile, withTools = mode == LocalUsageMode.WORK)
+    fun isSupported(profile: LocalModelProfile?, withTools: Boolean = false): Boolean =
+        LocalReasoningModeStore.isSupported(profile, withTools = withTools)
 
     fun setEnabled(sessionId: String, enabled: Boolean) =
         LocalReasoningModeStore.setEnabled(sessionId, enabled)

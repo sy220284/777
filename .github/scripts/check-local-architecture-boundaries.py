@@ -66,14 +66,9 @@ FEATURE_INTERNAL_IMPORT_PREFIXES = (
 
 
 AUTOMATION_ALLOWED_CROSS_FEATURE_API_SYMBOLS = {
-    "LocalChatExecutionPort",
-    "LocalChatTurnPort",
-    "LocalChatUserActivityPort",
     "LocalWorkAutomationExecutionPort",
     "LocalWorkExecutionPort",
     "LocalWorkTurnPort",
-    "LocalChatAutomationExecutionPort",
-    "LocalChatAutomationPolicy",
 }
 
 
@@ -122,8 +117,6 @@ def writes_runtime_aggregate(source: str) -> bool:
     ) is not None
 
 NARROW_PORT_PATHS = (
-    "app/src/main/java/com/labteto/dshmobile/local/chat/LocalChatExecutionPort.kt",
-    "app/src/main/java/com/labteto/dshmobile/local/chat/LocalChatTurnPort.kt",
     "app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkExecutionPort.kt",
     "app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkTurnPort.kt",
     "app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionLifecyclePort.kt",
@@ -136,21 +129,15 @@ CURRENT_OWNER_SYMBOLS = {
     "structuredWorkState": "app/src/main/java/com/labteto/dshmobile/local/work/",
     "LocalWorkCueKind": "app/src/main/java/com/labteto/dshmobile/local/work/",
     "extractLocalWorkCueSnippet": "app/src/main/java/com/labteto/dshmobile/local/work/",
-    "LocalChatContextRefreshCoordinator": "app/src/main/java/com/labteto/dshmobile/local/chat/",
     "LocalSubagentRunner": "app/src/main/java/com/labteto/dshmobile/local/work/",
     "LocalSubagentRunnerFactory": "app/src/main/java/com/labteto/dshmobile/local/work/",
     "LocalPersistentJobRecoveryCoordinator": "app/src/main/java/com/labteto/dshmobile/local/work/",
     "LocalWorkTurnPromptContext": "app/src/main/java/com/labteto/dshmobile/local/work/",
-    "LocalChatTurnCoordinator": "app/src/main/java/com/labteto/dshmobile/local/chat/",
-    "LocalChatReplyCoordinator": "app/src/main/java/com/labteto/dshmobile/local/chat/",
-    "boundedChatRequestHistory": "app/src/main/java/com/labteto/dshmobile/local/chat/",
-    "editedChatUserModelMessage": "app/src/main/java/com/labteto/dshmobile/local/chat/",
     "LocalSessionCoordinator": "app/src/main/java/com/labteto/dshmobile/local/session/",
     "LocalSessionRepository": "app/src/main/java/com/labteto/dshmobile/local/session/",
     "LocalAgentRuntimeSettings": "app/src/main/java/com/labteto/dshmobile/local/agent/",
     "LocalModelConfigContract": "app/src/main/java/com/labteto/dshmobile/local/model/",
     "LocalExecutionStatus": "app/src/main/java/com/labteto/dshmobile/local/runtime/",
-    "LocalChatAutomationPolicy": "app/src/main/java/com/labteto/dshmobile/local/chat/",
     "LocalHarnessPreferences": "app/src/main/java/com/labteto/dshmobile/local/persistence/",
 }
 
@@ -609,17 +596,20 @@ if kernel_provider in application:
 session_lifecycle = strip_comments(read(
     "app/src/main/java/com/labteto/dshmobile/local/LocalSessionLifecycleCoordinator.kt"
 ))
-chat_session_lifecycle = strip_comments(read(
-    "app/src/main/java/com/labteto/dshmobile/local/chat/LocalChatSessionLifecyclePlanner.kt"
+archive_policy = strip_comments(read(
+    "app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionArchivePolicy.kt"
+))
+foreground_restore = strip_comments(read(
+    "app/src/main/java/com/labteto/dshmobile/local/LocalForegroundSessionLoader.kt"
 ))
 work_session_lifecycle = strip_comments(read(
     "app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkSessionLifecyclePlanner.kt"
 ))
 
 for required in (
-    "private val chatSessionLifecycle: LocalChatSessionLifecyclePlanner",
-    "chatSessionLifecycle.prepareCreate(",
-    "chatSessionLifecycle.resolveModeCommand(",
+    "navigationInbox.isCurrent(request)",
+    "it.isArchivedRecord()",
+    "LocalUsageMode.WORK",
     "LocalWorkSessionLifecyclePlanner.initialState(",
     "LocalWorkSessionLifecyclePlanner.handoffState(",
 ):
@@ -649,15 +639,18 @@ for forbidden in (
             + forbidden
         )
 
-for required in (
-    "class LocalChatSessionLifecyclePlanner",
-    "resolveLocalGroupChatMembers(",
-    "LocalChatState(",
-    "findEstablishedGroupChatSession(",
-    "continuePendingInSession(",
-):
-    if required not in chat_session_lifecycle:
-        die("ChatFeature Session lifecycle planning is incomplete: " + required)
+for forbidden in ("LocalChatSessionLifecyclePlanner", "chatSessionLifecycle", "switchUsageMode(",
+                  "switchDomainMode(", "LocalChatSessionRestorer", "chatComposition", "chatRestore"):
+    if forbidden in session_lifecycle or forbidden in foreground_restore:
+        die("Archived sessions may not regain a live execution or restore route: " + forbidden)
+for required in ("LocalUsageMode.CHAT", 'chatMode == "GROUP"', "isArchivedRecord()"):
+    if required not in archive_policy:
+        die("Historic archive recognition lost: " + required)
+guard = foreground_restore.find("require(!stored.isArchivedRecord())")
+if guard < 0 or guard > foreground_restore.find("log.repairInterruptedTail()"):
+    die("Archive recognition must run before event repair or activation")
+if foreground_restore.count("if (!canPublish())") < 2:
+    die("Both cold restore and live session publication must check the latest navigation tap")
 
 for required in (
     "object LocalWorkSessionLifecyclePlanner",
@@ -764,7 +757,6 @@ for path, source in kotlin_sources_under(LOCAL_SOURCE_ROOT):
     allowed_aggregate_flow_declarations = {
         "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalRuntimeProjection.kt",
         "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalRuntimeStateStore.kt",
-        "app/src/main/java/com/labteto/dshmobile/local/LocalFeatureStatePortComposition.kt",
     }
     if re.search(r"\bMutableStateFlow\s*<\s*LocalHarnessState\s*>", source) and relative not in allowed_aggregate_flow_declarations:
         die(f"{relative} declares an aggregate writable flow outside the Runtime/adapter owner")
@@ -819,7 +811,17 @@ for relative in NARROW_PORT_PATHS:
 
 
 
-# Chat/Work Execution Ports must expose the complete current lifecycle contract.
+# Keep the sole executable entry point narrow. Chat codecs still decode archived data.
+retired_entries = re.compile(
+    r"\b(?:LocalChat(?:ExecutionPort|TurnPort|TurnDispatcher|TurnStarter|DirectTurnExecutor|"
+    r"ReplyCoordinator|AutomationExecutionPort|AutomationExecutionAdapter|Composition|"
+    r"ContextRefreshCoordinator|TurnCoordinator|SessionLifecyclePlanner)|LocalGroupChatTurnExecutor|"
+    r"LocalAutomationChatUserActivityAdapter|LocalChatStatePort|LocalChatProjectionState|ChatUiPort|LocalUsageModePill|LocalStreamingChatTurn|LocalWorkCapabilitySheet|GroupChatMemberPickerSheet|GroupChatRecoveryNotices|GroupAnnouncementSheet|ChatPersonaPickerDialog|LocalChatStreamCheckpointWriter|LocalChatSessionDomainCodecModule|ChatReplyContinuityGuard|ChatInteractionPlanner|ChatInteractionPromptBuilder|ChatInteractionPlanParser|ChatInteractionStateReducer)\b|\.runChat\s*\("
+)
+for path, source in kotlin_sources_under(APP_SOURCE_ROOT):
+    retired = retired_entries.search(strip_comments(source))
+    if retired:
+        die(f"{path} brought back a retired live Chat entry: {retired.group()}")
 execution_status_contract = strip_comments(read(EXECUTION_STATUS_PATH))
 for terminal_status in ("DELIVERED", "SKIPPED", "BLOCKED", "CANCELLED", "FAILED"):
     if terminal_status not in execution_status_contract:
@@ -830,11 +832,6 @@ for relative, request_type, result_type in (
         "app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkExecutionPort.kt",
         "LocalWorkExecutionRequest",
         "LocalWorkExecutionResult",
-    ),
-    (
-        "app/src/main/java/com/labteto/dshmobile/local/chat/LocalChatExecutionPort.kt",
-        "LocalChatExecutionRequest",
-        "LocalChatExecutionResult",
     ),
 ):
     contract = strip_comments(read(relative))
@@ -847,6 +844,10 @@ for relative, request_type, result_type in (
         "LocalExecutionStatus",
         "execute(",
         "cancel(",
+        "fun send(",
+        "fun sendTask(",
+        "fun editQueuedUserInput(",
+        "fun editAndResendUserMessage(",
         "cancelAndJoin(",
     ):
         if required not in contract:
@@ -855,10 +856,16 @@ for relative, request_type, result_type in (
 feature_execution_composition = strip_comments(read(COMPOSITION_PATH))
 for adapter in (
     "LocalWorkAutomationExecutionAdapter",
-    "LocalChatAutomationExecutionAdapter",
 ):
     if adapter not in feature_execution_composition:
         die("Automation must enter the complete Feature Execution Port through " + adapter)
+
+if not re.search(
+    r"@Singleton\s+fun provideLocalWorkExecutionPort\(\s*coordinator:\s*LocalWorkExecutionCoordinator,?\s*"
+    r"\):\s*LocalWorkExecutionPort\s*=\s*coordinator\b",
+    feature_execution_composition,
+):
+    die("Only the singleton Work execution coordinator may implement the foreground send bridge")
 
 # ---- Product Feature composition vs Runtime plugins -----------------------
 

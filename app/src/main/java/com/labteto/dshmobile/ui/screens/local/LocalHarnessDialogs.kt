@@ -59,7 +59,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.chat.CharacterFact
@@ -86,11 +85,9 @@ import java.util.UUID
 
 @Composable
 internal fun NewSessionModeDialog(
-    usageMode: LocalUsageMode,
     onDismiss: () -> Unit,
     onSelect: (LocalConversationMode) -> Unit,
 ) {
-    val chatMode = usageMode == LocalUsageMode.CHAT
     SyResponsiveSheet(
         title = stringResource(R.string.local_new_session_dialog_title),
         onDismiss = onDismiss,
@@ -98,271 +95,14 @@ internal fun NewSessionModeDialog(
     ) {
         SySheetChoiceRow(
             modifier = Modifier.heightIn(min = 72.dp),
-            title = stringResource(
-                if (chatMode) R.string.local_new_session_chat_continue
-                else R.string.local_new_session_continue,
-            ),
+            title = stringResource(R.string.local_new_session_continue),
             onClick = { onSelect(LocalConversationMode.CONTINUATION) },
         )
         SySheetChoiceRow(
             modifier = Modifier.heightIn(min = 72.dp),
-            title = stringResource(
-                if (chatMode) R.string.local_new_session_chat_new
-                else R.string.local_new_session_independent,
-            ),
+            title = stringResource(R.string.local_new_session_independent),
             onClick = { onSelect(LocalConversationMode.INDEPENDENT) },
         )
-    }
-}
-
-/** One entry for free Chat, character stories and multi-person Chat. */
-@Composable
-internal fun ChatNextNewSessionSheet(
-    onDismiss: () -> Unit,
-    onFreeChat: () -> Unit,
-    onChoosePersona: () -> Unit,
-    onNewGroup: () -> Unit,
-    onContinueCurrent: () -> Unit,
-    canContinueCurrent: Boolean,
-) {
-    SyResponsiveSheet(title = "开始聊天", onDismiss = onDismiss, seamlessBackground = true) {
-        SySheetChoiceRow(
-            modifier = Modifier.heightIn(min = 72.dp),
-            title = "自由聊天",
-            onClick = onFreeChat,
-        )
-        SySheetChoiceRow(
-            modifier = Modifier.heightIn(min = 72.dp),
-            title = "选择人物",
-            onClick = onChoosePersona,
-        )
-        SySheetChoiceRow(
-            modifier = Modifier.heightIn(min = 72.dp),
-            title = "多人聊天",
-            onClick = onNewGroup,
-        )
-        if (canContinueCurrent) {
-            SySheetChoiceRow(
-                modifier = Modifier.heightIn(min = 64.dp),
-                title = "继续当前故事",
-                onClick = onContinueCurrent,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun GroupNewSessionDialog(
-    onDismiss: () -> Unit,
-    onNewGroup: () -> Unit,
-    onNewSingle: () -> Unit,
-) {
-    SyResponsiveSheet(
-        title = stringResource(R.string.local_group_new_session_title),
-        onDismiss = onDismiss,
-        seamlessBackground = true,
-    ) {
-        SySheetChoiceRow(
-            title = stringResource(R.string.local_group_new_group),
-            onClick = onNewGroup,
-        )
-        SySheetChoiceRow(
-            title = stringResource(R.string.local_group_new_single),
-            onClick = onNewSingle,
-        )
-    }
-}
-
-@Composable
-internal fun ChatPersonaPickerDialog(
-    entries: List<PersonaGalleryEntry>,
-    currentPersona: PersonaProfile,
-    currentGalleryId: String?,
-    canSwitchPersona: Boolean,
-    onSelect: (String) -> Boolean,
-    onEditCurrent: () -> Unit,
-    onOpenTuning: (() -> Unit)? = null,
-    onDismiss: () -> Unit,
-) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val isUnbound = currentPersona.id == PersonaProfile.DEFAULT_PERSONA_ID
-    SyResponsiveSheet(
-        title = stringResource(R.string.local_persona_picker_title),
-        subtitle = stringResource(R.string.local_persona_picker_intro),
-        onDismiss = onDismiss,
-        seamlessBackground = true,
-        trailing = {
-            SyButton(
-                text = stringResource(
-                    if (isUnbound) R.string.local_persona_picker_new
-                    else R.string.local_persona_picker_edit_current,
-                ),
-                onClick = onEditCurrent,
-                size = SyButtonSize.Small,
-                variant = SyButtonVariant.Ghost,
-            )
-        },
-    ) {
-        onOpenTuning?.let { openTuning ->
-            SyButton(
-                text = stringResource(R.string.local_character_tuning_open),
-                onClick = openTuning,
-                modifier = Modifier.fillMaxWidth(),
-                variant = SyButtonVariant.Ghost,
-                size = SyButtonSize.Small,
-            )
-        }
-        if (!canSwitchPersona) {
-            Text(
-                stringResource(R.string.local_persona_picker_switch_requires_new_chat),
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-        }
-        if (entries.isEmpty()) {
-            Text(
-                stringResource(R.string.local_persona_picker_empty),
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textTertiary,
-            )
-        } else {
-            Text(
-                "${stringResource(R.string.local_persona_picker_saved)} · ${entries.size}",
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.textTertiary,
-            )
-            // Keep the sheet header visible; only the portrait grid scrolls.
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val gap = SyMetric.gapMd
-                val columns = (maxWidth / 108.dp).toInt().coerceIn(3, 6)
-                val tileEdge = (maxWidth - gap * (columns - 1)) / columns
-                val rows = (entries.size + columns - 1) / columns
-                val contentHeight = tileEdge * rows + gap * (rows - 1)
-                val maxGridHeight = minOf(432.dp, LocalConfiguration.current.screenHeightDp.dp * 0.53f)
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(minOf(contentHeight, maxGridHeight))
-                        .testTag("personaPickerAvatarGrid"),
-                    horizontalArrangement = Arrangement.spacedBy(gap),
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                ) {
-                    items(entries, key = PersonaGalleryEntry::id) { entry ->
-                        PersonaPickerAvatarTile(
-                            entry = entry,
-                            selected = currentGalleryId == entry.id,
-                            enabled = canSwitchPersona,
-                            onClick = {
-                                if (onSelect(entry.id)) onDismiss()
-                            },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PersonaPickerAvatarTile(
-    entry: PersonaGalleryEntry,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val portrait by produceState<ImageBitmap?>(null, entry.portraitPath) {
-        value = withContext(Dispatchers.IO) {
-            decodePersonaPortraitBitmap(entry.portraitPath, maxEdgePx = 256)
-        }
-    }
-    val reduced = com.shenyan.designsystem.foundation.LocalSyReduceMotion.current
-    val tempo = com.shenyan.designsystem.foundation.LocalSyMotionTempo.current
-    val motion = com.shenyan.designsystem.foundation.SyMotion
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled && !reduced) motion.pressedScale else 1f,
-        animationSpec = tween(motion.duration(motion.pressMs, reduced, tempo), easing = motion.ease),
-        label = "personaAvatarPress",
-    )
-    val background by animateColorAsState(
-        targetValue = if (selected) colors.selected
-        else colors.wallpaperSurface(WallpaperSurfaceLevel.CARD),
-        animationSpec = tween(motion.duration(motion.interactionColorMs, reduced, tempo), easing = motion.ease),
-        label = "personaAvatarBackground",
-    )
-    val outline by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.border,
-        animationSpec = tween(motion.duration(motion.interactionColorMs, reduced, tempo), easing = motion.ease),
-        label = "personaAvatarOutline",
-    )
-    SyFlatSurface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interaction,
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .semantics(mergeDescendants = true) {
-                contentDescription = entry.persona.name
-                this.selected = selected
-            }
-            .testTag("personaPickerAvatar_${entry.id}"),
-        shape = SyShapes.block,
-        color = background,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, outline),
-    ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Crossfade(
-                targetState = portrait,
-                animationSpec = tween(durationMillis = motion.duration(motion.fadeMs, reduced, tempo)),
-                label = "personaAvatarReveal",
-                modifier = Modifier.fillMaxSize(),
-            ) { image ->
-                if (image != null) {
-                    Image(
-                        bitmap = image,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.TopCenter,
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = FeatherIcons.User,
-                            contentDescription = null,
-                            tint = colors.lilac,
-                            modifier = Modifier.size(32.dp),
-                        )
-                    }
-                }
-            }
-            if (selected) {
-                SyFlatSurface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).size(26.dp),
-                    shape = CircleShape,
-                    color = colors.primary,
-                    border = BorderStroke(2.dp, colors.materialL3),
-                ) {
-                    Icon(
-                        imageVector = FeatherIcons.Check,
-                        contentDescription = null,
-                        tint = colors.onPrimary,
-                        modifier = Modifier.padding(4.dp),
-                    )
-                }
-            }
-        }
     }
 }
 

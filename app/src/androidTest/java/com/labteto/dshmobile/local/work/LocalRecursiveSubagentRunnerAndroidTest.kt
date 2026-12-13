@@ -14,7 +14,7 @@ import com.labteto.dshmobile.local.agent.LocalSubagentCapabilities
 import com.labteto.dshmobile.local.agent.LocalSubagentLaunchSpec
 import com.labteto.dshmobile.local.agent.LocalSubagentStatus
 import com.labteto.dshmobile.local.agent.captureLocalAgentParentLink
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
 import com.labteto.dshmobile.local.jobs.LocalJobManager
 import com.labteto.dshmobile.local.model.AnthropicMessagesAdapter
 import com.labteto.dshmobile.local.model.AnthropicMessagesClient
@@ -200,7 +200,7 @@ class LocalRecursiveSubagentRunnerAndroidTest {
             keys.putFor(profile.id, "fixture-only")
             val parent = coordinator.start(sessionId = "integration", usageMode = LocalUsageMode.WORK,
                 model = profile.model, baseUrl = profile.baseUrl, routeProfile = profile, planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK), safeAutoApprovalEnabled = false,
+                policy = LocalForegroundAction.TASK.policy, safeAutoApprovalEnabled = false,
                 maxSteps = 4, input = "parent", memoryInput = "parent", allowMutation = false)
             withTimeout(30_000L) {
                 val run = async(coordinator.executionContext(parent) + LocalModelRunContext(profile)) {

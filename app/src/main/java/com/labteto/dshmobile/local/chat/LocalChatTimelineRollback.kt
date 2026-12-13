@@ -1,37 +1,13 @@
 package com.labteto.dshmobile.local.chat
 
-import com.labteto.dshmobile.local.LocalHarnessState
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.local.session.decodeTranscriptMessages
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-
-/**
- * Persist the state that exists immediately before a user message is durably recorded.
- *
- * One baseline per user event makes historical edits deterministic even after relationship changes,
- * proactive messages, direction changes, or a non-empty saved-story/continuation start state.
- */
-internal fun persistChatTimelineBaseline(
-    eventLog: LocalSessionEventLog,
-    json: Json,
-    state: LocalHarnessState,
-) {
-    if (state.usageMode != LocalUsageMode.CHAT) return
-    eventLog.append("chat/state-baseline", buildJsonObject {
-        put("state", json.encodeToJsonElement(ChatCharacterState.serializer(), state.chat.chatState))
-        if (state.chat.groupChat.enabled) {
-            put("group_state", json.encodeToJsonElement(LocalGroupChatState.serializer(), state.chat.groupChat))
-        }
-    })
-}
 
 /**
  * Resolve the durable event that originally carried one user message.

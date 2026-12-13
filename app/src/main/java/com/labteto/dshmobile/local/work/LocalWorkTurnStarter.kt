@@ -1,5 +1,8 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.foregroundAction
+import com.labteto.dshmobile.local.agent.foregroundActionOf
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.local.LocalUsageMode
@@ -103,6 +106,7 @@ internal class LocalWorkTurnStarter(
             memoryInput = memoryInput,
             sourceMessageId = transcriptMessage.id,
             sessionLease = sessionLease,
+            action = foregroundActionOf(durableMessage),
         )
     }
 
@@ -194,6 +198,7 @@ internal class LocalWorkTurnStarter(
         sourceMessageId: String,
         sessionLease: LocalSessionRuntimeLease,
         resumed: QueuedAgentInput? = null,
+        action: LocalForegroundAction = resumed?.foregroundAction() ?: LocalForegroundAction.REPLY,
     ): Job {
         val sessionId = requireWorkSession()
         val sessionBase = sessionStorage.currentSnapshot(sessionId)
@@ -214,6 +219,7 @@ internal class LocalWorkTurnStarter(
             ),
             eventLog = sessionStorage.eventLogs.get(sessionId),
         )
+        binding.activeAction = action
         // The recovered foreground inbox becomes this Work run's single executable inbox.
         runHandle.pendingInputs.transferTo(binding.runHandle.pendingInputs)
         // The cold inlet must carry the full typed continuation into the new binding.

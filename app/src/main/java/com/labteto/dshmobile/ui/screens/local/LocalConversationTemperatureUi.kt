@@ -10,10 +10,15 @@ internal data class LocalConversationTemperatureUi(
 )
 
 /** Resolve optional account metadata outside Compose's inline expression tracking. */
-internal fun localConversationTemperatureUi(profile: LocalModelProfile?, fast: Boolean): LocalConversationTemperatureUi {
+internal fun localConversationTemperatureUi(
+    profile: LocalModelProfile?,
+    fast: Boolean,
+    withTools: Boolean = false,
+): LocalConversationTemperatureUi {
     val selected = profile ?: return LocalConversationTemperatureUi()
-    val contract = LocalEffectiveModelContracts.forProfile(selected)
-    val range = contract.temperature
-    return LocalConversationTemperatureUi(range,
-        contract.runtime.temperature && range != null && (!range.requiresDisabledThinking || fast))
+    val contract = LocalEffectiveModelContracts.forProfile(selected, withTools)
+    val range = contract.temperature?.takeIf { contract.runtime.temperature }
+        ?: return LocalConversationTemperatureUi()
+    val thinkingDisabled = fast && contract.reasoning?.disabledEffort == "none"
+    return LocalConversationTemperatureUi(range, !range.requiresDisabledThinking || thinkingDisabled)
 }

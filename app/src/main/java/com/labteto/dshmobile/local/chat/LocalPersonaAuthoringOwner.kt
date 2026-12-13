@@ -91,7 +91,7 @@ class LocalPersonaAuthoringOwner @Inject internal constructor(
         val before = synchronized(state.foregroundRunHandle.lock) {
             val current = state.state.value
             if (state.sessionTransitioning || current.loading || current.kernel.running ||
-                current.usageMode != LocalUsageMode.CHAT || state.uiBindingIdentity(current) != identity ||
+                current.usageMode != LocalUsageMode.WORK || state.uiBindingIdentity(current) != identity ||
                 !current.modelState.configured) null else current
         } ?: return@guarded UiPersonaAuthoringReceipt.Rejected(UiCommandRejection.STALE_IDENTITY)
         val proposed = suggestions.generate(before.modelState.model, before.modelState.baseUrl,

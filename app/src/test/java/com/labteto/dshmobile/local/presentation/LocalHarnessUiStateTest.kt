@@ -52,7 +52,6 @@ class LocalHarnessUiStateTest {
             ),
         )
 
-        assertEquals(base.toTaskUiState(), hotPathUpdate.toTaskUiState())
     }
 
     @Test
@@ -132,29 +131,15 @@ class LocalHarnessUiStateTest {
     }
 
     @Test
-    fun chatSurfaceProjectionIgnoresWorkOnlyChurn() {
-        val base = LocalHarnessState(usageMode = LocalUsageMode.CHAT)
-        val workOnlyUpdate = base.copy(
-            work = LocalWorkState(planMode = true),
-            safeAutoApprovalEnabled = true,
-            kernel = base.kernel.copy(contextChars = 48_000),
-        )
-        assertEquals(base.toChatSurfaceUiState(), workOnlyUpdate.toChatSurfaceUiState())
-    }
-
-    @Test
-    fun chatAndGroupSurfacesTrackSharedQueueAndClearItOnSessionTransition() {
-        val base = LocalHarnessState(usageMode = LocalUsageMode.CHAT)
+    fun conversationQueueCountIsNotCarriedOverToAFreshSession() {
+        val base = LocalHarnessState(usageMode = LocalUsageMode.WORK)
         val queued = base.copy(kernel = base.kernel.copy(running = true, queuedInputCount = 2))
-        assertEquals(2, queued.toChatSurfaceUiState().queuedInputCount)
-        val group = queued.copy(chat = queued.chat.copy(groupChat = queued.chat.groupChat.copy(mode = com.labteto.dshmobile.local.chat.LocalChatMode.GROUP)))
-        assertEquals(2, group.toChatSurfaceUiState().queuedInputCount)
-        assertEquals(0, base.toChatSurfaceUiState().queuedInputCount)
+        assertEquals(0, base.toWorkSurfaceUiState().queuedInputCount)
         assertEquals(2, queued.toWorkSurfaceUiState().queuedInputCount)
     }
 
     @Test
-    fun configuredCreativeAccountsReachChatAndWorkMessageMediaEntry() {
+    fun configuredCreativeAccountsReachMessageMediaEntry() {
         val miniMax = com.labteto.dshmobile.local.model.LocalModelProfile(
             id = "minimax-account",
             model = "MiniMax-M2.7",
@@ -176,16 +161,12 @@ class LocalHarnessUiStateTest {
                 ),
             ),
         )
-        val chat = state.toChatSurfaceUiState()
         val work = state.toWorkSurfaceUiState()
 
-        assertEquals(state.modelProfiles, chat.modelProfiles)
         assertEquals(state.modelProfiles, work.modelProfiles)
-        assertEquals(state.modelState.model, chat.model)
-        assertEquals(state.modelState.baseUrl, chat.baseUrl)
-        assertEquals(work.model, chat.model)
-        assertEquals(work.baseUrl, chat.baseUrl)
-        val offers = com.labteto.dshmobile.local.model.LocalMediaCatalog.offers(chat.modelProfiles)
+        assertEquals(state.modelState.model, work.model)
+        assertEquals(state.modelState.baseUrl, work.baseUrl)
+        val offers = com.labteto.dshmobile.local.model.LocalMediaCatalog.offers(work.modelProfiles)
         assertTrue(offers.any {
             it.profile.id == miniMax.id &&
                 it.kind == com.labteto.dshmobile.local.model.LocalMediaKind.IMAGE
@@ -198,11 +179,10 @@ class LocalHarnessUiStateTest {
             it.profile.id == openAi.id &&
                 it.kind == com.labteto.dshmobile.local.model.LocalMediaKind.SPEECH
         })
-        assertEquals(offers, com.labteto.dshmobile.local.model.LocalMediaCatalog.offers(work.modelProfiles))
     }
 
     @Test
-    fun chatMediaEntryTracksModelConfigurationChanges() {
+    fun messageMediaEntryTracksModelConfigurationChanges() {
         val profile = com.labteto.dshmobile.local.model.LocalModelProfile(
             id = "minimax-account",
             model = "MiniMax-M2.7",
@@ -216,9 +196,9 @@ class LocalHarnessUiStateTest {
                 listOf(profile), profile.id,
             ),
         ))
-        assertTrue(before.toChatSurfaceUiState().modelProfiles.isEmpty())
-        assertNotEquals(before.toChatSurfaceUiState(), after.toChatSurfaceUiState())
-        assertEquals(listOf(profile), after.toChatSurfaceUiState().modelProfiles)
+        assertTrue(before.toWorkSurfaceUiState().modelProfiles.isEmpty())
+        assertNotEquals(before.toWorkSurfaceUiState(), after.toWorkSurfaceUiState())
+        assertEquals(listOf(profile), after.toWorkSurfaceUiState().modelProfiles)
     }
 
     @Test
@@ -236,7 +216,6 @@ class LocalHarnessUiStateTest {
     @Test
     fun conversationSurfaceProjectionsStillTrackSharedHotFields() {
         val base = LocalHarnessState()
-        assertNotEquals(base.toChatSurfaceUiState(), base.copy(kernel = base.kernel.copy(running = true)).toChatSurfaceUiState())
         assertNotEquals(base.toWorkSurfaceUiState(), base.copy(kernel = base.kernel.copy(running = true)).toWorkSurfaceUiState())
     }
 
@@ -247,14 +226,6 @@ class LocalHarnessUiStateTest {
         assertNotEquals(
             base.toSettingsUiState(),
             base.copy(modelState = base.modelState.copy(model = "another-model")).toSettingsUiState(),
-        )
-        assertNotEquals(
-            base.toTaskUiState(),
-            base.copy(usageMode = LocalUsageMode.CHAT).toTaskUiState(),
-        )
-        assertNotEquals(
-            base.toTaskUiState(),
-            base.copy(sessionId = "chat-session").toTaskUiState(),
         )
         assertNotEquals(
             base.toShellUiState(),

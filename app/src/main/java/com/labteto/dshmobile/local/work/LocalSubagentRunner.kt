@@ -47,7 +47,7 @@ import com.labteto.dshmobile.local.agent.LocalStructuredSubagentOutputException
 import com.labteto.dshmobile.local.agent.validateLocalStructuredSubagentOutput
 import com.labteto.dshmobile.local.agent.buildLocalSubagentInitialHistory
 import com.labteto.dshmobile.local.agent.inheritedHistoryBeforeToolCall
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.subagentRunPolicy
 import com.labteto.dshmobile.local.jobs.LocalJobManager
 import com.labteto.dshmobile.local.model.LocalHistoryCompactor
 import com.labteto.dshmobile.local.model.LocalImageInputMode
@@ -402,7 +402,7 @@ internal class LocalSubagentRunner(
             baseUrl = snapshot.modelState.baseUrl,
             routeProfile = runProfile,
             planMode = snapshot.work.planMode,
-            policy = localAgentRunPolicy(LocalUsageMode.WORK),
+            policy = subagentRunPolicy,
             safeAutoApprovalEnabled = snapshot.safeAutoApprovalEnabled,
             maxSteps = stepLimit,
             input = task,

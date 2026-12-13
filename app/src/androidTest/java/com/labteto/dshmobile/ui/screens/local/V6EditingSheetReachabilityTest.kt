@@ -11,21 +11,6 @@ import org.junit.Test
 class V6EditingSheetReachabilityTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun groupAnnouncementUsesConstrainedScrollableBody() {
-        compose.setContent {
-            DshTheme {
-                GroupAnnouncementSheet(
-                    sessionId = "session-1",
-                    announcement = "Previous announcement",
-                    enabled = true,
-                    onSave = { Result.success(Unit) },
-                    onDismiss = {},
-                )
-            }
-        }
-        compose.onNodeWithTag("bottomSheetScrollBody").assertExists()
-    }
-
     @Test fun taskTimePickerUsesConstrainedScrollableBody() {
         compose.setContent {
             DshTheme {

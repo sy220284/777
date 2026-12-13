@@ -3,14 +3,12 @@ package com.labteto.dshmobile.ui.screens.local
 import android.content.Context
 import android.net.Uri
 import com.labteto.dshmobile.observability.AppLog
-import com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt
 import com.labteto.dshmobile.uicontract.PersonaAuthoringUiPort
 import com.labteto.dshmobile.uicontract.PersonaPortraitUiCommand
 import com.labteto.dshmobile.uicontract.PersonaPortraitUiPort
 import com.labteto.dshmobile.uicontract.UiPersonaAuthoringReceipt
 import com.labteto.dshmobile.uicontract.UiPersonaInspectionReceipt
 import com.labteto.dshmobile.uicontract.UiPersonaPortraitReceipt
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.chat.ChatCharacterState
 import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
@@ -20,9 +18,7 @@ import com.labteto.dshmobile.local.presentation.PersonaPresetCatalog
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.chat.PersonaTransferDocument
 import com.labteto.dshmobile.local.chat.PersonaTransferFormat
-import com.labteto.dshmobile.local.presentation.galleryEntryHasUnsavedChanges
 import com.labteto.dshmobile.local.presentation.isMeaningfulGalleryPersona
-import com.labteto.dshmobile.local.presentation.samePersonaIdentity
 import com.labteto.dshmobile.local.presentation.LocalChatUiFacade
 import com.labteto.dshmobile.local.presentation.LocalUiRuntime
 import kotlinx.coroutines.CoroutineScope
@@ -35,11 +31,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Projects gallery state; authoring and portrait mutations belong to their Chat owners. */
+/** The gallery owns its own edits and never binds a live conversation. */
 internal class LocalPersonaGalleryUiController(
     private val runtime: LocalUiRuntime,
     private val chatUi: LocalChatUiFacade,
     private val authoring: PersonaAuthoringUiPort,
+    private val identitySnapshot: () -> com.labteto.dshmobile.uicontract.UiSessionIdentity?,
     private val portraits: PersonaPortraitUiPort,
     private val appContext: Context,
     private val scope: CoroutineScope,
@@ -51,10 +48,6 @@ internal class LocalPersonaGalleryUiController(
     val gallery: StateFlow<List<PersonaGalleryEntry>> = _gallery.asStateFlow()
     suspend fun galleryHistory(id: String, storyId: String, cursor: String?) = chatUi.galleryHistory(id, storyId, cursor)
     val personaPresets: List<PersonaPreset> = PersonaPresetCatalog.presets
-    suspend fun configureChatPersona(profile: PersonaProfile): Result<Unit> = runSuspendResult {
-        runtime.chat.configureChatPersona(profile).getOrThrow()
-        refreshGalleryAfterCommit()
-    }
     init {
         scope.launch(Dispatchers.IO) {
             reloadGallery().onFailure { AppLog.failure("PersonaGallery", "initial_gallery_read", it) }
@@ -79,25 +72,6 @@ private suspend fun refreshGalleryAfterCommit() {
     }
 }
 
-suspend fun saveCurrentToGallery(
-    notes: String,
-    existingId: String? = null,
-    existingStoryId: String? = null,
-    forceNewStory: Boolean = false,
-): Result<UiPersonaGallerySaveReceipt.Saved> = runSuspendResult {
-    val identity = runtime.chat.snapshot().identity ?: error("当前会话不可用，请重试")
-    when (val receipt = runtime.chat.save(com.labteto.dshmobile.uicontract.SavePersonaGalleryCommand(
-        identity, notes, existingId, existingStoryId, forceNewStory))) {
-        is com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt.Saved -> {
-            notifyDeferred(receipt.sessionSync)
-            refreshGalleryAfterCommit()
-            receipt
-        }
-        com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt.Rejected -> error("会话已变化或正在使用，请重试")
-        is com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt.Failed -> error(receipt.message ?: "保存失败")
-    }
-}
-
 private suspend fun notifyDeferred(sync: com.labteto.dshmobile.uicontract.UiStorySessionSync, action: String = "已保存") {
     if (sync == com.labteto.dshmobile.uicontract.UiStorySessionSync.DEFERRED) {
         withContext(Dispatchers.Main) {
@@ -106,67 +80,7 @@ private suspend fun notifyDeferred(sync: com.labteto.dshmobile.uicontract.UiStor
     }
 }
 
-fun hasUnsavedCurrentPersona(): Boolean {
-    val snapshot = state.value
-    if (
-        snapshot.loading ||
-        snapshot.kernel.running ||
-        snapshot.usageMode != LocalUsageMode.CHAT ||
-        snapshot.chat.groupChat.enabled
-    ) return false
-    val persona = snapshot.chat.chatPersona
-    if (!isMeaningfulGalleryPersona(persona)) return false
-
-    val latestDialogueAt = snapshot.transcriptIndex.latestDialogueCreatedAt
-    val suppressedThrough = snapshot.chat.gallerySaveSuppressedThrough
-    val hasDialogueAfterSuppression =
-        snapshot.transcriptIndex.hasDialogue && latestDialogueAt > suppressedThrough
-
-    if (suppressedThrough > 0L && !hasDialogueAfterSuppression) return false
-
-    val bound = snapshot.chat.galleryId?.let { id -> gallery.value.firstOrNull { it.id == id } }
-    if (snapshot.chat.galleryId != null) {
-        if (bound == null) return true
-        val story = bound.story(snapshot.chat.galleryStoryId)
-        val archivedThrough = story?.history
-            ?.asReversed()
-            ?.firstOrNull { message -> message.role == "user" || message.role == "assistant" }
-            ?.createdAt
-            ?: 0L
-        val hasNewDialogue = hasDialogueAfterSuppression && latestDialogueAt > archivedThrough
-        return hasNewDialogue || galleryEntryHasUnsavedChanges(
-            entry = bound,
-            storyId = snapshot.chat.galleryStoryId,
-            persona = persona,
-            history = emptyList(),
-            chatState = snapshot.chat.chatState,
-        )
-    }
-
-    if (hasDialogueAfterSuppression) return true
-    return gallery.value.none { samePersonaIdentity(it.persona, persona) }
-}
-
-fun currentGalleryNeedsUpdate(): Boolean =
-    !state.value.chat.groupChat.enabled && state.value.chat.galleryId != null
-
-fun currentGalleryHasUnsavedChanges(): Boolean = hasUnsavedCurrentPersona()
-
-fun selectGalleryPersonaForCurrentChat(id: String): Boolean {
-    val snapshot = state.value
-    if (
-        snapshot.loading ||
-        snapshot.kernel.running ||
-        snapshot.usageMode != LocalUsageMode.CHAT ||
-        snapshot.transcriptIndex.hasDialogue
-    ) return false
-    val entry = gallery.value.firstOrNull { it.id == id } ?: return false
-    runtime.chat.selectChatPersona(entry.persona, galleryId = entry.id)
-    return true
-}
-
 suspend fun createGalleryPersona(profile: PersonaProfile): Result<PersonaGalleryEntry> = runSuspendResult {
-    check(!state.value.loading && !state.value.kernel.running) { "请在聊天空闲时新建人物" }
     require(isMeaningfulGalleryPersona(profile)) { "请填写人物名称和至少一项人物设定" }
     val entry = withContext(Dispatchers.IO) {
         chatUi.saveGallery(
@@ -177,9 +91,6 @@ suspend fun createGalleryPersona(profile: PersonaProfile): Result<PersonaGallery
             notes = "",
         ).entry.also { refreshGalleryAfterCommit() }
     }
-    // Preserve the old create-and-use flow for an empty one-to-one chat.
-    // In an existing conversation or a group, creating a gallery card must not replace the cast.
-    if (!state.value.chat.groupChat.enabled) selectGalleryPersonaForCurrentChat(entry.id)
     entry
 }
 suspend fun autoFillNewPersona(current: PersonaProfile, description: String): Result<PersonaProfile> = runSuspendResult {
@@ -195,8 +106,8 @@ suspend fun autoFillNewPersona(current: PersonaProfile, description: String): Re
 }
 
 suspend fun inspectGalleryPersona(id: String, storyId: String?): Result<UiPersonaInspection> = runSuspendResult {
-    val identity = runtime.chat.snapshot().identity ?: error("请在聊天空闲时检查人物")
-    check(state.value.modelState.configured) { "请先配置聊天模型" }
+    val identity = identitySnapshot() ?: error("请在会话空闲时检查人物")
+    check(state.value.modelState.configured) { "请先配置模型" }
     when (val receipt = authoring.inspect(identity, id, storyId)) {
         is UiPersonaInspectionReceipt.Inspected -> receipt.inspection
         UiPersonaInspectionReceipt.Rejected -> error("会话或人物已变化，请重新检查")
@@ -251,8 +162,8 @@ private suspend fun changePortrait(command: PersonaPortraitUiCommand): Result<Un
 }
 
 suspend fun editGalleryStoryDetails(id: String, storyId: String, notes: String, storyStage: String): Result<Unit> = runSuspendResult {
-    val identity = runtime.chat.snapshot().identity
-    when (val receipt = runtime.chat.submit(com.labteto.dshmobile.uicontract.PersonaStoryUiCommand.SaveDetails(identity, id, storyId, notes, storyStage))) {
+    val identity = null
+    when (val receipt = runtime.archive.submit(com.labteto.dshmobile.uicontract.PersonaStoryUiCommand.SaveDetails(identity, id, storyId, notes, storyStage))) {
         is com.labteto.dshmobile.uicontract.UiPersonaStoryReceipt.Saved -> {
             notifyDeferred(receipt.sessionSync)
             refreshGalleryAfterCommit()
@@ -289,8 +200,8 @@ suspend fun installPersonaPreset(id: String): Result<Unit> = runSuspendResult {
 }
 
 suspend fun deleteGalleryEntry(id: String): Result<Unit> = runSuspendResult {
-    val identity = runtime.chat.snapshot().identity
-    when (val receipt = runtime.chat.delete(com.labteto.dshmobile.uicontract.DeletePersonaGalleryCommand(identity, id))) {
+    val identity = null
+    when (val receipt = runtime.archive.delete(com.labteto.dshmobile.uicontract.DeletePersonaGalleryCommand(identity, id))) {
         is com.labteto.dshmobile.uicontract.UiPersonaGalleryDeletionReceipt.Deleted -> {
             notifyDeferred(receipt.sessionSync, "已删除")
             refreshGalleryAfterCommit()
@@ -302,8 +213,8 @@ suspend fun deleteGalleryEntry(id: String): Result<Unit> = runSuspendResult {
 }
 
 suspend fun deleteGalleryStory(id: String, storyId: String): Result<Unit> = runSuspendResult {
-    val identity = runtime.chat.snapshot().identity
-    when (val receipt = runtime.chat.submit(com.labteto.dshmobile.uicontract.PersonaStoryUiCommand.Delete(identity, id, storyId))) {
+    val identity = null
+    when (val receipt = runtime.archive.submit(com.labteto.dshmobile.uicontract.PersonaStoryUiCommand.Delete(identity, id, storyId))) {
         is com.labteto.dshmobile.uicontract.UiPersonaStoryReceipt.Saved -> {
             notifyDeferred(receipt.sessionSync, "已删除")
             refreshGalleryAfterCommit()
@@ -312,32 +223,5 @@ suspend fun deleteGalleryStory(id: String, storyId: String): Result<Unit> = runS
         is com.labteto.dshmobile.uicontract.UiPersonaStoryReceipt.Failed -> error(receipt.message ?: "删除失败")
     }
 }
-
-suspend fun deleteGalleryHistoryMessage(
-    id: String,
-    storyId: String,
-    messageKey: String,
-): Result<Unit> = runSuspendResult {
-    withContext(Dispatchers.IO) {
-        check(chatUi.deleteHistoryMessage(id, storyId, messageKey)) { "gallery_archive_missing" }
-        refreshGalleryAfterCommit()
-    }
-}
-
-fun startFromGallery(
-    id: String,
-    storyId: String?,
-    freshStory: Boolean,
-): Boolean {
-    val snapshot = state.value
-    if (snapshot.loading || snapshot.kernel.running || snapshot.usageMode != LocalUsageMode.CHAT) return false
-    val entry = gallery.value.firstOrNull { it.id == id } ?: return false
-    return runtime.chat.startSessionFromGallery(
-        entry = entry,
-        storyId = storyId,
-        freshStory = freshStory,
-    )
-}
-
 
 }

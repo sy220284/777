@@ -1,77 +1,18 @@
 package com.labteto.dshmobile.automation
 
-import com.labteto.dshmobile.local.chat.LocalChatAutomationPolicy
 import android.content.Context
-import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.WorkerParameters
-import com.labteto.dshmobile.R
-import com.labteto.dshmobile.connection.HostsStore
 import com.labteto.dshmobile.harness.capability.HarnessScheduler
-import com.labteto.dshmobile.harness.plugin.HarnessContext
-import com.labteto.dshmobile.harness.plugin.HarnessPlugin
-import com.labteto.dshmobile.harness.tools.HarnessTool
-import com.labteto.dshmobile.harness.tools.HarnessToolExecutor
-import com.labteto.dshmobile.harness.tools.ToolAccess
-import com.labteto.dshmobile.harness.tools.ToolApprovalPolicy
-import com.labteto.dshmobile.harness.tools.ToolResult
-import com.labteto.dshmobile.local.automation.LocalAutomationRuntime
-import com.labteto.dshmobile.local.model.truncateWithoutSplittingSurrogatePair
-import com.labteto.dshmobile.local.runtime.LocalAutomationWorkException
-import com.labteto.dshmobile.local.runtime.LocalHarnessBlockedException
-import com.labteto.dshmobile.notify.DshNotifications
-import com.labteto.dshmobile.notify.stableNotificationId
-import dagger.hilt.EntryPoint
-import dagger.hilt.InstallIn
-import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
-import dagger.hilt.components.SingletonComponent
-import java.io.File
-import java.io.FileOutputStream
-import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.Calendar
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlinx.coroutines.Dispatchers
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.random.Random
-import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-
-internal fun AutomationTask.withChatInteractionPolicy(
-    quietHoursEnabled: Boolean,
-    quietStartHour: Int,
-    quietStartMinute: Int,
-    quietEndHour: Int,
-    quietEndMinute: Int,
-    proactiveMinGapMinutes: Long,
-    proactiveMaxUnanswered: Int,
-    notify: Boolean,
-): AutomationTask = copy(
-    quietHoursEnabled = quietHoursEnabled,
-    quietStartHour = quietStartHour,
-    quietStartMinute = quietStartMinute,
-    quietEndHour = quietEndHour,
-    quietEndMinute = quietEndMinute,
-    proactiveMinGapMinutes = proactiveMinGapMinutes,
-    proactiveMaxUnanswered = proactiveMaxUnanswered,
-    notify = notify,
-)
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
 
 @Singleton
 class HarnessAutomationScheduler @Inject constructor(
@@ -111,28 +52,9 @@ class HarnessAutomationScheduler @Inject constructor(
         prompt: String,
         triggerAtMillis: Long,
         notify: Boolean,
-        mode: AutomationMode = AutomationMode.WORK,
-        targetSessionId: String? = null,
-        actorName: String? = null,
-        quietHoursEnabled: Boolean = false,
-        quietStartHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_HOUR,
-        quietStartMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_MINUTE,
-        quietEndHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_HOUR,
-        quietEndMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_MINUTE,
-        proactiveMinGapMinutes: Long = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MIN_GAP_MINUTES,
-        proactiveMaxUnanswered: Int = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MAX_UNANSWERED,
     ) {
         validateId(id)
         require(prompt.isNotBlank()) { "任务提示词不能为空" }
-        validateChatPolicy(
-            mode = mode,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        )
         val now = System.currentTimeMillis()
         val runAt = triggerAtMillis.coerceAtLeast(now)
         val admitted = replaceScheduledTask(
@@ -144,16 +66,6 @@ class HarnessAutomationScheduler @Inject constructor(
                 scheduleType = AutomationScheduleType.ONCE,
                 scheduleAnchorAt = runAt,
                 notify = notify,
-                mode = mode,
-                targetSessionId = targetSessionId,
-                actorName = actorName,
-                quietHoursEnabled = quietHoursEnabled,
-                quietStartHour = quietStartHour,
-                quietStartMinute = quietStartMinute,
-                quietEndHour = quietEndHour,
-                quietEndMinute = quietEndMinute,
-                proactiveMinGapMinutes = proactiveMinGapMinutes,
-                proactiveMaxUnanswered = proactiveMaxUnanswered,
             ),
         )
         enqueueOneTime(id, runAt, admitted.scheduleGeneration)
@@ -165,16 +77,6 @@ class HarnessAutomationScheduler @Inject constructor(
         intervalMinutes: Long,
         firstRunAtMillis: Long = System.currentTimeMillis(),
         notify: Boolean,
-        mode: AutomationMode = AutomationMode.WORK,
-        targetSessionId: String? = null,
-        actorName: String? = null,
-        quietHoursEnabled: Boolean = false,
-        quietStartHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_HOUR,
-        quietStartMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_MINUTE,
-        quietEndHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_HOUR,
-        quietEndMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_MINUTE,
-        proactiveMinGapMinutes: Long = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MIN_GAP_MINUTES,
-        proactiveMaxUnanswered: Int = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MAX_UNANSWERED,
         scheduleType: AutomationScheduleType = AutomationScheduleType.LEGACY,
     ) {
         validateId(id)
@@ -182,20 +84,11 @@ class HarnessAutomationScheduler @Inject constructor(
         require(intervalMinutes >= 15L) { "Android 后台周期任务最短间隔为 15 分钟" }
         checkedAutomationMinutesToMillis(intervalMinutes, "任务周期", allowZero = false)
         require(scheduleType !in setOf(AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW)) {
-            "特殊触发类型请使用对应排程入口"
+            "历史互动任务只读"
         }
         if (scheduleType == AutomationScheduleType.MONTHLY) {
             require(intervalMinutes == 30L * 24L * 60L) { "月度任务的兼容周期必须为 30 天" }
         }
-        validateChatPolicy(
-            mode = mode,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        )
         val now = System.currentTimeMillis()
         val firstRun = firstRunAtMillis.coerceAtLeast(now)
         val task = AutomationTask(
@@ -208,16 +101,6 @@ class HarnessAutomationScheduler @Inject constructor(
             dispatchPolicy = automationDispatchPolicy(scheduleType, intervalMinutes),
             scheduleAnchorAt = firstRun,
             notify = notify,
-            mode = mode,
-            targetSessionId = targetSessionId,
-            actorName = actorName,
-            quietHoursEnabled = quietHoursEnabled,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
         )
         val admitted = replaceScheduledTask(task)
         if (usesChainedAutomationScheduling(task)) {
@@ -227,133 +110,24 @@ class HarnessAutomationScheduler @Inject constructor(
         }
     }
 
-    fun scheduleWindow(
-        id: String,
-        prompt: String,
-        startMinuteOfDay: Int,
-        endMinuteOfDay: Int,
-        notify: Boolean,
-        targetSessionId: String,
-        actorName: String? = null,
-        quietHoursEnabled: Boolean = true,
-        quietStartHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_HOUR,
-        quietStartMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_MINUTE,
-        quietEndHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_HOUR,
-        quietEndMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_MINUTE,
-        proactiveMinGapMinutes: Long = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MIN_GAP_MINUTES,
-        proactiveMaxUnanswered: Int = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MAX_UNANSWERED,
-    ) {
-        validateId(id)
-        require(prompt.isNotBlank()) { "任务提示词不能为空" }
-        validateWindowMinutes(startMinuteOfDay, endMinuteOfDay)
-        validateChatPolicy(
-            mode = AutomationMode.CHAT,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        )
-        val now = System.currentTimeMillis()
-        val firstRun = firstDailyWindowRun(
-            afterMillis = now,
-            startMinuteOfDay = startMinuteOfDay,
-            endMinuteOfDay = endMinuteOfDay,
-        )
-        val task = AutomationTask(
-            id = id,
-            prompt = prompt,
-            createdAt = now,
-            nextRunAt = firstRun,
-            recurringMinutes = 24L * 60L,
-            scheduleType = AutomationScheduleType.WINDOW,
-            scheduleAnchorAt = firstRun,
-            windowStartMinuteOfDay = startMinuteOfDay,
-            windowEndMinuteOfDay = endMinuteOfDay,
-            notify = notify,
-            mode = AutomationMode.CHAT,
-            targetSessionId = targetSessionId,
-            actorName = actorName,
-            quietHoursEnabled = quietHoursEnabled,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        )
-        val admitted = replaceScheduledTask(task)
-        enqueueOneTime(id, firstRun, admitted.scheduleGeneration)
-    }
-
-    fun scheduleSilence(
-        id: String,
-        prompt: String,
-        silenceMinutes: Long,
-        notify: Boolean,
-        targetSessionId: String,
-        actorName: String? = null,
-        quietHoursEnabled: Boolean = true,
-        quietStartHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_HOUR,
-        quietStartMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_MINUTE,
-        quietEndHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_HOUR,
-        quietEndMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_MINUTE,
-        proactiveMinGapMinutes: Long = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MIN_GAP_MINUTES,
-        proactiveMaxUnanswered: Int = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MAX_UNANSWERED,
-    ) {
-        validateId(id)
-        require(prompt.isNotBlank()) { "任务提示词不能为空" }
-        require(silenceMinutes >= LocalChatAutomationPolicy.MIN_SILENCE_MINUTES) { "聊天沉默触发最短为 1 小时" }
-        checkedAutomationMinutesToMillis(silenceMinutes, "沉默触发间隔", allowZero = false)
-        validateChatPolicy(
-            mode = AutomationMode.CHAT,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        )
-        val now = System.currentTimeMillis()
-        // Run one lightweight transcript check immediately so an already-silent conversation
-        // does not restart its silence clock from task creation.
-        val firstRun = now
-        val admitted = replaceScheduledTask(
-            AutomationTask(
-                id = id,
-                prompt = prompt,
-                createdAt = now,
-                nextRunAt = firstRun,
-                recurringMinutes = silenceMinutes,
-                scheduleType = AutomationScheduleType.SILENCE,
-                scheduleAnchorAt = now,
-                silenceMinutes = silenceMinutes,
-                notify = notify,
-                mode = AutomationMode.CHAT,
-                targetSessionId = targetSessionId,
-                actorName = actorName,
-                quietHoursEnabled = quietHoursEnabled,
-                quietStartHour = quietStartHour,
-                quietStartMinute = quietStartMinute,
-                quietEndHour = quietEndHour,
-                quietEndMinute = quietEndMinute,
-                proactiveMinGapMinutes = proactiveMinGapMinutes,
-                proactiveMaxUnanswered = proactiveMaxUnanswered,
-            ),
-        )
-        enqueueOneTime(id, firstRun, admitted.scheduleGeneration)
-    }
-
     val tasks: kotlinx.coroutines.flow.StateFlow<List<AutomationTask>> get() = store.tasks
 
     fun list(): List<AutomationTask> = store.list()
 
+    internal suspend fun exportArchive(id: String, destination: android.net.Uri) =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            require(destination.scheme == android.content.ContentResolver.SCHEME_CONTENT) { "请选择导出位置" }
+            val bytes = store.exportArchive(id)
+            requireNotNull(context.contentResolver.openOutputStream(destination, "wt")) {
+                "无法打开导出位置"
+            }.use { output -> output.write(bytes) }
+        }
+
     fun pauseTask(id: String): Boolean {
-        val task = store.get(id) ?: return false
+        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
         // Pausing a blocked Work task and then resuming it would bypass the
         // single-call approval fence and replay the prompt from the beginning.
-        if (task.mode == AutomationMode.WORK && task.status == AutomationStatus.BLOCKED) return false
+        if (task.status == AutomationStatus.BLOCKED) return false
         if (task.status == AutomationStatus.PAUSED) return true
         require(task.scheduleGeneration < Long.MAX_VALUE) { "自动任务排程 generation 已耗尽" }
         val paused = store.updateIf(
@@ -370,12 +144,11 @@ class HarnessAutomationScheduler @Inject constructor(
     }
 
     fun resumeTask(id: String): Boolean {
-        val task = store.get(id) ?: return false
+        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
         if (task.status != AutomationStatus.PAUSED) return false
 
         val now = System.currentTimeMillis()
         val runAt = when {
-            task.scheduleType == AutomationScheduleType.SILENCE -> now
             usesChainedAutomationScheduling(task) ->
                 nextAnchoredAutomationRun(task, now) ?: now
             else -> task.nextRunAt.coerceAtLeast(now)
@@ -398,13 +171,12 @@ class HarnessAutomationScheduler @Inject constructor(
     }
 
     fun runTaskNow(id: String, approvalResume: Boolean = false): Boolean {
-        val task = store.get(id) ?: return false
+        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
         // Blocked Work may contain a side-effectful tool; ordinary "Run now"
         // would start the prompt from the beginning and could repeat that effect.
-        if (task.mode == AutomationMode.WORK && task.status == AutomationStatus.BLOCKED &&
+        if (task.status == AutomationStatus.BLOCKED &&
             !approvalResume) return false
-        if (approvalResume && (task.mode != AutomationMode.WORK ||
-            task.status != AutomationStatus.BLOCKED || task.workSessionId.isNullOrBlank())) return false
+        if (approvalResume && (task.status != AutomationStatus.BLOCKED || task.workSessionId.isNullOrBlank())) return false
         val request = OneTimeWorkRequestBuilder<HarnessAutomationWorker>()
             .setInputData(
                 Data.Builder()
@@ -462,46 +234,14 @@ class HarnessAutomationScheduler @Inject constructor(
         firstRunAtMillis: Long,
         recurringMinutes: Long?,
         scheduleType: AutomationScheduleType,
-        silenceMinutes: Long? = null,
-        windowStartMinuteOfDay: Int? = null,
-        windowEndMinuteOfDay: Int? = null,
-        quietHoursEnabled: Boolean,
-        quietStartHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_HOUR,
-        quietStartMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_START_MINUTE,
-        quietEndHour: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_HOUR,
-        quietEndMinute: Int = LocalChatAutomationPolicy.DEFAULT_QUIET_END_MINUTE,
-        proactiveMinGapMinutes: Long = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MIN_GAP_MINUTES,
-        proactiveMaxUnanswered: Int = LocalChatAutomationPolicy.DEFAULT_PROACTIVE_MAX_UNANSWERED,
         notify: Boolean? = null,
         expectedGeneration: Long? = null,
     ): Boolean {
-        val current = store.get(id) ?: return false
+        val current = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
         if (expectedGeneration != null && current.scheduleGeneration != expectedGeneration) return false
         require(prompt.isNotBlank()) { "任务提示词不能为空" }
-        validateChatPolicy(
-            mode = current.mode,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        )
-        val now = System.currentTimeMillis()
         val recurring = when (scheduleType) {
-            AutomationScheduleType.SILENCE -> {
-                require(current.mode == AutomationMode.CHAT) { "沉默触发仅支持聊天模式" }
-                require((silenceMinutes ?: 0L) >= LocalChatAutomationPolicy.MIN_SILENCE_MINUTES) { "聊天沉默触发最短为 1 小时" }
-                silenceMinutes
-            }
-            AutomationScheduleType.WINDOW -> {
-                require(current.mode == AutomationMode.CHAT) { "随机时间窗仅支持聊天模式" }
-                validateWindowMinutes(
-                    requireNotNull(windowStartMinuteOfDay),
-                    requireNotNull(windowEndMinuteOfDay),
-                )
-                24L * 60L
-            }
+            AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW -> return false
             AutomationScheduleType.ONCE -> null
             AutomationScheduleType.DAILY -> {
                 require(recurringMinutes == 24L * 60L) { "每日任务周期必须为 24 小时" }
@@ -522,19 +262,10 @@ class HarnessAutomationScheduler @Inject constructor(
             AutomationScheduleType.LEGACY -> recurringMinutes
         }
         if (recurring != null) {
-            val minimum = if (current.mode == AutomationMode.CHAT) 60L else 15L
-            require(recurring >= minimum) { "任务周期过短" }
+            require(recurring >= 15L) { "任务周期过短" }
             checkedAutomationMinutesToMillis(recurring, "任务周期", allowZero = false)
         }
-        val nextRun = when (scheduleType) {
-            AutomationScheduleType.SILENCE -> now
-            AutomationScheduleType.WINDOW -> firstDailyWindowRun(
-                afterMillis = now,
-                startMinuteOfDay = requireNotNull(windowStartMinuteOfDay),
-                endMinuteOfDay = requireNotNull(windowEndMinuteOfDay),
-            )
-            else -> firstRunAtMillis.coerceAtLeast(now)
-        }
+        val nextRun = firstRunAtMillis.coerceAtLeast(System.currentTimeMillis())
         require(current.scheduleGeneration < Long.MAX_VALUE) { "自动任务排程 generation 已耗尽" }
         var scheduleChanged = false
         val updated = store.updateIf(
@@ -547,21 +278,7 @@ class HarnessAutomationScheduler @Inject constructor(
                 recurringMinutes = recurring,
                 scheduleType = scheduleType,
                 dispatchPolicy = automationDispatchPolicy(scheduleType, recurring),
-                scheduleAnchorAt = if (scheduleType == AutomationScheduleType.SILENCE) now else nextRun,
-                silenceMinutes = if (scheduleType == AutomationScheduleType.SILENCE) silenceMinutes else null,
-                windowStartMinuteOfDay = if (scheduleType == AutomationScheduleType.WINDOW) {
-                    windowStartMinuteOfDay
-                } else null,
-                windowEndMinuteOfDay = if (scheduleType == AutomationScheduleType.WINDOW) {
-                    windowEndMinuteOfDay
-                } else null,
-                quietHoursEnabled = quietHoursEnabled,
-                quietStartHour = quietStartHour,
-                quietStartMinute = quietStartMinute,
-                quietEndHour = quietEndHour,
-                quietEndMinute = quietEndMinute,
-                proactiveMinGapMinutes = proactiveMinGapMinutes,
-                proactiveMaxUnanswered = proactiveMaxUnanswered,
+                scheduleAnchorAt = nextRun,
                 notify = notify ?: latest.notify,
                 status = if (latest.status == AutomationStatus.PAUSED) AutomationStatus.PAUSED else AutomationStatus.SCHEDULED,
                 lastError = null,
@@ -585,86 +302,8 @@ class HarnessAutomationScheduler @Inject constructor(
         return true
     }
 
-    fun updateChatInteractionPolicy(
-        id: String,
-        quietHoursEnabled: Boolean,
-        quietStartHour: Int,
-        quietStartMinute: Int,
-        quietEndHour: Int,
-        quietEndMinute: Int,
-        proactiveMinGapMinutes: Long,
-        proactiveMaxUnanswered: Int,
-        notify: Boolean,
-        expectedGeneration: Long? = null,
-    ): Boolean {
-        val current = store.get(id) ?: return false
-        if (expectedGeneration != null && current.scheduleGeneration != expectedGeneration) return false
-        require(current.mode == AutomationMode.CHAT) { "互动策略仅支持聊天模式" }
-        validateChatPolicy(
-            mode = current.mode,
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        )
-        return store.updateIf(
-            id,
-            predicate = { it.scheduleGeneration == current.scheduleGeneration },
-        ) { latest ->
-            latest.withChatInteractionPolicy(
-                quietHoursEnabled = quietHoursEnabled,
-                quietStartHour = quietStartHour,
-                quietStartMinute = quietStartMinute,
-                quietEndHour = quietEndHour,
-                quietEndMinute = quietEndMinute,
-                proactiveMinGapMinutes = proactiveMinGapMinutes,
-                proactiveMaxUnanswered = proactiveMaxUnanswered,
-                notify = notify,
-            )
-        } != null
-    }
-
-    fun onChatUserActivity(sessionId: String, userMessageAt: Long) {
-        // One user event updates every affected task in one durable store mutation.
-        val resumed = store.updateMatching(
-            predicate = { it.mode == AutomationMode.CHAT && it.targetSessionId == sessionId },
-        ) { current ->
-            val latestActivity = maxOf(current.lastUserActivityAt ?: Long.MIN_VALUE, userMessageAt)
-            if (current.status == AutomationStatus.WAITING_USER) {
-                current.copy(
-                    status = AutomationStatus.SCHEDULED,
-                    nextRunAt = nextAutomationRunAfterUserActivity(current, latestActivity),
-                    lastUserActivityAt = latestActivity,
-                    lastError = null,
-                )
-            } else {
-                current.copy(lastUserActivityAt = latestActivity)
-            }
-        }.filter { (before, after) ->
-            before.status == AutomationStatus.WAITING_USER &&
-                after.status == AutomationStatus.SCHEDULED
-        }
-
-        resumed.forEach { (_, updated) ->
-            // Both enqueue paths already check the current generation, status and
-            // due time atomically. A second enclosing store read cannot add safety.
-            if (usesChainedAutomationScheduling(updated) || updated.recurringMinutes == null) {
-                enqueueOneTime(updated.id, updated.nextRunAt, updated.scheduleGeneration)
-            } else {
-                enqueuePeriodic(
-                    updated.id,
-                    requireNotNull(updated.recurringMinutes),
-                    updated.nextRunAt,
-                    updated.scheduleGeneration,
-                )
-            }
-        }
-    }
-
     fun cancelTask(id: String): Boolean {
-        val task = store.get(id) ?: return false
+        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
         if (!store.removeIfGeneration(id, task.scheduleGeneration)) return false
         cancelCapturedWork(task)
         return true
@@ -698,26 +337,6 @@ class HarnessAutomationScheduler @Inject constructor(
                 enqueueAutomationPeriodic(workManager, id, generation, intervalMinutes, firstRunAt)
             }
         }
-    }
-
-    private fun validateChatPolicy(
-        mode: AutomationMode,
-        quietStartHour: Int,
-        quietStartMinute: Int,
-        quietEndHour: Int,
-        quietEndMinute: Int,
-        proactiveMinGapMinutes: Long,
-        proactiveMaxUnanswered: Int,
-    ) {
-        if (mode != AutomationMode.CHAT) return
-        LocalChatAutomationPolicy(
-            quietStartHour = quietStartHour,
-            quietStartMinute = quietStartMinute,
-            quietEndHour = quietEndHour,
-            quietEndMinute = quietEndMinute,
-            proactiveMinGapMinutes = proactiveMinGapMinutes,
-            proactiveMaxUnanswered = proactiveMaxUnanswered,
-        ).requireValid()
     }
 
     private fun validateId(id: String) {

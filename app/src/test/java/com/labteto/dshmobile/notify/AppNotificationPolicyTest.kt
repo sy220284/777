@@ -23,7 +23,6 @@ class AppNotificationPolicyTest {
     @Test fun quietOnlySuppressesNoncriticalCategories() {
         val settings = AppSettings(notificationQuietHoursEnabled = true)
         assertFalse(shouldDeliverLocalNotification(settings, LocalNotificationKind.RESULT, 23 * 60))
-        assertFalse(shouldDeliverLocalNotification(settings, LocalNotificationKind.CHAT_MESSAGE, 0))
         assertTrue(shouldDeliverLocalNotification(settings, LocalNotificationKind.FAILURE, 0))
         assertTrue(shouldDeliverLocalNotification(settings, LocalNotificationKind.NEEDS_ACTION, 0))
         assertTrue(shouldDeliverLocalNotification(settings, LocalNotificationKind.RESULT, 12 * 60))
@@ -33,11 +32,9 @@ class AppNotificationPolicyTest {
         val settings = AppSettings(
             notifyJobFailures = false,
             notifyNeedsAction = false,
-            notifyChatMessages = false,
         )
         assertFalse(shouldDeliverLocalNotification(settings, LocalNotificationKind.FAILURE, 600))
         assertFalse(shouldDeliverLocalNotification(settings, LocalNotificationKind.NEEDS_ACTION, 600))
-        assertFalse(shouldDeliverLocalNotification(settings, LocalNotificationKind.CHAT_MESSAGE, 600))
         assertTrue(shouldDeliverLocalNotification(settings, LocalNotificationKind.RESULT, 600))
         assertFalse(shouldDeliverLocalNotification(settings.copy(notifyLocalJobs = false), LocalNotificationKind.RESULT, 600))
     }

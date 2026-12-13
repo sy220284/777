@@ -8,7 +8,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
-/** New/edited typed schedules use one anchored calendar/interval engine in either mode. */
+/** New/edited typed schedules use one anchored calendar/interval engine. */
 internal fun automationDispatchPolicy(
     type: AutomationScheduleType,
     recurringMinutes: Long?,
@@ -24,17 +24,10 @@ internal fun automationDispatchPolicy(
  * This prevents two workers racing across an application update/restart.
  */
 internal fun usesChainedAutomationScheduling(task: AutomationTask): Boolean =
-    when (task.dispatchPolicy) {
+    !task.isReadOnlyArchive && when (task.dispatchPolicy) {
         AutomationDispatchPolicy.CHAINED -> true
         AutomationDispatchPolicy.PERIODIC -> false
-        null -> task.scheduleType == AutomationScheduleType.MONTHLY ||
-            (task.mode == AutomationMode.CHAT && task.scheduleType in setOf(
-                AutomationScheduleType.INTERVAL,
-                AutomationScheduleType.DAILY,
-                AutomationScheduleType.WEEKLY,
-                AutomationScheduleType.SILENCE,
-                AutomationScheduleType.WINDOW,
-            ))
+        null -> task.scheduleType == AutomationScheduleType.MONTHLY
     }
 
 internal fun automationWorkName(id: String, generation: Long): String =
@@ -94,8 +87,10 @@ internal fun reconcileAutomationSchedules(
     store: AutomationStore,
     workManager: WorkManager,
 ) {
-    store.list()
-        .filter { it.status == AutomationStatus.SCHEDULED }
+    val tasks = store.list()
+    for (name in retiredAutomationWorkNames(tasks)) workManager.cancelUniqueWork(name)
+    tasks.asSequence()
+        .filter { !it.isReadOnlyArchive && it.status == AutomationStatus.SCHEDULED }
         .forEach { task ->
             val runAt = task.nextRunAt.coerceAtLeast(System.currentTimeMillis())
             if (usesChainedAutomationScheduling(task) || task.recurringMinutes == null) {
@@ -116,4 +111,19 @@ internal fun reconcileAutomationSchedules(
                 )
             }
         }
+}
+
+/** Retire scheduled and both manual request generations without touching the persisted task.
+ * Historical generation-zero names can coincide with user-chosen Work IDs.
+ */
+internal fun retiredAutomationWorkNames(tasks: List<AutomationTask>): Set<String> {
+    val retired = mutableSetOf<String>()
+    val active = mutableSetOf<String>()
+    for (task in tasks) {
+        val names = if (task.isReadOnlyArchive) retired else active
+        names += automationWorkName(task.id, task.scheduleGeneration)
+        names += HarnessAutomationScheduler.manualWorkName(task.id, task.scheduleGeneration)
+        names += HarnessAutomationScheduler.manualWorkName(task.id)
+    }
+    return retired - active
 }

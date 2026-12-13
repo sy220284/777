@@ -3,14 +3,10 @@ package com.labteto.dshmobile.local
 import com.labteto.dshmobile.local.agent.LocalAgentModelStepRecovery
 import com.labteto.dshmobile.local.agent.LocalAgentModelStepRecoveryPolicy
 import com.labteto.dshmobile.local.agent.LocalAgentModelStepRuntime
-import com.labteto.dshmobile.local.automation.AutomationPlanningRevision
-import com.labteto.dshmobile.local.automation.resolveAutomationPlanningRevision
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalAgentRuntimeFoundationV3Test {
@@ -55,29 +51,6 @@ class LocalAgentRuntimeFoundationV3Test {
         assertEquals(3, calls)
         assertEquals(1, recoveries)
         assertEquals(2, result)
-    }
-
-    @Test
-    fun automationRevisionRejectsStaleCandidateInsideSameSession() {
-        val current = AutomationPlanningRevision(
-            sessionId = "session-a",
-            usageMode = LocalUsageMode.CHAT,
-            groupChatEnabled = false,
-            personaId = "persona-a",
-            galleryId = "gallery-a",
-            galleryStoryId = "story-a",
-            latestDialogueMessageId = "a2",
-            chatContextGeneration = 8L,
-        )
-        val exact = resolveAutomationPlanningRevision(current, current)
-        val stale = resolveAutomationPlanningRevision(
-            current,
-            current.copy(latestDialogueMessageId = "a1", chatContextGeneration = 7L),
-        )
-
-        assertTrue(exact.accepted)
-        assertFalse(stale.accepted)
-        assertEquals(current, stale.value)
     }
 
 }

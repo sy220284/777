@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.agent.encodeLocalAgentInboxEvent
@@ -43,6 +44,9 @@ internal class LocalWorkRunBinding(
         require(sessionBase.id == sessionId) { "Work run 持久化基线与会话编号不一致" }
         require(runHandle.sessionId == sessionId) { "Work run 运行句柄与会话编号不一致" }
     }
+
+    /** Set only when the registry assigns the next turn. The running executor captures its own value. */
+    @Volatile internal var activeAction: LocalForegroundAction = LocalForegroundAction.REPLY
 
     /** Explicit user selection belongs to this Work run and never grants tool permission. */
     @Volatile internal var explicitlySelectedSkill: String? = null

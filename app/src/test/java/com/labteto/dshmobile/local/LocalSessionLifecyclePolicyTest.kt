@@ -1,7 +1,6 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.session.LocalConversationMode
-import com.labteto.dshmobile.local.chat.shouldContinueSingleChatBinding
+import com.labteto.dshmobile.local.session.canActivateSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,18 +8,18 @@ import org.junit.Test
 
 class LocalSessionLifecyclePolicyTest {
     @Test
-    fun deletingCurrentAlwaysReturnsFreshHomeInSameMode() {
+    fun deletingCurrentAlwaysReturnsFreshLiveSession() {
         assertEquals(
-            LocalUsageMode.CHAT,
-            localDeletedCurrentSessionMode("active", setOf("active", "work"), LocalUsageMode.CHAT),
+            LocalUsageMode.WORK,
+            localDeletedCurrentSessionMode("active", setOf("active", "work")),
         )
         assertEquals(
             LocalUsageMode.WORK,
-            localDeletedCurrentSessionMode("active", setOf("active"), LocalUsageMode.WORK),
+            localDeletedCurrentSessionMode("active", setOf("active")),
         )
         assertEquals(
             null,
-            localDeletedCurrentSessionMode("active", setOf("other"), LocalUsageMode.CHAT),
+            localDeletedCurrentSessionMode("active", setOf("other")),
         )
     }
 
@@ -47,50 +46,9 @@ class LocalSessionLifecyclePolicyTest {
     }
 
     @Test
-    fun independentChatDoesNotCarryCurrentCharacterBinding() {
-        assertFalse(
-            shouldContinueSingleChatBinding(
-                mode = LocalConversationMode.INDEPENDENT,
-                targetUsageMode = LocalUsageMode.CHAT,
-                sourceUsageMode = LocalUsageMode.CHAT,
-                sourceGroupEnabled = false,
-            ),
-        )
-    }
-
-    @Test
-    fun projectChatDoesNotCarryCurrentCharacterBinding() {
-        assertFalse(
-            shouldContinueSingleChatBinding(
-                mode = LocalConversationMode.PROJECT,
-                targetUsageMode = LocalUsageMode.CHAT,
-                sourceUsageMode = LocalUsageMode.CHAT,
-                sourceGroupEnabled = false,
-            ),
-        )
-    }
-
-    @Test
-    fun continuationSingleChatCarriesCurrentCharacterBinding() {
-        assertTrue(
-            shouldContinueSingleChatBinding(
-                mode = LocalConversationMode.CONTINUATION,
-                targetUsageMode = LocalUsageMode.CHAT,
-                sourceUsageMode = LocalUsageMode.CHAT,
-                sourceGroupEnabled = false,
-            ),
-        )
-    }
-
-    @Test
-    fun groupChatNeverCarriesSingleCharacterBinding() {
-        assertFalse(
-            shouldContinueSingleChatBinding(
-                mode = LocalConversationMode.CONTINUATION,
-                targetUsageMode = LocalUsageMode.CHAT,
-                sourceUsageMode = LocalUsageMode.CHAT,
-                sourceGroupEnabled = true,
-            ),
-        )
+    fun startupRequiresKnownOwnershipBeforeActivatingAnyPendingSession() {
+        assertFalse(canActivateSession(null, null))
+        assertFalse(canActivateSession(null, LocalUsageMode.CHAT))
+        assertTrue(canActivateSession(null, LocalUsageMode.WORK))
     }
 }

@@ -17,7 +17,6 @@ import com.labteto.dshmobile.local.LocalModelException
 import com.labteto.dshmobile.local.LocalModelRequestCoordinator
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.TokenUsageAction
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
 import com.labteto.dshmobile.local.context.ContextComposer
 import com.labteto.dshmobile.local.work.improvement.LocalWorkImprovementArchive
 import com.labteto.dshmobile.local.work.improvement.WorkImprovementAdvice
@@ -133,6 +132,10 @@ internal class LocalWorkAgentTurnExecutor(
         preownedLease: LocalSessionRuntimeLease? = null,
         continuation: com.labteto.dshmobile.harness.agent.AgentContinuationRef? = null,
     ) {
+        // Capture once before suspension. finishTurn can bind a successor before this finally exits.
+        val action = binding.activeAction
+        val runPolicy = action.policy
+        val canExecute = runPolicy.allowToolExecution
         val ownerJob = currentCoroutineContext()[Job]
         // Preserve the Work turn's origin even when the live transcript window is compacted.
         val uiSourceMessageId = workDocumentSourceOrLastUser(
@@ -168,7 +171,7 @@ internal class LocalWorkAgentTurnExecutor(
             val runTranscript = binding.transcriptRuntime
             val runSessionId = binding.sessionId
             check(runState.value.usageMode == LocalUsageMode.WORK) {
-                "Work Agent 回合只能处理 Work 模式"
+                "归档会话只读，不能启动新回合"
             }
             // A new user turn or checkpoint continuation starts a new request slice.
             // When child requests remain in flight the shared budget stays intact.
@@ -178,16 +181,15 @@ internal class LocalWorkAgentTurnExecutor(
                     normalizeModelBaseUrl(it.baseUrl) == normalizeModelBaseUrl(selectedRoute.baseUrl)
             }
             val effectiveModel = if (selectedProfile != null) {
-                LocalEffectiveModelContracts.forProfile(selectedProfile, withTools = true)
+                LocalEffectiveModelContracts.forProfile(selectedProfile, withTools = canExecute)
             } else {
                 LocalEffectiveModelContracts.resolve(
                     model = selectedRoute.model,
                     baseUrl = selectedRoute.baseUrl,
-                    withTools = true,
+                    withTools = canExecute,
                 )
             }
             binding.executionControl.budget.beginExecutionSlice(effectiveModel.executionBudget)
-            val runPolicy = localAgentRunPolicy(LocalUsageMode.WORK)
             val foregroundSessionId = runSessionId
             var foregroundOutcome = LocalExecutionService.OUTCOME_COMPLETED
             val lease = LocalExecutionService.acquireTurn(context, foregroundSessionId)
@@ -257,7 +259,7 @@ internal class LocalWorkAgentTurnExecutor(
                 model = runSnapshot.modelState.model,
                 baseUrl = runSnapshot.modelState.baseUrl,
                 routeProfile = runSnapshot.modelState.modelSelection.activeProfile,
-                planMode = runSnapshot.work.planMode,
+                planMode = canExecute && runSnapshot.work.planMode,
                 policy = runPolicy,
                 safeAutoApprovalEnabled = runSnapshot.safeAutoApprovalEnabled,
                 maxSteps = mainStepLimit,
@@ -320,7 +322,7 @@ internal class LocalWorkAgentTurnExecutor(
             }
 
             var effectiveSkillInput = input
-            binding.explicitlySelectedSkill = explicitLocalSkillName(input)
+            binding.explicitlySelectedSkill = if (canExecute) explicitLocalSkillName(input) else null
             val loop = AgentTurnEngine(
                 model = AgentModel {
                     agentRunCoordinator.ensureCurrentOwner(runContext)
@@ -329,13 +331,15 @@ internal class LocalWorkAgentTurnExecutor(
                     val firstRequestPreparation = !requestPrepared
                     var needsContextRefresh = firstRequestPreparation
                     if (firstRequestPreparation) {
-                        workModelHistoryRuntime.repairInterleavedPromptUpdates(binding)
-                        workModelHistoryRuntime.ensureSystemMessage(binding)
+                        if (canExecute) {
+                            workModelHistoryRuntime.repairInterleavedPromptUpdates(binding)
+                            workModelHistoryRuntime.ensureSystemMessage(binding)
+                        }
                         requestPrepared = true
                     }
                     while (true) {
                     val observedSteer = binding.steeringRevision.value
-                    workModelHistoryRuntime.drainPendingInputs(binding)
+                    if (canExecute) workModelHistoryRuntime.claimTaskSteering(binding, action)
                     // This callback is entered once per model request, after the previous
                     // request and its tool results have settled. Switching here never mutates
                     // the route of a request already in flight.
@@ -355,7 +359,7 @@ internal class LocalWorkAgentTurnExecutor(
                         workModelHistoryRuntime.updateContextMetrics(binding)
                     }
                     val snapshot = runState.value
-                    if (observedSteer != projectedSteeringRevision) {
+                    if (canExecute && observedSteer != projectedSteeringRevision) {
                         val effectiveInput = runHistory.snapshot().asReversed()
                             .firstOrNull { (it["role"] as? JsonPrimitive)?.contentOrNull == "user" }
                             ?.get("content")?.let { it as? JsonPrimitive }?.contentOrNull
@@ -372,18 +376,18 @@ internal class LocalWorkAgentTurnExecutor(
                             input = effectiveSkillInput,
                             snapshot = snapshot,
                             workspacePath = workspacePath,
-                            skillGuidance = "",
+                            taskCapabilities = canExecute,
                         )
                     }
                     // Preserve first-request recall semantics: record new memory directives
                     // after building this request's recalled context, just once per turn.
-                    if (firstRequestPreparation && memoryInput.isNotBlank()) {
+                    if (canExecute && firstRequestPreparation && memoryInput.isNotBlank()) {
                         workMemoryRuntime.captureAutoMemoryDirective(memoryInput, sourceMessageId, binding)
                     }
                     // An unverified strategy can be tried only on a naturally
                     // requested Goal with the identical acceptance contract as its verified
                     // source. No duplicate execution, permission change or stable prompt edit.
-                    val liveGoal = snapshot.work.goal
+                    val liveGoal = snapshot.work.goal.takeIf { canExecute }
                     if (!improvementChecked && liveGoal?.status == "active" && liveGoal.id.isNotBlank()) {
                         improvementChecked = true
                         improvementArchive.adviceFor(
@@ -427,14 +431,14 @@ internal class LocalWorkAgentTurnExecutor(
                     )
                     // Recompute from durable tool/finding facts immediately before each model step.
                     // This is a short-lived request layer, never additional model history.
-                    val investigationContext = LocalWorkInvestigationRuntime.context(
+                    val investigationContext = if (!canExecute) "" else LocalWorkInvestigationRuntime.context(
                         runEventLog, liveGoal?.id.orEmpty(), uiSourceMessageId,
                     )
-                    val reusableDiscoveryContext = improvementArchive.relevantDiscoveries(
+                    val reusableDiscoveryContext = if (!canExecute) "" else improvementArchive.relevantDiscoveries(
                         snapshot.projectId.orEmpty(), effectiveSkillInput,
                     )
                     // Read the live skill catalog only at the real model-request boundary.
-                    val skillGuidance = resolveLocalWorkSkillGuidance(
+                    val skillGuidance = if (!canExecute) "" else resolveLocalWorkSkillGuidance(
                         sessionStorage.files.workspace, effectiveSkillInput,
                         selectedInvocations = pinnedInvocations.current(),
                     )
@@ -444,7 +448,7 @@ internal class LocalWorkAgentTurnExecutor(
                     }
                     // Reuse the run's fixed gateway schema; live registry bindings
                     // are captured separately at each execution step.
-                    val dynamicWorkPrompt = listOf(
+                    val dynamicWorkPrompt = if (!canExecute) workPromptContext.dynamic else listOf(
                         workPromptContext.dynamic,
                         LOCAL_WORK_CAPABILITY_RECOVERY_GUIDANCE,
                         com.labteto.dshmobile.local.presentation.document.LocalReplyUiDocumentProtocol.instruction,
@@ -456,7 +460,7 @@ internal class LocalWorkAgentTurnExecutor(
                         estimateModelTokens(workPromptContext.stable) +
                             estimateModelTokens(dynamicWorkPrompt) +
                             estimateModelTokens(workPromptContext.skill)
-                    if (shouldProactivelyCompactBeforeModelStep(snapshot.usageMode, modelStep)) {
+                    if (canExecute && shouldProactivelyCompactBeforeModelStep(snapshot.usageMode, modelStep)) {
                         LocalWorkSummarySettings.attach(context)
                         val extra = productContextTokens + estimateModelTokens(modelToolSchemas.toString())
                         if (LocalWorkSummarySettings.state.value) {
@@ -511,7 +515,8 @@ internal class LocalWorkAgentTurnExecutor(
                         advertisedTools, workTurnToolRuntime.captureBindings(advertisedTools),
                     )
                     val durableRequestMessages = withWorkTurnContext(
-                        withLocalWorkExecutionMode(runHistory.snapshot()),
+                        if (canExecute) withLocalWorkExecutionMode(runHistory.snapshot())
+                        else replyOnlyHistory(runHistory.snapshot()),
                         workPromptContext.stable,
                         dynamicWorkPrompt,
                         workPromptContext.skill,
@@ -550,7 +555,7 @@ internal class LocalWorkAgentTurnExecutor(
                             observedRevision = observedSteer,
                             originalMessages = requestMessages,
                             canRepair = {
-                                !binding.runHandle.cancellationRequested &&
+                                canExecute && !binding.runHandle.cancellationRequested &&
                                     eagerToolContext?.hasOffered?.invoke() != true
                             },
                             onRepair = { attempt ->
@@ -573,16 +578,15 @@ internal class LocalWorkAgentTurnExecutor(
                                     val preview = com.labteto.dshmobile.local.presentation.document.LocalReplyUiDocumentPreview()
                                     preview::append
                                 },
-                                persistOverflowHistory = true,
+                                // A text-only projection must never overwrite the full durable task history.
+                                persistOverflowHistory = canExecute,
                                 requestLog = runEventLog,
-                                overflowPersister = { overflowSnapshot, mode ->
-                                workModelHistoryRuntime.persistOverflowCompaction(
-                                    overflowSnapshot,
-                                    mode,
-                                    binding,
-                                )
-                            },
-                                contextPolicy = LocalWorkRequestContextPolicy(structuredWorkState(snapshot, runEventLog, workSessionProjection)),
+                                overflowPersister = if (!canExecute) null else { overflowSnapshot, mode ->
+                                    workModelHistoryRuntime.persistOverflowCompaction(overflowSnapshot, mode, binding)
+                                },
+                                contextPolicy = if (!canExecute) null else LocalWorkRequestContextPolicy(
+                                    structuredWorkState(snapshot, runEventLog, workSessionProjection),
+                                ),
                                 admission = binding.executionControl.asModelAdmissionPort(),
                             ),
                         ).also {
@@ -636,12 +640,15 @@ internal class LocalWorkAgentTurnExecutor(
                             step = modelStep + 1,
                         )
                     }
+                    check(canExecute || reply.toolCalls.isEmpty()) {
+                        "本次仅回复，模型请求了未启用的工具，未执行任何操作。"
+                    }
                     val parts = com.labteto.dshmobile.local.presentation.document.LocalReplyUiDocumentProtocol.split(
                         reply.content.orEmpty(),
                     )
                     val cleanReply = if (reply.completionReason != com.labteto.dshmobile.local.model.LocalModelCompletionReason.COMPLETED || parts.text == reply.content) reply else
                         com.labteto.dshmobile.local.model.withLocalReplyContent(reply, parts.text).copy(providerContentForReplay = null)
-                    val deliveryReply = guardWorkCompletionDelivery(cleanReply, runState.value, runEventLog, File(workspacePath))
+                    val deliveryReply = if (!canExecute) cleanReply else guardWorkCompletionDelivery(cleanReply, runState.value, runEventLog, File(workspacePath))
                     modelStep += 1
                     repliesByStep[modelStep] = deliveryReply
                     replyFormHandlingByStep[modelStep] =
@@ -651,6 +658,7 @@ internal class LocalWorkAgentTurnExecutor(
                     // Work turn will keep executing. Publish it only on a tool-free final reply
                     // so users never see a form while the agent is already moving ahead.
                     uiDefinitionsByStep[modelStep] = parts.definition.takeIf {
+                        canExecute &&
                         deliveryReply.completionReason == com.labteto.dshmobile.local.model.LocalModelCompletionReason.COMPLETED &&
                         deliveryReply.content == cleanReply.content &&
                             com.labteto.dshmobile.local.presentation.document.LocalReplyUiDocumentProtocol
@@ -678,6 +686,7 @@ internal class LocalWorkAgentTurnExecutor(
                     error("Unreachable: Work sampling must return or be cancelled")
                 },
                 tools = AgentToolExecutor { call ->
+                    if (!canExecute) return@AgentToolExecutor modelToolStepSurface.hiddenCallResult(call.name)
                     modelToolStepSurface.executeBound {
                         agentRunCoordinator.ensureCurrentOwner(runContext)
                         if (binding.steeringRevision.value != latestAcceptedSamplingRevision) {
@@ -688,7 +697,7 @@ internal class LocalWorkAgentTurnExecutor(
                             workTurnToolRuntime.execute(
                                 binding = binding,
                                 call = call.toLocalToolCall(),
-                                allowMutation = true,
+                                allowMutation = canExecute,
                                 stillCurrent = {
                                     binding.steeringRevision.value == latestAcceptedSamplingRevision
                                 },
@@ -697,6 +706,7 @@ internal class LocalWorkAgentTurnExecutor(
                     }
                 },
                 toolBatch = AgentToolBatchExecutor { calls ->
+                    if (!canExecute) return@AgentToolBatchExecutor calls.map { modelToolStepSurface.hiddenCallResult(it.name) }
                     modelToolStepSurface.executeBound {
                         agentRunCoordinator.ensureCurrentOwner(runContext)
                         modelToolStepSurface.executeVisibleBatch(
@@ -705,14 +715,14 @@ internal class LocalWorkAgentTurnExecutor(
                             workTurnToolRuntime.executeBatch(
                                 binding = binding,
                                 calls = visibleCalls.map { it.toLocalToolCall() },
-                                allowMutation = true,
+                                allowMutation = canExecute,
                                 superseded = { binding.steeringRevision.value != latestAcceptedSamplingRevision },
                             ).map { (_, result) -> result }
                         }
                     }
                 },
                 isParallelTool = { call ->
-                    modelToolStepSurface.allows(call.name) &&
+                    canExecute && modelToolStepSurface.allows(call.name) &&
                         workTurnToolRuntime.isParallel(call.name)
                 },
                 eventSink = AgentEventSink { event ->
@@ -724,7 +734,7 @@ internal class LocalWorkAgentTurnExecutor(
                                 put("source_message_id", uiSourceMessageId)
                                 put("model", runState.value.modelState.model)
                             })
-                            onRootExecutionSliceStarted(binding)
+                            if (canExecute) onRootExecutionSliceStarted(binding)
                         }
                         is AgentEvent.StepStarted -> {
                             activeStep = event.step
@@ -934,7 +944,7 @@ internal class LocalWorkAgentTurnExecutor(
                             completedToolCallIds.clear()
                         }
                         is AgentEvent.TurnCompleted -> {
-                            val goalAssessment = recordWorkCompletionQuality(
+                            val goalAssessment = if (!canExecute) null else recordWorkCompletionQuality(
                                 event.answer, runState.value, runEventLog, File(workspacePath))
                             // Preserve approval/question/team blockers observed BEFORE teardown.
                             runEventLog.append("turn/end", buildJsonObject {
@@ -980,7 +990,7 @@ internal class LocalWorkAgentTurnExecutor(
                                 if (event.completionReason == com.labteto.dshmobile.harness.agent.AgentCompletionReason.INTERRUPTED) {
                                     settlePendingTools("stream_interrupted")
                                 }
-                                val outputLimitQueued =
+                                val outputLimitQueued = canExecute &&
                                     event.completionReason == com.labteto.dshmobile.harness.agent.AgentCompletionReason.OUTPUT_LIMIT &&
                                         outputLimitHasProgress && !waitingForReplyFormSubmission &&
                                         queueAutomaticWorkContinuation(binding, runContext.runId,
@@ -989,7 +999,7 @@ internal class LocalWorkAgentTurnExecutor(
                                 val interruptedError = if (event.completionReason ==
                                     com.labteto.dshmobile.harness.agent.AgentCompletionReason.INTERRUPTED)
                                     interruptedWorkReplyContinuationError(repliesByStep[modelStep]) else null
-                                val interruptedQueued = !waitingForReplyFormSubmission && interruptedError != null &&
+                                val interruptedQueued = canExecute && !waitingForReplyFormSubmission && interruptedError != null &&
                                     queueAutomaticWorkContinuation(binding, runContext.runId,
                                         interruptedError, uiSourceMessageId)
                                 if (!outputLimitQueued && !interruptedQueued) binding.state.update {
@@ -998,7 +1008,7 @@ internal class LocalWorkAgentTurnExecutor(
                             } else {
                                 settlePendingTools("failed")
                                 val detail = event.reason.take(2_000)
-                                val continuationEligible =
+                                val continuationEligible = canExecute &&
                                     !waitingForReplyFormSubmission && shouldAutoContinueWorkFailure(
                                         error = lastModelError,
                                         automaticContinuationCount = binding.automaticContinuationCount,
@@ -1102,7 +1112,7 @@ internal class LocalWorkAgentTurnExecutor(
                     // recovery. The usual event path has already committed the only Inbox
                     // continuation and must remain the authoritative settlement.
                     val modelError = error as? LocalModelException
-                    val queued = if (modelError != null && !waitingForReplyFormSubmission) {
+                    val queued = if (canExecute && modelError != null && !waitingForReplyFormSubmission) {
                         queueAutomaticWorkContinuation(binding, runContext.runId, modelError, uiSourceMessageId)
                     } else {
                         false
@@ -1144,7 +1154,7 @@ internal class LocalWorkAgentTurnExecutor(
                         // selects a new route. The Goal is finalized by onIdle below.
                         val closing = binding.aggregateSnapshot()
                         workRunRegistry.finishTurn(binding, ownerJob, onIdle = {
-                            if (shouldAutoContinueWorkGoalAfterForm(
+                            if (canExecute && shouldAutoContinueWorkGoalAfterForm(
                                     completedGoalDisposition, waitingForReplyFormSubmission)) {
                                 driveLocalWorkGoalAfterTurn(
                                     binding = binding,
@@ -1198,7 +1208,7 @@ internal class LocalWorkAgentTurnExecutor(
                 val completed = binding.workState.snapshot().goal?.takeIf {
                     it.status == "completed"
                 }
-                if (completed != null) {
+                if (canExecute && completed != null) {
                     try {
                         val delivered = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                             sessionStorage.files.publishVerifiedDeliverables(
@@ -1221,7 +1231,7 @@ internal class LocalWorkAgentTurnExecutor(
                     }
                 }
                 // Derived archive refresh does not change the completed Work result.
-                settledRunId?.let { runId ->
+                if (canExecute) settledRunId?.let { runId ->
                     settledSnapshot?.let { captured ->
                         onTurnSettled(binding, runId, settledImprovement, captured)
                     }

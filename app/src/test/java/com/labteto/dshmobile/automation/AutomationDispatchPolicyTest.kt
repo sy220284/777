@@ -19,18 +19,18 @@ class AutomationDispatchPolicyTest {
         scheduleType = type, mode = mode,
     )
 
-    @Test fun newTypedTasksUseOneScheduleStrategyForBothModes() {
+    @Test fun newWorkTasksUseChainingWithoutReactivatingOldInteractions() {
         for (type in listOf(
             AutomationScheduleType.INTERVAL,
             AutomationScheduleType.DAILY,
             AutomationScheduleType.WEEKLY,
             AutomationScheduleType.MONTHLY,
         )) {
-            for (mode in AutomationMode.entries) {
+            for (mode in listOf(AutomationMode.WORK, AutomationMode.CHAT)) {
                 val current = task(type, mode)
                 val policy = automationDispatchPolicy(type, current.recurringMinutes)
                 assertEquals(AutomationDispatchPolicy.CHAINED, policy)
-                assertTrue(usesChainedAutomationScheduling(current.copy(dispatchPolicy = policy)))
+                assertEquals(mode == AutomationMode.WORK, usesChainedAutomationScheduling(current.copy(dispatchPolicy = policy)))
             }
         }
     }
@@ -39,7 +39,7 @@ class AutomationDispatchPolicyTest {
         val oldWork = task(AutomationScheduleType.DAILY, AutomationMode.WORK)
         val oldChat = task(AutomationScheduleType.DAILY, AutomationMode.CHAT)
         assertFalse(usesChainedAutomationScheduling(oldWork))
-        assertTrue(usesChainedAutomationScheduling(oldChat))
+        assertFalse(usesChainedAutomationScheduling(oldChat))
         assertEquals(AutomationDispatchPolicy.PERIODIC,
             automationDispatchPolicy(AutomationScheduleType.LEGACY, 60L))
         assertEquals(null, automationDispatchPolicy(AutomationScheduleType.ONCE, null))
@@ -48,7 +48,7 @@ class AutomationDispatchPolicyTest {
         )))
     }
 
-    @Test fun anchoredDailyTimeSurvivesDaylightSavingForBothModes() {
+    @Test fun anchoredDailyTimeSurvivesDaylightSavingOnlyForWork() {
         val zone = TimeZone.getDefault()
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
@@ -58,14 +58,14 @@ class AutomationDispatchPolicyTest {
             }.timeInMillis
             val anchor = instant(7)
             val after = anchor + 1L
-            for (mode in AutomationMode.entries) {
+            for (mode in listOf(AutomationMode.WORK, AutomationMode.CHAT)) {
                 val current = task(AutomationScheduleType.DAILY, mode).copy(
                     nextRunAt = anchor,
                     scheduleAnchorAt = anchor,
                     dispatchPolicy = AutomationDispatchPolicy.CHAINED,
                 )
-                assertTrue(usesChainedAutomationScheduling(current))
-                assertEquals(instant(8), nextAnchoredAutomationRun(current, after))
+                assertEquals(mode == AutomationMode.WORK, usesChainedAutomationScheduling(current))
+                assertEquals(instant(8).takeIf { mode == AutomationMode.WORK }, nextAnchoredAutomationRun(current, after))
             }
             assertEquals(23L * 60L * 60L * 1000L, instant(8) - instant(7))
         } finally {

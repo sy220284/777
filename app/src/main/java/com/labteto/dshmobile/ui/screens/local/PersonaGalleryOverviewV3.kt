@@ -1,17 +1,9 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.foundation.SyMetric
-
-
-
-
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,16 +25,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.chat.PersonaPreset
-import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
@@ -53,7 +40,6 @@ import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 private const val PERSONA_GALLERY_V3_PREFS = "persona_gallery_ui"
 private const val PERSONA_GALLERY_ORDER = "persona_gallery_order_ids"
@@ -110,10 +96,6 @@ internal fun PersonaGalleryOverviewV3(
     entries: List<PersonaGalleryEntry>,
     presets: List<PersonaPreset>,
     hiddenPresetIds: Set<String>,
-    currentPersona: PersonaProfile,
-    currentGalleryId: String?,
-    currentHasUnsavedChanges: Boolean,
-    canSave: Boolean,
     busy: Boolean,
     errorMessage: String?,
     onSelectEntry: (String) -> Unit,
@@ -121,7 +103,6 @@ internal fun PersonaGalleryOverviewV3(
     onImport: () -> Unit,
     onInstallPreset: (String) -> Unit,
     onRequestHidePreset: (String) -> Unit,
-    onSyncCurrent: () -> Unit,
     onDeleteSelected: suspend (Set<String>) -> Result<Unit>,
     animateCards: Boolean = true,
     modifier: Modifier = Modifier,
@@ -282,43 +263,6 @@ internal fun PersonaGalleryOverviewV3(
         modifier = modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
     ) {
-        if (currentGalleryId == null || currentHasUnsavedChanges) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                ) {
-                    LocalPersonaHeaderAvatar(currentPersona.name, "")
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            currentPersona.name,
-                            style = SyType.std14Strong.withReadingWeight().copy(fontFamily = SyType.contentFont),
-                            color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            stringResource(
-                                if (currentGalleryId == null) R.string.persona_gallery_current_unsaved
-                                else R.string.persona_gallery_current_changed,
-                            ),
-                            style = SyType.caption11.withReadingWeight(),
-                            color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
-                            maxLines = 1,
-                        )
-                    }
-                    SyButton(
-                        text = stringResource(R.string.persona_gallery_save_current_short),
-                        onClick = onSyncCurrent,
-                        enabled = canSave && !busy,
-                        size = SyButtonSize.Small,
-                        variant = SyButtonVariant.Ghost,
-                    )
-                }
-            }
-        }
-
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = SyMetric.touch),
             verticalAlignment = Alignment.CenterVertically,

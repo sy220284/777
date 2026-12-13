@@ -701,7 +701,7 @@ class DeepSeekClient @Inject constructor(
         if (tools.isNotEmpty() && mode == LocalModelToolCallingMode.RESPONSES_ONLY) {
             throw LocalModelException(
                 code = "MODEL_TOOL_CALLING_UNSUPPORTED",
-                message = "当前模型在工作模式下需要 Responses API 才支持工具调用，当前调用链暂不支持，请切换支持 Chat Completions 工具调用的模型后重试。",
+                message = "当前模型需要 Responses API 才支持工具调用，当前调用链暂不支持，请切换支持 Chat Completions 工具调用的模型后重试。",
                 retryable = false,
             )
         }
