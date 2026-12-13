@@ -5,16 +5,18 @@
 ## 对应关系
 
 - Thread → 现有 Session（持久事实由 Session Owner / EventLog 管理）
-- Turn → Chat Turn 或 Work Run（运行中断与恢复由原 Owner 管理）
+- Turn → 统一会话的一个运行回合（Work Run），中断与恢复由原运行所有者管理。
 - Item → 消息、工具调用、审批请求、任务进度和完成回执（仍由原 EventLog 与投影管理）
 - App Server → `AppServerUiPort`，由唯一 `LocalAppServer` 装配六大 Feature 的现有公开 Port。
 - Notifications → `AppServerUiPort.notices`，消费 Feature 原有 Flow；事件只提示刷新原 Owner 快照，不创造新的全局序号。
-- Commands → `UiAppServerCommand` / `UiAppServerReply`，逐一对应 Chat、Work、Session、Agent、Automation、Tools、Settings 原有操作回执。
+- Commands → `UiAppServerCommand` / `UiAppServerReply`：Work、Session、Agent、Automation、Tools、Settings、Queue、Media、Memory。
 - Tool discovery → `LocalCapabilityDiscovery` 统一由实时 ToolRegistry 导出；模型 `tool_search` 与 UI 目录查询真实工具，`tool_call` 按名称直接执行；连接、权限、参数与审批均由真实目标工具的原执行器校验，无需逐轮预加载。
 
 ## 使用方式
 
-客户端注入 `AppServerUiPort`，读取 `manifest()` 以发现功能清单，读取 `session/chat/work/agents/automation/tools/settings/workRead` 现有强类型接口，监听 `notices` 并以当前会话身份读取快照；发送操作使用 `submit(UiAppServerCommand)`。UI 的普通读取仍可直接透过这个入口获得各 Feature 的窄投影。UI 层仅管理呈现状态，不接管任务、工具、Checkpoint 或调度。
+客户端注入 [AppServerUiPort](../app/src/main/java/com/labteto/dshmobile/uicontract/AppServerUiPort.kt)，先读 `manifest()`。当前模块为 `SHELL / LIBRARY / WORK / AUTOMATION / TOOLS / SETTINGS`。会话入口是 `session` 与 `work`，队列入口是 `queuedUsers`；监听 `notices` 后按会话身份刷新对应快照。不为只读历史另建发送端口。
+
+[会话命令](../app/src/main/java/com/labteto/dshmobile/local/LocalConversationUiPortComposition.kt)经 `submit(UiAppServerCommand)` 进入原运行链。`SendMessage` 默认普通回复；显式工具任务使用 `explicitTask = true`，团队指令为 `SendWithTeam`。工具任务仅获得申请操作的资格。`AnswerApproval` 的 `pendingId` 填写当前等待的 `requestId`，不应把工具调用 ID 当成一次审批身份。
 
 独立智能体、团队、Fork 继续使用同一个 Agent Runtime 和 Job Owner。自动化任务仅在用户明确创建后由原 Scheduler 执行。工具页搜索与模型能力搜索均只查询当前已注册能力，搜索不会静默授予权限。
 
@@ -28,7 +30,7 @@
 
 ## 统一状态读取
 
-`read(UiAppServerRead)` 将 Chat、Work、Session、Agent、Automation、Settings、Capabilities 的已有快照组成一套查询协议。每次只访问对应功能的状态 Owner；`Capabilities` 复用实时 `ToolRegistry` 的目录/检索结果，按 limit 限制数据量。客户端可搭配 `notices` 收到状态变化后针对性刷新，不建立新的全局影子状态或重复持久化。
+`read(UiAppServerRead)` 将 Work、Sessions、Agents、QueuedUsers、Automations、Settings、Usage、Pricing、Capabilities 的已有快照组成一套查询协议。每次只访问对应功能的状态 Owner；`Capabilities` 复用实时 `ToolRegistry` 的目录/检索结果，按 limit 限制数据量。客户端可搭配 `notices` 收到状态变化后针对性刷新，不建立新的全局影子状态或重复持久化。
 
 ## 文件与附件边界
 
@@ -36,11 +38,11 @@
 
 ## 排队消息的统一入口
 
-`AppServerUiPort.queuedUsers` 暴露与 Chat/Work 共用的 `UiQueuedUserPort`。客户端可通过 `read(QueuedUsers)` 获取当前会话排队消息，或提交 `UiAppServerCommand.Queue(Edit/Remove/Reorder)`。调用复用同一 `LocalConversationUiPortComposition`，原始会话身份、运行中消息状态、队列修改和存储写入继续由 Chat/Work Owner 原子校验。
+`AppServerUiPort.queuedUsers` 提供 `UiQueuedUserPort`。通过 `read(UiAppServerRead.QueuedUsers)` 取得当前会话身份和待发项，`UiAppServerCommand.Queue` 支持编辑、移除和排序。编辑按会话身份及队列项 ID 定位；过期项拒绝，不转成历史重发。
 
 ## 媒体、记忆、计费与用量
 
-App Server 还通过惰性注入公开 `media / memory / pricing / usage` 四个原有功能接口。媒体与记忆的类型化指令通过 `UiAppServerCommand.Media / Memory` 传入原 Owner 并返回原操作回执；用量与官方价格通过 `read(Usage/Pricing)` 查询原始只读快照。Work/Chat 的媒体创作和用量显示已从具体运行类改为 App Server 接入。
+App Server 还通过惰性注入公开 `media / memory / pricing / usage` 四个原有功能接口。媒体与记忆的类型化指令通过 `UiAppServerCommand.Media / Memory` 传入原 Owner 并返回原操作回执；用量与官方价格通过 `read(Usage/Pricing)` 查询原始只读快照。会话通过 App Server 接入媒体创作和用量显示。
 
 ## 未连接接口清理
 

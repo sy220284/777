@@ -1,10 +1,12 @@
-# 模型默认协议与统一回复通道（2026-11-16）
+# 模型默认协议与统一回复通道
 
 ## 协议选择原则
 
-新建预置模型按官方推荐及 777 已实现的原生适配器选择协议。已保存配置仍由其 `profile.protocol` 决定路由；编辑页允许修改预置协议，变更前可进行连接测试。模型、协议、API 地址与凭据须共同形成路由身份；正在执行的会话不随前台修改漂移。
+首次配置的默认模型是 `deepseek-flash`，服务地址为 `https://api.deepseek.com`。下表区分新增预置、已保存的兼容配置及独立套餐。请求按当前档案、授权、服务地址和协议选路，预置变化不自动改写已有配置。
 
-| 模型 | 新增配置默认协议 | Base URL | 决策依据 |
+依据：[默认值](../app/src/main/java/com/labteto/dshmobile/local/model/LocalModelConfigContract.kt)、[预置与兼容元数据](../app/src/main/java/com/labteto/dshmobile/local/model/LocalModelProfiles.kt)、[思考档位策略](../app/src/main/java/com/labteto/dshmobile/local/model/LocalReasoningRequestPolicy.kt)。例如，适用的 OpenAI 官方路由中，`gpt-6-astra` 和 `gpt-6.1-sol` 的快速档下限是 `low`；这条兼容规则不指定全局默认模型，也不保证每种协议都能使用工具。
+
+| 模型 | 默认或兼容协议 | Base URL | 决策依据 |
 | --- | --- | --- | --- |
 | DeepSeek `deepseek-flash`、`deepseek-v4-pro` | Responses | `https://api.deepseek.com` | 官方原生 Responses，支持 reasoning effort、函数工具、SSE 及图片输入（仅 Flash） |
 | MiniMax `MiniMax-M3.1-Flash`、`MiniMax-M3` | Anthropic Messages | `https://api.minimaxi.com/anthropic/v1` | 原生 thinking / text / tool_use，按型号传递 output_config / thinking |
@@ -15,11 +17,11 @@
 | Claude 官方历史元数据 | Anthropic Messages | `https://api.anthropic.com/v1` | 保持 x-api-key 与历史模型路线 |
 | GLM、Gemini、Qwen 历史元数据 | Chat Completions | 历史各自兼容接口 | 保留已保存配置 |
 
-**协议与多模态关联：** Kimi Code 官方 Responses 当前支持文字与图片，视频输入需原生 Chat Completions；K3.1 Pro 两款型号的原生 Chat 路由也支持视频。777 的能力投影按真实 `profile.protocol` 确定是否显示视频支持；预置默认 Responses，用户可通过预置编辑器明确改用 Chat Completions 处理视频。旧配置不自动改写协议，以免覆盖原来的用户选择和历史请求回放身份。Kimi K3.1 Pro 与 K3 的 1M 上下文需要拥有对应档位；默认 256K，高速旗舰的默认上下文为 1M。
+**协议与多模态关联：** Kimi Code 官方 Responses 当前支持文字与图片，视频输入需原生 Chat Completions；K3.1 Pro 两款型号的Chat Completions 路由也支持视频。777 的能力投影按真实 `profile.protocol` 确定是否显示视频支持；预置默认 Responses，用户可通过预置编辑器明确改用 Chat Completions 处理视频。旧配置不自动改写协议，以免覆盖原来的用户选择和历史请求回放身份。Kimi K3.1 Pro 与 K3 的 1M 上下文需要拥有对应档位；默认 256K，高速旗舰的默认上下文为 1M。
 
 ## 协议执行与缓存
 
-- `LocalModelGateway` 根据冻结的 profile protocol 分派到唯一适配器；Responses 使用 `/responses`，Anthropic 使用 `/messages`。与旧 Chat 对话共存时，各自原始响应仅在相同 route fingerprint 下回放。
+- `LocalModelGateway` 根据冻结的 profile protocol 分派到唯一适配器；Responses 使用 `/responses`，Anthropic 使用 `/messages`。与已保存的 Chat Completions 路由共存时，各自原始响应仅在相同 route fingerprint 下回放。
 - DeepSeek Responses 发送 `reasoning.effort`（`none/low/high/max`）、可选 `max_output_tokens`、函数工具及完整历史；官方接口无状态，不使用 `previous_response_id`。其 `store` 字段不生效，自动缓存也不接受 OpenAI 特有的 cache key。
 - Kimi Code Responses 发送官方支持的 `reasoning.effort`，K3.1 Pro 始终保持思考开启；服务端固定采样参数不传用户温度。用户是否拥有高速/1M 配额由官方账户判定。
 - OpenAI 专用 `reasoning.encrypted_content`、prompt cache options 继续仅用于适用的 OpenAI 路由。ChatGPT 套餐 Responses Lite 的工具封装与请求参数保持独立。
@@ -39,14 +41,14 @@
 - **切换协议时同时调整请求地址**：MiniMax M3 / M3.1 Flash 的 Chat Completions 使用当前相同官方主机的 `/v1/chat/completions`，Anthropic Messages 使用 `/anthropic/v1/messages`。设置页展示的请求地址来自模型模块的同一规则；不支持的官方协议不出现在可选列表。其他厂商和自定义代理不进行隐式地址重写。
 - **同一账号保留原配置与凭据**：MiniMax 在同一 HTTPS 官方域名、同一模型下切换这两种路径，可沿用配置 ID 和安全保存的密钥；跨主机、跨地区、代理或不同型号不能借此继承凭据。旧会话携带的路由指纹仍按模型、协议、地址和凭据变化隔离历史回放。
 - **Kimi 会员上下文**：K3 / K3.1 Pro 的编辑界面只提供 256K 默认与 1M 会员两个选项，服务端账户权益仍由 Kimi 验证。用户输入、保存以及运行上下文推导共享同一批可选档位。
-- **输入能力真实投影**：设置页显示当前选定协议实际可传输的模态；MiniMax M3 Anthropic Messages 和 Kimi 支持视频的 Chat 模型显示视频已接通，Kimi Responses 提示切换 Chat，不再统一显示“音视频理解暂未开放”。
+- **输入能力按实际协议展示**：官方 MiniMax M3 系 Anthropic Messages、Kimi Code 指定型号的 Chat Completions 可编码视频。Kimi 默认 Responses 不发送视频。见[媒体能力矩阵](MEDIA-CAPABILITIES.zh-CN.md)。
 - **结构化输出**：运行能力的 `structuredOutput` / `strictSchema` 仅对已接通官方 DeepSeek Responses `text.format` 的 API Key 路由声明可用；网关按冻结能力验证。其他协议可以通过现有提示词和本地结果校验完成结构化工作，但不声明已有同名的原生请求支持。
 - **标准 HTTPS 端口**：MiniMax 标准 `https://host:443` 与省略端口的同源接口在额度和媒体功能识别上一致；跨服务和非标准端口保留严格的服务边界。
 - **验收测试**：覆盖模型预置选项、协议切换地址、同源账号与密钥连续性、真实格式 Chat 请求、跨域拒绝、Kimi 档位、视频标识及结构化输出准入。
 
 ## UI 与回复契约
 
-同一 `LocalModelDelta(content, reasoning)` 与 `LocalModelReply` 服务 Chat、Work 和子智能体。正文进入聊天/工作正文，思考进入思考区域；工具调用通过 Session EventLog 保留身份、结果和续轮，图片/视频/文件只暴露真正能传输的能力。预置编辑页提供协议选项及连接测试，若偏离推荐值给予明确提示。
+会话与子任务复用 `LocalModelDelta(content, reasoning)` 和 `LocalModelReply`，正文与思考分开显示。普通回复不提供工具；显式任务按本轮权限开放工具，调用身份、结果和续轮记入会话事件日志。连接测试验证的是所选配置，不等于媒体生成、付费权益或真机长任务已验收。
 
 ## 验证边界
 

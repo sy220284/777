@@ -1,14 +1,14 @@
 # 777 V6.3 · 已实现交互与组件契约
 
-> **事实基线**：本文件记录 2026-11-13 已合并 Compose 的可继承交互契约；2026-11-18 的主线 `447e5892` 已包含 PR #950 的统一目录。能力中心后续两页重组见 [当前规范](V6-CURRENT-IMPLEMENTATION.zh-CN.md)及 PR #958，旧版单页布局和对应验证记录不能覆盖新实现。未来目标见 [V6.4 规范](V6.4-VISUAL-MATERIAL-GUIDELINES.zh-CN.md)。
+> **源码基点：** 本分支 `124ab5ee`。这里列出可复用的交互约束；同版本的设备运行结果另记，未来目标见 [V6.4](V6.4-VISUAL-MATERIAL-GUIDELINES.zh-CN.md)。
 
 ## 1. 事实与设计职责
 
-- **唯一业务来源**：顶层路由由 `LocalFeatureCatalog` 拥有（7 条），设置二级目的地由 `SettingsScreen.kt#SettingsDestination` 拥有（21 项）；当前快照见 [机器清单](current-ui.json)。
-- **共享视觉来源**：`SyColors`、`SyMetric`、`SyMaterialSurface`、`SyMotion`。Chat、Work、人物、文件、媒体、工具和设置分别保留专用布局。
+- **路由来源**：`LocalFeatureCatalog` 的 7 条主路由，`SettingsScreen.kt#SettingsDestination` 的 20 个设置目的地（含根和搜索），见[机器清单](current-ui.json)。
+- **共享视觉来源**：`SyColors`、`SyMetric`、`SyMaterialSurface`、`SyMotion`。会话、任务、人物、文件、媒体、工具和设置分别保留专用布局。
 - **文档角色**：[当前实现](V6-CURRENT-IMPLEMENTATION.zh-CN.md)与本文记录已经存在的行为，[V6.4](V6.4-VISUAL-MATERIAL-GUIDELINES.zh-CN.md)记录待实施目标，[STATUS](STATUS.zh-CN.md)分开记录代码、测试和 Android 实现状态。原型仅为交互投影。
 
-## 2. 聊天、Work、历史与流式阅读
+## 2. 会话、历史与流式阅读
 
 | 场景 | 当前实现 | 必须维持的体验 |
 |---|---|---|
@@ -51,20 +51,21 @@
 
 - `LocalFeatureAnimatedHost` 是唯一导航转场主机，承载 Predictive Back 的手势进度。Android 两侧边缘遵循返回，抽屉另由内容区手势控制。
 - 工作区文件共享元素由工作区+文件路径标识；两个不相关的文件不可共用过渡身份，系统减少动效时跳过非必要动画。
-- `LocalConversationComposer` 依据 Chat/Work、焦点、换行、附件和运行状态决定是否展开；打开加号面板前处理 IME 焦点，运行中主操作为停止，发送与 Work 草稿调度分开。
-- 使用 `SyMotion` 当前标准时长：按压 70ms、选择 150ms、前进 260ms、返回 220ms、同级 140ms、侧栏 180ms，后续优化只通过统一时序来源调整。
+- `LocalConversationComposer` 按焦点、换行、附件与运行状态展开；打开加号面板前处理 IME 焦点。普通发送只请求回复，「执行任务」显式请求本轮工具能力，团队分派单独选择。运行中主操作为停止，排队和立即调整在草稿操作区。
+- `ArchivedSessionSheet` 只支持历史查阅和搜索，不显示输入操作。另开新会话不带入旧档内容。切换、取消、草稿恢复及迟到回执须按会话身份复核。
+- 使用 [SyMotion 的统一时序](V6-MOTION-EXPERIENCE.zh-CN.md)，不在页面另存一套参数。
 
 **源代码**：[页面转场](../../../app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalFeatureAnimatedHost.kt)、[聊天输入区](../../../app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalConversationComposer.kt)。
 
 ## 6. 权限与能力事实
 
 - 现行 `SettingsScreen` 在用户从 Android 系统设置返回后重新查询设备状态，区分无障碍服务连接、通知监听和普通通知发布权限的独立来源。
-- **PR #897 仍是草稿候选**：按所需能力授权、拒绝后的修复入口及“已授权与服务连接”四态尚未进入主线。待实际合并后按最终代码升级本项，不提前记入当前页面清单。
+- `FirstLaunchOnboarding` 提供配置模型、了解或选择设备权限及跳过引导。设备授权按需办理；仅打开系统设置不代表权限已生效。需实测拒绝、授权后未连接、重新进入和撤销。
 - 工具、技能与插件按真实能力、安装和连接状态展示入口，受影响操作按真实回执启用/禁用，详细技术参数按需展开。
 
 ## 7. 各场景既有的特色
 
-- 人物：双列卡、相片式详情、管理态置顶/排序/多选与低频操作下沉，详见 [手机端人物专用设计](../mobile-ui.md#人物图集)。
+- 人设图集浏览态用双列人物卡，管理态支持置顶、排序和多选。人物手记支持来源核对、校正和停用。见[图集与手记](../../UI-UX.zh-CN.md#人设图集与人物手记)。
 - 多模态：图像/视频/声音的真实成果状态、保存分享与模型归属，详见 [媒体能力说明](../../MEDIA-CAPABILITIES.zh-CN.md)。
 - 工作区：目录与搜索分页、文件预览、分享选择、路径层级和失败恢复保持完整。
 - 任务：列表筛选不改变业务事实；运行、暂停、拒绝、取消和结果仍从真实操作回执读取。

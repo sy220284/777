@@ -1,13 +1,13 @@
 # Third-party notices
 
-DSH Mobile bundles or derives from the third-party material listed below. Runtime dependencies
-resolved by Gradle carry their own licences; this file covers material that ships *inside* this
-repository's sources.
+777 retains the following third-party notices. Gradle dependencies carry their own licences.
+See also the [font provenance](docs/legal/fonts/PROVENANCE.md), [Noto Sans SC source and licence](tools/fonts/README.md),
+[creative skill sources](docs/skills/README.md) and the licences in the [MiniMax skill packages](app/src/main/assets/minimax-skills/).
 
 ## Feather
 
-Fifteen glyphs from the Feather icon set are traced as Compose `ImageVector`s in
-`app/src/main/java/com/labteto/dshmobile/ui/components/FeatherIcons.kt`.
+Earlier versions used Feather-derived glyphs. The [current Compose family](app/src/main/java/com/labteto/dshmobile/ui/components/FeatherIcons.kt)
+uses V6.3 redraws and retains the FeatherIcons name for callers. The original notice follows.
 
 - Project: https://feathericons.com
 - Source: https://github.com/feathericons/feather
@@ -48,25 +48,34 @@ before packaging. Node.js core is distributed under the MIT license and includes
 additional notices for its bundled dependencies.
 
 The APK also carries the runtime shared libraries required by that Termux Node build.
-Their package copyright/license notices are copied from the verified Termux packages into
-`assets/runtime/node/notices/` during the build and ship inside the APK.
+The [preparation script](tools/runtime/prepare-termux-node.sh) stages available package notices
+in `assets/runtime/node/notices/` as described below.
 
 
 ## Bundled Python runtime
 
-The Android Harness bundles Python 3.14.6 from the official Termux `termux-main`
-`python` package. The build verifies Termux's signed package index and every selected
+The Android Harness bundles Python from the official Termux `termux-main`
+`python` package. See the [package version pin](tools/runtime/prepare-termux-python.sh).
+The build verifies Termux's signed package index and every selected
 runtime package SHA-256 before packaging.
 
 Python is distributed under the Python Software Foundation License. The APK also carries
-the native libraries required by the verified Termux Python dependency closure. Package
-copyright and license notices are copied from the verified Termux packages into
-`assets/runtime/python/notices/` during the build and ship inside the APK.
+the native libraries required by the verified Termux Python dependency closure.
+The build stages available package
+notices in `assets/runtime/python/notices/` as described below.
 
 The packaged standard library is relocated into the app-private runtime directory. The
 Termux-specific default subprocess shell path is rewritten to Android `/system/bin/sh`
 so Python `subprocess(..., shell=True)` does not depend on a Termux installation.
 
+
+## Bundled Git runtime
+
+The [Git preparation script](tools/runtime/prepare-termux-git.sh) pins the Termux Git package,
+verifies the selected packages and writes the runtime version. For Git, Python and Node.js,
+the packaging scripts copy available package copyright files from the aarch64 packages
+to the corresponding runtime notices directories. Check the actual distribution for
+the selected ABI rather than assuming every build contains the same notices.
 
 ## HDiffPatch
 

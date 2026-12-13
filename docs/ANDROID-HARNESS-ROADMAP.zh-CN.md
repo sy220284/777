@@ -115,9 +115,9 @@ audit metadata
 
 继续保证：
 
-- Chat / Work 状态隔离。
+- 统一会话的普通回复和显式任务按本轮权限运行，旧会话只读，不得继承执行权。
 - 高频 streaming 不推动整棵 UI。
-- 低频统计不进入主聊天热路径。
+- 低频统计不进入消息流的高频更新路径。
 - Dialog / Sheet 自己承担展示装配。
 - ViewModel 只依赖 presentation / Feature API / projection，不直接消费领域 Store、Coordinator 或 Shared Runtime 实现。
 

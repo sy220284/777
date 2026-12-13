@@ -19,7 +19,9 @@
 
 ### 旧版数据迁移和空间回收
 
-`SqliteSessionEventDatabase` 数据库从 V5 升至 V6。SQLite 升级事务逐条验证 V2/V3 完整消息的 SHA-256，原位转成等价增量面，保留 `session_id + sequence`、时间、原始消息摘要、重试及请求头的引用。任何摘要错误会终止升级并由 SQLite 回滚。
+这里的 **V4 是请求消息面的编码版本**，不是 SQLite 的数据库版本。[事件库](../app/src/main/java/com/labteto/dshmobile/local/session/SqliteSessionEventDatabase.kt)当前为 V7。升级源为 V5 或更早时，执行原有 V5→V6 消息迁移；V6 已有合法增量面，升至 V7 只增加资源投影，不重复改写消息。
+
+迁移事务逐条验证 V2/V3 完整消息的 SHA-256，转成等价增量面，保留 `session_id + sequence`、时间、原始消息摘要、重试和请求头的引用。摘要不一致时由 SQLite 回滚。
 
 只有权威事件内容发生变化，才清空可再生的 `session_search_blocks` / `session_search_coverage`；首次搜索自动重建，因此仍能检索原始记录过的内容。旧 JSONL 导入也使用同一份严格校验和增量转码逻辑。
 
@@ -38,7 +40,7 @@
 1. `LocalRequestMessageSurfaceTest`：120 次连续请求的持久化字节对比、每 11 轮重建、32 层检查点、重启继续增量、脱敏状态、篡改拒绝、V3 回放。
 2. `LocalRequestReconstructionTest`：V4 请求头关联新消息面完整验证，同时回归 V1/V2/V3 旧请求。
 3. `SqliteRequestDeltaMigrationAndroidTest`：真实 SQLite 的 V5→V6，迁移后重放、索引重建、同会话级联删除，损坏源数据下原子回滚。
-4. CI：`Android 能力契约回归` 执行 JVM 单测、Android 测试代码编译及 Android 调试构建。设备端真实大小、写入耗时、旧库迁移时间应使用 `storageStatus` / SQLite `dbstat` 再核对。
+4. [Android 能力契约工作流](../.github/workflows/android-capability-contract.yml)分别编译测试 APK、运行 JVM 测试；当检查计划选中迁移项时，按 API 36 模拟器任务的实际结果验收。测试编译不是设备运行。真实存储大小、写入和升级耗时需要对应设备数据。
 
 ## 注意事项
 

@@ -1,6 +1,6 @@
 # Android 原生 Harness 当前状态
 
-本文只描述当前主线实现。
+本文描述当前代码中的 Android 本机能力。构建、模拟器、真机和服务商联调的结论分别以对应记录为准。
 
 ## 基线
 
@@ -17,7 +17,7 @@ deepseek-ai/deepseek-harness 0.2.1-alpha.1
 Session format reference: V4
 ```
 
-777 本机模式已经是 Android 原生 Harness，不在 APK 内运行一套官方 Node Harness 作为主引擎。
+777 使用 Android 原生 Harness，不在 APK 内运行一套官方 Node Harness 作为主引擎。
 
 Node / Python / Git 是 Agent 可调用的工具运行环境。
 
@@ -28,7 +28,7 @@ Node / Python / Git 是 Agent 可调用的工具运行环境。
 ```text
 Compose UI
 → presentation / Feature API / projection
-→ Chat / Work / Automation / Tools Feature
+→ Library / Work / Automation / Tools / Settings
 → Shared Capability / Shared Runtime（按需）
 → stores / registries / policies / gateways
 → harness-core
@@ -251,66 +251,15 @@ Web fetch / request 当前包含：
 - 安全方法有限重试。
 - 状态修改 HTTP 方法不自动跟随重定向。
 
-## Chat
+## 会话、任务和资料库
 
-聊天模式运行在同一 Agent 内核上。
+一个会话入口。普通回复不调用工具。用户明确发起任务后，[本轮动作策略](../app/src/main/java/com/labteto/dshmobile/local/agent/LocalForegroundAction.kt)才允许按权限使用工具；一次任务不会把普通消息永久切换为可执行状态。
 
-当前能力：
+人物图集与日记仍有独立资料入口。[旧会话](../app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionArchivePolicy.kt)的单聊、群聊和相关资料可保留在历史记录中，不再作为可选模式或新的执行入口。含旧会话目标或互动触发条件的[历史任务](../app/src/main/java/com/labteto/dshmobile/automation/AutomationValues.kt)只读，不转为新的自动化。
 
-- 人物主档案。
-- Gallery / Persona。
-- 多故事线。
-- 单聊 / 群聊。
-- 人物关系状态。
-- Scene 连续性。
-- 共同经历。
-- 长期关系记忆。
-- 人物变化。
-- 回复建议。
-- 重生成 / 回复版本 / 修改重发。
-- 定时互动。
+## 工具任务
 
-### 记忆隔离
-
-人物关系记忆使用稳定 subject key。
-
-优先级：
-
-```text
-Gallery identity
-→ Persona identity
-→ explicit fallback
-```
-
-复制角色不会默认共享关系记忆。
-
-### 人物行为调节
-
-`CharacterBehaviorTuning` 当前控制：
-
-- 亲密距离。
-- 状态延续。
-- 主动性。
-- 表达开放度。
-- 人物变化。
-- 情绪余韵。
-- 互动新鲜度。
-- 原设遵循。
-- 关系节奏。
-- 关系阶段锁定。
-
-这些参数只改变表现和变化速度。
-
-它们不能直接改写：
-
-- 信任事实。
-- 共同经历。
-- 历史关系。
-- 已发生事件。
-
-## Work
-
-工作模式当前支持：
+按配置、连接状态和实际授权支持以下能力：
 
 - 计划模式。
 - 审批。
@@ -324,9 +273,7 @@ Gallery identity
 - 运行中心。
 - 任务恢复。
 
-Chat / Work 共用底层 Agent / Tools / Permissions / Context。
-
-差异只存在于产品 prompt、状态投影和 UI。
+代理运行、上下文、工具和权限沿用同一套执行链。是否已登记工具、是否已连接服务、是否允许本次操作是三个不同问题。
 
 ## 发送链
 
@@ -370,7 +317,7 @@ REJECTED
 
 支持：
 
-- Chat / Work 分开统计。
+- 汇总当前和历史用量；旧记录中的 `chat`、`work` 等分类用于兼容，不表示仍有两套会话模式。
 - 7 / 30 / 90 天。
 - 会话维度。
 - 任务维度。
@@ -380,7 +327,7 @@ REJECTED
 
 本地 Token 总量只采用成功模型响应实际返回的 API usage。失败、取消、断流或未返回 usage 的请求只保留诊断信息，不由客户端推断供应商最终计费。
 
-提示词、人物状态、记忆、历史、工具定义只做输入构成分析，不重复加入总 Token。
+提示词、记忆、历史和工具定义只做输入构成分析，不重复加入总 Token。
 
 ## 性能边界
 

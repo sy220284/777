@@ -7,11 +7,11 @@ All notable changes to DSH Mobile are documented here. Format based on
 
 ### Added
 
-- 工作会话菜单新增“工作记录与交付”，支持历史分页、工具事件详情、当前目标步骤及成果版本来源关联。
+- 会话菜单新增“工作记录与交付”，支持历史分页、工具事件详情、当前目标步骤及成果版本来源关联。
 
 - **The app can wear a background image.** Settings → Appearance & Reading now takes a picture from the device
   and paints it behind the whole shell. Cards, sheets and list rows keep their own opaque fills, so
-  text keeps its contrast; only the surfaces that cover the window — the local home, the chat screen
+  text keeps its contrast; only the surfaces that cover the window, such as the conversation
   and the workspace panel — drop their fill while an image is in use. The picked file is *copied*
   into the app's private storage instead of being referenced by URI, so the background survives a
   restart and does not vanish when a picker grant lapses. Picking another image replaces the stored
@@ -30,14 +30,14 @@ All notable changes to DSH Mobile are documented here. Format based on
 - Agent Runtime 3.1 基础能力开始收口：子代理将稳定身份指令与本轮任务分离，并随持久任务冷恢复；审批升级为默认/手动/全自动三档，旧设置按原行为迁移；工具与 Agent Team 的运行活动继续从 EventLog、Job、Task DAG 等现有事实派生，不新增第二套运行账本。
 - Work 上下文增加中立 Prompt 分层编排，长期规则保持稳定前缀，按当前请求召回的记忆与 handoff 保持动态尾部；业务 Prompt 语义仍归各 Feature，权限和副作用边界继续由运行时代码强制执行。
 
-- 取消 Work 单轮累计输入 Token 的硬上限：长任务不会再因累计 exposure 达到固定阈值被强制中断；保留单请求上下文窗口、并发待发送预算、请求次数、超时与路由熔断等真实安全边界，诊断只展示累计与在途事实。
-- 人物运行时升级为 V3 生命与对话模式模型：人物卡只保留少量长期底色；每轮由当前话题、注意力、身体/情绪、关系状态、生活进展和用户调节动态形成思维/互动/表达模式，不再使用固定行为枚举或性格关键词→固定话术映射；同时保留持久主观印象、长期成长、主动互动生活理由和异常表达最小修复。
-- 人物日记继续支持跨场景连续性，但群聊只允许 `PUBLIC` 日记进入 Prompt；`PRIVATE` 与 `SHAREABLE` 都禁止进入群聊，单聊条目仅在有明确公开授权证据时才能标记为 `PUBLIC`，并增加防回潮边界。 精确事实仍允许按人物归属与相关性在单聊/群聊双向召回，不受日记披露边界误伤。
+- 取消 Work 单轮累计输入 Token 的硬上限：长任务不会再因累计 exposure 达到固定阈值被强制中断；保留单请求上下文窗口、并发待发送预算、请求次数与超时等真实安全边界，诊断只展示累计与在途事实。
+- 新会话统一从同一输入区发消息。普通发送不调用工具；用「执行任务」为本条指令请求工具，执行仍受配置、权限和审批限制。
+- 旧聊天与群聊仅作只读归档，支持查看和搜索。从归档新建会话不会带入原内容。人设图集和人物手记可从侧栏独立管理；旧版人物对话、群聊生成与会话角色调节不再提供。
 
 - 按协议与能力职责拆分远程模型/事件 DTO、本机网页搜索/网络诊断和 Work 计划/待办/目标管理；保留统一事件分派、网络安全策略、会话归属与持久化顺序，并收紧相关架构预算。
 
 - Work 请求采用可信任务检查点、最近因果链与可恢复的旧工具输出预览；低频工具按任务意图或能力搜索暴露，完整历史和工具能力保持可用。
-- Reorganized Settings around direct task entry points: removed the General/language selector, split Model and Experience into separate groups, promoted Appearance & Reading and Session to top-level pages, renamed Model to Model Settings, and moved API pricing plus usage into a separate Model Pricing & Usage page.
+- Reorganized Settings around direct task entry points: removed the General/language selector, split Model and Experience into separate groups, promoted Appearance & Reading to a top-level page, renamed Model to Model Settings, and moved API pricing plus usage into a separate Model Pricing & Usage page.
 - Retired the old per-app language stack completely: Chinese is now the single default resource surface, Android's app-language entry is removed, and legacy saved app-language state is cleared through a one-way startup migration.
 
 ### Fixed
@@ -48,7 +48,6 @@ All notable changes to DSH Mobile are documented here. Format based on
   (`WORK_TOOL_RECOVERY_PAGE_BYTES`), shared by write-time retention, the request projection and recovery paging; the store
   clamps every page to it, so paging hands the full text back byte-for-byte. The Work inline allowance for fresh tool results moves from 2 KiB to 4 KiB so a full recovery page still fits inside it, and only the newest two tool results stay verbatim while older ones compact to a Kib-ish preview.
 - **网页搜索响应超限时不再被降级为通用工具错误。** 搜索响应超过 4 MB 上限时，原先用 `require` 抛 `IllegalArgumentException`，会被上层的通用 `catch (Exception)` 兜住并归类为 `TOOL_ERROR`；现在改抛带错误码的 `LocalWebException`（`RESPONSE_TOO_LARGE`），与同模块的 `HTTP_4XX`、`NETWORK_ERROR` 等保持一致，模型与诊断都能看到准确原因。
-- 角色调节保存改为确认落盘后再关闭，并统一角色、会话与人物库中的调节版本；切换对话、重开人物故事或重启应用时按最新设置恢复，旧数据也会在读取时自动收敛。
 - 侧边栏头像选择器的内置人物预置保持面部优先的上移裁切；本地自定义图片改为选图后进入可拖拽、可缩放的圆形裁剪界面，裁剪预览与最终头像共用同一取景参数，动图继续保留动画。
 - 持久事件流改用作用域快照，提前结束和异常路径也关闭文件及解压器，避免恢复与会话投影反复读取时泄漏句柄。
 - Notifications now use the supplied red/black portrait as the full-colour notification artwork,

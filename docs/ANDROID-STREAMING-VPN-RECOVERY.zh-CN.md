@@ -1,19 +1,14 @@
 # Android 代理/VPN 下的模型流式连接排查
 
-## 星辰VPN（1.0.15 APK）
+## 先区分网络与模型路由
 
-1. 首页：出站模式优先 **规则**，短时切换 **全局** 做分流对照；不要选 **直连** 排查需要代理的模型接口。
-2. 首页：选择持续稳定的线路，流式回复期间不要改节点或规则；首次启动允许系统 VPN 授权。
-3. 设置 → 访问控制：若“仅代理选中的应用”，勾选 777；若“绕过选中的应用”，不要勾选 777。
-4. 设置 → DNS 穿透：仅 DNS 污染或解析失败时测试，变更会重启代理内核，避免在回复过程中切换。
-5. 高级设置存在 TCP keep-alive interval 时先保持本 APK `app_config.json` 中的默认 30 秒；它不是 SSE 应用层续传。
-6. Android 系统对星辰VPN和 777 的电池/后台限制应分别检查，避免同时运行两个 VPN，连接已建立后不要中途切网络。
+核对同一请求的模型、协议、连接状态与失败阶段。记录 Android 网络切换、代理重连或应用退到后台的时间，不收集密钥、完整请求体或私人网络配置。检查系统给应用和 VPN 的后台权限；优先在稳定网络上对比，避免在收费任务中途切换网络。
 
-APK 中的 `libclash.so` 为 Clash/Mihomo 类代理内核。官方 Android 教程：https://doc.xcvpn.me/android/client/ ；Mihomo 保活文档：https://wiki.metacubex.one/en/config/general/ 。
+旧版星辰 VPN 1.0.15 的分流菜单和保活设置只适用于当时的排查个案。代理保活间隔不是模型读取超时，也不能保证 SSE 续传。
 
 ## 777 运行与恢复规则
 
-- 兼容 Chat Completions 的读取空闲超时为 180 秒，Anthropic 与 Responses 为 300 秒，模型总调用不设绝对截止。
+- 常规 [Chat Completions](../app/src/main/java/com/labteto/dshmobile/local/DeepSeekClient.kt) 读取空闲上限是 180 秒，[Anthropic Messages](../app/src/main/java/com/labteto/dshmobile/local/model/AnthropicMessagesClient.kt) 和 [Responses](../app/src/main/java/com/labteto/dshmobile/local/model/OpenAiResponsesClient.kt) 通常为 300 秒。官方 DeepSeek 的 Chat Completions 与非套餐 Responses 请求单独使用 12 分钟读取窗口。读取空闲时间不是整轮总时长，取消和进展检查仍独立生效。
 - 已被模型服务接收的请求禁止自动重放整轮推理，保留既有安全续接和已执行工具去重的边界。
 - 底层 OkHttp 对默认可重传的 POST 请求体可能自动恢复并再次发送；777 的模型推理请求体现在明确标记为 **isOneShot**，由上层统一执行安全重试，避免代理断线时绕过受理状态门禁。
 - 新增的 `transport_kind` 单独记录底层异常：`timeout`、`dns_failure`、`tls_failure`、`connection_reset`、`broken_pipe`、`unexpected_eof`、`stream_incomplete` 等；不会覆盖 `failure_kind=stream_interrupted`。
@@ -22,4 +17,4 @@ APK 中的 `libclash.so` 为 Clash/Mihomo 类代理内核。官方 Android 教�
 
 ## 必须验证
 
-同一模型和节点做规则/全局对照；真机制造 Wi-Fi↔蜂窝切换、VPN 重启和前后台切换，确认失败有根因、不会重放已受理推理或工具副作用、已完成部分能够安全续接。JVM 单测不能替代真实代理链路测试。
+用可控、无副作用的请求，在相同模型和协议下对照稳定网络、Wi-Fi 与蜂窝切换、VPN 重连和前后台切换。记录实际设备、系统版本、出错阶段与恢复结果；不得把日志字段齐全当成真机恢复已验证。

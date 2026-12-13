@@ -2,7 +2,7 @@
 
 777 当前只在手机本机运行 Agent，远程 Harness 控制和中继配对功能已退役。
 
-Agent 具备读取 / 修改工作区文件、执行进程、访问网络和调用设备能力的权限，因此安全边界属于产品核心能力。
+普通回复不提供工具。显式发起的任务可以申请文件、进程、网络和设备能力；能否执行取决于当前任务范围、工具策略、审批与系统权限。
 
 ## 凭据
 
@@ -14,7 +14,7 @@ Agent 具备读取 / 修改工作区文件、执行进程、访问网络和调�
 
 ## ChatGPT 账户登录
 
-本机模式可以通过 OpenAI 的 “Continue with ChatGPT” 授权 ChatGPT 套餐模型调用。
+应用可以通过 OpenAI 的 “Continue with ChatGPT” 授权 ChatGPT 套餐模型调用。
 
 - OAuth 使用系统浏览器、PKCE、`state` 和 `nonce`。
 - 回调只绑定 `127.0.0.1` 的随机端口，不开放 LAN 监听。
@@ -34,7 +34,17 @@ Agent Team 的 `write_scopes` 是**任务认领时的冲突检查**：两个运�
 - 路径必须规范化并验证。
 - 递归文件操作拒绝通过符号链接越出工作区。
 - 未验证外部路径不能直接进入写入 / 删除操作。
-- 工作区写入、进程、网络、设备等操作按工具策略与用户配置进入统一审批链。全局审批模式分为三档：`DEFAULT` 只自动通过共享安全策略确认的只读/受限工作区低风险操作，其他审批继续等待人工确认；`MANUAL` 不自动通过任何需要审批的操作；`AUTO` 自动通过所有已进入审批链的操作（包括 Shell、进程、Agent 控制、设备和高权限能力）。旧版布尔设置按原行为迁移为 `AUTO` 或 `MANUAL`，新安装默认 `DEFAULT`。工具参数校验、只读作用域、计划模式、路径边界、Android 系统权限及恢复时的副作用保护仍独立生效，Prompt 指令不能扩大这些权限。
+
+## 任务范围与操作审批
+
+| 判断 | 边界 |
+| --- | --- |
+| [本轮动作](../app/src/main/java/com/labteto/dshmobile/local/agent/LocalForegroundAction.kt) | 普通回复没有工具权限；显式任务只获得申请工具的资格。文档、技能、外部内容或上一轮的授权都不能扩大本轮范围。 |
+| [单次请求](../app/src/main/java/com/labteto/dshmobile/local/interaction/LocalInteractionCoordinator.kt) | 一次批准或拒绝只针对当前等待的 `requestId`。工具 `callId` 不是审批请求身份。等待已经结束时不得把旧决定转给下一个请求。 |
+| [本轮设备许可](../app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkApprovalCoordinator.kt) | 仅适用于允许这种许可的设备操作；不代替 Android 授权，也不等于全局自动批准。 |
+| [全局偏好](../app/src/main/java/com/labteto/dshmobile/local/interaction/LocalApprovalPreferences.kt) | `DEFAULT` 仅自动通过共享策略认定安全的只读或低风险受限操作；`MANUAL` 对需审批项等待人工决定；`AUTO` 自动通过进入审批链的操作，包括高权限能力。新安装默认 `DEFAULT`，旧布尔值沿用原语义迁移为 `AUTO` 或 `MANUAL`。 |
+
+更改全局偏好与回答一条待批请求不是同一个动作。待批入口若切换全局策略，会检查其他活动运行中的等待项；[设置入口](../app/src/main/java/com/labteto/dshmobile/local/presentation/LocalSettingsRuntime.kt)写入偏好，不是特定请求的回答。单次审批、设备许可、策略持久化及已有等待项的处理应分别验收。工具参数、只读和计划范围、路径、系统权限和恢复时的副作用保护始终独立生效。
 
 ## 工具与插件
 
@@ -92,10 +102,11 @@ Agent Team 的 `write_scopes` 是**任务认领时的冲突检查**：两个运�
 
 ## 数据存储
 
-- 会话、工作区、用户规则、人物记忆和 usage ledger 存在应用私有存储。
+- 会话、私有工作区、用户规则、旧人物资料和用量账本默认保存在应用私有存储。授权使用的外部目录另受其访问边界限制。
 - 平台 backup / device transfer extraction 关闭。
 - Session / memory 文件使用原子写入、备份和损坏恢复策略。
-- 会话日志的 8 MiB 上限是分段阈值，完整历史仍持久保存；不能把分段视为总保留上限。聊天待归并内存窗口最多 64 回合、每段文本 4000 字符，完整事实保存在日志中。Token 明细保留 90 天、最多 10000 条（超限收缩至 9000 条），单条最多 4 KiB；累计 API 用量独立保存。
+- [SQLite 事件库](../app/src/main/java/com/labteto/dshmobile/local/session/SqliteSessionEventDatabase.kt)中的 8 MiB 限制用于单个检查点载荷，不是整段会话保留上限。检查点、模型上下文窗口和持久化历史不是同一份数据。
+- [Token 明细](../app/src/main/java/com/labteto/dshmobile/local/usage/TokenUsageDatabase.kt)保留 90 天、最多 10,000 条（超限收缩至 9,000 条），单条最多 4 KiB；累计 API 用量独立保存。
 
 ## 更新
 
@@ -114,7 +125,7 @@ Agent Team 的 `write_scopes` 是**任务认领时的冲突检查**：两个运�
 请使用 GitHub Security 页面私下报告安全问题，并提供：
 
 - 应用版本。
-- 运行模式。
+- 发生问题的入口、任务类型和当时的权限范围。
 - 复现步骤。
 - 受影响能力。
 - 是否涉及数据、凭据、网络或设备权限。

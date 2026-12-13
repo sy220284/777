@@ -76,29 +76,29 @@ Session format reference: V4
 - Plugin Tool View。
 - Android device。
 
-## CI
+## CI 与本地检查
 
-preflight 会：
+[Android 能力契约工作流](../../.github/workflows/android-capability-contract.yml)触发后，核心测试包含 `:reference-validation:test`，使用仓库中已经提交的 fixture。它不会在每次测试前重新获取官方代码或刷新两个结果目录。通过差分测试只覆盖已定义的向量。
+
+已有本地工具链时，从仓库根目录运行：
+
+```sh
+bash tools/dev/ai-toolchain.sh gradle :reference-validation:test
+```
+
+## 刷新基线
+
+这是维护操作，不是日常检查。[刷新脚本](refresh-official-fixtures.sh)读取[版本锁](../../upstream/deepseek-harness.lock.json)，联网获取指定提交，运行参考实现并重新生成基础与高级结果。锁定提交改变时必须重新生成，不得手写冒充官方输出。
 
 ```sh
 corepack enable
 bash tools/reference-validation/refresh-official-fixtures.sh
-git diff --exit-code -- reference-validation/src/test/resources/official
-./gradlew :reference-validation:test
+git status --short -- reference-validation/src/test/resources/official reference-validation/src/test/resources/official-semantic
+git diff -- reference-validation/src/test/resources/official reference-validation/src/test/resources/official-semantic
+bash tools/dev/ai-toolchain.sh gradle :reference-validation:test
 ```
 
-因此：
-
-- fixture 不能手写冒充官方输出。
-- 锁定 commit 改变后必须重新生成。
-- 本机行为低于或破坏官方已有语义会在验证中显式暴露；高于官方的版本、字段和增强能力允许保留。
-
-## 刷新基线
-
-```sh
-bash tools/reference-validation/refresh-official-fixtures.sh
-./gradlew :reference-validation:test
-```
+对同一基线做一致性复核时，两个目录均不应出现未解释的修改或新增文件。更新基线时，逐项记录变更依据与平台差异。
 
 只有在以下条件同时满足时才能修改锁文件：
 
