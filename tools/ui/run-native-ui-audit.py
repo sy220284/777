@@ -10,6 +10,8 @@ OUT=ROOT/'app/build/outputs/ui-audit';OUT.mkdir(parents=True,exist_ok=True)
 VIDEOS=OUT/'videos';VIDEOS.mkdir(exist_ok=True)
 CLASSES=[
  'com.labteto.dshmobile.local.BundledCliAndroidTest',
+ 'com.labteto.dshmobile.local.BundledGitRuntimeTest',
+ 'com.labteto.dshmobile.local.BundledPythonRuntimeTest',
  'com.shenyan.designsystem.components.ShenyanAtlasInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.ShenyanAtlasClosureTest',
  'com.shenyan.designsystem.components.SyLiquidRefractionAndroidTest',
