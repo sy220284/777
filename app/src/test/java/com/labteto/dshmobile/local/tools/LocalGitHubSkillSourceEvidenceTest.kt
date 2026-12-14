@@ -51,6 +51,9 @@ class LocalGitHubSkillSourceEvidenceTest {
             assertThrows(IllegalArgumentException::class.java) {
                 parseGitHubSkillSourceLink(invalid)
             }
+            assertThrows(IllegalArgumentException::class.java) {
+                parseGitHubSkillUpdateSource(invalid)
+            }
         }
     }
 

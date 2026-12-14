@@ -68,6 +68,20 @@ class LocalMcpCredentialStoreAndroidTest {
         }
     }
 
+    @Test fun revocationRequiresTheExactStoredEndpointIncludingQuery() = runBlocking {
+        withCredentialStore { store, _, id ->
+            val endpoint = "https://mcp.example.com/mcp?tenant=one"
+            val other = "https://mcp.example.com/mcp?tenant=two"
+            store.save(id, endpoint, "original-bearer")
+            assertTrue(runCatching { store.requireRevocationTarget(id, other) }.isFailure)
+            assertTrue(runCatching { store.revoke(id, other) }.isFailure)
+            assertEquals("original-bearer", store.forEndpoint(id, endpoint))
+            store.requireRevocationTarget(id, endpoint)
+            assertTrue(store.revoke(id, endpoint))
+            assertNull(store.forEndpoint(id, endpoint))
+        }
+    }
+
     @Test fun expiredTokenWithoutRefreshRequiresLoginAndPreservesClientIdentity() = runBlocking {
         withCredentialStore { store, _, id ->
             val endpoint = "https://mcp.example.com/mcp"

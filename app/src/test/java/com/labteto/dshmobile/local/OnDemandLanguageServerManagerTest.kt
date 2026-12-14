@@ -80,6 +80,21 @@ class OnDemandLanguageServerManagerTest {
         assertFalse(File(temp.root, "private/components/typescript-6.0.1").exists())
     }
 
+    @Test fun cancelledBootstrapIsNotRetriedOrReportedAsADownloadFailure() {
+        var attempts = 0
+        val failure = runCatching {
+            kotlinx.coroutines.runBlocking {
+                manager(onDownload = {
+                    attempts++
+                    throw kotlinx.coroutines.CancellationException("cancelled")
+                }).ensureInstalled("app.ts")
+            }
+        }.exceptionOrNull()
+        assertEquals(1, attempts)
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertFalse(File(temp.root, "private/components/typescript-6.0.1").exists())
+    }
+
     @Test fun invalidAndIncompleteInstallationsAreNeverExposed() {
         val root = File(temp.root, "private")
         val folder = File(root, "components/pyright-1.1.410")
@@ -87,6 +102,8 @@ class OnDemandLanguageServerManagerTest {
         entry.parentFile!!.mkdirs()
         entry.writeText("console.log('lsp')")
         File(folder, ".ready").writeText("pyright@1.1.410")
+        assertTrue(manager().installedCommand("code.py").isEmpty())
+        File(folder, "package-lock.json").writeText("")
         assertTrue(manager().installedCommand("code.py").isEmpty())
         File(folder, "package-lock.json").writeText("{}")
         assertTrue(manager().installedCommand("code.py").isNotEmpty())

@@ -544,9 +544,8 @@ internal class LocalSkillManager @Inject constructor(
     fun install(id: String) = store.install(id)
     fun create(id: String, displayName: String, description: String, instructions: String) =
         store.create(id, displayName, description, instructions)
-    fun importSkill(filename: String, bytes: ByteArray): String = LocalSkillPackageImporter(storageWorkspace).install(filename, bytes)
-    fun importSkill(filename: String, input: java.io.InputStream, beforePublish: () -> Unit = {}): String =
-        LocalSkillPackageImporter(storageWorkspace).install(filename, input, beforePublish)
+    suspend fun importSkill(filename: String, input: java.io.InputStream): String =
+        LocalSkillPackageImporter(storageWorkspace, kotlinx.coroutines.currentCoroutineContext()).install(filename, input)
     fun exportSkillPackage(id: String): ByteArray = LocalSkillPackageExporter(storageWorkspace).export(id)
     fun exportSkillPackageToFile(id: String, destination: File) =
         LocalSkillPackageExporter(storageWorkspace).exportToFile(id, destination)

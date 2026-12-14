@@ -5,8 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import com.labteto.dshmobile.local.io.readBoundedLine
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -65,6 +67,7 @@ internal class LocalMcpOAuthCoordinator @Inject constructor(
      * Only an exact state match can consume this single-use callback. */
     internal class CallbackListener : AutoCloseable {
         private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        @Volatile private var connection: Socket? = null
         private val path = "/mcp-callback"
         val redirectUri = "http://127.0.0.1:${server.localPort}$path"
 
@@ -73,38 +76,19 @@ internal class LocalMcpOAuthCoordinator @Inject constructor(
             Thread({
                 try {
                     while (continuation.isActive && !server.isClosed) {
-                        val accepted = server.accept().use { socket ->
-                            socket.soTimeout = 10_000
-                            val line = readBoundedLine(socket.getInputStream()
-                                .bufferedReader(Charsets.UTF_8), 16_384).orEmpty()
-                            val parts = line.split(' ')
-                            val target = parts.getOrNull(1).orEmpty()
-                            val values = linkedMapOf<String, String>()
-                            var wellFormed = parts.size >= 2 && parts[0] == "GET" &&
-                                target.substringBefore('?') == path && target.contains('?')
-                            if (wellFormed) {
-                                for (item in target.substringAfter('?').split('&').filter(String::isNotBlank)) {
-                                    val pair = runCatching {
-                                        URLDecoder.decode(item.substringBefore('='), "UTF-8") to
-                                            URLDecoder.decode(item.substringAfter('=', ""), "UTF-8")
-                                    }.getOrNull()
-                                    if (pair == null || values.put(pair.first, pair.second) != null) {
-                                        wellFormed = false
-                                        break
-                                    }
-                                }
+                        val socket = server.accept()
+                        connection = socket
+                        val accepted = try {
+                            socket.use {
+                                if (!continuation.isActive || server.isClosed) null
+                                else readCallback(it, expectedState)
                             }
-                            val valid = wellFormed && values["state"] == expectedState
-                            val status = if (valid) "200 OK" else "400 Bad Request"
-                            val body = (if (valid) "授权回调已接收，请返回神言神语查看验证和连接结果。"
-                                else "无效的授权回调。").toByteArray(Charsets.UTF_8)
-                            socket.getOutputStream().apply {
-                                write(("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\n" +
-                                    "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n")
-                                    .toByteArray(Charsets.US_ASCII))
-                                write(body); flush()
-                            }
-                            values.takeIf { valid }
+                        } catch (_: IOException) {
+                            // A preconnected browser may close or time out before its redirect.
+                            // Only this request ended. The listener and outer deadline still apply.
+                            null
+                        } finally {
+                            connection = null
                         }
                         if (accepted != null) {
                             if (continuation.isActive) continuation.resume(accepted)
@@ -117,6 +101,43 @@ internal class LocalMcpOAuthCoordinator @Inject constructor(
             }, "mcp-oauth-callback").apply { isDaemon = true; start() }
         }
 
-        override fun close() { server.close() }
+        private fun readCallback(socket: Socket, expectedState: String): Map<String, String>? {
+            socket.soTimeout = 10_000
+            val line = readBoundedLine(socket.getInputStream()
+                .bufferedReader(Charsets.UTF_8), 16_384).orEmpty()
+            val parts = line.split(' ')
+            val target = parts.getOrNull(1).orEmpty()
+            val values = linkedMapOf<String, String>()
+            var wellFormed = parts.size >= 2 && parts[0] == "GET" &&
+                target.substringBefore('?') == path && target.contains('?')
+            if (wellFormed) {
+                for (item in target.substringAfter('?').split('&').filter(String::isNotBlank)) {
+                    val pair = runCatching {
+                        URLDecoder.decode(item.substringBefore('='), "UTF-8") to
+                            URLDecoder.decode(item.substringAfter('=', ""), "UTF-8")
+                    }.getOrNull()
+                    if (pair == null || values.put(pair.first, pair.second) != null) {
+                        wellFormed = false
+                        break
+                    }
+                }
+            }
+            val valid = wellFormed && values["state"] == expectedState
+            val status = if (valid) "200 OK" else "400 Bad Request"
+            val body = (if (valid) "授权回调已接收，请返回神言神语查看验证和连接结果。"
+                else "无效的授权回调。").toByteArray(Charsets.UTF_8)
+            socket.getOutputStream().apply {
+                write(("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                    "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n")
+                    .toByteArray(Charsets.US_ASCII))
+                write(body); flush()
+            }
+            return values.takeIf { valid }
+        }
+
+        override fun close() {
+            // Closing ServerSocket releases accept(), not a read on an accepted socket.
+            try { server.close() } finally { connection?.close() }
+        }
     }
 }

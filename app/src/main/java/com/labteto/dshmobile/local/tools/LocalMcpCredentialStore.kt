@@ -169,8 +169,16 @@ class LocalMcpCredentialStore @Inject constructor(
         refreshed.accessToken
     }
 
+    private suspend fun revocationValue(serverId: String, endpoint: String): String =
+        requireNotNull(storedValue(serverId, endpoint)) { "服务地址与本机保存的授权不匹配，请核对后重试。" }
+
+    /** Check before disconnecting. Do not hold the credential mutex while draining live calls. */
+    internal suspend fun requireRevocationTarget(serverId: String, endpoint: String) {
+        lock(serverId).withLock { revocationValue(serverId, endpoint) }
+    }
+
     internal suspend fun revoke(serverId: String, endpoint: String): Boolean = lock(serverId).withLock {
-        val value = storedValue(serverId, endpoint) ?: return@withLock true
+        val value = revocationValue(serverId, endpoint)
         val saved = value.takeIf { it.startsWith("oauth:\n") }?.let {
             decodeOAuth(it)
         }

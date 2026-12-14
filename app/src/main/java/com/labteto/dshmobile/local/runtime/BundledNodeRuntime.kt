@@ -29,20 +29,13 @@ class BundledNodeRuntime @Inject constructor(
     private val runtimeHome = File(context.noBackupFilesDir, "runtime/node")
     val binDir: File = File(context.noBackupFilesDir, "runtime/bin")
 
-    @Volatile
-    private var activeLibraryDir: File? = null
+    private data class Installation(
+        val version: String, val libraryDir: File,
+        val npmRoot: File, val npmCli: File, val caBundle: File,
+    )
 
     @Volatile
-    private var runtimeVersion: String? = null
-
-    @Volatile
-    private var prepared = false
-
-    @Volatile
-    private var platformCaBundle: File? = null
-
-    @Volatile
-    private var activeNpmCli: File? = null
+    private var active: Installation? = null
 
     suspend fun prepare() = withContext(Dispatchers.IO) {
         // Multiple runtime instances may be created by startup, instrumentation and recovery.
@@ -58,50 +51,37 @@ class BundledNodeRuntime @Inject constructor(
             val versionRoot = File(runtimeHome, "$version/$abi")
             val libraryDir = File(versionRoot, "lib")
             val npmRoot = File(versionRoot, "npm")
-            BundledRuntimeInstallation.prepareVersion(context, "node", versionRoot, "$version+npm-$npmVersion", abi) {
-                check(npmRoot.isDirectory || npmRoot.mkdirs())
-                BundledRuntimeInstallation.copyAssetDirectory(context, "$ASSET_ROOT/npm", npmRoot)
-            }
             val npmCli = File(npmRoot, "package/bin/npm-cli.js")
-            require(npmCli.isFile && npmCli.length() > 0L) { "内置 npm CLI 缺失" }
-
             val nativeNode = File(context.applicationInfo.nativeLibraryDir, NATIVE_NODE_NAME)
-            require(nativeNode.isFile && nativeNode.canExecute()) {
-                "内置 Node 可执行文件未从 APK 提取：${nativeNode.path}"
+            active = BundledRuntimeInstallation.prepareVersion(
+                context, "node", versionRoot, "$version+npm-$npmVersion", abi,
+                "$ASSET_ROOT/npm", npmRoot, listOf("package/bin/npm-cli.js", "package/package.json"),
+            ) {
+                BundledRuntimeInstallation.linkExecutable(nativeNode, File(binDir, "node"))
+                val caBundle = installPlatformCaBundle()
+                BundledRuntimeInstallation.removeOldVersions(runtimeHome, version)
+                Installation(version, libraryDir, npmRoot, npmCli, caBundle)
             }
-
-            BundledRuntimeInstallation.linkExecutable(nativeNode, File(binDir, "node"))
-
-            BundledRuntimeInstallation.removeOldVersions(runtimeHome, version)
-
-            // Node from the embedded Termux runtime cannot assume that a Termux filesystem
-            // or its OpenSSL CA directory exists inside this Android application.
-            // Export only roots the Android platform already trusts. Never disable TLS checks.
-            val caBundle = installPlatformCaBundle()
-            activeLibraryDir = libraryDir
-            platformCaBundle = caBundle
-            activeNpmCli = npmCli
-            runtimeVersion = version
-            prepared = true
         }
     }
 
-    fun searchPaths(): List<File> = if (prepared) listOf(binDir) else emptyList()
+    fun searchPaths(): List<File> = if (active != null) listOf(binDir) else emptyList()
 
-    fun npmCommand(): List<String> = activeNpmCli?.takeIf { prepared && it.isFile }?.let {
+    fun npmCommand(): List<String> = active?.npmCli?.takeIf { it.isFile }?.let {
         listOf(File(binDir, "node").absolutePath, it.absolutePath)
     }.orEmpty()
 
     fun environment(): Map<String, String> {
-        val libraryDir = activeLibraryDir ?: return emptyMap()
+        val installed = active ?: return emptyMap()
+        val libraryDir = installed.libraryDir
         val nativeDir = context.applicationInfo.nativeLibraryDir
         return mapOf(
             "LD_LIBRARY_PATH" to listOf(libraryDir.path, nativeDir).joinToString(File.pathSeparator),
             "HOME" to context.filesDir.path,
             "TMPDIR" to context.cacheDir.path,
-            "NODE_EXTRA_CA_CERTS" to checkNotNull(platformCaBundle).absolutePath,
-            "DSH_NPM_CLI" to checkNotNull(activeNpmCli).absolutePath,
-            "DSH_NPM_HOME" to checkNotNull(activeNpmCli).parentFile.parentFile.parentFile.absolutePath,
+            "NODE_EXTRA_CA_CERTS" to installed.caBundle.absolutePath,
+            "DSH_NPM_CLI" to installed.npmCli.absolutePath,
+            "DSH_NPM_HOME" to installed.npmRoot.absolutePath,
             "npm_config_cache" to File(context.cacheDir, "npm-cache").absolutePath,
             "npm_config_ignore_scripts" to "true",
             "npm_config_audit" to "false",
@@ -148,8 +128,7 @@ class BundledNodeRuntime @Inject constructor(
         return target
     }
 
-    fun status(): String = when {
-        prepared -> "Node ${runtimeVersion.orEmpty()} 已就绪"
+    fun status(): String = active?.let { "Node ${it.version} 已就绪" } ?: when {
         Build.SUPPORTED_ABIS.none(SUPPORTED_ABIS::contains) ->
             "当前 ABI 不支持内置 Node：${Build.SUPPORTED_ABIS.joinToString()}"
         else -> "Node 尚未完成初始化"
