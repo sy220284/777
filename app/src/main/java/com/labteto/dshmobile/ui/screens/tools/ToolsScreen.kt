@@ -152,6 +152,13 @@ internal fun localToolConnectionErrorMessageRes(error: Throwable): Int {
     }
 }
 
+// true also covers a hand-entered token: no revocation request was made in that case.
+internal fun mcpRevocationFeedback(result: Boolean?): String = when (result) {
+    true -> "本机 MCP 凭据已清除。手动填写的令牌需到服务端另行撤销。"
+    false -> "本机 MCP 凭据已清除，服务端未确认撤销。请到服务账户页核实。"
+    null -> "MCP 凭据清理结果未确认。请检查本机凭据和服务端授权状态。"
+}
+
 internal class ToolsOperationGate {
     private val mutex = Mutex()
 
@@ -771,13 +778,11 @@ class ToolsViewModel @Inject constructor(
         launchOperation {
             _state.value = _state.value.copy(loading = true, feedback = null, feedbackRes = null)
             try {
-                val remote = localTools.revokeMcpLogin(serverId, endpoint)
+                val result = localTools.revokeMcpLogin(serverId, endpoint)
                 synchronizeExtensionInventory()
-                _state.value = _state.value.copy(feedback = if (remote)
-                    "MCP 授权已撤销，本机凭据已清除。" else
-                    "已断开并清除本机凭据；服务未确认远程撤销，可前往服务账户页检查授权。")
+                _state.value = _state.value.copy(feedback = mcpRevocationFeedback(result))
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { _state.value = _state.value.copy(feedback = "MCP 授权清理未完成，请重试。") }
+            catch (_: Exception) { _state.value = _state.value.copy(feedback = mcpRevocationFeedback(null)) }
             finally { _state.value = _state.value.copy(loading = false) }
         }
     }

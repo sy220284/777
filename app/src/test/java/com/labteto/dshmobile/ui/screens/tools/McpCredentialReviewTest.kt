@@ -74,4 +74,13 @@ class McpCredentialReviewTest {
         McpCredentialReview(McpCredentialAction.REVOKE, "service-01", " ") { true }
             .confirm(noNetwork, noRevoke, noClear)
     }
+
+    @Test fun localRemovalDoesNotProveThatTheServerInvalidatedAManualToken() {
+        assertEquals("本机 MCP 凭据已清除。手动填写的令牌需到服务端另行撤销。", mcpRevocationFeedback(true))
+    }
+
+    @Test fun unconfirmedRevocationAndUnknownCleanupAreDifferentOutcomes() {
+        assertEquals("本机 MCP 凭据已清除，服务端未确认撤销。请到服务账户页核实。", mcpRevocationFeedback(false))
+        assertEquals("MCP 凭据清理结果未确认。请检查本机凭据和服务端授权状态。", mcpRevocationFeedback(null))
+    }
 }
