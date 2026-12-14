@@ -2,7 +2,7 @@ package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.foundation.SyMetric
 import android.content.Context
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -140,13 +140,12 @@ internal fun PersonaGalleryOverviewV3(
     val scope = rememberCoroutineScope()
     val deleteSelectedFailed = stringResource(R.string.persona_gallery_delete_selected_failed)
 
-    // Inner gallery modes own Back before the parent gallery can exit.
-    BackHandler(enabled = adding || managing) {
-        if (adding) adding = false
-        else {
+    // The add panel owns its own Back. Management and search close one level at a time.
+    FeatureBackHandler(enabled = !adding && (managing || query.isNotEmpty())) {
+        if (managing) {
             managing = false
             selectedIds.clear()
-        }
+        } else query = ""
     }
 
     fun persistOrder(next: List<String>) {

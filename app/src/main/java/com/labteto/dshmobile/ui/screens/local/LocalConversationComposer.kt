@@ -1,17 +1,9 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import com.shenyan.designsystem.foundation.SyMetric
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -154,15 +146,15 @@ internal fun LocalConversationComposer(
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    // Keep real TextField focus across session projection changes. Otherwise the IME can remain
-    // visible while the composer is incorrectly reset to its idle one-row state.
-    var focused by remember { mutableStateOf(false) }
     val currentSessionId by rememberUpdatedState(state.sessionId)
     val currentBinding by rememberUpdatedState(state.composerIdentity)
     val currentInput by rememberUpdatedState(input)
     val renderedAttachments = attachments.toList()
     val currentAttachments by rememberUpdatedState(renderedAttachments)
-    var submissionPending by remember { mutableStateOf(false) }
+    // The receipt belongs to this visit, not just the session ID (A -> B -> A).
+    val submission = remember(state.sessionId) { mutableStateOf(false) }
+    val currentSubmission by rememberUpdatedState(submission)
+    var submissionPending by submission
     var submissionUnconfirmed by remember(state.sessionId) { mutableStateOf(false) }
     var capabilityPanel by remember(state.sessionId) { mutableStateOf<String?>(null) }
     // Expanding the explanation never changes the normal queue action. A task update is a
@@ -180,8 +172,6 @@ internal fun LocalConversationComposer(
         }
     }
 
-    val expanded = true
-    val composerTransition = updateTransition(expanded, label = "composerExpansion")
     val density = LocalDensity.current
     val windowHeight = LocalWindowInfo.current.containerSize.height
     val availableHeight = with(density) {
@@ -209,7 +199,7 @@ internal fun LocalConversationComposer(
     val moreActionsLabel = stringResource(R.string.local_composer_more_actions)
     // This argument belongs to this click alone, never a remembered mode or a slash-command guess.
     fun submit(explicitTask: Boolean = false, adjustTask: Boolean = false) {
-        if (!canSend || submissionPending) return
+        if (!canSend || submissionPending || currentSubmission !== submission) return
         if (adjustTask && (!showAdjustment || !reviewAdjustment || currentInput != input ||
                 currentAttachments != renderedAttachments || currentBinding != state.composerIdentity)) return
         // Capture the draft and send intent before suspending. A late receipt must never
@@ -232,12 +222,12 @@ internal fun LocalConversationComposer(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (currentSessionId == submittedSessionId) submissionUnconfirmed = true
+                if (currentSubmission === submission) submissionUnconfirmed = true
                 return@launch
             } finally {
                 submissionPending = false
             }
-            if (!result.accepted || currentSessionId != submittedSessionId) return@launch
+            if (!result.accepted || currentSubmission !== submission || currentSessionId != submittedSessionId) return@launch
             // A confirmed action is consumed even if a new draft arrived during submission.
             // The in-flight action choices remain frozen; only unchanged content is cleared.
             reviewAdjustment = false
@@ -261,7 +251,6 @@ internal fun LocalConversationComposer(
             enabled = composerBound && !state.loading && attachmentImportProgress == null && !submissionPending,
             onClick = {
                 capabilityPanel = null
-                // Both collapsed and expanded composers open the same complete action sheet.
                 // Release IME focus before showing it so the sheet never overlays the keyboard.
                 keyboardController?.hide()
                 focusManager.clearFocus(force = true)
@@ -453,10 +442,7 @@ internal fun LocalConversationComposer(
                     else R.string.local_message_hint),
                 modifier = Modifier.weight(1f),
                 maxLines = editorMaxLines,
-                onFocusedChange = {
-                    focused = it
-                    onFocusChanged(it)
-                },
+                onFocusedChange = onFocusChanged,
             )
             if (!state.running) {
                 val modeLabel = stringResource(
@@ -478,20 +464,19 @@ internal fun LocalConversationComposer(
             }
         }
 
-        LocalConversationComposerExpandedRow(
-            expansion = composerTransition,
+        LocalConversationComposerActions(
             menuControl = { AttachmentControl() },
             modelControl = { ModelControl() },
             taskControl = { TaskControl() },
             planControl = {
-                    LocalComposerPlanAction(
-                        selected = state.planMode,
-                        enabled = !state.running,
-                        waitingForApproval = state.pendingQuestion?.let(::localPlanReviewOf) != null,
-                        onToggle = { onPlanModeChange(!state.planMode) },
-                    )
+                LocalComposerPlanAction(
+                    selected = state.planMode,
+                    enabled = !state.running,
+                    waitingForApproval = state.pendingQuestion?.let(::localPlanReviewOf) != null,
+                    onToggle = { onPlanModeChange(!state.planMode) },
+                )
             },
-            capabilityControls = { showLabels ->
+            capabilityControls = {
                 LocalComposerCapabilityActions(
                     profile = activeModelProfile,
                     withTools = withTools,
@@ -505,7 +490,7 @@ internal fun LocalConversationComposer(
                         if (!state.running) onTemperatureLevelChange(it)
                     },
                     running = state.running,
-                    showLabels = showLabels,
+                    showLabels = false,
                     openPanel = capabilityPanel,
                     onSelectPanel = { capabilityPanel = it },
                     onReasoningModeChange = { if (!state.running) onReasoningModeChange(it) },

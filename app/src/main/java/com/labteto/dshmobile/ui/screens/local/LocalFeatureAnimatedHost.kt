@@ -12,6 +12,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import com.labteto.dshmobile.ui.components.LocalFeatureBackEnabled
 import com.labteto.dshmobile.ui.shenyan.LocalSyReducedMotion
 import com.labteto.dshmobile.ui.shenyan.SyHierarchyPage
 import com.labteto.dshmobile.ui.theme.SyAnimations
@@ -29,6 +30,7 @@ import com.labteto.dshmobile.ui.theme.SyAnimations
 internal fun LocalFeatureAnimatedHost(
     stack: List<String>,
     predictiveBackProgress: Float = 0f,
+    coveredByDrawer: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable (LocalFeaturePage) -> Unit,
 ) {
@@ -47,11 +49,13 @@ internal fun LocalFeatureAnimatedHost(
                 alpha = 1f - (0.02f * settledBackProgress)
             },
         ) { renderedStack ->
+            val renderedPage = localFeatureCurrent(renderedStack)
             CompositionLocalProvider(
+                LocalFeatureBackEnabled provides (!coveredByDrawer && renderedPage == localFeatureCurrent(stack)),
                 LocalFeatureSharedTransitionScope provides sharedScope,
                 LocalFeatureVisibilityScope provides this,
             ) {
-                content(localFeatureCurrent(renderedStack))
+                content(renderedPage)
             }
         }
     }

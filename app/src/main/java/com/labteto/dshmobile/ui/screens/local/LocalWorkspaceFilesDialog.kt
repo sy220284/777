@@ -4,7 +4,7 @@ import com.shenyan.designsystem.components.SyActivityIndicator
 import com.shenyan.designsystem.foundation.SyMetric
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.combinedClickable
@@ -797,7 +797,7 @@ internal fun LocalWorkspaceFilesDialog(
             previewPath != null ||
             (mode == LocalFilesMode.WORKSPACE && section >= 0) ||
             selecting || query.isNotBlank()
-    BackHandler(enabled = hasInternalBackLayer, onBack = ::navigateBack)
+    FeatureBackHandler(enabled = hasInternalBackLayer, onBack = ::navigateBack)
 
     SyFlatSurface(Modifier.fillMaxSize(), color = com.shenyan.designsystem.foundation.LocalSyColors.current.rootSurface()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {

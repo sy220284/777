@@ -6,7 +6,7 @@ import com.shenyan.designsystem.foundation.SyMetric
 
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
@@ -240,7 +240,7 @@ internal fun PersonaGalleryAddPanel(
     onRequestHidePreset: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onBack)
+    FeatureBackHandler(onBack = onBack)
 
     Column(
         modifier = modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg),

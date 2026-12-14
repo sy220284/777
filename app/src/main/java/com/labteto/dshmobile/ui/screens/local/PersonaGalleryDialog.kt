@@ -2,7 +2,7 @@ package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.components.SyDivider
 import com.shenyan.designsystem.foundation.SyMetric
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -69,7 +69,7 @@ private const val HIDDEN_PERSONA_PRESET_IDS = "hidden_persona_preset_ids"
 
 @Composable
 internal fun PersonaGalleryScreen(
-    entries: List<PersonaGalleryEntry>,
+    gallery: PersonaGalleryUiState,
     initialEntryId: String? = null,
     entryOpenVersion: Int = 0,
     presets: List<PersonaPreset>,
@@ -91,6 +91,7 @@ internal fun PersonaGalleryScreen(
     onCreate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val entries = gallery.entries
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val galleryUiPrefs = remember(context) {
@@ -172,7 +173,8 @@ internal fun PersonaGalleryScreen(
 
     var notice by remember(selectedId, selectedStoryId) { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        onReload().onFailure { error = it.message ?: "读取图集失败，请重新读取" }
+        // The reader owns the initial load; don't queue a duplicate or auto-retry a failure.
+        if (gallery.status == GalleryReadStatus.READY) onReload()
     }
     var inspection by remember(selectedId, selectedStoryId, selected?.updatedAt) { mutableStateOf<UiPersonaInspection?>(null) }
     var inspecting by remember(selectedId, selectedStoryId, selected?.updatedAt) { mutableStateOf(false) }
@@ -354,8 +356,8 @@ internal fun PersonaGalleryScreen(
         }
     }
 
-    // Root Back exits the gallery; nested Back returns to the character list.
-    BackHandler(onBack = ::navigateBack)
+    // The host animates root Back. Only a detail or pending operation intercepts it.
+    FeatureBackHandler(enabled = selected != null || busy || inspecting, onBack = ::navigateBack)
 
     if (confirmDiscardStoryDraft && selected != null) {
         SyDialog(
@@ -720,6 +722,8 @@ internal fun PersonaGalleryScreen(
                 onAction = if (selected != null) ({ showMoreActions = true }) else null,
                 largeTitle = selected == null,
             )
+            GalleryReadFeedback(gallery, onReload)
+            if (!gallery.hasContentOrConfirmedEmpty) return@Column
             if (selected == null) {
                 PersonaGalleryOverviewV3(
                     entries = entries,
@@ -1011,8 +1015,8 @@ internal fun PersonaGalleryScreen(
                     }
 
                 }
-                SyButton(
-                    text = "重新读取图集",
+                if (gallery.status == GalleryReadStatus.READY) SyButton(
+                    text = stringResource(R.string.persona_gallery_retry_read),
                     variant = SyButtonVariant.Ghost,
                     enabled = !busy && !inspecting,
                     onClick = {
@@ -1020,7 +1024,6 @@ internal fun PersonaGalleryScreen(
                         scope.launch {
                             try {
                                 onReload().onSuccess { error = null }
-                                    .onFailure { error = it.message ?: "读取图集失败，请重试" }
                             } finally { busy = false }
                         }
                     },

@@ -30,12 +30,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The gallery owns its own edits and never binds a live conversation. */
@@ -50,9 +45,10 @@ internal class LocalPersonaGalleryUiController(
     private val scope: CoroutineScope,
 ) {
     private val state = runtime.state
-    private val galleryRead = Mutex()
-    private val _gallery = MutableStateFlow<List<PersonaGalleryEntry>>(emptyList())
-    val gallery: StateFlow<List<PersonaGalleryEntry>> = _gallery.asStateFlow()
+    private val reader = PersonaGalleryReader {
+        withContext(Dispatchers.IO) { chatUi.galleryEntries() }
+    }
+    val gallery = reader.state
     suspend fun galleryHistory(id: String, storyId: String, cursor: String?) = chatUi.galleryHistory(id, storyId, cursor)
     val personaPresets: List<PersonaPreset> = PersonaPresetCatalog.presets
     init {
@@ -61,12 +57,7 @@ internal class LocalPersonaGalleryUiController(
         }
     }
 
-/** A read failure is retryable without replaying the preceding write. */
-suspend fun reloadGallery(): Result<Unit> = runSuspendResult {
-    galleryRead.withLock {
-        _gallery.value = withContext(Dispatchers.IO) { chatUi.galleryEntries() }
-    }
-}
+    suspend fun reloadGallery(): Result<Unit> = reader.reload()
 
 private suspend fun refreshGalleryAfterCommit() {
     reloadGallery().onFailure { error ->

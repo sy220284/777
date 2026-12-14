@@ -1,7 +1,7 @@
 package com.labteto.dshmobile.ui.screens.settings
 
 import com.shenyan.designsystem.components.SyCheckboxControl
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -136,7 +136,7 @@ internal fun PermissionSetupFlow(
         }
     }
 
-    BackHandler {
+    FeatureBackHandler {
         when (page) {
             2 -> page = 0
             1 -> page = 0
