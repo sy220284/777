@@ -10,7 +10,7 @@ const MANAGEMENT_ROUTES=['TOOLS','SETTINGS'];
 const ROUTE_META={
     HOME:['会话首页','普通发送只请求回复','MessageCircle'],
     WORKSPACE:['项目与文件','文件、目录和成果','WorkspaceFiles'],
-    TASKS:['任务与自动化','定时安排与提醒','Tasks'],
+    TASKS:['任务与自动化','当前任务、定时安排与运行记录','Tasks'],
     TOOLS:['能力与连接','管理能力、连接与授权','Tools'],
     SETTINGS:['设置','外观、模型、权限与数据','Settings']
 };
@@ -31,7 +31,7 @@ const SETTINGS_ICONS={
 };
 // Each synthetic conversation owns its own draft and activity. Archives have neither.
 function sampleSession(title,sample=false){
-    return {title,sample,draft:'',messages:[],running:false,team:false};
+    return {title,sample,draft:'',messages:[],running:false,queued:[]};
 }
 const sessions=[sampleSession('整理旅行笔记',true)];
 const state={
@@ -41,7 +41,7 @@ const state={
     toolView:Q.get('toolView')==='discover'?'discover':'installed',toolPane:'catalog',
     toolOwnedExpanded:false,toolAdvanced:false,drawer:Q.get('drawer')==='1',sheet:'',
     advanced:Q.get('advanced')==='1',wallpaper:false,tempo:1,
-    settingsStack:['ROOT'],settingsReturnToTools:false,settingsQuery:'',toolQuery:'',usageCategory:'tokens',days:7,session:0
+    settingsStack:['ROOT'],settingsReturnToTools:false,conversationFiles:false,fileTrail:[],fileQuery:'',taskSection:'PENDING',settingsQuery:'',toolQuery:'',usageCategory:'tokens',days:7,session:0
 };
 const current=()=>sessions[state.session];
 const $=id=>document.getElementById(id),safe=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -76,10 +76,76 @@ function renderHome(){
         ${action('需要确认的动作','sheet:approval','secondary')}</div>`:'';
     return `<div class="chat-timeline"><div class="chat-date">静态示意 · 不发送网络请求</div>
         ${session.sample||!rows?example:''}${rows}${progress}
-        ${session.sample||rows?action('工作记录与交付','sheet:workDetail','quiet'):''}</div>`;
+        ${session.queued.length?`<div class="notice">已排队 · ${session.queued.length} 项（仅演示）</div>`:''}</div>`;
 }
-function renderWorkspace(){return `${hero('WORK / FILES','项目与文件','文件、成果和预览由工作区的真实路径承载。')}${kicker('最近文件')}${box('本次对话文件',list('V6 全局设计规范.md','文档 · 当前会话成果','sheet:file','WorkspaceFiles')+list('界面资源','文件夹 · 组件与矢量资源','sheet:folder','WorkspaceFiles')+list('用户确认记录.json','按真实动作记录与回执归档','sheet:file','WorkspaceFiles'))}${box('关联成果',`<div class="tool-result"><img class="docicon" src="${window.V6_FILE_ICON_DATA||`../assets/file-icons/archive-light.svg`}" alt=""><span class="grow"><strong>设计交付资源</strong><p>在会话和工作区都可打开</p></span></div>`)}`}
-function renderTasks(){return `${hero('AUTOMATION','任务与自动化','管理提醒和持续任务；本页展示示例安排，不创建实际任务。')}<div class="row spread">${kicker('我的任务')}${action('＋ 新建','sheet:createTask','quiet')}</div>${box('每日工作速览',`<div class="row spread"><span class="tag">每日</span><span class="status running">已启用</span></div><p>每天早晨汇总新的项目动态和需要处理的事项。</p><div class="row">${action('详情','sheet:task','secondary')}${action('编辑','sheet:editTask','quiet')}</div>`)}${box('任务记录',`<p>已完成、失败、暂停和等待许可须用文字区分；操作期间禁用重复提交，分别显示已受理、未受理和异常；异常后重读真实状态。</p>`)}`}
+// Synthetic records, not file handles. Navigation retains the originating search and preview.
+const demoFiles=[
+    ['文件产物','V6 全局设计规范.md','交付成果','工作记录 #12 · 生成时版本：未记录 · 预览为当前文件'],
+    ['对话附件','码头的雨.jpg','其他文件','按原名展示上传的示例图片'],
+    ['会话资料','旅行笔记.md','任务文件','当前会话引用的示例文件']
+];
+function fileRows(query){
+    const key=query.trim().toLowerCase();
+    return (current().sample?demoFiles:[]).map(([group,name,folder],id)=>
+        name.toLowerCase().includes(key)?kicker(group)+list(name,folder,'preview:'+id,'WorkspaceFiles'):''
+    ).join('')||'<p>没有匹配的示例文件。</p>';
+}
+function renderWorkspace(){
+    const [view,id]=state.fileTrail.at(-1)||[state.conversationFiles?'conversation':'root'];
+    if(view==='preview'){
+        const [,name,folder,caption]=demoFiles[id];
+        return box(name,`<p>${caption}</p><p>${folder}</p>`+
+            (state.fileTrail.at(-2)?.[0]==='folder'?'':action('所在目录','locate:'+id,'secondary')));
+    }
+    if(view==='folder'){
+        const [,name,folder]=demoFiles[id];
+        return box(folder,list(name,'示例文件','preview:'+id,'WorkspaceFiles'))+
+            action('选择文件','sheet:selectFiles','secondary');
+    }
+    if(view==='conversation')return `${hero('WORK / FILES','本次对话文件','示例按来源分组，支持按附件原名查找。')}
+        <input type="search" id="files-query" class="text-field" aria-label="搜索本次对话文件" value="${safe(state.fileQuery)}" placeholder="搜索文件">
+        <div id="file-results">${fileRows(state.fileQuery)}</div>`;
+    return `${hero('WORK / FILES','项目与文件','示例不读取或修改真实文件。')}
+        <div class="row wrap">${action('导入手机文件','sheet:importFile','secondary')}
+        <button class="action quiet" aria-label="更多文件操作" data-action="sheet:fileActions">更多操作</button></div>
+        ${list('任务文件','草稿、资料和过程文件','folder:2','WorkspaceFiles')}
+        ${list('交付成果','查看任务交付的文件','folder:0','WorkspaceFiles')}
+        ${list('本次对话文件','查看这次对话的附件、成果和引用文件','file-conversation','WorkspaceFiles')}
+        ${list('其他文件','工作区其他内容','folder:1','WorkspaceFiles')}`;
+}
+function backFiles(){
+    if(state.fileTrail.length){state.fileTrail.pop();drawPage();}
+    else if(state.conversationFiles)showRoute('HOME');
+}
+const TASK_SECTIONS=[["PENDING","待处理"],["RUNNING","运行中"],["SCHEDULED","定时"],["HISTORY","历史"]];
+function renderTasks(){
+    const tabs=TASK_SECTIONS.map(([key,name])=>`<button data-action="task-tab:${key}" class="${state.taskSection===key?'active':''}" aria-pressed="${state.taskSection===key}">${name}</button>`).join('');
+    let content='';
+    switch(state.taskSection){
+        case 'PENDING':
+            content=box('后台任务 · 待处理',`<p>示例 · 只核对本次请求，无法核实时不能批准。</p>
+                ${action('查看待确认操作','sheet:taskReview','secondary')}`);
+            break;
+        case 'RUNNING':
+            content=sessions.map((item,i)=>item.running?
+                list(safe(item.title),'打开原会话','session:'+i,'MessageCircle'):'').join('')+
+                box('整理周报 · 周期任务示例',`<p>暂停后续不会中断本次执行。</p>
+                <div class="row wrap">${action('停止本次','sheet:stopOccurrence','secondary')}
+                ${action('暂停后续','sheet:pauseLater','quiet')}</div>`);
+            break;
+        case 'SCHEDULED':
+            content=box('每日工作速览',`<p>每天早晨汇总新的项目动态和需要处理的事项。</p>
+                <div class="row wrap">${action('详情','sheet:task','secondary')}${action('编辑','sheet:editTask','quiet')}</div>`);
+            break;
+        case 'HISTORY':
+            content=action('本次会话的工作记录','sheet:workDetail','secondary')+
+                list('示例运行记录','打开所属会话','session:0','Tasks');
+            break;
+    }
+    return `<div class="row spread">${kicker('离线示例')}${action('新建自动化','sheet:createTask','quiet')}</div>
+        <div class="segmented task-sections" role="group" aria-label="任务分类">${tabs}</div>
+        ${content}<p class="small">仅示意，不创建任务、不审批或停止实际操作。</p>`;
+}
 const skillList=[["本机技能","本地已安装技能","查看说明与来源，按任务需要执行。","已添加","Advanced","installed"],["GitHub 连接","已登记仓库连接","管理仓库、分支、PR 和实际授权状态。","已添加","Tools","installed"],["内置插件","本机已有插件","查看插件提供的能力及依赖状态。","已添加","Models","installed"],["MiniMax 技能","可添加的创作技能","安装前检查来源、权限和实际运行条件。","可添加","Quota","discover"],["添加 MCP 连接","手动连接 MCP 服务","添加并授权后，使用真实发现的工具。","可配置","Tools","discover"]];
 function renderTools(){
 if(state.toolPane==='settings')return `${kicker('常用能力')}${list('网络搜索','连接可用时优先使用已配置搜索服务','sheet:pluginManage','Tools')}${list('DeepSeek 高质量搜索','付费 · 仅成功且有结果的请求计费','sheet:pluginManage','Tools')}${list('工具执行审批','默认（示例） · 前往审批与设备权限','tool:approval','Permissions')}${list('智能体设置','本机智能体运行配置','sheet:pluginManage','Advanced')}${kicker('高级配置')}${list('高级运行配置',state.toolAdvanced?'已展开':'按需展开','tool:advanced','Advanced')}${state.toolAdvanced?list('代理执行器','远端授权与连接验证','sheet:pluginManage','Advanced')+list('实时工具目录','检索实际注册的工具','sheet:pluginInfo','Tools'):''}<div class="notice">这是离线设计示意，真实开关状态、授权和工具目录由 Android 运行时提供。</div>`;
@@ -162,17 +228,21 @@ function renderComposer(){
     const session=current(),running=session.running;
     dock.innerHTML=`<div class="composer">
         <textarea id="composer-input" rows="2" aria-label="输入消息"
-            placeholder="${session.team?'给 AI 团队派个活…':'发消息，或点「交给它执行」使用工具'}">${safe(session.draft)}</textarea>
+            placeholder="发消息，或选择「交给它执行」使用工具">${safe(session.draft)}</textarea>
         <div class="composer-actions">
             <div class="actions-scroll">
                 <button data-action="sheet:plus" aria-label="添加内容">＋</button>
-                ${running?'':`<button data-action="team" aria-pressed="${session.team}">团队</button>`}
                 <button data-action="sheet:model">模型</button>
                 <button data-action="sheet:plan">计划</button>
             </div>
-            ${session.team||running?'':action('交给它执行','execute','execute')}
+            ${running?'':`<div class="task-pair">
+                ${action('交给它执行','execute','execute')}
+                <button class="icon-button" data-action="sheet:executionOptions" aria-label="执行选项" aria-haspopup="dialog" title="执行选项">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+            </div>`}
             ${running?'<button class="compose-stop" data-action="stop">停止</button>':
-                '<button class="compose-send" data-action="send">发送</button>'}
+                '<button class="compose-send" data-action="send" aria-label="发送消息">发送</button>'}
         </div>
         ${running?`<div class="draft-actions row" hidden>${action('排队','sheet:queue','secondary')}${action('立即调整','sheet:steer','quiet')}</div>`:''}
     </div>`;
@@ -204,8 +274,11 @@ function backSettings(){
     }else state.route='HOME';
     drawPage();
 }
-function drawPage(){const p=$('page');$('page-title').textContent=state.route==='HOME'?current().title:state.route==='SETTINGS'?SETTINGS[state.settings]:state.route==='TOOLS'&&state.toolPane==='settings'?'能力设置':ROUTE_META[state.route][0];$('page-subtitle').textContent=state.route==='SETTINGS'?settingsSubtitle(state.settings):state.route==='TOOLS'&&state.toolPane==='settings'?'搜索、授权与高级配置':state.route==='HOME'&&current().running?'演示运行中 · 未调用工具':ROUTE_META[state.route][1];const back=(state.route==='SETTINGS'&&state.settings!=='ROOT')||(state.route==='TOOLS'&&state.toolPane==='settings');const top=document.querySelector('.topbar .icon-button');
-top.dataset.action=back?(state.route==='TOOLS'?'tool:back':'settings-back'):'drawer';top.setAttribute('aria-label',back?'返回上一级':'打开侧栏');top.innerHTML=back?'<svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>':'<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
+function drawPage(){
+    $('open-work').hidden=state.route!=='HOME';
+    $('conversation-more').hidden=state.route!=='HOME';
+    const p=$('page');$('page-title').textContent=state.route==='HOME'?current().title:state.route==='SETTINGS'?SETTINGS[state.settings]:state.route==='TOOLS'&&state.toolPane==='settings'?'能力设置':ROUTE_META[state.route][0];$('page-subtitle').textContent=state.route==='SETTINGS'?settingsSubtitle(state.settings):state.route==='TOOLS'&&state.toolPane==='settings'?'搜索、授权与高级配置':state.route==='HOME'&&current().running?'演示运行中 · 未调用工具':ROUTE_META[state.route][1];const hasFileBack=state.route==='WORKSPACE'&&(state.conversationFiles||state.fileTrail.length>0);const back=hasFileBack||(state.route==='SETTINGS'&&state.settings!=='ROOT')||(state.route==='TOOLS'&&state.toolPane==='settings');const top=document.querySelector('.topbar .icon-button');
+top.dataset.action=hasFileBack?'files-back':back?(state.route==='TOOLS'?'tool:back':'settings-back'):'drawer';top.setAttribute('aria-label',back?'返回上一级':'打开侧栏');top.innerHTML=back?'<svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>':'<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
 p.innerHTML=({HOME:renderHome,WORKSPACE:renderWorkspace,TASKS:renderTasks,TOOLS:renderTools,SETTINGS:renderSettings}[state.route])();renderComposer();renderDrawer();$('desktop-nav').innerHTML=ROUTES.map(r=>`<button class="${state.route===r?'active':''}" data-action="route:${r}">${ROUTE_META[r][0]}</button>`).join('');document.body.dataset.theme=state.theme;document.querySelectorAll('[data-theme-option]').forEach(b=>b.classList.toggle('active',b.dataset.themeOption===state.theme));const advanced=$('advanced');if(advanced)advanced.addEventListener('toggle',()=>state.advanced=advanced.open);}
 function renderDrawer(){
     const q=$('drawer-search').value.trim().toLowerCase();
@@ -230,7 +303,23 @@ function renderDrawer(){
 }
 const dialogs={
     management:['管理',''],
+    conversationMore:['更多','当前会话'],
+    executionOptions:['执行选项','只提交本次草稿，不会改变之后的普通发送。'],
+    confirmStop:['停止本次任务？','未提交的草稿会保留。'],
+    fileActions:['更多操作','具体可用项由项目、目录和权限决定。'],
+    importFile:['导入手机文件','本演示不会打开系统文件选择器。'],
+    selectFiles:['选择文件','筛选不会清除已选文件。分享或保存前请核对隐藏的已选项。本演示不导出数据。'],
+    projects:['管理项目','取消关联不会移除登记。移除登记需确认，不删除文件、仓库或会话历史。'],
+    review:['代码审查','「同时审查新建文件」只对本次面板和本仓库有效。示例不会读取仓库。'],
+    downloads:['打开下载','示例不会打开设备目录。'],
     file:['文件预览','V6 全局设计规范.md · 示意内容，不打开真实文件。'],
+    createTask:['新建自动化','设置任务、时间和重复方式。此处不会创建计划。'],
+    createManual:['手动创建','实际任务需要确认时间和重复方式，此处为流程示意。'],
+    createViaChat:['通过会话创建','先与助手确认目标、时间和重复规则。演示不提交草稿。'],
+    editTask:['编辑自动化','本页仅示意，不改变真实任务时间。'],
+    taskReview:['确认本次工具操作','先核实原会话和操作范围。仅当前请求可选择「审批并继续」或「拒绝本次」，关闭不等于拒绝。离线稿不作决定。'],
+    stopOccurrence:['停止本次','仅结束本次执行，不删除排程。本页仅为说明。'],
+    pauseLater:['暂停后续','本次执行结束后，计划将暂停。本页仅为说明。'],
     task:['每日工作速览','每天早晨汇总项目动态，仅展示示例排程。'],
     archive:['历史记录','只读归档 · 只能查看和搜索。新会话不会带入这里的内容。'],
     newSession:['新建会话','下方操作只切换本页示例，不导入真实资料。'],
@@ -249,7 +338,7 @@ const dialogs={
     permission:['设备权限','系统单独管理设备授权。演示不会申请真实权限。'],
     question:['等待你的回答','选项仅作示意，不提交答案。'],
     steer:['立即调整','针对正在执行的任务。不在演示里提交新指令。'],
-    queue:['排队','演示不会提交草稿或写入任务队列。'],
+    queue:['排队','只在这份演示里排队，不发送给模型；刷新后清除。'],
     artifact:['查看成果','在会话原位置或工作区查看已有成果。'],
     update:['检查更新','正式应用在设置中直接检查。本页不发起联网请求。'],
     pluginInfo:['能力详情','核对来源、安装状态和所需授权。'],
@@ -283,6 +372,21 @@ function renderSheet(){
         html=`<h3>管理</h3>`+MANAGEMENT_ROUTES.map(id=>
             list(ROUTE_META[id][0],'',`route:${id}`,ROUTE_META[id][2])).join('');
     }
+    if(state.sheet==='createTask')html+=list('手动创建','','sheet:createManual','Tasks')+
+        list('通过会话创建','','sheet:createViaChat','MessageCircle');
+    if(state.sheet==='fileActions')html+=list('管理项目','','sheet:projects','WorkspaceFiles')+
+        list('代码审查','','sheet:review','WorkspaceFiles')+list('打开下载','','sheet:downloads','WorkspaceFiles');
+    if(state.sheet==='conversationMore')html+=list('本次对话文件','查看当前会话的文件','conversation-files','WorkspaceFiles');
+    if(state.sheet==='executionOptions'){
+        const disabled=!current().draft.trim()||current().running?' disabled':'';
+        html+=[['execute','交给它执行','只执行本次任务'],['execute-team','团队协作执行','多位助手协作，会增加用量']]
+            .map(([verb,label,hint])=>`<button class="list-item" data-action="${verb}"${disabled}>
+                <span class="slot"><span class="label">${label}</span><span class="descr">${hint}</span></span>
+            </button>`).join('');
+    }
+    if(state.sheet==='queue')html+=action('加入示例队列','queue-demo','secondary');
+    if(state.sheet==='confirmStop')html+=`<p>同时取消 ${current().queued.length} 个待发项，不会自动重发。</p>`+
+        action('停止并取消待发项','stop-confirm','secondary');
     if(state.sheet==='newSession')html+=list('继续当前任务','','new:continue','Tasks')+
         list('独立新对话','','new:independent','NewSession');
     if(state.sheet==='archive')html+=`<input class="text-field" id="archive-query" type="search"
@@ -318,13 +422,16 @@ function closeSheet(){
     else if(state.drawer)$('drawer-search').focus();
     focusOrigin=null;
 }
-function showRoute(route){
+function showRoute(route,conversationFiles=false){
     state.drawer=false;
     state.sheet='';
     returnToDrawer=false;
     focusOrigin=null;
     renderSheet();
     state.route=route;
+    state.conversationFiles=route==='WORKSPACE'&&conversationFiles;
+    state.fileTrail=[];
+    state.fileQuery='';
     state.settingsReturnToTools=false;
     state.toolPane='catalog';
     state.settings='ROOT';
@@ -333,14 +440,15 @@ function showRoute(route){
     drawPage();
     $('page').scrollTop=0;
 }
-function submitExample(explicitTask){
+function submitExample(delivery){
     const s=current();
     if(!s.draft.trim()||s.running)return;
-    const task=explicitTask||s.team;
-    s.messages.push({text:s.draft,kind:s.team?'团队任务':task?'执行任务':'普通发送',
+    if(!['send','execute','execute-team'].includes(delivery))return;
+    if(state.sheet==='executionOptions')closeSheet();
+    const task=delivery!=='send';
+    s.messages.push({text:s.draft,kind:delivery==='execute-team'?'团队协作执行':task?'执行任务':'普通发送',
         status:task?'演示运行中。真实工具须按配置、权限和审批执行。':'只请求回复，不调用工具。此处未连接模型。'});
     s.running=task;
-    s.team=false;
     s.draft='';
     drawPage();
     $('page').scrollTop=$('page').scrollHeight;
@@ -365,6 +473,14 @@ function dispatch(code){
         case 'days':state.days=Number(arg);drawPage();break;
         case 'theme':state.theme=arg;drawPage();break;
         case 'theme-next':dispatch('theme:'+(state.theme==='light'?'matte':'light'));break;
+        case 'task-tab':
+            if(TASK_SECTIONS.some(([key])=>key===arg)){
+                state.taskSection=arg;drawPage();
+                const tab=$('page').querySelector(`[data-action="task-tab:${arg}"]`);
+                tab?.focus({preventScroll:true});
+                tab?.scrollIntoView({block:'nearest',inline:'nearest'});
+            }
+            break;
         case 'tool-view':state.toolView=arg;drawPage();break;
         case 'tool':
             if(arg==='settings')state.toolPane='settings';
@@ -386,15 +502,33 @@ function dispatch(code){
         case 'close-sheet':closeSheet();break;
         case 'drawer':state.drawer=true;renderDrawer();$('drawer').querySelector('button').focus();break;
         case 'close-drawer':state.drawer=false;renderDrawer();document.querySelector('.topbar button').focus();break;
-        case 'team':current().team=!current().team;renderComposer();$('composer-input').focus();break;
-        case 'send':submitExample(false);break;
-        case 'execute':submitExample(true);break;
-        case 'stop':
-            if(current().running){
-                current().running=false;
-                current().messages.at(-1).status='演示已停止，未调用真实工具。';
+        case 'file-conversation':state.fileTrail.push(['conversation']);state.fileQuery='';drawPage();break;
+        case 'files-back':backFiles();break;
+        case 'folder':case 'preview':case 'locate':
+            if(!demoFiles[Number(arg)])break;
+            state.fileTrail.push([verb==='locate'?'folder':verb,Number(arg)]);
+            drawPage();$('page').scrollTop=0;break;
+        case 'conversation-files':showRoute('WORKSPACE',true);break;
+        case 'send':case 'execute':case 'execute-team':submitExample(verb);break;
+        case 'queue-demo':
+            if(state.sheet==='queue'&&current().running&&current().draft.trim()){
+                current().queued.push(current().draft);
+                current().draft='';
+                closeSheet();
                 drawPage();
             }
+            break;
+        case 'stop':case 'stop-confirm':
+            if(!current().running)break;
+            if(verb==='stop'&&current().queued.length){dispatch('sheet:confirmStop');break;}
+            if(verb==='stop-confirm'){
+                if(state.sheet!=='confirmStop'||!current().queued.length)break;
+                closeSheet();
+                current().queued=[];
+            }
+            current().running=false;
+            current().messages.at(-1).status='演示已停止，未调用真实工具。';
+            drawPage();
             break;
         case 'reset-appearance':
             state.tempo=1;state.wallpaper=false;
@@ -423,6 +557,7 @@ document.addEventListener('keydown',e=>{
     if(e.key==='Escape'){
         if(state.sheet)closeSheet();
         else if(state.drawer)dispatch('close-drawer');
+        else if(state.route==='WORKSPACE'&&(state.fileTrail.length||state.conversationFiles))backFiles();
         else if(state.route==='SETTINGS'&&state.settings!=='ROOT')backSettings();
         else if(state.route==='TOOLS'&&state.toolPane==='settings')dispatch('tool:back');
     }
@@ -433,6 +568,10 @@ document.addEventListener('input',e=>{
         state.tempo=Number(el.value);
         document.documentElement.style.setProperty('--duration',String(.29*state.tempo)+'s');
     }else if(el.id==='archive-query')$('archive-results').innerHTML=archiveRows(el.value);
+    else if(el.id==='files-query'){
+        state.fileQuery=el.value;
+        $('file-results').innerHTML=fileRows(state.fileQuery);
+    }
     else if(el.id==='settings-query'){
         state.settingsQuery=el.value;
         $('settings-results').innerHTML=settingsMatches();

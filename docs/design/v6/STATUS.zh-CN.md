@@ -6,12 +6,12 @@
 
 - 通用按钮与菜单操作文字自然换行；不通过省略号隐藏操作含义。
 - 选项条按真实字号测量。文字全部放得下时等分，否则横向滚动；选中项进入可见区域。
-- 工作区的导入保留直接入口，选择文件、项目管理、代码审查与下载归入“更多文件操作”；下载路径随菜单按需呈现，减少文件列表上方的重复操作行。
+- 工作区的导入和选择文件按条件直接显示；「更多操作」按条件提供管理项目、代码审查和打开下载；下载路径随菜单按需呈现，减少文件列表上方的重复操作行。
 - 权限项的名称、说明与授权动作分层排布；强调色标签随字号增宽，使用正文语义色。
 
 ## 代码已确认的约束
 
-- 5 条主路由。HOME 使用统一会话；普通发送不调用工具，按「交给它执行」才为该指令申请工具能力。团队任务单独发起。旧档只读，不续写。
+- 5 条主路由。HOME 使用统一会话；普通发送不调用工具，按「交给它执行」才为该指令申请工具能力。团队协作从执行选项提交，只对本条生效。旧档只读，不续写。
 - 侧栏直接进入会话首页、项目与文件、任务与自动化；管理菜单再分能力与连接、设置。旧资料仍兼容，图库与日记不能重新打开。
 - 设置有 20 个目的地，含根和搜索。「检查更新」是操作；消耗与符合条件的套餐额度位于「用量与费用」。
 - [设置首页](../../UI-UX.zh-CN.md#设置首页)分四组十项；需实测从能力设置跳转审批后能否原路返回，核对旧称搜索和备份范围。
@@ -46,12 +46,12 @@
 | 场景与入口 | 关键状态 / 交互 | 源码/任务 | 设计状态 |
 |---|---|---|---|
 | HOME · 阅读 | 侧栏搜索、普通无工具回复、长文本、IME、滚动锚点 | `LocalConversationSurface`、`LocalHarnessMessageComponents` | 待实测 |
-| HOME · 执行 | 显式任务、团队分派、审批/提问、队列/立即调整、停止、成果 | `LocalConversationComposer`、`LocalWorkTimelineStepRow` | 待实测 |
+| HOME · 执行 | 普通发送不升级、团队单次提交、审批/提问、排队/立即调整、待发项停止确认、成果 | `LocalConversationComposer`、`LocalWorkTimelineStepRow` | 待实测 |
 | 只读归档 | 查看、搜索、返回；无发送和续跑；新会话不带入旧记录 | `ArchivedSessionSheet` | 待实测 |
 | 旧入口兼容 | 旧路由不能打开；历史资料和侧栏头像保持可读 | `LocalFeatureCatalogTest`、`RetiredLibraryCompatibilityAndroidTest` | 待实测 |
 | 侧栏与管理 | 首页不新建；项目、任务直达；管理菜单先返回再关侧栏 | `LocalSessionDrawer`、`DrawerManagement` | 待实测 |
-| WORKSPACE | 列表/目录/预览、打开文件与回到会话成果 | `LocalWorkspaceFilesDialog` | 待实测 |
-| TASKS | 空列表/创建/编辑/真实执行状态 | `TasksScreen` | 待实测 |
+| WORKSPACE | 会话附件原名查找、跨页定位与失败重试、所在目录原路返回、筛选外选择提醒、成果版本与当前预览、项目移除确认 | `LocalWorkspaceFilesDialog`、`WorkspaceDirectoryLocationUiTest` | 待实测 |
+| TASKS | 四分类、请求过期、关闭与拒绝的区别、停止本次与暂停后续、历史回执回原会话 | `TasksScreen`、`TaskBoardContent`、`TaskBoardInteractionTest` | 待实测 |
 | TOOLS | 已添加／发现、本地查找、技能与连接器详情、安装授权、返回及异常 | `ToolsScreen` | 待实测 |
 | SETTINGS | 设置搜索、定位和返回；模型、账号、消耗、记忆、权限、通知、诊断 | `SettingsScreen` | 待实测 |
 | 外观全局 | 双主题、壁纸/纯色、环境光/对比/透明度滑块、无白底弹层、系统减少动效 | `ShenyanFoundation`、`ShenyanMaterialColor`、`AppearanceSettingsComponents` | 待实测 |

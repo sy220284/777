@@ -98,6 +98,24 @@ if groups[-1].get("actions") != ["检查更新"] or "sheet:update" not in html:
 if "tool:approval" not in html or "list('自动审批'," in html or "state.settingsReturnToTools=true" not in html:
     parser.error("Capability approval must link to the settings policy editor")
 
+task_sections = next(route["sections"] for route in manifest["routes"] if route["id"] == "TASKS")
+task_tabs = [[item["id"], item["label"]] for item in task_sections]
+decl = re.search(r"const TASK_SECTIONS=(.+);", html)
+if task_tabs != [["PENDING", "待处理"], ["RUNNING", "运行中"], ["SCHEDULED", "定时"], ["HISTORY", "历史"]] or not decl or json.loads(decl.group(1)) != task_tabs:
+    parser.error("Task board must keep all four in-page destinations in order")
+for term in ("查看待确认操作", "停止本次", "暂停后续", "本次会话的工作记录"):
+    if term not in html:
+        parser.error(f"Missing task board projection: {term}")
+
+composer = manifest["composer"]
+if any(value not in html for value in (
+    composer["ordinary"], composer["once"], composer["options"], composer["team"],
+    composer["teamHint"], composer["pendingStop"], 'data-action="sheet:executionOptions"',
+)):
+    parser.error("Missing one-shot execution, team, or pending stop action")
+if 'data-action="team"' in html or re.search(r"\b(?:session|s)\.team\b", html):
+    parser.error("Persistent team toggle would change the meaning of ordinary send")
+
 catalog = json.loads((source / "paper-ink-icon-catalog.json").read_text(encoding="utf-8"))
 route_labels = {item["id"]: item["label"] for item in manifest["routes"]}
 for route, glyph in (("WORKSPACE", "WorkspaceFiles"), ("TASKS", "Tasks"), ("TOOLS", "Tools"), ("SETTINGS", "Settings")):

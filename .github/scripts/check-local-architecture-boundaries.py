@@ -264,6 +264,8 @@ def retired_library_reference(source: str) -> bool:
     code = re.sub(r'"(?:\\.|[^"\\])*"', '""', strip_comments(source))
     return bool(re.search(
         r"\b(?:LocalPersonaGalleryUiController|LocalDiaryUiFacade|LocalPersonaTransferOwner|"
+        r"LocalChatUiFacade|LocalPersona(?:Archive|Authoring|Inspection|Portrait)Owner|"
+        r"Persona(?:AutoFill|Inspection)Service|LocalPersonaPresetInstaller|"
         r"Persona(?:Authoring|Gallery|Portrait|Story|Transfer)UiPort|DiaryUiPort|"
         r"ImportPersonaDocumentCommand|ExportPersonaDocumentCommand|"
         r"localLibraryFeatureUiContribution|CharacterDiaryScreen|PersonaGalleryDialog|"
@@ -275,6 +277,12 @@ def retired_library_reference(source: str) -> bool:
 def self_test() -> None:
     assert retired_library_reference("import com.labteto.dshmobile.uicontract.PersonaTransferUiPort as Legacy")
     assert retired_library_reference("val c = LocalPersonaGalleryUiController()")
+    for retired in ("LocalChatUiFacade", "LocalPersonaArchiveOwner", "LocalPersonaAuthoringOwner",
+                    "LocalPersonaInspectionOwner", "LocalPersonaPortraitOwner", "PersonaAutoFillService",
+                    "PersonaInspectionService", "LocalPersonaPresetInstaller"):
+        assert retired_library_reference(f"import app.local.{retired} as Hidden")
+        assert retired_library_reference(f"val service = {retired}()")
+        assert not retired_library_reference(f'val legacyName = "{retired}"')
     assert retired_library_reference("fun open() = LocalFeatureRoute . DIARY")
     assert retired_library_reference("val command = ImportPersonaDocumentCommand()")
     assert not retired_library_reference('val old = "LocalFeatureRoute.DIARY" // PersonaGalleryDialog()')
