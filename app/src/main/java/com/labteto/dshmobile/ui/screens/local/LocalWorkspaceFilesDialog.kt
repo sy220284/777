@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -87,6 +89,8 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -205,7 +209,9 @@ internal fun LocalWorkspaceFilesDialog(
     var gitIsCommit by remember(mode, sessionId) { mutableStateOf(false) }
     var gitCommitInput by remember(mode, sessionId) { mutableStateOf("") }
     var projectsSheetOpen by remember(mode, sessionId) { mutableStateOf(false) }
-    var gitIncludeUntracked by remember(mode, sessionId) { mutableStateOf(false) }
+    var localGitRead by remember(mode, sessionId, workspacePath, entryRequest) {
+        mutableStateOf<WorkspaceGitRead?>(null)
+    }
     var gitLoading by remember(mode, sessionId) { mutableStateOf(false) }
     var gitError by remember(mode, sessionId) { mutableStateOf<String?>(null) }
     var gitRepository by remember(mode, sessionId) { mutableStateOf(".") }
@@ -334,17 +340,23 @@ internal fun LocalWorkspaceFilesDialog(
     suspend fun restoreReviewHistory(diff: LocalRemoteGitDiffUi) {
         if (diff.truncated || diff.patch.isBlank()) return
         try {
-            codeReview = findIndependentCodeReview?.invoke(sessionId, gitRepository, diff)
+            val saved = findIndependentCodeReview?.invoke(sessionId, gitRepository, diff)
+            currentCoroutineContext().ensureActive()
+            codeReview = saved
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
             codeReviewError = failure.message ?: "读取历史代码审查记录失败"
         }
         try {
-            securityReview = findIndependentSecurityReview?.invoke(sessionId, gitRepository, diff)
+            val saved = findIndependentSecurityReview?.invoke(sessionId, gitRepository, diff)
+            currentCoroutineContext().ensureActive()
+            securityReview = saved
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
             securityReviewError = failure.message ?: "读取历史安全审查记录失败"
         }
     }
@@ -353,7 +365,9 @@ internal fun LocalWorkspaceFilesDialog(
     fun openLocalGitComparison() {
         val compare = compareLocalGit ?: return
         gitJob?.cancel()
-        gitRepository = directory.ifBlank { "." }
+        val read = workspaceGitRead(directory, localGitRead)
+        localGitRead = read
+        gitRepository = read.repository
         gitIsLocal = true
         gitIsCommit = false
         gitSheetOpen = true
@@ -368,15 +382,17 @@ internal fun LocalWorkspaceFilesDialog(
         gitJob = scope.launch {
             gitLoading = true
             try {
-                val diff = compare(gitRepository, gitIncludeUntracked)
+                val diff = compare(read.repository, read.includeUntracked)
+                currentCoroutineContext().ensureActive()
                 gitResult = diff
                 restoreReviewHistory(diff)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
                 gitError = failure.message ?: "读取本地 Git 修改失败"
             } finally {
-                gitLoading = false
+                if (currentCoroutineContext().isActive) gitLoading = false
             }
         }
     }
@@ -400,16 +416,19 @@ internal fun LocalWorkspaceFilesDialog(
         gitJob = scope.launch {
             gitLoading = true
             try {
-                gitBranches = listBranches(gitRepository)
+                val branches = listBranches(gitRepository)
+                currentCoroutineContext().ensureActive()
+                gitBranches = branches
                 if (gitBranches.isEmpty()) {
                     gitError = "当前目录没有可比较的本地远端跟踪分支。请先在该 Git 仓库中获取远端分支。"
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
                 gitError = failure.message ?: "读取本地 Git 分支失败"
             } finally {
-                gitLoading = false
+                if (currentCoroutineContext().isActive) gitLoading = false
             }
         }
     }
@@ -431,15 +450,17 @@ internal fun LocalWorkspaceFilesDialog(
             gitError = null
             try {
                 val diff = compare(gitRepository, remote, branch)
+                currentCoroutineContext().ensureActive()
                 gitResult = diff
                 // Reopening the same diff reuses its durable report instead of charging for another review.
                 restoreReviewHistory(diff)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
                 gitError = failure.message ?: "比较远端分支失败"
             } finally {
-                gitLoading = false
+                if (currentCoroutineContext().isActive) gitLoading = false
             }
         }
     }
@@ -483,15 +504,17 @@ internal fun LocalWorkspaceFilesDialog(
             securityReviewError = null
             try {
                 val diff = compare(gitRepository, commit)
+                currentCoroutineContext().ensureActive()
                 gitResult = diff
                 gitSelectedRef = diff.trackingRef
                 restoreReviewHistory(diff)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
                 gitError = failure.message ?: "读取指定提交失败"
             } finally {
-                gitLoading = false
+                if (currentCoroutineContext().isActive) gitLoading = false
             }
         }
     }
@@ -1276,7 +1299,7 @@ internal fun LocalWorkspaceFilesDialog(
                 gitIsLocal -> "包括暂存与未暂存的已跟踪文件，不联网，不自动提交"
                 else -> "只读取已获取的本地远端分支，不会自动联网"
             },
-            onDismiss = { gitJob?.cancel(); gitSheetOpen = false },
+            onDismiss = { gitJob?.cancel(); localGitRead = null; gitLoading = false; gitSheetOpen = false },
             scrollable = true,
         ) {
             // ModalBottomSheet/Dialog owns a separate focus tree from the workspace.
@@ -1335,21 +1358,30 @@ internal fun LocalWorkspaceFilesDialog(
                     style = SyType.caption11, color = colors.textSecondary)
             }
             if (gitIsLocal && compareLocalGit != null) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                    SyCheckboxControl(
-                        checked = gitIncludeUntracked,
-                        onCheckedChange = { selected ->
-                            if (!gitLoading && !codeReviewBusy) {
-                                gitIncludeUntracked = selected
-                                codeReview = null
-                                securityReview = null
-                                openLocalGitComparison()
-                            }
-                        },
-                    )
-                    Text("同时审查新建文件", style = SyType.small13, color = colors.text,
-                        modifier = Modifier.testTag("work_git_include_untracked"))
+                val read = localGitRead
+                val enabled = read != null && read.repository == gitRepository &&
+                    !gitLoading && !codeReviewBusy && !securityReviewBusy
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .testTag("work_git_include_untracked")
+                        .toggleable(
+                            value = read?.includeUntracked == true,
+                            enabled = enabled,
+                            role = Role.Checkbox,
+                            onValueChange = { selected ->
+                                if (gitSheetOpen && gitIsLocal && read != null && read == localGitRead &&
+                                    !gitLoading && !codeReviewBusy && !securityReviewBusy
+                                ) {
+                                    localGitRead = read.copy(includeUntracked = selected)
+                                    openLocalGitComparison()
+                                }
+                            },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+                ) {
+                    SyCheckboxControl(checked = read?.includeUntracked == true, onCheckedChange = null, enabled = enabled)
+                    Text("同时审查新建文件", style = SyType.small13, color = colors.text)
                 }
                 gitResult?.let { snapshot ->
                     if (snapshot.untrackedFileCount > 0) Text(

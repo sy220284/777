@@ -31,6 +31,9 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.WorkspaceGitScopeUiTest": (
+        "changingRepositoryOrReopeningStartsTrackedOnlyAndNeverAutomaticallyReviews",
+    ),
     "com.labteto.dshmobile.ui.screens.tools.GitHubRepositoryBrowserTest": (
         "tappingRepoOpensExactlyThatRepository",
         "selectingFileOpensRepositoryBranchAndEncodedPath",
