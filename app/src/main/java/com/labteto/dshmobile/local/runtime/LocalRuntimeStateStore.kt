@@ -116,9 +116,9 @@ class LocalRuntimeStateStore internal constructor(
             }
         }
 
-        override fun clearPendingApproval(callId: String) {
+        override fun clearPendingApproval(requestId: String) {
             mutable.update { current ->
-                if (current.work.pendingApproval?.callId == callId) {
+                if (current.work.pendingApproval?.requestId == requestId) {
                     current.copy(work = current.work.copy(pendingApproval = null))
                 } else current
             }
@@ -130,9 +130,9 @@ class LocalRuntimeStateStore internal constructor(
             }
         }
 
-        override fun clearPendingQuestion(callId: String) {
+        override fun clearPendingQuestion(requestId: String) {
             mutable.update { current ->
-                if (current.work.pendingQuestion?.callId == callId) {
+                if (current.work.pendingQuestion?.requestId == requestId) {
                     current.copy(work = current.work.copy(pendingQuestion = null))
                 } else current
             }
@@ -363,14 +363,24 @@ class LocalRuntimeStateStore internal constructor(
      * Only a complete target can replace the visible runtime and its writable projection.
      */
     @Synchronized
-    internal fun publishRestoredSession(restored: LocalHarnessState, staged: LocalAgentRunHandle) {
+    internal fun publishRestoredSession(
+        restored: LocalHarnessState,
+        staged: LocalAgentRunHandle,
+        canPublish: () -> Boolean = { true },
+        beforeRebind: () -> Unit = {},
+        afterRebind: () -> Unit = {},
+    ): Boolean {
         require(restored.sessionId == staged.sessionId && restored.sessionId.isNotBlank()) {
             "恢复的会话身份与运行句柄不一致"
         }
         val history = staged.modelHistory.snapshot()
         val queued = staged.pendingInputs.snapshot()
         synchronized(foregroundRunHandle.lock) {
+            // A new tap can arrive while the caller is staging history or waiting for this lock.
+            // Only already-prepared, non-suspending in-memory changes belong inside the fence.
+            if (!canPublish()) return false
             check(!foregroundRunHandle.hasLiveJob()) { "运行中的会话不能重绑" }
+            beforeRebind()
             activateSession(restored.sessionId)
             foregroundRunHandle.modelHistory.reset(history)
             foregroundRunHandle.pendingInputs.restore(queued)
@@ -378,6 +388,8 @@ class LocalRuntimeStateStore internal constructor(
             foregroundRunHandle.cancellationRequested = false
             foregroundRunHandle.recoveryBlockedReason = staged.recoveryBlockedReason
             mutable.value = restored
+            afterRebind()
+            return true
         }
     }
 

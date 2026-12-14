@@ -51,7 +51,4 @@ class LocalPersonaArchiveOwner @Inject internal constructor(
 
     internal fun deactivateDiaryEntry(subjectKey: String, id: String, revision: Long): Boolean =
         persistence.diaryStore.deactivateEntry(subjectKey, id, revision)
-
-    internal fun diaryEntriesForTransfer(subjectKey: String) = persistence.diaryStore.listForTransfer(subjectKey)
-    internal fun <T> importDiaryEntriesForTransfer(subjectKey: String, personaName: String, entries: List<ChatDiaryEntry>, commit: () -> T): T = persistence.diaryStore.importForTransfer(subjectKey, personaName, entries, commit)
 }

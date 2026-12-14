@@ -33,15 +33,17 @@ internal fun ArchivedSessionSheet(
     read: suspend (String, ArchivedPageCursor?, String) -> ArchivedPage,
     onDismiss: () -> Unit,
     onNewSession: () -> Unit,
+    sourceMessageId: String? = null,
+    onBrowseArchive: () -> Unit = {},
 ) {
     val colors = LocalSyColors.current
-    var query by rememberSaveable(sessionId) { mutableStateOf("") }
-    val filter = query.trim()
-    var history by remember(sessionId, filter) { mutableStateOf(emptyList<ArchivedPageCursor>()) }
+    var query by rememberSaveable(sessionId, sourceMessageId) { mutableStateOf("") }
+    val filter = if (sourceMessageId == null) query.trim() else ""
+    var history by remember(sessionId, sourceMessageId, filter) { mutableStateOf(emptyList<ArchivedPageCursor>()) }
     val cursor = history.lastOrNull()
-    var page by remember(sessionId, filter, cursor) { mutableStateOf<ArchivedPage?>(null) }
-    var failed by remember(sessionId, filter, cursor) { mutableStateOf(false) }
-    LaunchedEffect(sessionId, filter, cursor) {
+    var page by remember(sessionId, sourceMessageId, filter, cursor) { mutableStateOf<ArchivedPage?>(null) }
+    var failed by remember(sessionId, sourceMessageId, filter, cursor) { mutableStateOf(false) }
+    LaunchedEffect(sessionId, sourceMessageId, filter, cursor) {
         if (filter.isNotEmpty() && cursor == null) delay(200)
         try {
             page = read(sessionId, cursor, filter)
@@ -51,7 +53,7 @@ internal fun ArchivedSessionSheet(
             failed = true
         }
     }
-    key(sessionId, cursor) {
+    key(sessionId, sourceMessageId, cursor) {
         SyResponsiveSheet(
             title = title.ifBlank { stringResource(R.string.local_archived_session_title) },
             onDismiss = onDismiss,
@@ -59,6 +61,26 @@ internal fun ArchivedSessionSheet(
         ) {
             Text(stringResource(R.string.local_archived_session_hint),
                 style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+            if (sourceMessageId != null) {
+                val source = page?.messages?.singleOrNull()?.takeIf { it.id == sourceMessageId }
+                when {
+                    failed -> Text(stringResource(R.string.local_archived_session_failure), color = colors.dangerInk)
+                    page == null -> Text("…", color = colors.textSecondary)
+                    source == null -> Text(stringResource(R.string.chat_diary_source_unavailable), color = colors.dangerInk)
+                    else -> {
+                        Text(stringResource(R.string.local_archived_diary_source),
+                            style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                        source.speakerName?.takeIf { it.isNotBlank() }?.let { Text(it, color = colors.textSecondary) }
+                        Text(source.archivedText())
+                    }
+                }
+                SyButton(
+                    text = stringResource(R.string.local_archived_browse_all),
+                    onClick = onBrowseArchive,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                return@SyResponsiveSheet
+            }
             SyButton(
                 text = stringResource(R.string.local_archived_session_new),
                 onClick = onNewSession,

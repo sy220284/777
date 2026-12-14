@@ -150,7 +150,11 @@ class LocalAppServerManifestTest {
             calls += method.name
             when (method.name) {
                 "snapshot" -> UiQueuedUserSnapshot(identity, emptyList())
-                "edit", "remove", "reorder" -> {
+                "edit" -> {
+                    assertEquals(UiQueuedUserCommand.Edit(identity, "q1", "original", "rewrite"), args?.single())
+                    UiCommandReceipt.Accepted
+                }
+                "remove", "reorder" -> {
                     assertEquals(identity, args?.firstOrNull())
                     UiCommandReceipt.Accepted
                 }
@@ -179,7 +183,7 @@ class LocalAppServerManifestTest {
         )
         assertEquals(
             UiAppServerReply.Queue(UiCommandReceipt.Accepted),
-            server.submit(UiAppServerCommand.Queue(UiQueuedUserCommand.Edit(identity, "q1", "rewrite"))),
+            server.submit(UiAppServerCommand.Queue(UiQueuedUserCommand.Edit(identity, "q1", "original", "rewrite"))),
         )
         assertEquals(
             UiAppServerReply.Queue(UiCommandReceipt.Accepted),
@@ -346,7 +350,7 @@ class LocalAppServerManifestTest {
             UiAppServerReply.Agent(teamReceipt), "agents", "submit",
         )
         check(
-            UiAppServerCommand.Automation(AutomationUiCommand.Delete("task")),
+            UiAppServerCommand.Automation(AutomationUiCommand.Delete("task", expectedGeneration = 3L)),
             UiAppServerReply.Automation(AutomationUiReceipt.Applied("task")), "automation", "submit",
         )
         check(

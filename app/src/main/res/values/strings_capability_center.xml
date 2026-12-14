@@ -6,7 +6,7 @@
     <string name="cap_center_auto_approval_hint">开启后会自动批准所有工具操作，包括高风险操作</string>
     <string name="cap_center_extensions_group">技能与扩展</string>
     <string name="cap_center_view_tools">工具清单</string>
-    <string name="cap_center_auto_approval_confirm_title">开启自动审批？</string>
-    <string name="cap_center_auto_approval_confirm_body">开启后所有工具调用都可能无需确认执行，包括文件修改、命令执行和设备操作。仅在你理解并信任当前任务时开启。</string>
-    <string name="cap_center_auto_approval_confirm_action">确认开启</string>
+    <string name="cap_center_auto_approval_confirm_title">在本设备开启全自动审批？</string>
+    <string name="cap_center_auto_approval_confirm_body">后续任务可直接执行文件修改、命令和设备操作等高风险步骤。仅在信任这些任务时开启。</string>
+    <string name="cap_center_auto_approval_confirm_action">仅对后续请求开启</string>
 </resources>

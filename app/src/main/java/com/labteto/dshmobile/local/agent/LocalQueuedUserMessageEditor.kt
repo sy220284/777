@@ -43,11 +43,10 @@ internal class LocalQueuedUserMessageEditor(
     private val eventLog: LocalSessionEventLog,
     private val queue: AgentInputQueue,
 ) {
-    fun edit(messageId: String, newText: String): LocalQueuedUserTimelineUpdate? {
+    fun edit(queued: QueuedAgentInput, newText: String): LocalQueuedUserTimelineUpdate? {
+        val messageId = queued.id
         require(messageId.isNotBlank()) { "排队消息编号不能为空" }
-        val queued = queue.snapshot().firstOrNull {
-            it.id == messageId && it.kind == QueuedAgentInputKind.USER
-        } ?: return null
+        if (queued.kind != QueuedAgentInputKind.USER || queue.snapshot().none { it === queued }) return null
         val beforeSequence = eventLog.latestSequence()
         val timeline = LocalSessionTranscriptPager(eventLog).all()
         val index = timeline.indexOfFirst { it.id == messageId && it.role == "user" }

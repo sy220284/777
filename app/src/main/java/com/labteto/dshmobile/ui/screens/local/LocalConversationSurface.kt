@@ -162,7 +162,7 @@ internal class LocalConversationSurfaceArgs(
     val onSend: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     val onSendTask: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     val onSendTeam: (String, List<LocalImportedAttachment>) -> LocalSendResult,
-    val onTeamMemberOutput: (String) -> String,
+    val onTeamMemberOutput: TeamOutputReader,
     val onSendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     val onStopTeamMember: suspend (String) -> LocalWorkUiActionResult,
     val onStopTeam: suspend () -> LocalWorkUiActionResult,
@@ -172,7 +172,7 @@ internal class LocalConversationSurfaceArgs(
     val onSampleSession: (suspend (String, String) -> com.labteto.dshmobile.local.model.LocalConversationSampleResult)?,
     val searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     val onLoadOlderTranscript: suspend (String) -> Result<Int>,
-    val onImportAttachment: suspend (android.net.Uri) -> LocalImportedAttachment,
+    val onImportAttachment: suspend (com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand) -> com.labteto.dshmobile.uicontract.UiAttachmentReceipt,
     val onStop: () -> Unit,
     val onNewSession: () -> Unit,
     val sessionTitle: String,
@@ -186,8 +186,7 @@ internal class LocalConversationSurfaceArgs(
     val onAutoApprovePending: (String) -> Unit,
     val onApproveDeviceTurn: (String) -> Unit,
     val onDisableDeviceTurn: () -> Unit,
-    val onAnswerQuestion: (String, String) -> Boolean,
-    val onCancelQuestion: (String) -> Unit,
+    val onAnswerQuestion: (String?) -> Boolean,
     val composerHandoff: List<String>,
     val skillDisplayNames: Map<String, String>,
     val onConsumeComposerHandoff: () -> Unit,
@@ -219,7 +218,7 @@ internal fun LocalConversationSurface(
     onSend: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     onSendTask: (String, List<LocalImportedAttachment>) -> LocalSendResult,
     onSendTeam: (String, List<LocalImportedAttachment>) -> LocalSendResult,
-    onTeamMemberOutput: (String) -> String,
+    onTeamMemberOutput: TeamOutputReader,
     onSendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     onStopTeamMember: suspend (String) -> LocalWorkUiActionResult,
     onStopTeam: suspend () -> LocalWorkUiActionResult,
@@ -229,7 +228,7 @@ internal fun LocalConversationSurface(
     onSampleSession: (suspend (String, String) -> com.labteto.dshmobile.local.model.LocalConversationSampleResult)? = null,
     searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     onLoadOlderTranscript: suspend (String) -> Result<Int>,
-    onImportAttachment: suspend (android.net.Uri) -> LocalImportedAttachment,
+    onImportAttachment: suspend (com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand) -> com.labteto.dshmobile.uicontract.UiAttachmentReceipt,
     onStop: () -> Unit,
     onNewSession: () -> Unit,
     sessionTitle: String,
@@ -243,8 +242,7 @@ internal fun LocalConversationSurface(
     onAutoApprovePending: (String) -> Unit,
     onApproveDeviceTurn: (String) -> Unit,
     onDisableDeviceTurn: () -> Unit,
-    onAnswerQuestion: (String, String) -> Boolean,
-    onCancelQuestion: (String) -> Unit,
+    onAnswerQuestion: (String?) -> Boolean,
     composerHandoff: List<String> = emptyList(),
     skillDisplayNames: Map<String, String> = emptyMap(),
     onConsumeComposerHandoff: () -> Unit = {},
@@ -299,7 +297,6 @@ internal fun LocalConversationSurface(
         onApproveDeviceTurn = onApproveDeviceTurn,
         onDisableDeviceTurn = onDisableDeviceTurn,
         onAnswerQuestion = onAnswerQuestion,
-        onCancelQuestion = onCancelQuestion,
         composerHandoff = composerHandoff,
         skillDisplayNames = skillDisplayNames,
         onConsumeComposerHandoff = onConsumeComposerHandoff,
@@ -363,7 +360,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val onApproveDeviceTurn = args.onApproveDeviceTurn
     val onDisableDeviceTurn = args.onDisableDeviceTurn
     val onAnswerQuestion = args.onAnswerQuestion
-    val onCancelQuestion = args.onCancelQuestion
     val composerHandoff = args.composerHandoff
     val skillDisplayNames = args.skillDisplayNames
     val onConsumeComposerHandoff = args.onConsumeComposerHandoff
@@ -415,17 +411,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             restore = { saved -> LocalSessionDraftCache.restore(saved) },
         ),
     ) { LocalSessionDraftCache() }
-    LaunchedEffect(composerHandoff, state.sessionId) {
-        if (composerHandoff.size == 2 && composerHandoff[0] == state.sessionId) {
-            val previous = drafts[state.sessionId].orEmpty()
-            drafts.putLocalDraft(state.sessionId, listOf(composerHandoff[1], previous).filter(String::isNotBlank).joinToString("\n\n"))
-            onConsumeComposerHandoff()
-        }
-    }
     val input = drafts[state.sessionId].orEmpty()
-    var attachmentError by remember { mutableStateOf<String?>(null) }
-    var attachmentImportProgress by remember(state.sessionId) { mutableStateOf<Pair<Int, Int>?>(null) }
-    var showAttachmentPicker by rememberSaveable { mutableStateOf(false) }
+    var attachmentError by remember(state.sessionId, state.composerIdentity) { mutableStateOf<String?>(null) }
+    var showAttachmentPicker by remember(state.sessionId, state.composerIdentity) { mutableStateOf(false) }
     var showMediaStudio by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var documentGenerationMessageId by remember(state.sessionId) { mutableStateOf<String?>(null) }
     var mediaRevision by rememberSaveable(state.sessionId) { mutableStateOf<LocalMediaRevisionDraft?>(null) }
@@ -453,10 +441,11 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     ) { LocalSessionAttachmentDraftCache() }
     val attachments = attachmentDrafts.forSession(state.sessionId)
     var draftStorageReady by remember(drafts, attachmentDrafts) { mutableStateOf(false) }
-    LaunchedEffect(drafts, attachmentDrafts, draftPreferences) {
-        drafts.attach(draftPreferences)
+    LaunchedEffect(drafts, attachmentDrafts, draftPreferences, state.sessionId, composerHandoff) {
         attachmentDrafts.attach(draftPreferences)
+        val applied = drafts.attachAndApplyHandoff(draftPreferences, state.sessionId, composerHandoff)
         draftStorageReady = true
+        if (applied) onConsumeComposerHandoff()
     }
     // Persist changes from the actual mutable attachment list, including page selection,
     // and restore the full set for every session after process death.
@@ -474,7 +463,28 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     var composerTailViewportAnchor by remember(state.sessionId) { mutableStateOf<Int?>(null) }
     val (scrollHint, scrollConnection) = rememberConversationScrollHint(listState, reverseLayout = false)
     var transcriptInitialPositionReady by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var planReviewBusy by remember(state.pendingQuestion?.callId) { mutableStateOf(false) }
+    var questionBusy by remember(state.pendingQuestion?.requestId) { mutableStateOf(false) }
+    suspend fun reply(value: String?): Boolean {
+        if (questionBusy) return false
+        questionBusy = true
+        return try {
+            withContext(Dispatchers.IO) { onAnswerQuestion(value) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        } finally {
+            questionBusy = false
+        }
+    }
+    fun choose(value: String?) {
+        if (questionBusy) return
+        scope.launch {
+            if (!reply(value)) {
+                android.widget.Toast.makeText(appContext, R.string.local_question_submit_failed, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     val pagedOlderMessages = if (transcriptHistory.sessionId == state.sessionId) {
         transcriptHistory.olderMessages
     } else {
@@ -727,112 +737,17 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val imageLimitMessage = stringResource(R.string.local_image_selection_limit, MAX_LOCAL_IMAGE_SELECTION)
     val generatedImageEditPrompt = stringResource(R.string.media_chat_edit_generated_image_prompt)
     val generatedImageMissingMessage = stringResource(R.string.media_chat_edit_generated_image_missing)
-    val imageImportFailedMessage = stringResource(R.string.local_image_import_failed)
-    val fileImportFailedMessage = stringResource(R.string.local_file_import_failed)
-    val cameraFailedMessage = stringResource(R.string.composer_camera_failed)
-    val takePhoto = rememberLocalCameraCapture(
-        sessionId = state.sessionId,
-        onCaptured = { uri, release ->
-            scope.launch {
-                try {
-                    val imported = onImportAttachment(uri)
-                    attachmentError = when (localComposerAttachmentDecision(attachments, imported)) {
-                        LocalComposerAttachmentDecision.ACCEPT -> { attachments += imported; null }
-                        LocalComposerAttachmentDecision.DUPLICATE -> null
-                        LocalComposerAttachmentDecision.IMAGE_LIMIT -> imageLimitMessage
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    attachmentError = localComposerAttachmentFailureMessage(error, imageImportFailedMessage)
-                } finally {
-                    release()
-                }
-            }
-        },
-        onFailure = { attachmentError = cameraFailedMessage },
+    val selection = rememberLocalAttachmentSelection(
+        identity = state.composerIdentity?.takeIf { !state.loading && it.sessionId == state.sessionId },
+        drafts = attachmentDrafts,
+        storageReady = draftStorageReady,
+        importAttachment = onImportAttachment,
+        onFeedback = { attachmentError = it },
     )
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                val existingImageCount = attachments.count { it.mediaType.startsWith("image/") }
-                val available = (MAX_LOCAL_IMAGE_SELECTION - existingImageCount).coerceAtLeast(0)
-                if (available == 0) {
-                    attachmentError = imageLimitMessage
-                    return@launch
-                }
-                val chosen = uris.take(available)
-                attachmentImportProgress = 0 to chosen.size
-                var failure: String? = if (uris.size > available) imageLimitMessage else null
-                try {
-                    chosen.forEachIndexed { index, uri ->
-                        try {
-                            val imported = onImportAttachment(uri)
-                            when (localComposerAttachmentDecision(attachments, imported)) {
-                                LocalComposerAttachmentDecision.ACCEPT -> attachments += imported
-                                LocalComposerAttachmentDecision.DUPLICATE -> Unit
-                                LocalComposerAttachmentDecision.IMAGE_LIMIT -> failure = imageLimitMessage
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            failure = localComposerAttachmentFailureMessage(error, imageImportFailedMessage)
-                        } finally {
-                            attachmentImportProgress = (index + 1) to chosen.size
-                        }
-                    }
-                    attachmentError = failure
-                } finally {
-                    attachmentImportProgress = null
-                }
-            }
-        }
-    }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selected ->
-        val uris = selected.distinct()
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                attachmentError = null
-                attachmentImportProgress = 0 to uris.size
-                var failed = 0
-                var firstFailure: String? = null
-                try {
-                    uris.forEachIndexed { index, uri ->
-                        try {
-                            val imported = onImportAttachment(uri)
-                            when (localComposerAttachmentDecision(attachments, imported)) {
-                                LocalComposerAttachmentDecision.ACCEPT -> attachments += imported
-                                LocalComposerAttachmentDecision.DUPLICATE -> Unit
-                                LocalComposerAttachmentDecision.IMAGE_LIMIT -> {
-                                    failed++
-                                    if (firstFailure == null) firstFailure = imageLimitMessage
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            failed++
-                            if (firstFailure == null) {
-                                firstFailure = localComposerAttachmentFailureMessage(error, fileImportFailedMessage)
-                            }
-                        } finally {
-                            attachmentImportProgress = (index + 1) to uris.size
-                        }
-                    }
-                    attachmentError = if (failed == 0) null else
-                        "有 $failed 个附件未能添加：${firstFailure ?: fileImportFailedMessage}"
-                } finally {
-                    attachmentImportProgress = null
-                }
-            }
-        }
-    }
 
     LaunchedEffect(state.sessionId) {
         transcriptInitialPositionReady = false
         scrollHint.hide()
-        // Keep the session-scoped cached attachment draft across navigation.
-        attachmentError = null
     }
     LocalTranscriptInitialPositioner(
         sessionId = state.sessionId,
@@ -1066,27 +981,10 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                     item(key = "pending-plan-review") {
                         LocalPlanReviewCard(
                             review = review,
-                            busy = planReviewBusy,
-                            onApprove = {
-                                if (!planReviewBusy) {
-                                    val callId = state.pendingQuestion?.callId
-                                    if (callId != null && onAnswerQuestion(callId, review.approve)) planReviewBusy = true
-                                }
-                            },
-                            onDecline = {
-                                review.decline?.let { decline ->
-                                    if (!planReviewBusy) {
-                                        val callId = state.pendingQuestion?.callId
-                                        if (callId != null && onAnswerQuestion(callId, decline)) planReviewBusy = true
-                                    }
-                                }
-                            },
-                            onRegenerate = {
-                                val callId = state.pendingQuestion?.callId
-                                if (!planReviewBusy && callId != null && onAnswerQuestion(callId, review.regenerate)) {
-                                    planReviewBusy = true
-                                }
-                            },
+                            busy = questionBusy,
+                            onApprove = { choose(review.approve) },
+                            onDecline = { review.decline?.let { choose(it) } },
+                            onRegenerate = { choose(review.regenerate) },
                         )
                     }
                 }
@@ -1335,13 +1233,21 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         val sendRejectMessage = sendFeedback.rejectReason
             ?.takeIf { sendFeedback.sessionId == state.sessionId }
             ?.let { reason -> localSendRejectMessage(reason, sendFeedback.rejectLimit) }
+        val restoreFrame = state.takeIf { draftStorageReady && selection.progress == null && sendRejectMessage == null }
+        val currentRestoreFrame by rememberUpdatedState(restoreFrame)
         LocalConversationErrorCard(
             sendRejectMessage = sendRejectMessage,
             showConnectAction = sendFeedback.sessionId == state.sessionId &&
                 sendFeedback.rejectReason == LocalSendRejectReason.UNCONFIGURED,
             stateError = state.error,
-            restoreRequest = state.messages.lastOrNull { it.role == "user" }?.content,
-            onRestoreRequest = { drafts.putLocalDraft(state.sessionId, it) },
+            restoreRequest = restoreFrame?.restorableText(state, input, attachments.isNotEmpty()),
+            onRestoreRequest = {
+                val text = currentRestoreFrame?.let { current ->
+                    state.restorableText(current, drafts[state.sessionId].orEmpty(), attachments.isNotEmpty())
+                }
+                if (text != null) drafts.putLocalDraft(state.sessionId, text)
+                else toastFeedback.second("会话或草稿已更新，未覆盖当前内容")
+            },
             onSwitchModelSource = {
                 if (state.modelProfiles.isNotEmpty()) showModelPicker = true else onConfigure()
             },
@@ -1351,7 +1257,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 it,
                 style = SyType.small13.withReadingWeight(),
                 color = colors.dangerInk,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg).composerPoliteFeedback(),
             )
         }
 
@@ -1389,7 +1295,8 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             activeModelProfile = activeModelProfile,
             input = input,
             attachments = attachments,
-            attachmentImportProgress = attachmentImportProgress,
+            attachmentImportProgress = selection.progress?.let { it.index to it.count },
+            onCancelAttachmentImport = selection.progress?.cancel,
             onInputChange = { drafts.putLocalDraft(state.sessionId, it) },
             onRemoveAttachment = { index -> attachments.removeAt(index) },
             onSelectPdfPages = { index, pages ->
@@ -1474,30 +1381,29 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         ApprovalDialog(
             approval = approval,
             safeAutoApprovalEnabled = state.safeAutoApprovalEnabled,
-            onApprove = { onApprove(approval.callId) },
-            onDeny = { onDeny(approval.callId) },
-            onAutoApprove = { onAutoApprovePending(approval.callId) },
-            onApproveDeviceTurn = { onApproveDeviceTurn(approval.callId) },
+            buttons = nativeApprovalButtons(approval, onApprove, onDeny, onAutoApprovePending, onApproveDeviceTurn),
         )
     }
     state.pendingQuestion
         ?.takeIf { state.usageMode == LocalUsageMode.WORK }
         ?.takeUnless { localPlanReviewOf(it) != null }
         ?.let { question ->
-        if (question.mcpFormFields != null || question.mcpUrl != null) {
-            McpElicitationDialog(
-                question = question,
-                onAnswer = { answer -> onAnswerQuestion(question.callId, answer) },
-                onDismiss = { onCancelQuestion(question.callId) },
+        androidx.compose.runtime.key(question.requestId) {
+            if (question.mcpFormFields != null || question.mcpUrl != null) {
+                McpElicitationDialog(
+                    question = question,
+                    onAnswer = { reply(it) },
+                    onDismiss = { choose(null) },
+                )
+            } else QuestionDialog(
+                question = question.question,
+                options = question.options,
+                onAnswer = { reply(it) },
+                onDismiss = { choose(null) },
+                requireConfirmation = workActions != null,
+                questionId = question.requestId.orEmpty(),
             )
-        } else QuestionDialog(
-            question = question.question,
-            options = question.options,
-            onAnswer = { answer -> onAnswerQuestion(question.callId, answer) },
-            onDismiss = { onCancelQuestion(question.callId) },
-            requireConfirmation = workActions != null,
-            questionId = question.callId,
-        )
+        }
     }
     if (queuedMessagesOpen && queuedUserPort != null) {
         LocalQueuedUserQueueSheet(
@@ -1567,20 +1473,20 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                         showAttachmentPicker = false
                         if (attachments.count { it.mediaType.startsWith("image/") } >= MAX_LOCAL_IMAGE_SELECTION) {
                             attachmentError = imageLimitMessage
-                        } else takePhoto()
+                        } else selection.open(LocalAttachmentSource.CAMERA)
                     },
                 )
                 SyQuickActionTile(
                     icon = FeatherIcons.Image,
                     label = stringResource(R.string.local_attachment_image),
                     modifier = Modifier.weight(1f),
-                    onClick = { showAttachmentPicker = false; imagePicker.launch(arrayOf("image/*")) },
+                    onClick = { showAttachmentPicker = false; selection.open(LocalAttachmentSource.IMAGES) },
                 )
                 SyQuickActionTile(
                     icon = FeatherIcons.Folder,
                     label = stringResource(R.string.local_attachment_file),
                     modifier = Modifier.weight(1f),
-                    onClick = { showAttachmentPicker = false; filePicker.launch(arrayOf("*/*")) },
+                    onClick = { showAttachmentPicker = false; selection.open(LocalAttachmentSource.FILES) },
                 )
                 SyQuickActionTile(
                     icon = FeatherIcons.Sparkles,
@@ -1637,9 +1543,16 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             onOpenFile = { path -> showWorkEvidence = false; onOpenWorkArtifact(path) },
             onDismiss = { showWorkEvidence = false })
     }
+    if (showTeamPanel && !state.team.visible) {
+        LaunchedEffect(state.sessionId) {
+            showTeamPanel = false
+            toastFeedback.second("团队已结束，已停止读取成员输出。")
+        }
+    }
     if (showTeamPanel && state.usageMode == LocalUsageMode.WORK && state.team.visible) {
         LocalAgentTeamSheet(
             team = state.team,
+            identity = state.composerIdentity,
             onAgentOperation = { agentId, operation, message ->
                 requireNotNull(workActions) { "WORK_AGENT_UI_PORT_MISSING" }
                     .agentAction(agentId, operation, message)

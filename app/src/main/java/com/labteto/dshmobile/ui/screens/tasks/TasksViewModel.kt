@@ -81,14 +81,25 @@ class TasksViewModel @Inject constructor(
         observeTasks()
     }
 
-    fun cancel(id: String) = manage(id, TaskManagementAction.DELETE) { AutomationUiCommand.Delete(id) }
-    fun pause(id: String) = manage(id, TaskManagementAction.PAUSE) { AutomationUiCommand.Pause(id) }
-    fun resume(id: String) = manage(id, TaskManagementAction.RESUME) { AutomationUiCommand.Resume(id) }
-    fun runNow(id: String) = manage(id, TaskManagementAction.RUN_NOW) { AutomationUiCommand.RunNow(id) }
-    fun approveBlocked(id: String) = manage(id, TaskManagementAction.APPROVE) {
-        val generation = mutableState.value.tasks.firstOrNull { it.id == id }
-            ?.scheduleGeneration ?: -1L
-        AutomationUiCommand.ApproveBlocked(id, generation)
+    fun cancel(task: AutomationTask) = manage(task.id, TaskManagementAction.DELETE) {
+        AutomationUiCommand.Delete(task.id, task.scheduleGeneration)
+    }
+    fun pause(task: AutomationTask) = manage(task.id, TaskManagementAction.PAUSE) {
+        AutomationUiCommand.Pause(task.id, task.scheduleGeneration)
+    }
+    fun resume(task: AutomationTask) = manage(task.id, TaskManagementAction.RESUME) {
+        AutomationUiCommand.Resume(task.id, task.scheduleGeneration)
+    }
+    fun runNow(task: AutomationTask) = manage(task.id, TaskManagementAction.RUN_NOW) {
+        AutomationUiCommand.RunNow(task.id, task.scheduleGeneration)
+    }
+    fun approveBlocked(task: AutomationTask) {
+        val review = task.reviewableApproval ?: return
+        manage(task.id, TaskManagementAction.APPROVE) {
+            AutomationUiCommand.ApproveBlocked(
+                task.id, task.scheduleGeneration, review.executionId, review.blockedSequence,
+            )
+        }
     }
 
     private fun manage(id: String, action: TaskManagementAction, command: () -> AutomationUiCommand) {
@@ -152,6 +163,7 @@ class TasksViewModel @Inject constructor(
 
     fun saveManualWorkTask(
         editingId: String?,
+        expectedGeneration: Long?,
         prompt: String,
         firstRunAt: Long,
         recurringMinutes: Long?,
@@ -160,10 +172,8 @@ class TasksViewModel @Inject constructor(
         onComplete: (Boolean) -> Unit,
     ) {
         if (mutableState.value.savingEditor) return
-        val expectedGeneration = editingId?.let { id ->
-            mutableState.value.tasks.firstOrNull { it.id == id && !it.isReadOnlyArchive }
-                ?.scheduleGeneration
-        }
+        // A refreshed list can already contain a different schedule under this ID.
+        // Only the frame that opened the editor can identify the intended version.
         mutableState.update { it.copy(savingEditor = true, managementFailed = false, managementError = null, failedAction = null) }
         viewModelScope.launch {
             try {
@@ -178,8 +188,9 @@ class TasksViewModel @Inject constructor(
                             notify = notify,
                         )
                         when {
-                            editingId == null -> automation.submit(AutomationUiCommand.Create(null, schedule))
-                            expectedGeneration == null -> AutomationUiReceipt.Rejected(
+                            editingId == null && expectedGeneration == null ->
+                                automation.submit(AutomationUiCommand.Create(null, schedule))
+                            editingId.isNullOrBlank() || expectedGeneration == null -> AutomationUiReceipt.Rejected(
                                 com.labteto.dshmobile.uicontract.UiAutomationRejection.STALE_TASK)
                             else -> automation.submit(AutomationUiCommand.Update(
                                 editingId, expectedGeneration, schedule))

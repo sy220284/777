@@ -103,7 +103,7 @@ class LocalQueuedUserMessageEditorTest {
                 action = "queued", pending = queue.snapshot(), affected = listOf(input), transcript = listOf(row),
             ))
             val replacement = "修订".repeat(2500) + "。末尾"
-            val edited = requireNotNull(LocalQueuedUserMessageEditor(log, queue).edit(input.id, replacement))
+            val edited = requireNotNull(LocalQueuedUserMessageEditor(log, queue).edit(input, replacement))
             val updated = queue.snapshot().single()
             val message = requireNotNull(updated.modelMessage)
             assertEquals(envelope - "content", message - "content")
@@ -123,7 +123,7 @@ class LocalQueuedUserMessageEditorTest {
     }
 
     @Test fun editingOrdinaryTextNeverCreatesAnAction() = withQueue { _, queue, editor ->
-        requireNotNull(editor.edit("user-1", "/steer 一句话"))
+        requireNotNull(editor.edit(queue.snapshot().first(), "/steer 一句话"))
         val updated = queue.snapshot().first()
         assertEquals("/steer 一句话", updated.memoryInput)
         assertEquals(LocalForegroundAction.REPLY, updated.foregroundAction())
@@ -131,7 +131,7 @@ class LocalQueuedUserMessageEditorTest {
 
     @Test fun editPreservesIdentityAndModelPayloadAcrossCrashReplay() = withQueue { log, queue, editor ->
         val before = log.latestSequence()
-        val edited = requireNotNull(editor.edit("user-1", "修订后的问题"))
+        val edited = requireNotNull(editor.edit(queue.snapshot().first(), "修订后的问题"))
         assertEquals(before + 1L, edited.eventSequence)
         assertEquals(2, edited.pendingCount)
         assertEquals(listOf("user-1", "user-2"), edited.messages.map { it.id })
@@ -191,8 +191,8 @@ class LocalQueuedUserMessageEditorTest {
 
     @Test fun repeatedEditsAndRemovalKeepOriginalOrderingWithoutHistoryCopies() =
         withQueue { log, queue, editor ->
-            val first = requireNotNull(editor.edit("user-1", "第一次修改"))
-            val second = requireNotNull(editor.edit("user-1", "第二次修改"))
+            val first = requireNotNull(editor.edit(queue.snapshot().first(), "第一次修改"))
+            val second = requireNotNull(editor.edit(queue.snapshot().first(), "第二次修改"))
             assertEquals(first.messages.map { it.id }, second.messages.map { it.id })
             assertEquals("第二次修改", LocalSessionTranscriptPager(log).all().first().content)
             assertEquals(second.messages, projectSessionTranscriptTail(
@@ -248,7 +248,7 @@ class LocalQueuedUserMessageEditorTest {
                 put("transcript", encodeTranscriptMessages(original))
             })
             val editor = LocalQueuedUserMessageEditor(log, queue)
-            val updated = requireNotNull(editor.edit("history-12", "修订后仍在原位置"))
+            val updated = requireNotNull(editor.edit(queue.snapshot().single(), "修订后仍在原位置"))
             val delta = requireNotNull(log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE))
             assertTrue("消息变更不应再复制整段历史", delta.data.toString().length < 2_000)
             assertFalse("transcript" in delta.data)
@@ -286,7 +286,7 @@ class LocalQueuedUserMessageEditorTest {
         withQueue { log, queue, editor ->
             val before = log.latestSequence()
             val inputs = queue.snapshot()
-            assertEquals(null, editor.edit("missing", "new"))
+            assertEquals(null, editor.edit(QueuedAgentInput("old", id = "missing"), "new"))
             assertEquals(null, editor.remove("missing"))
             assertEquals(before, log.latestSequence())
             assertEquals(inputs, queue.snapshot())
@@ -301,7 +301,7 @@ class LocalQueuedUserMessageEditorTest {
             val before = queue.snapshot()
             val editor = LocalQueuedUserMessageEditor(log, queue)
             assertTrue(runCatching { editor.remove("missing") }.isFailure)
-            assertTrue(runCatching { editor.edit("missing", "modified") }.isFailure)
+            assertTrue(runCatching { editor.edit(before.single(), "modified") }.isFailure)
             assertEquals(before, queue.snapshot())
             assertEquals(-1L, log.latestSequence())
         } finally {

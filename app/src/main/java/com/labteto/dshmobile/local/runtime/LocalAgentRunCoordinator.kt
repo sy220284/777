@@ -60,6 +60,7 @@ internal enum class LocalAgentRunPhase {
     TOOL_FINISHED,
     STEP_FINISHED,
     TURN_FINISHED,
+    RECOVERY_DEFERRED,
 }
 
 internal data class LocalAgentRunResourceBudget(
@@ -82,6 +83,7 @@ internal data class LocalAgentRunContext(
     val protocol: String? = null,
     val credentialRef: String? = null,
     val routeFingerprint: String? = null,
+    val routeContextWindow: Int? = null,
     val planMode: Boolean,
     val policy: LocalAgentRunPolicy,
     val safeAutoApprovalEnabled: Boolean,
@@ -95,6 +97,7 @@ internal data class LocalAgentRunContext(
     val startedAt: Long,
     val parentRunId: String? = null,
     val agentId: String? = null,
+    val automationProvenance: JsonObject? = null,
 )
 
 internal data class LocalAgentRunRouteIdentity(
@@ -106,6 +109,23 @@ internal data class LocalAgentRunRouteIdentity(
     val model: String,
     val baseUrl: String,
 )
+
+/** The same persisted identity must be used at initial recovery and again at queue admission. */
+internal fun JsonObject.localAgentRunRoute(): LocalAgentRunRouteIdentity? {
+    val version = (this["version"] as? JsonPrimitive)?.intOrNull ?: return null
+    if (version !in 2..LOCAL_AGENT_RUN_CHECKPOINT_VERSION) return null
+    fun field(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+    val profile = field("profile_id")?.takeIf(String::isNotBlank) ?: return null
+    return LocalAgentRunRouteIdentity(
+        profileId = profile,
+        authKind = field("auth_kind"),
+        protocol = field("protocol"),
+        credentialRef = field("credential_ref"),
+        fingerprint = field("route_fingerprint"),
+        model = field("model").orEmpty(),
+        baseUrl = field("base_url").orEmpty(),
+    )
+}
 
 internal data class LocalAgentRunRecoveryDecision(
     val runId: String,
@@ -158,6 +178,7 @@ internal class LocalAgentRunCoordinator(
         contextChars: Int = 0,
         parentRunId: String? = null,
         agentId: String? = null,
+        automationProvenance: JsonObject? = null,
     ): LocalAgentRunContext {
         val context = LocalAgentRunContext(
             runId = idFactory(),
@@ -173,6 +194,8 @@ internal class LocalAgentRunCoordinator(
             },
             credentialRef = routeProfile?.credentialRef,
             routeFingerprint = routeProfile?.routeFingerprint(),
+            routeContextWindow = if (kind == LocalAgentRunKind.FOREGROUND && routeProfile != null)
+                routeProfile.contextWindowTokensOverride ?: 0 else null,
             planMode = planMode,
             policy = policy,
             safeAutoApprovalEnabled = safeAutoApprovalEnabled,
@@ -186,6 +209,7 @@ internal class LocalAgentRunCoordinator(
             startedAt = now(),
             parentRunId = parentRunId,
             agentId = agentId,
+            automationProvenance = automationProvenance.takeIf { kind == LocalAgentRunKind.AUTOMATION },
         )
         runOwners.claim(context.ownership()) {
             val log = eventLogFor(sessionId)
@@ -195,6 +219,7 @@ internal class LocalAgentRunCoordinator(
             log.append(LOCAL_AGENT_RUN_INPUT_EVENT, buildJsonObject {
                 put("run_id", context.runId)
                 put("run_kind", context.kind.name.lowercase())
+                context.automationProvenance?.let { put("automation_trigger", it) }
                 put("input", context.input)
                 put("memory_input", context.memoryInput)
             })
@@ -306,15 +331,7 @@ internal class LocalAgentRunCoordinator(
         if (version !in 1..LOCAL_AGENT_RUN_CHECKPOINT_VERSION) return null
         val status = data["status"]?.jsonPrimitive?.contentOrNull ?: return null
         val runId = data["run_id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: return null
-        val route = LocalAgentRunRouteIdentity(
-            profileId = data["profile_id"]?.jsonPrimitive?.contentOrNull,
-            authKind = data["auth_kind"]?.jsonPrimitive?.contentOrNull,
-            protocol = data["protocol"]?.jsonPrimitive?.contentOrNull,
-            credentialRef = data["credential_ref"]?.jsonPrimitive?.contentOrNull,
-            fingerprint = data["route_fingerprint"]?.jsonPrimitive?.contentOrNull,
-            model = data["model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            baseUrl = data["base_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-        ).takeIf { version >= 2 && !it.profileId.isNullOrBlank() }
+        val route = data.localAgentRunRoute()
         val recoveryUsageMode = data["mode"]?.jsonPrimitive?.contentOrNull?.let { encoded ->
             LocalUsageMode.entries.firstOrNull { mode ->
                 mode.name.equals(encoded, ignoreCase = true)
@@ -509,6 +526,15 @@ internal class LocalAgentRunCoordinator(
         )
     }
 
+    /** Capacity is backpressure, not an unresolved external effect. Keep the original
+     * execution evidence eligible after SessionRecovery closes the interrupted tail. */
+    fun deferForegroundRecoveryForCapacity(sessionId: String, runId: String, reason: String) {
+        appendRecoveryState(
+            sessionId, runId, LocalAgentRunKind.FOREGROUND,
+            LocalAgentRunCheckpointStatus.RUNNING, reason,
+        )
+    }
+
     fun markRecoveryBlocked(
         sessionId: String,
         runId: String,
@@ -545,6 +571,7 @@ internal class LocalAgentRunCoordinator(
                 put("version", LOCAL_AGENT_RUN_CHECKPOINT_VERSION)
                 put("run_id", context.runId)
                 put("run_kind", context.kind.name.lowercase())
+                context.automationProvenance?.let { put("automation_trigger", it) }
                 context.parentRunId?.takeIf(String::isNotBlank)?.let { put("parent_run_id", it) }
                 context.agentId?.takeIf(String::isNotBlank)?.let { put("agent_id", it) }
                 put("session_id", context.sessionId)
@@ -558,6 +585,7 @@ internal class LocalAgentRunCoordinator(
                 context.protocol?.let { put("protocol", it) }
                 context.credentialRef?.let { put("credential_ref", it) }
                 context.routeFingerprint?.let { put("route_fingerprint", it) }
+                context.routeContextWindow?.let { put("route_context_window", it) }
                 put("plan_mode", context.planMode)
                 put("safe_auto_approval", context.safeAutoApprovalEnabled)
                 context.policy.foregroundAction?.let { put("foreground_action", it.wire) }
@@ -665,6 +693,22 @@ internal class LocalAgentRunCoordinator(
         runOwners.retire(identity) {
             val latest = log.latest(eventType(kind)) ?: return@retire false
             if (latest.data["run_id"]?.jsonPrimitive?.contentOrNull != runId) return@retire false
+            val deferring = status == LocalAgentRunCheckpointStatus.RUNNING
+            // Do not copy TURN_STARTED: it would move the tool ledger's lower bound.
+            val phase = if (deferring) LocalAgentRunPhase.RECOVERY_DEFERRED else LocalAgentRunPhase.TURN_FINISHED
+            if (deferring) {
+                // Only a live, interrupted foreground checkpoint needs the marker. Never
+                // resurrect a completed/cancelled run or overwrite an unknown tool outcome.
+                if (kind != LocalAgentRunKind.FOREGROUND ||
+                    latest.data["status"] != JsonPrimitive(status.name.lowercase())
+                ) return@retire false
+                val end = log.latest("turn/end")
+                if (end != null && end.sequence > latest.sequence) {
+                    if (end.data["recovered"] != JsonPrimitive(true)) return@retire false
+                } else if (latest.data["phase"] == JsonPrimitive(phase.name.lowercase())) {
+                    return@retire false
+                }
+            }
             log.append(eventType(kind), buildJsonObject {
                 // Status updates preserve the version of the original checkpoint.
                 // Legacy v2 inputs remain embedded in that checkpoint; upgrading only
@@ -673,7 +717,7 @@ internal class LocalAgentRunCoordinator(
                 put("run_id", runId)
                 put("session_id", sessionId)
                 put("status", status.name.lowercase())
-                put("phase", LocalAgentRunPhase.TURN_FINISHED.name.lowercase())
+                put("phase", phase.name.lowercase())
                 put("updated_at", now())
                 put("reason", reason.take(2_000))
                 reasonCode?.takeIf(String::isNotBlank)?.let { put("reason_code", it) }

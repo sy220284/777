@@ -16,6 +16,7 @@ import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalSessionCoordinator
 import com.labteto.dshmobile.local.session.LocalSessionDeletionCleanup
 import com.labteto.dshmobile.local.session.LocalSessionSummary
+import com.labteto.dshmobile.local.session.LocalPendingDraft
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
 import com.labteto.dshmobile.local.work.LocalWorkSessionLifecyclePlanner
 import com.labteto.dshmobile.local.session.LocalTranscriptRuntimeIndex
@@ -78,6 +79,7 @@ internal class LocalSessionLifecycleCoordinator(
     private val scope: CoroutineScope,
     private val state: com.labteto.dshmobile.local.runtime.LocalAggregateProjectionPort,
     private val transitionMutex: Mutex,
+    private val navigationInbox: LocalSessionNavigationInbox,
     private val jobs: LocalJobManager,
     private val sessionCoordinator: LocalSessionCoordinator,
     private val pendingSessions: LocalPendingSessionRegistry,
@@ -93,16 +95,16 @@ internal class LocalSessionLifecycleCoordinator(
     private val cancelActiveRunAndJoin: suspend () -> Unit,
     private val cancelWorkRunsAndJoin: suspend (Set<String>) -> Unit,
     private val resetModelHistory: () -> Unit,
-    private val persist: () -> Unit,
+    private val persist: () -> Boolean,
+    private val hasNoEditorWork: (String) -> Boolean,
     private val loadSession: suspend (String, () -> Boolean) -> Boolean,
     private val restartInterruptedSafeJobs: () -> Unit,
-    private val startNextQueuedTurnIfIdle: () -> Job?,
+    private val startNextQueuedTurnIfIdle: suspend (() -> Boolean) -> Job?,
     private val sessionSummaries: () -> List<LocalSessionSummary>,
     private val recordInitialModelSelection: (String, String) -> Unit = { _, _ -> },
 ) {
     // Session navigation serializes restore and retains only the latest requested destination.
     private val navigationLock = Any()
-    private val navigationInbox = LocalSessionNavigationInbox()
 
     private fun continueQueuedNavigation() {
         synchronized(navigationLock) {
@@ -153,7 +155,7 @@ internal class LocalSessionLifecycleCoordinator(
                         cancelActiveRunAndJoin()
                         jobs.stopOwnedNonPersistentAndJoin(setOf(sourceId))
                     }
-                    persist()
+                    val persistedSource = persist()
 
                     val nextSessionId = UUID.randomUUID().toString()
                     val lineageId = when (mode) {
@@ -205,6 +207,7 @@ internal class LocalSessionLifecycleCoordinator(
                         )
                     }
                     persist()
+                    if (persistedSource) releaseEmptyEditor(sourceId)
                     restartInterruptedSafeJobs()
                     } finally {
                         endTransition()
@@ -265,19 +268,21 @@ internal class LocalSessionLifecycleCoordinator(
                         if (pendingSessions.modeFor(sessionId) == null &&
                             !sessionCoordinator.containsForNavigation(sessionId)) {
                             state.update { it.copy(error = "目标会话已不存在，请从历史记录重新选择") }
-                            return@withLock
+                            return@launch
                         }
                         // A superseding tap may arrive while waiting for the
                         // transition mutex or catalog check. Do not start an
                         // expensive restore the user will never see.
-                        if (navigationInbox.hasPending()) return@withLock
-                        persist()
+                        if (!navigationInbox.isCurrent(request)) return@launch
+                        val sourceId = currentSessionId()
+                        val persistedSource = persist()
                         // Persisting the outgoing session may perform IO. Prefer the
                         // last requested destination before changing runtime identity.
-                        if (navigationInbox.hasPending()) return@withLock
+                        if (!navigationInbox.isCurrent(request)) return@launch
                         // The loader publishes the new identity only after every restore check passes.
-                        if (!loadSession(sessionId) { navigationInbox.isCurrent(request) }) return@withLock
-                        restartInterruptedSafeJobs()
+                        if (!loadSession(sessionId) { navigationInbox.isCurrent(request) }) return@launch
+                        if (persistedSource) releaseEmptyEditor(sourceId)
+                        if (navigationInbox.isCurrent(request)) restartInterruptedSafeJobs()
                     } finally {
                         endTransition()
                         state.update { it.copy(loading = false) }
@@ -285,7 +290,9 @@ internal class LocalSessionLifecycleCoordinator(
                 }
                 // Do not admit work for a now-unwanted foreground session when
                 // a newer navigation is already queued.
-                if (!navigationInbox.hasPending()) startNextQueuedTurnIfIdle()?.start()
+                startNextQueuedTurnIfIdle {
+                    navigationInbox.isCurrent(request) && currentSessionId() == sessionId
+                }?.start()
             } finally {
                 // Failures leave the old session live. Release the exact preview even
                 // when the target remains listed and loading was conflated by StateFlow.
@@ -294,6 +301,31 @@ internal class LocalSessionLifecycleCoordinator(
             }
         }
         return true
+    }
+
+    private fun releaseEmptyEditor(sourceId: String) {
+        // A failed probe is not proof of emptiness. A successful switch must stay successful.
+        try {
+            pendingSessions.releaseEmpty(sourceId, currentSessionId()) { id ->
+                !sessionCoordinator.containsForNavigation(id) && hasNoEditorWork(id)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            com.labteto.dshmobile.observability.AppLog.warn("Session", "pending_editor_retained=true")
+        }
+    }
+
+    suspend fun pendingDrafts() = withContext(Dispatchers.IO) {
+        transitionMutex.withLock {
+            pendingSessions.drafts(currentSessionId(), sessionCoordinator::containsForNavigation)
+        }
+    }
+
+    suspend fun discardDraft(draft: LocalPendingDraft) = withContext(Dispatchers.IO) {
+        transitionMutex.withLock {
+            pendingSessions.discard(draft, currentSessionId(), sessionCoordinator::containsForNavigation)
+        }
     }
 
     suspend fun deleteSessionIds(requestedIds: Set<String>): Set<String> {

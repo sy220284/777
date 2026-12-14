@@ -28,9 +28,7 @@ import com.labteto.dshmobile.local.model.durableModelHistorySnapshot
 import com.labteto.dshmobile.local.model.migrateOfficialClaudeModel
 import com.labteto.dshmobile.local.model.workSystemPrompt
 import com.labteto.dshmobile.local.runtime.LOCAL_PROJECT_ID
-import com.labteto.dshmobile.local.work.LOCAL_WORK_CONTROL_EVENT_TYPES
 import com.labteto.dshmobile.local.work.LocalForegroundRecoveryCoordinator
-import com.labteto.dshmobile.local.work.projectWorkSessionControls
 import com.labteto.dshmobile.local.work.LocalWorkTimelineMemoryRecovery
 import com.labteto.dshmobile.local.runtime.LocalKernelState
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
@@ -40,7 +38,6 @@ import com.labteto.dshmobile.local.runtime.PROJECTION_BASELINE_EVENT
 import com.labteto.dshmobile.local.runtime.toLocalHarnessResourceState
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalHarnessSession
-import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.local.session.requireSessionSnapshotCursorsWithinLog
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
@@ -56,6 +53,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+
+// Continuations inherit their parent's scope. A missing project is a real boundary,
+// not a request to join the local workspace when restoring from a snapshot.
+internal fun LocalHarnessSession.restoredSessionProjectId(): String? = projectId ?: when (conversationMode) {
+    LocalConversationMode.PROJECT -> LOCAL_PROJECT_ID
+    LocalConversationMode.INDEPENDENT,
+    LocalConversationMode.CONTINUATION -> null
+}
 
 /** Cross-Feature foreground Session restore/composition owner. */
 @Singleton
@@ -134,23 +139,8 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             persistedSnapshotExists = loaded != null,
             legacyBaselineSequence = legacyProjectionBaseline,
         )
-        val durableLatest = log.latestSequence()
-        check(projectionCursor <= durableLatest) {
-            "会话控制游标 $projectionCursor 超过事件日志末尾 $durableLatest；原历史已保留，停止自动恢复"
-        }
-        // Read only the control types owned by the live conversation engine.
-        val controlTail = log.eventsOfTypesAfter(
-            projectionCursor, LOCAL_WORK_CONTROL_EVENT_TYPES,
-        )
-        val projectedWorkControls = projectWorkSessionControls(stored, controlTail)
-        val restoredTranscript = coordinator.restoreTranscript(
-            stored = stored,
-            persistedSnapshotExists = loaded != null,
-        )
-        val restoredHistory = restoreLocalModelHistory(
-            events = loadModelHistoryReplayEvents(log, codec, stored.legacyModelHistory),
-            legacyFallback = stored.legacyModelHistory,
-            codec = codec,
+        val (projectedWorkControls, restoredTranscript, restoredHistory) = restoreForegroundProjections(
+            coordinator, log, stored, loaded != null, projectionCursor, codec,
         )
         val staged = LocalAgentRunHandle(
             initialSessionId = sessionId,
@@ -160,8 +150,10 @@ internal class LocalForegroundSessionLoader @Inject constructor(
         )
         buildRecoveredToolResultMessages(staged.modelHistory.snapshot(), repaired)
             .forEach(staged.modelHistory::append)
-        val inboxEvent = log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE)
-        val runCheckpoint = log.latest(com.labteto.dshmobile.local.runtime.LOCAL_AGENT_RUN_CHECKPOINT_EVENT)
+        val replayEnd = restoredTranscript.replayHead.through + 1L
+        val inboxEvent = log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE, replayEnd)
+        val runCheckpoint = log.latest(com.labteto.dshmobile.local.runtime.LOCAL_AGENT_RUN_CHECKPOINT_EVENT, replayEnd)
+        log.requireCurrentReplay(restoredTranscript.replayHead)
         val cancelledAfterInbox = runCheckpoint?.data?.get("status")?.jsonPrimitive?.contentOrNull == "cancelled" &&
             (runCheckpoint.sequence > (inboxEvent?.sequence ?: -1L))
         val restoredInbox = if (cancelledAfterInbox) emptyList() else inboxEvent
@@ -187,11 +179,7 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             recoveryState.error.takeUnless { recoveryState.autoResumeAllowed }
         val profile = contextComposer.userProfile()
         val restoredLineageId = stored.lineageId.ifBlank { stored.id.ifBlank { sessionId } }
-        val restoredProjectId = stored.projectId ?: when (stored.conversationMode) {
-            LocalConversationMode.INDEPENDENT -> null
-            LocalConversationMode.PROJECT,
-            LocalConversationMode.CONTINUATION -> LOCAL_PROJECT_ID
-        }
+        val restoredProjectId = stored.restoredSessionProjectId()
         // A conversation's explicit selection wins over the application default and over
         // the route used by an earlier completed turn. A live Work run is handled above.
         val chosenSessionProfile = log.selectedLocalModelProfileId()?.let { id ->
@@ -272,9 +260,6 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             val selected = sessionChoice ?: recoveredChoice
                 ?: modelConfiguration.activeProfile(model, baseUrl, latestProfiles)
             val configuredNow = selected != null && modelGateway.hasCredential(selected)
-            // Resolve the newest request after disk and model IO, before any visible mutation.
-            if (!canPublish()) return@run false
-            if (configuredNow) modelGateway.activate(selected!!) else modelGateway.clearActive()
             val refreshed = restoredState.modelState.copy(
                 configured = configuredNow,
                 model = selected?.model ?: model,
@@ -283,8 +268,9 @@ internal class LocalForegroundSessionLoader @Inject constructor(
                     latestProfiles, selected?.id, modelExecutionSettings.workerProfileId,
                 ),
             )
-            publishSession(restoredState.copy(modelState = refreshed), staged)
-            true
+            publishSession(restoredState.copy(modelState = refreshed), staged, canPublish) {
+                if (configuredNow) modelGateway.activate(selected!!) else modelGateway.clearActive()
+            }
         }
         if (!published) return false
 
@@ -346,17 +332,27 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             initialTranscriptProjectionCursor = binding.runHandle.transcriptProjectionCursor,
             maxPendingInputs = MAX_PENDING_INPUTS,
         )
-        if (!canPublish()) return false
-        visibleModel.modelSelection.activeProfile
-            ?.takeIf { visibleModel.configured }
-            ?.let(modelGateway::activate)
-        publishSession(visibleState, staged)
-        return true
+        return publishSession(visibleState, staged, canPublish) {
+            visibleModel.modelSelection.activeProfile
+                ?.takeIf { visibleModel.configured }
+                ?.let(modelGateway::activate) ?: modelGateway.clearActive()
+        }
     }
 
-    private fun publishSession(state: LocalHarnessState, staged: LocalAgentRunHandle) {
-        runtimeStateStore.publishRestoredSession(state, staged)
-        preferences.edit().putString(LocalSessionLifecycleCoordinator.SESSION_ID_PREFERENCE, state.sessionId).apply()
+    private fun publishSession(
+        state: LocalHarnessState,
+        staged: LocalAgentRunHandle,
+        canPublish: () -> Boolean,
+        activateRoute: () -> Unit,
+    ): Boolean {
+        // Obtain the editor before admission: it can wait for the initial preferences load.
+        val selection = preferences.edit()
+            .putString(LocalSessionLifecycleCoordinator.SESSION_ID_PREFERENCE, state.sessionId)
+        return runtimeStateStore.publishRestoredSession(
+            state, staged, canPublish,
+            beforeRebind = activateRoute,
+            afterRebind = selection::apply,
+        )
     }
 
     internal fun persistCurrent(): Boolean =
@@ -398,36 +394,6 @@ internal class LocalForegroundSessionLoader @Inject constructor(
             )
         }
     }
-}
-
-internal fun loadModelHistoryReplayEvents(
-    eventLog: LocalSessionEventLog,
-    codec: ModelHistoryCheckpointCodec,
-    legacyFallback: List<JsonObject>,
-): List<LocalSessionEventLog.Event> {
-    var beforeSequence = Long.MAX_VALUE
-    while (true) {
-        val checkpoint = eventLog.latest(
-            ModelHistoryCheckpointCodec.EVENT_TYPE,
-            beforeSequenceExclusive = beforeSequence,
-        ) ?: break
-        val decoded = codec.decodeCheckpoint(checkpoint.data)
-        val asOfSequence = decoded?.asOfSequence
-        // A checkpoint cannot cover a future event; retain the next older valid
-        // one instead of potentially replaying tool effects from bad metadata.
-        if (decoded != null &&
-            (asOfSequence == null || asOfSequence < checkpoint.sequence)
-        ) {
-            // Some checkpoints deliberately snapshot history at a watermark older
-            // than their own durable sequence. Include every subsequent semantic
-            // event to avoid losing a queued input committed in between.
-            val watermark = decoded.asOfSequence ?: (checkpoint.sequence - 1L)
-            return eventLog.eventsOfTypesAfter(watermark, LOCAL_MODEL_HISTORY_REPLAY_TYPES)
-        }
-        beforeSequence = checkpoint.sequence
-    }
-    return if (legacyFallback.isNotEmpty()) emptyList()
-        else eventLog.eventsOfTypesAfter(-1L, LOCAL_MODEL_HISTORY_REPLAY_TYPES)
 }
 
 private fun buildRecoveredToolResultMessages(

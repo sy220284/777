@@ -84,10 +84,10 @@ class LocalSessionFilesRuntime @Inject internal constructor(
             try { downloadsPublisher.ensureDirectory() }
             catch (failure: Exception) { AppLog.failure("DownloadsPublisher", "initialize_folder", failure) }
         }
-        // One-off, resumable backfill on process initialization, not a periodic task.
-        // Production uploads still use the same catalog and Session mutation gate.
+        // The injected registry already owns the post-restore database. Capture that
+        // same instance before launching work, even when Files is the first consumer.
+        val db = requireNotNull(eventLogs.sqliteDatabase) { "会话恢复尚未完成，无法开始附件回填" }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
-            val db = eventLogs.sqliteDatabase ?: return@launch
             try {
                 val catalog = SqliteLocalAssetCatalog(db)
                 val mediaDir = File(workspace.path, ".dsh/attachments")
@@ -144,8 +144,6 @@ class LocalSessionFilesRuntime @Inject internal constructor(
         workspaceFileAt = workspace::workspaceFileAt,
         previewWorkspaceFile = workspace::preview,
         eventLogFor = eventLogs::get,
-        currentSessionId = { runtimeStateStore.currentSessionId },
-        currentEventLog = { eventLogs.get(runtimeStateStore.currentSessionId) },
     )
 
     internal suspend fun importAttachment(uri: Uri): LocalImportedAttachment =

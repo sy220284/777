@@ -1,6 +1,5 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.automation.AutomationStatus
 import com.labteto.dshmobile.local.work.WorkAutomationApprovalResumeLedger
 import com.labteto.dshmobile.automation.HarnessAutomationScheduler
 import com.labteto.dshmobile.automation.validAutomationCommandSchedule
@@ -73,20 +72,26 @@ class LocalAutomationUiPortComposition @Inject internal constructor(
                     scheduler.updateTask(task.id, spec.prompt, spec.firstRunAt, spec.recurringMinutes,
                         spec.scheduleType, spec.notify, command.expectedGeneration)
                 }
-                is AutomationUiCommand.Delete -> scheduler.cancelTask(command.id)
-                is AutomationUiCommand.Pause -> scheduler.pauseTask(command.id)
-                is AutomationUiCommand.Resume -> scheduler.resumeTask(command.id)
-                is AutomationUiCommand.RunNow -> scheduler.runTaskNow(command.id)
+                is AutomationUiCommand.Delete -> scheduler.cancelTask(command.id, command.expectedGeneration)
+                is AutomationUiCommand.Pause -> scheduler.pauseTask(command.id, command.expectedGeneration)
+                is AutomationUiCommand.Resume -> scheduler.resumeTask(command.id, command.expectedGeneration)
+                is AutomationUiCommand.RunNow -> scheduler.runTaskNow(command.id, command.expectedGeneration)
                 is AutomationUiCommand.ApproveBlocked -> {
                     val task = scheduler.list().firstOrNull { it.id == command.id }
                         ?: return AutomationUiReceipt.Rejected(UiAutomationRejection.MISSING)
                     if (task.scheduleGeneration != command.expectedGeneration)
                         return AutomationUiReceipt.Rejected(UiAutomationRejection.STALE_TASK)
-                    if (task.isReadOnlyArchive || task.status != AutomationStatus.BLOCKED ||
-                        task.workSessionId.isNullOrBlank())
-                        return AutomationUiReceipt.Rejected(UiAutomationRejection.INVALID_INPUT)
-                    approvalLedger.authorize(requireNotNull(task.workSessionId)) &&
-                        scheduler.runTaskNow(task.id, approvalResume = true)
+                    val review = task.reviewableApproval
+                        ?: return AutomationUiReceipt.Rejected(UiAutomationRejection.INVALID_INPUT)
+                    if (review.executionId != command.expectedExecutionId ||
+                        review.blockedSequence != command.expectedBlockedSequence) {
+                        return AutomationUiReceipt.Rejected(UiAutomationRejection.STALE_TASK)
+                    }
+                    val trigger = com.labteto.dshmobile.local.runtime.LocalAutomationTrigger(
+                        task.id, task.scheduleGeneration, review.executionId, review.blockedSequence,
+                    )
+                    approvalLedger.authorize(review.sessionId, trigger) &&
+                        scheduler.runTaskNow(task.id, command.expectedGeneration, expectedApproval = review)
                 }
             }
             if (applied) AutomationUiReceipt.Applied()

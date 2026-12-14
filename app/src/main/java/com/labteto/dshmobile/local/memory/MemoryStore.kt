@@ -57,7 +57,7 @@ class MemoryStore internal constructor(
                 it.projectId == projectId &&
                 it.lineageId == lineageId &&
                 it.subjectKey == subjectKey &&
-                it.content.equals(clean, ignoreCase = true)
+                it.content == clean
         }
         if (duplicateIndex >= 0) {
             val incomingSource = memorySourceRef(sourceSessionId, sourceMessageId)
@@ -76,7 +76,6 @@ class MemoryStore internal constructor(
                     incomingSource == null ||
                     mergedSources.truncated,
                 subjectKey = subjectKey ?: existing.subjectKey,
-                previousManualRevision = null,
                 disclosure = if (disclosureExplicit) disclosure else existing.disclosure,
                 disclosureExplicit = if (disclosureExplicit) true else existing.disclosureExplicit,
                 updatedAt = now,
@@ -399,17 +398,8 @@ class MemoryStore internal constructor(
 
         // Stage 1: cheap lexical/scope filtering. Explicit recall questions keep a bounded fallback
         // set so "第一次/上次那件事" can still reach a memory whose wording is very different.
-        val coarse = documents.read().records.asSequence()
-            .filter { it.active && it.scope in allowedScopes && it.kind in allowedKinds }
+        val coarse = visibleRecords(allowedScopes, projectId, lineageId, allowedKinds, additionalLineageIds)
             .filter(recordFilter)
-            .filter {
-                when (it.scope) {
-                    MemoryScope.GLOBAL -> true
-                    MemoryScope.PROJECT -> projectId != null && it.projectId == projectId
-                    MemoryScope.LINEAGE -> (lineageId != null && it.lineageId == lineageId) ||
-                        (it.lineageId != null && it.lineageId in additionalLineageIds)
-                }
-            }
             .map { record ->
                 val lexical = lexicalScore(record, queryTerms)
                 Triple(record, lexical, coarseScore(record, lexical))
@@ -492,21 +482,50 @@ class MemoryStore internal constructor(
     fun managementPage(query: MemoryManagementQuery): MemoryManagementPage =
         queryManagedMemories(documents.read().records, query)
 
+    /** Common visibility boundary. No presentation limit is applied to identity resolution. */
+    private fun visibleRecords(
+        allowedScopes: Set<MemoryScope>,
+        projectId: String?,
+        lineageId: String?,
+        allowedKinds: Set<MemoryKind>,
+        additionalLineageIds: Set<String> = emptySet(),
+    ): Sequence<MemoryRecord> = documents.read().records.asSequence()
+        .filter { it.active && it.scope in allowedScopes && it.kind in allowedKinds }
+        .filter {
+            when (it.scope) {
+                MemoryScope.GLOBAL -> true
+                MemoryScope.PROJECT -> projectId != null && it.projectId == projectId
+                MemoryScope.LINEAGE -> (lineageId != null && it.lineageId == lineageId) ||
+                    (it.lineageId != null && it.lineageId in additionalLineageIds)
+            }
+        }
+
+    @Synchronized
+    internal fun resolveActiveId(
+        rawId: String,
+        allowedScopes: Set<MemoryScope>,
+        projectId: String?,
+        lineageId: String?,
+        allowedKinds: Set<MemoryKind>,
+    ): MemoryRecord? {
+        require(rawId.isNotBlank()) { "记忆编号不能为空" }
+        val matches = visibleRecords(allowedScopes, projectId, lineageId, allowedKinds)
+            .filter { it.id.startsWith(rawId) }
+            .toList()
+        val exact = matches.filter { it.id == rawId }
+        val candidates = exact.ifEmpty { matches }
+        require(candidates.size <= 1) { "记忆编号前缀不唯一，请提供更完整的 id" }
+        return candidates.singleOrNull()
+    }
+
     @Synchronized
     fun listActive(
         allowedScopes: Set<MemoryScope>,
         projectId: String?,
         lineageId: String?,
         limit: Int = 50,
-    ): List<MemoryRecord> = documents.read().records.asSequence()
-        .filter { it.active && it.scope in allowedScopes }
-        .filter {
-            when (it.scope) {
-                MemoryScope.GLOBAL -> true
-                MemoryScope.PROJECT -> projectId != null && it.projectId == projectId
-                MemoryScope.LINEAGE -> lineageId != null && it.lineageId == lineageId
-            }
-        }
+        allowedKinds: Set<MemoryKind> = MemoryKind.entries.toSet(),
+    ): List<MemoryRecord> = visibleRecords(allowedScopes, projectId, lineageId, allowedKinds)
         .sortedByDescending(MemoryRecord::updatedAt)
         .take(limit.coerceIn(1, MAX_RECORDS))
         .toList()
@@ -549,8 +568,8 @@ class MemoryStore internal constructor(
         lexical: Int,
         coarse: Int,
     ): Int {
-        val queryCore = canonicalMemoryIdentity(query)
-        val contentCore = canonicalMemoryIdentity(record.content)
+        val queryCore = looseSearchText(query)
+        val contentCore = looseSearchText(record.content)
         val phrase = phraseOverlapScore(queryCore, contentCore)
         val kindBoost = when {
             RELATIONSHIP_STATUS_QUERY.containsMatchIn(query) &&
@@ -563,6 +582,9 @@ class MemoryStore internal constructor(
         }
         return coarse * 10 + lexical * 8 + phrase + kindBoost
     }
+
+    /** Search hints only. Never use this punctuation-insensitive form to choose a write target. */
+    private fun looseSearchText(text: String): String = text.lowercase().replace(SEARCH_SEPARATORS, "")
 
     private fun phraseOverlapScore(left: String, right: String): Int {
         if (left.length < 2 || right.length < 2) return 0
@@ -589,6 +611,7 @@ class MemoryStore internal constructor(
 
 
     private companion object {
+        val SEARCH_SEPARATORS = Regex("""[\s，。！？；：、,.!?;:'"“”‘’()（）\[\]【】|｜=_-]+""")
         const val MAX_MEMORY_CONTENT_CHARS = 32_000
         const val MAX_RECORDS = 2_000
         const val DEFAULT_MAX_ITEMS = 6

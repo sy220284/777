@@ -84,6 +84,13 @@ internal object SqliteRestorePreflight {
     fun validate(source: File, destination: File, order: List<String>) {
         SQLiteDatabase.openDatabase(source.path, null, SQLiteDatabase.OPEN_READONLY).use { incoming ->
             val portable = validateSchema(incoming, order)
+            if (order == events && !incoming.hasTranscriptHint()) {
+                // Do not admit a legacy document that cannot be indexed at the next boot.
+                incoming.rawQuery("SELECT 1 FROM session_events WHERE CASE WHEN json_valid(payload) " +
+                    "THEN json_type(payload)!='object' ELSE 1 END LIMIT 1", null).use {
+                    require(!it.moveToFirst()) { "旧版备份含无法读取的会话事件，已保留本机数据" }
+                }
+            }
             incoming.rawQuery("PRAGMA foreign_key_check", null).use {
                 require(!it.moveToFirst()) { "备份中的数据引用不完整" }
             }

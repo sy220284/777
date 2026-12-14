@@ -228,14 +228,6 @@ class ChatPersonaGalleryStore internal constructor(
     }
 
     @Synchronized
-    internal fun importPersonaDocument(
-        bytes: ByteArray,
-        fileName: String? = null,
-        mimeType: String? = null,
-    ): PersonaGalleryEntry =
-        commitPersonaDocumentImport(preparePersonaDocumentImport(bytes, fileName, mimeType))
-
-    @Synchronized
     internal fun preparePersonaDocumentImport(
         bytes: ByteArray,
         fileName: String? = null,

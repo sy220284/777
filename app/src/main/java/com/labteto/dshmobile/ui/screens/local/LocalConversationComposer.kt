@@ -55,6 +55,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
@@ -141,6 +144,7 @@ internal fun LocalConversationComposer(
     onPlanModeChange: (Boolean) -> Unit,
     onFocusChanged: (Boolean) -> Unit = {},
     composerBound: Boolean = true,
+    onCancelAttachmentImport: (() -> Unit)? = null,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val skillCallTransformation = remember(colors.primary, skillDisplayNames) {
@@ -154,18 +158,24 @@ internal fun LocalConversationComposer(
     // visible while the composer is incorrectly reset to its idle one-row state.
     var focused by remember { mutableStateOf(false) }
     val currentSessionId by rememberUpdatedState(state.sessionId)
+    val currentBinding by rememberUpdatedState(state.composerIdentity)
     val currentInput by rememberUpdatedState(input)
-    val currentAttachments by rememberUpdatedState(attachments.toList())
+    val renderedAttachments = attachments.toList()
+    val currentAttachments by rememberUpdatedState(renderedAttachments)
     var submissionPending by remember { mutableStateOf(false) }
     var submissionUnconfirmed by remember(state.sessionId) { mutableStateOf(false) }
     var capabilityPanel by remember(state.sessionId) { mutableStateOf<String?>(null) }
-    var steerCurrentRun by remember(state.sessionId) { mutableStateOf(false) }
+    // Expanding the explanation never changes the normal queue action. A task update is a
+    // separate one-off submission, scoped to the draft and binding that displayed its terms.
+    var reviewAdjustment by remember(
+        state.sessionId, state.composerIdentity, state.running, input, renderedAttachments, teamDispatchSelected,
+    ) { mutableStateOf(false) }
     var steeringChoiceDismissed by remember(state.sessionId) { mutableStateOf(false) }
     LaunchedEffect(state.running, input.isBlank()) {
         if (state.running) capabilityPanel = null
         if (!state.running || input.isBlank()) {
             // No draft or no active run: never retain the previous steering decision.
-            steerCurrentRun = false
+            reviewAdjustment = false
             steeringChoiceDismissed = false
         }
     }
@@ -181,7 +191,14 @@ internal fun LocalConversationComposer(
     val lineHeight = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp().value }
     val editorMaxLines = localComposerMaxLines(availableHeight, lineHeight)
     val modelLimits by LocalModelPerformanceControls.state.collectAsStateWithLifecycle()
-    val withTools = teamDispatchSelected || (state.running && steerCurrentRun)
+    val showAdjustment = onSendTask != null && composerBound && shouldShowWorkSteeringChoice(
+        mode = state.usageMode,
+        running = state.running,
+        teamDispatchSelected = teamDispatchSelected,
+        hasDraft = input.isNotBlank(),
+        dismissed = steeringChoiceDismissed,
+    )
+    val withTools = teamDispatchSelected
     val modes = LocalReasoningControls.availableModes(activeModelProfile, withTools, modelLimits.reasoningCeiling)
     val reasoningLabel = stringResource(composerReasoningLabel(reasoningMode, modes,
         LocalReasoningControls.requiresBasicReasoning(activeModelProfile, withTools)))
@@ -191,17 +208,18 @@ internal fun LocalConversationComposer(
         (input.isNotBlank() || attachments.isNotEmpty())
     val moreActionsLabel = stringResource(R.string.local_composer_more_actions)
     // This argument belongs to this click alone, never a remembered mode or a slash-command guess.
-    fun submit(explicitTask: Boolean = false) {
+    fun submit(explicitTask: Boolean = false, adjustTask: Boolean = false) {
         if (!canSend || submissionPending) return
+        if (adjustTask && (!showAdjustment || !reviewAdjustment || currentInput != input ||
+                currentAttachments != renderedAttachments || currentBinding != state.composerIdentity)) return
         // Capture the draft and send intent before suspending. A late receipt must never
         // clear a different session or a draft the user edited while this send was pending.
         val submittedSessionId = state.sessionId
         val submittedInput = input
         val submittedAttachments = attachments.toList()
         val sendTeam = teamDispatchSelected
-        val steering = state.running && steerCurrentRun && !sendTeam
-        val taskAction = if (!sendTeam && (steering || explicitTask)) onSendTask ?: return else null
-        val text = if (steering) "/steer " + submittedInput else submittedInput
+        val taskAction = if (!sendTeam && (adjustTask || explicitTask)) onSendTask ?: return else null
+        val text = if (adjustTask) "/steer " + submittedInput else submittedInput
         submissionPending = true
         submissionUnconfirmed = false
         scope.launch {
@@ -222,7 +240,7 @@ internal fun LocalConversationComposer(
             if (!result.accepted || currentSessionId != submittedSessionId) return@launch
             // A confirmed action is consumed even if a new draft arrived during submission.
             // The in-flight action choices remain frozen; only unchanged content is cleared.
-            steerCurrentRun = false
+            reviewAdjustment = false
             onTeamDispatchChange(false)
             if (currentInput != submittedInput || currentAttachments != submittedAttachments) return@launch
             capabilityPanel = null
@@ -240,7 +258,7 @@ internal fun LocalConversationComposer(
             icon = null,
             iconPainter = painterResource(R.drawable.ic_ui_add),
             contentDescription = moreActionsLabel,
-            enabled = attachmentImportProgress == null,
+            enabled = composerBound && !state.loading && attachmentImportProgress == null && !submissionPending,
             onClick = {
                 capabilityPanel = null
                 // Both collapsed and expanded composers open the same complete action sheet.
@@ -283,7 +301,7 @@ internal fun LocalConversationComposer(
 
     @Composable
     fun TaskControl() {
-        if (onSendTask == null || teamDispatchSelected || steerCurrentRun) return
+        if (onSendTask == null || teamDispatchSelected || reviewAdjustment) return
         SyButton(
             text = stringResource(R.string.local_execute_once),
             variant = SyButtonVariant.Outline,
@@ -333,7 +351,7 @@ internal fun LocalConversationComposer(
         if (submissionUnconfirmed) {
             Text(
                 stringResource(R.string.local_composer_send_unconfirmed),
-                modifier = Modifier.testTag("composer-send-unconfirmed"),
+                modifier = Modifier.testTag("composer-send-unconfirmed").composerPoliteFeedback(),
                 style = SyType.caption11.withReadingWeight(),
                 color = colors.dangerInk,
             )
@@ -346,18 +364,15 @@ internal fun LocalConversationComposer(
         if (!submissionPending && state.running &&
             (input.isNotBlank() || attachments.isNotEmpty())) {
             LocalWorkSteeringChoice(
-                selected = steerCurrentRun,
-                showSteering = shouldShowWorkSteeringChoice(
-                    mode = state.usageMode,
-                    running = state.running,
-                    teamDispatchSelected = teamDispatchSelected,
-                    hasDraft = input.isNotBlank(),
-                    dismissed = steeringChoiceDismissed,
-                ),
-                onToggle = { steerCurrentRun = !steerCurrentRun },
+                selected = reviewAdjustment,
+                showSteering = showAdjustment,
+                onToggle = { reviewAdjustment = !reviewAdjustment },
                 onSubmit = if (canSend) { { submit() } } else null,
+                onSubmitTask = if (canSend && showAdjustment && reviewAdjustment) {
+                    { submit(adjustTask = true) }
+                } else null,
                 onDismiss = {
-                    steerCurrentRun = false // Closing always restores safe default next-turn queueing.
+                    reviewAdjustment = false
                     steeringChoiceDismissed = true
                 },
             )
@@ -372,10 +387,19 @@ internal fun LocalConversationComposer(
                     if (attachmentImportProgress != null) {
                         "正在添加附件 ${attachmentImportProgress.first}/${attachmentImportProgress.second}"
                     } else "已添加 ${attachments.size} 个附件",
+                    modifier = Modifier.weight(1f),
                     style = SyType.caption11.withReadingWeight(),
                     color = colors.textSecondary,
                 )
-                if (attachments.isNotEmpty() && attachmentImportProgress == null) {
+                if (attachmentImportProgress != null && onCancelAttachmentImport != null) {
+                    SyButton(
+                        text = if (attachmentImportProgress.second > 1) "跳过此项" else "取消添加",
+                        onClick = onCancelAttachmentImport,
+                        variant = SyButtonVariant.Ghost,
+                        size = SyButtonSize.Small,
+                        modifier = Modifier.testTag("composer-cancel-import"),
+                    )
+                } else if (attachments.isNotEmpty() && attachmentImportProgress == null) {
                     SyButton("清空", onClearAttachments,
                         variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
                 }
@@ -390,17 +414,26 @@ internal fun LocalConversationComposer(
                     items = attachments.mapIndexed { index, attachment -> index to attachment },
                     key = { (index, attachment) -> "$index:${attachment.relativePath}" },
                 ) { (index, attachment) ->
+                    val target = localAttachmentActionTarget(index, attachment.name)
+                    fun stillSelected() = currentSessionId == state.sessionId &&
+                        currentBinding == state.composerIdentity &&
+                        currentAttachments.getOrNull(index) == attachment && attachments.getOrNull(index) == attachment
+                    val remove = { if (stillSelected()) onRemoveAttachment(index) }
                     if (attachment.mediaType.startsWith("image/")) {
                         ImportedImageAttachmentTile(
                             attachment = attachment,
+                            target = target,
                             workspacePath = state.workspacePath,
-                            onRemove = { onRemoveAttachment(index) },
+                            onRemove = remove,
                         )
                     } else {
                         ImportedAttachmentRow(
                             attachment = attachment,
-                            onSelectPages = onSelectPdfPages?.let { selected -> { pages -> selected(index, pages) } },
-                            onRemove = { onRemoveAttachment(index) },
+                            target = target,
+                            onSelectPages = onSelectPdfPages?.let { select ->
+                                { pages -> if (stillSelected()) select(index, pages) }
+                            },
+                            onRemove = remove,
                         )
                     }
                 }
@@ -483,9 +516,15 @@ internal fun LocalConversationComposer(
     }
 }
 
+internal fun Modifier.composerPoliteFeedback(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
+
+internal fun localAttachmentActionTarget(index: Int, name: String): String =
+    "第 " + (index + 1) + " 个附件：" + name
+
 @Composable
 private fun ImportedImageAttachmentTile(
     attachment: LocalImportedAttachment,
+    target: String,
     workspacePath: String,
     onRemove: () -> Unit,
 ) {
@@ -493,6 +532,7 @@ private fun ImportedImageAttachmentTile(
     var thumbnail by remember(attachment.relativePath, workspacePath) {
         mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     }
+    var unavailable by remember(attachment.relativePath, workspacePath) { mutableStateOf(false) }
     LaunchedEffect(attachment.relativePath, workspacePath) {
         thumbnail = withContext(Dispatchers.IO) {
             decodeLocalAttachmentThumbnail(
@@ -501,6 +541,7 @@ private fun ImportedImageAttachmentTile(
                 targetPx = 256,
             )
         }
+        unavailable = thumbnail == null
     }
     Box(
         modifier = Modifier
@@ -512,13 +553,21 @@ private fun ImportedImageAttachmentTile(
         thumbnail?.let { image ->
             Image(
                 bitmap = image,
-                contentDescription = attachment.name,
+                contentDescription = target,
                 modifier = Modifier.fillMaxWidth().size(88.dp).clip(SyShapes.block),
+            )
+        }
+        if (unavailable) {
+            Icon(
+                imageVector = FeatherIcons.Image,
+                contentDescription = "无法预览" + target,
+                tint = colors.textSecondary,
+                modifier = Modifier.align(Alignment.Center).size(24.dp).composerPoliteFeedback(),
             )
         }
         SyIconButton(
             icon = FeatherIcons.X,
-            contentDescription = stringResource(R.string.common_remove),
+            contentDescription = stringResource(R.string.common_remove) + target,
             onClick = onRemove,
             modifier = Modifier.align(Alignment.TopEnd),
             iconSize = 16.dp,
@@ -539,6 +588,7 @@ internal fun localAttachmentDisplaySize(bytes: Long): String = when {
 @Composable
 private fun ImportedAttachmentRow(
     attachment: LocalImportedAttachment,
+    target: String,
     onRemove: () -> Unit,
     onSelectPages: ((List<Int>) -> Unit)? = null,
 ) {
@@ -592,13 +642,13 @@ private fun ImportedAttachmentRow(
         }
         if (isPdf && onSelectPages != null) SyIconButton(
             icon = FeatherIcons.FileText,
-            contentDescription = stringResource(R.string.local_pdf_choose_pages),
+            contentDescription = stringResource(R.string.local_pdf_choose_pages) + "，" + target,
             onClick = { selectPages = true },
             iconSize = 18.dp,
         )
         SyIconButton(
             icon = FeatherIcons.X,
-            contentDescription = stringResource(R.string.common_remove) + " " + attachment.name,
+            contentDescription = stringResource(R.string.common_remove) + target,
             onClick = onRemove,
             iconSize = 16.dp,
             tint = colors.textSecondary,

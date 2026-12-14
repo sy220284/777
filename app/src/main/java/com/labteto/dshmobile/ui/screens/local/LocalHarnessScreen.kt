@@ -321,25 +321,57 @@ fun LocalHarnessScreen(
         featureStack = localFeatureHome()
     }
 
+    var pendingSource by remember(featurePage) { mutableStateOf<LocalDrawerSessionRequest?>(null) }
+    fun unavailableSource() {
+        android.widget.Toast.makeText(
+            context, R.string.local_session_target_missing, android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+    LaunchedEffect(featurePage, pendingSource) {
+        val request = pendingSource ?: return@LaunchedEffect
+        request.completeSourceWhenSettled(
+            current = { pendingSource.takeIf { localFeatureCurrent(featureStack) == featurePage } },
+            visible = viewModel::isShowingSession,
+        ) { opened ->
+            pendingSource = null
+            if (!opened) {
+                if (diarySourceSessionId == request.sessionId) {
+                    diarySourceSessionId = ""
+                    diarySourceMessageId = ""
+                }
+                unavailableSource()
+            } else if (request.sessionId == settledSessionId) {
+                // A second tap can return to the original session while a different restore was pending.
+                resetFeatureNavigation()
+            }
+        }
+    }
+
     fun switchToSessionAndShowConversation(
         sessionId: String,
         fromDrawer: Boolean = false,
+        fromSource: Boolean = false,
         sourceMessageId: String = "",
+        draft: com.labteto.dshmobile.local.session.LocalPendingDraft? = null,
     ): Boolean {
-        // Selecting a concrete conversation always navigates to that conversation.
-        // Drawer entries must still belong to the current session list.
-        if (fromDrawer && shell.sessions.none { it.id == sessionId }) return false
+        // A draft is not a historical summary. The lifecycle owner revalidates its ID on IO.
+        if (fromDrawer && draft?.sessionId != sessionId && shell.sessions.none { it.id == sessionId }) return false
+        // Offering a newer request can synchronously settle the old one.
+        pendingSource = null
         if (shell.sessions.firstOrNull { it.id == sessionId }?.isArchivedRecord() == true) {
+            diarySourceSessionId = if (sourceMessageId.isNotBlank()) sessionId else ""
+            diarySourceMessageId = sourceMessageId
             archiveSessionId = sessionId
             scope.launch { closeDrawerPromptly() }
             return true
         }
         archiveSessionId = null
-        val request = if (fromDrawer && (sessionId != shell.sessionId || shell.loading)) {
+        val request = if ((fromDrawer || fromSource) && (sessionId != shell.sessionId || shell.loading)) {
             LocalDrawerSessionRequest(sessionId)
         } else null
         val accepted = viewModel.switchSession(sessionId, request?.settled)
         if (accepted) {
+            if (fromSource) pendingSource = request
             conversationOpenedFromDrawer = fromDrawer
             diarySourceSessionId = if (sourceMessageId.isNotBlank()) sessionId else ""
             diarySourceMessageId = sourceMessageId
@@ -350,7 +382,7 @@ fun LocalHarnessScreen(
             pendingDrawer = request
             resetFeatureNavigation()
             scope.launch { closeDrawerPromptly() }
-        } else if (accepted && sessionId == shell.sessionId) {
+        } else if (accepted && sessionId == shell.sessionId && request == null) {
             // Tapping the current conversation must return to its conversation surface.
             resetFeatureNavigation()
             scope.launch { closeDrawerPromptly() }
@@ -437,17 +469,11 @@ fun LocalHarnessScreen(
         renameSession = viewModel::renameSession,
         deleteSessions = ::deleteSessionsAndNavigate,
         setPlanMode = viewModel::setPlanMode,
-        approve = viewModel::approve,
-        deny = viewModel::deny,
-        enableAutoApproval = viewModel::enableAutoApproval,
-        useDefaultApproval = viewModel::useDefaultApproval,
+        answerApproval = viewModel::answerApproval,
+        approvalPolicy = viewModel.approvalPolicy,
         setNetworkSearchEnabled = viewModel::setNetworkSearchEnabled,
-        enableAutoApprovalForPending = viewModel::enableAutoApprovalForPending,
-        enableDeviceApprovalLease = viewModel::enableDeviceApprovalLease,
         disableDeviceApprovalLease = viewModel::disableDeviceApprovalLease,
-        disableAutoApproval = viewModel::disableAutoApproval,
         answerQuestion = viewModel::answerQuestion,
-        cancelQuestion = viewModel::cancelQuestion,
         usageRevision = viewModel.usageRevision,
         turnUsageSummaries = viewModel::turnUsageSummaries,
         turnUsage = viewModel::turnUsage,
@@ -521,7 +547,11 @@ fun LocalHarnessScreen(
         linkRequirementEvidence = viewModel::linkRequirementEvidenceForUi,
     )
     val automationActions = LocalAutomationFeatureUiActions(
-        switchSession = { switchToSessionAndShowConversation(it) },
+        switchSession = {
+            switchToSessionAndShowConversation(it, fromSource = true).also { accepted ->
+                if (!accepted) unavailableSource()
+            }
+        },
     )
     val activeConversationState = viewModel.workSurfaceState
 
@@ -532,7 +562,7 @@ fun LocalHarnessScreen(
             activeModelProfile = activeModelProfile,
             sendFeedback = sendFeedback,
             transcriptHistory = transcriptHistory,
-            transcriptJumpTarget = diarySourceMessageId.takeIf(String::isNotBlank)?.let { messageId ->
+            transcriptJumpTarget = diarySourceMessageId.takeIf { archiveSessionId == null && it.isNotBlank() }?.let { messageId ->
                 LocalTranscriptJumpTarget(diarySourceSessionId, messageId)
             },
             onTranscriptJumpConsumed = { target ->
@@ -551,8 +581,7 @@ fun LocalHarnessScreen(
                 filesMode = LocalFilesMode.CONVERSATION
                 pushFeature(LocalFeaturePage.WORKSPACE)
             },
-            onSettingsDestinationChange = ::prepareSettingsEntry,
-            onPushFeature = ::pushFeature,
+            onConfigureModel = { openLocalModelSettings(::prepareSettingsEntry, ::pushFeature) },
             onNewSession = {
                 newSessionOpenedFromDrawer = false
                 showNewSessionMode = true
@@ -592,7 +621,9 @@ fun LocalHarnessScreen(
             onNewPersona = { showNewPersona = true },
             onPopFeature = ::popFeature,
             onSwitchSession = { sessionId, messageId ->
-                switchToSessionAndShowConversation(sessionId, sourceMessageId = messageId)
+                messageId.isNotBlank() && switchToSessionAndShowConversation(
+                    sessionId, sourceMessageId = messageId, fromSource = true,
+                )
             },
             onOpenFromDrawer = ::openFeatureFromDrawer,
             onCloseDrawer = { scope.launch { closeDrawerPromptly() } },
@@ -698,6 +729,11 @@ fun LocalHarnessScreen(
             currentSessionId = shell.sessionId,
             targetSessionId = target,
             sessions = shell.sessions,
+            onShowCurrent = {
+                archiveSessionId = null
+                resetFeatureNavigation()
+                if (drawerState.isOpen) scope.launch { closeDrawerPromptly() }
+            },
             onConsumed = onSessionRequestConsumed,
             switchSession = { switchToSessionAndShowConversation(it) },
         )
@@ -705,9 +741,6 @@ fun LocalHarnessScreen(
             android.widget.Toast.makeText(
                 context, R.string.local_session_target_missing, android.widget.Toast.LENGTH_SHORT,
             ).show()
-        } else if (target == shell.sessionId) {
-            resetFeatureNavigation()
-            if (drawerState.isOpen) scope.launch { closeDrawerPromptly() }
         }
     }
 
@@ -789,6 +822,11 @@ fun LocalHarnessScreen(
                 onSwitchSession = { sessionId ->
                     switchToSessionAndShowConversation(sessionId, fromDrawer = true)
                 },
+                readDrafts = viewModel::pendingDrafts,
+                onOpenDraft = { draft ->
+                    switchToSessionAndShowConversation(draft.sessionId, fromDrawer = true, draft = draft)
+                },
+                onDiscardDraft = viewModel::discardDraft,
                 onDeleteSessions = ::deleteSessionsAndNavigate,
                 onRenameSession = viewModel::renameSession,
                 onTogglePinSession = viewModel::toggleSessionPinned,
@@ -918,8 +956,7 @@ fun LocalHarnessScreen(
             onStart = { finishFirstLaunch() },
             onConfigureModel = {
                 finishFirstLaunch()
-                prepareSettingsEntry(SettingsDestination.MODELS)
-                pushFeature(LocalFeaturePage.SETTINGS)
+                openLocalModelSettings(::prepareSettingsEntry, ::pushFeature)
             },
         )
     } else if (syWideViewport) {
@@ -986,22 +1023,43 @@ fun LocalHarnessScreen(
     }
 
     archiveSessionId?.let { id ->
+        fun closeArchive() {
+            if (archiveSessionId != id) return
+            if (diarySourceSessionId == id) {
+                diarySourceSessionId = ""
+                diarySourceMessageId = ""
+            }
+            archiveSessionId = null
+        }
         val record = shell.sessions.firstOrNull { it.id == id && it.isArchivedRecord() }
         if (record != null) {
+            val anchor = diarySourceMessageId.takeIf { diarySourceSessionId == id && it.isNotBlank() }
             ArchivedSessionSheet(
                 sessionId = id,
                 title = sessionTitleOverrides[id] ?: record.title,
-                read = viewModel::archivedPage,
-                onDismiss = { archiveSessionId = null },
+                sourceMessageId = anchor,
+                onBrowseArchive = {
+                    diarySourceSessionId = ""
+                    diarySourceMessageId = ""
+                },
+                read = { session, cursor, query -> viewModel.archivedPage(session, cursor, query, anchor) },
+                onDismiss = ::closeArchive,
                 onNewSession = {
                     if (viewModel.createSession(LocalConversationMode.INDEPENDENT)) {
-                        archiveSessionId = null
+                        closeArchive()
                         resetFeatureNavigation()
                     }
                 },
             )
         } else if (!shell.loading) {
-            LaunchedEffect(id) { archiveSessionId = null }
+            LaunchedEffect(id) {
+                if (diarySourceSessionId == id) {
+                    android.widget.Toast.makeText(
+                        context, R.string.chat_diary_source_unavailable, android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                closeArchive()
+            }
         }
     }
     if (showNewSessionMode) {

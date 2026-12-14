@@ -85,9 +85,10 @@ internal fun TaskCard(
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     if (task.isReadOnlyArchive) return // The read-only detail has no actions or session links.
-    var confirmDelete by remember(task.id) { mutableStateOf(false) }
-    var confirmApproval by remember(task.id) { mutableStateOf(false) }
-    var actionsOpen by remember(task.id) { mutableStateOf(false) }
+    var confirmDelete by remember(task.id, task.scheduleGeneration) { mutableStateOf(false) }
+    val review = task.reviewableApproval
+    var confirmApproval by remember(task.id, task.scheduleGeneration, review) { mutableStateOf(false) }
+    var actionsOpen by remember(task.id, task.scheduleGeneration) { mutableStateOf(false) }
     val backgroundTaskLabel = stringResource(R.string.tasks_background_task)
     val scheduleLabel = taskScheduleLabel(task)
     val title = task.prompt.lineSequence().firstOrNull()?.trim()?.take(56).orEmpty()
@@ -123,10 +124,11 @@ internal fun TaskCard(
                 SyPopupMenu(
                     expanded = actionsOpen,
                     onDismiss = { actionsOpen = false },
-                    items = listOf(
+                    items = listOfNotNull(
                         SyMenuItem(stringResource(R.string.tasks_edit), FeatherIcons.Edit3, onClick = onEdit),
-                        SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = onRunNow),
-                        SyMenuItem(
+                        if (review != null || task.status == AutomationStatus.BLOCKED) null else
+                            SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = onRunNow),
+                        if (review != null || task.status == AutomationStatus.BLOCKED) null else SyMenuItem(
                             stringResource(if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume else R.string.tasks_pause),
                             FeatherIcons.Clock,
                             onClick = if (task.status == AutomationStatus.PAUSED) onResume else onPause,
@@ -212,8 +214,7 @@ internal fun TaskCard(
             }
         }
 
-        if (task.status == AutomationStatus.BLOCKED &&
-            task.lastError?.startsWith("后台任务需要人工审批：") == true) {
+        if (review != null && task.activeManualRunId == null) {
             SyButton(
                 text = stringResource(R.string.tasks_approve_resume),
                 onClick = { confirmApproval = true },
@@ -228,7 +229,7 @@ internal fun TaskCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                if (task.recurringMinutes != null && task.status != AutomationStatus.BLOCKED) {
+                if (task.recurringMinutes != null && task.status != AutomationStatus.BLOCKED && review == null) {
                     SyButton(
                         text = stringResource(
                             if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume
@@ -257,13 +258,13 @@ internal fun TaskCard(
         ) { cardContent() }
     } else cardContent()
 
-    if (confirmApproval) {
+    if (confirmApproval && review != null && task.activeManualRunId == null) {
         SyDialog(
             title = stringResource(R.string.tasks_approve_resume_title),
             onDismiss = { confirmApproval = false },
         ) {
             Text(
-                task.lastError.orEmpty().take(500),
+                review.detail.take(500),
                 style = SyType.std14.withReadingWeight(),
                 color = colors.textSecondary,
             )

@@ -43,7 +43,7 @@ internal class AutomationWorkerSettlementCoordinator(
         val updated = store.updateIf(
             id,
             predicate = {
-                ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId)
+                ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId, task.activeExecutionId)
             },
         ) { current ->
             committedNext = when {
@@ -67,6 +67,8 @@ internal class AutomationWorkerSettlementCoordinator(
                 else -> AutomationStatus.COMPLETED
             }
             current.copy(
+                activeExecutionId = null,
+                pendingApproval = null,
                 activeManualRunId = if (manualRun) null else current.activeManualRunId,
                 activeManualStartedAt = if (manualRun) null else current.activeManualStartedAt,
                 workSessionId = run.sessionId,
@@ -78,6 +80,7 @@ internal class AutomationWorkerSettlementCoordinator(
                 runReceipts = appendAutomationReceipt(
                     current.runReceipts,
                     AutomationRunReceipt(
+                        executionId = task.activeExecutionId,
                         startedAt = started,
                         finishedAt = finished,
                         status = receiptStatus,
@@ -90,18 +93,18 @@ internal class AutomationWorkerSettlementCoordinator(
                 ),
             )
         }
+        if (mayEnqueueNextAfterAutomationSettlement(manualRun, updated, committedNext) ||
+            (approvalResume && updated?.status == AutomationStatus.SCHEDULED &&
+                updated.recurringMinutes != null && usesChainedAutomationScheduling(updated) &&
+                committedNext != null)) {
+            scheduler.enqueueNextChained(id, requireNotNull(committedNext), requestedGeneration)
+        }
         if (updated != null && run.delivered) {
             maybeNotify(
                 task = updated,
                 titleRes = R.string.tasks_notification_complete,
                 sessionId = run.sessionId,
             )
-        }
-        if (mayEnqueueNextAfterAutomationSettlement(manualRun, updated, committedNext) ||
-            (approvalResume && updated?.status == AutomationStatus.SCHEDULED &&
-                updated.recurringMinutes != null && usesChainedAutomationScheduling(updated) &&
-                committedNext != null)) {
-            scheduler.enqueueNextChained(id, requireNotNull(committedNext), requestedGeneration)
         }
     }
 
@@ -114,23 +117,30 @@ internal class AutomationWorkerSettlementCoordinator(
         manualExecutionId: String?,
         sessionId: String?,
         detail: String,
+        approvalBlockSequence: Long? = null,
     ) {
         val finished = System.currentTimeMillis()
         val updated = store.updateIf(
             id,
             predicate = {
-                ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId)
+                ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId, task.activeExecutionId)
             },
         ) { current ->
             current.copy(
+                activeExecutionId = null,
                 activeManualRunId = if (manualRun) null else current.activeManualRunId,
                 activeManualStartedAt = if (manualRun) null else current.activeManualStartedAt,
-                workSessionId = sessionId ?: current.workSessionId,
+                workSessionId = if (current.pendingApproval == null) sessionId ?: current.workSessionId
+                    else current.workSessionId,
+                pendingApproval = current.approvalAfterBlock(
+                    manualRun, sessionId, approvalBlockSequence, truncateWithoutSplittingSurrogatePair(detail, 4_000),
+                ),
                 status = if (manualRun) current.status else AutomationStatus.BLOCKED,
                 lastError = truncateWithoutSplittingSurrogatePair(detail, 4_000),
                 runReceipts = appendAutomationReceipt(
                     current.runReceipts,
                     AutomationRunReceipt(
+                        executionId = task.activeExecutionId,
                         startedAt = started,
                         finishedAt = finished,
                         status = AutomationStatus.BLOCKED,
@@ -160,70 +170,28 @@ internal class AutomationWorkerSettlementCoordinator(
         detail: String,
         persistWorkSessionId: Boolean,
         receiptStatus: AutomationStatus = AutomationStatus.FAILED,
+        finalizedBlockSequence: Long? = null,
     ) {
         val finished = System.currentTimeMillis()
-        if (manualRun) {
-            val updated = store.updateIf(
-                id,
-                predicate = {
-                ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId)
-            },
-            ) { current ->
-                current.copy(
-                    activeManualRunId = null,
-                    activeManualStartedAt = null,
-                    workSessionId = if (persistWorkSessionId) sessionId else current.workSessionId,
-                    lastError = truncateWithoutSplittingSurrogatePair(detail, 4_000),
-                    runReceipts = appendAutomationReceipt(
-                        current.runReceipts,
-                        AutomationRunReceipt(
-                            startedAt = started,
-                            finishedAt = finished,
-                            status = receiptStatus,
-                            sessionId = sessionId,
-                            errorPreview = truncateWithoutSplittingSurrogatePair(detail, 320),
-                        ),
-                    ),
-                )
-            }
-            if (updated != null) {
-                maybeNotify(
-                    task = updated,
-                    titleRes = R.string.tasks_notification_failed,
-                    sessionId = sessionId,
-                )
-            }
-            return
-        }
-
         var committedNext: Long? = null
         val updated = store.updateIf(
             id,
             predicate = {
-                ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId)
+                ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId, task.activeExecutionId)
             },
         ) { current ->
-            val nextFailureStreak = current.failureStreak.saturatingIncrement()
-            val chained = usesChainedAutomationScheduling(current)
-            committedNext = if (chained) {
-                nextAnchoredAutomationRun(current, finished)
-            } else {
-                current.recurringMinutes?.let {
-                    checkedAutomationFutureMillis(finished, it, "任务周期")
-                }
+            val settled = current.failedRunSnapshot(
+                manualRun, sessionId.takeIf { persistWorkSessionId }, finalizedBlockSequence, receiptStatus, finished,
+            )
+            if (!manualRun || (current.pendingApproval?.manual == false && settled.pendingApproval == null)) {
+                committedNext = settled.nextRunAt
             }
-            current.copy(
-                workSessionId = if (persistWorkSessionId) sessionId else current.workSessionId,
-                status = when {
-                    current.recurringMinutes == null -> AutomationStatus.FAILED
-                    else -> AutomationStatus.SCHEDULED
-                },
-                nextRunAt = committedNext ?: current.nextRunAt,
+            settled.copy(
                 lastError = truncateWithoutSplittingSurrogatePair(detail, 4_000),
-                failureStreak = nextFailureStreak,
                 runReceipts = appendAutomationReceipt(
                     current.runReceipts,
                     AutomationRunReceipt(
+                        executionId = task.activeExecutionId,
                         startedAt = started,
                         finishedAt = finished,
                         status = receiptStatus,
@@ -235,15 +203,15 @@ internal class AutomationWorkerSettlementCoordinator(
         }
         if (updated == null) return
 
+        if (usesChainedAutomationScheduling(updated) && committedNext != null &&
+            updated.status == AutomationStatus.SCHEDULED) {
+            scheduler.enqueueNextChained(id, requireNotNull(committedNext), requestedGeneration)
+        }
         maybeNotify(
             task = updated,
             titleRes = R.string.tasks_notification_failed,
             sessionId = sessionId,
         )
-        if (usesChainedAutomationScheduling(updated) && committedNext != null &&
-            updated.status == AutomationStatus.SCHEDULED) {
-            scheduler.enqueueNextChained(id, requireNotNull(committedNext), requestedGeneration)
-        }
     }
 
     private suspend fun maybeNotify(

@@ -136,7 +136,7 @@ sealed interface WorkConversationUiCommand {
 }
 
 /** One active session's user-queued input, never an internal continuation or tool payload. */
-data class UiQueuedUserInput(val id: String, val preview: String)
+data class UiQueuedUserInput(val id: String, val preview: String, val editRevision: String)
 data class UiQueuedUserSnapshot(
     val identity: UiSessionIdentity?,
     val inputs: List<UiQueuedUserInput>,
@@ -145,14 +145,20 @@ data class UiQueuedUserSnapshot(
 /** Queue operations have owner identity checks and durable admission; UI receives only receipts. */
 /** Queue commands are admitted by the existing conversation owner under its session lock. */
 sealed interface UiQueuedUserCommand {
-    data class Edit(val identity: UiSessionIdentity, val messageId: String, val text: String) : UiQueuedUserCommand
+    /** Capture identity and revision when the editor opens, not when the draft is submitted. */
+    data class Edit(
+        val identity: UiSessionIdentity,
+        val messageId: String,
+        val expectedRevision: String,
+        val text: String,
+    ) : UiQueuedUserCommand
     data class Remove(val identity: UiSessionIdentity, val messageId: String) : UiQueuedUserCommand
     data class Reorder(val identity: UiSessionIdentity, val orderedIds: List<String>) : UiQueuedUserCommand
 }
 
 interface UiQueuedUserPort {
     fun snapshot(): UiQueuedUserSnapshot
-    fun edit(identity: UiSessionIdentity, messageId: String, replacement: String): UiCommandReceipt
+    fun edit(command: UiQueuedUserCommand.Edit): UiCommandReceipt
     fun remove(identity: UiSessionIdentity, messageId: String): UiCommandReceipt
     fun reorder(identity: UiSessionIdentity, orderedIds: List<String>): UiCommandReceipt
 }

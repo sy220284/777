@@ -20,4 +20,5 @@ internal data class LocalWorkAutomationResult(
     val output: String,
     val status: LocalWorkAutomationStatus = LocalWorkAutomationStatus.DELIVERED,
     val detail: String? = null,
+    val approvalBlockSequence: Long? = null,
 )

@@ -3,7 +3,11 @@ package com.labteto.dshmobile.ui.screens.local
 import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
+import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
 import com.labteto.dshmobile.local.session.LocalSessionDraftKeys
+import com.labteto.dshmobile.uicontract.UiAttachmentReceipt
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +16,105 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalSessionDraftPersistenceAndroidTest {
+    @Test fun returningWithPromptMergesAfterDiskRestoreAndNeverMovesDraftsBetweenSessions() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val suffix = UUID.randomUUID().toString()
+        val store = context.getSharedPreferences("draft-prompt-$suffix", Context.MODE_PRIVATE)
+        val id = "source-$suffix"
+        val other = "other-$suffix"
+        val pdf = LocalImportedAttachment("book.pdf", "inputs/book.pdf", "application/pdf", 42L, pdfPages = listOf(3))
+        try {
+            val old = LocalSessionDraftCache().apply {
+                attach(store)
+                putLocalDraft(id, "原稿\n  保留格式")
+                putLocalDraft(other, "另一份")
+            }
+            LocalSessionAttachmentDraftCache().apply {
+                attach(store)
+                forSession(id).add(pdf)
+                persistSession(id)
+            }
+            val saved = old.save()
+            assertTrue(saved.isEmpty()) // HOME was disposed; the original lives only on disk.
+            val handoff = listOf(id, "创建任务")
+            val recreated = LocalSessionDraftCache.restore(saved)
+            assertTrue(recreated.attachAndApplyHandoff(store, id, handoff))
+            assertFalse(recreated.attachAndApplyHandoff(store, id, emptyList()))
+            assertFalse(recreated.attachAndApplyHandoff(store, other, handoff))
+            assertEquals("创建任务\n\n原稿\n  保留格式", recreated[id])
+            val reopened = LocalSessionDraftCache().apply { attach(store) }
+            assertEquals(recreated[id], reopened[id])
+            assertEquals("另一份", reopened[other])
+            assertEquals(listOf(pdf), LocalSessionAttachmentDraftCache().apply { attach(store) }.forSession(id).toList())
+
+            // Already-mounted edits and a legacy saved editor must still win over disk.
+            reopened.putLocalDraft(id, "正在编辑")
+            assertTrue(reopened.attachAndApplyHandoff(store, id, listOf(id, "使用工具")))
+            assertEquals("使用工具\n\n正在编辑", reopened[id])
+            val legacy = LocalSessionDraftCache.restore(listOf(id, "迁移中的原稿"))
+            assertTrue(legacy.attachAndApplyHandoff(store, id, handoff))
+            assertEquals("创建任务\n\n迁移中的原稿", LocalSessionDraftCache().apply { attach(store) }[id])
+        } finally {
+            context.deleteSharedPreferences("draft-prompt-$suffix")
+        }
+    }
+
+    @Test fun oldTextAndAttachmentEditorsAreIndependentAfterReopeningAndConfirmedDiscard() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val suffix = UUID.randomUUID().toString()
+        val index = context.getSharedPreferences("draft-index-$suffix", Context.MODE_PRIVATE)
+        val store = context.getSharedPreferences("draft-files-$suffix", Context.MODE_PRIVATE)
+        val textId = "text-$suffix"
+        val fileId = "file-$suffix"
+        val emptyId = "blank-$suffix"
+        val activeId = "active-$suffix"
+        val pdf = LocalImportedAttachment("report.pdf", "inputs/report.pdf", "application/pdf", 50, pdfPages = listOf(2))
+        fun owner() = LocalPendingSessionRegistry(index, store)
+        try {
+            val original = owner()
+            listOf(textId, fileId, emptyId, activeId).forEach { original.remember(it, LocalUsageMode.WORK) }
+            LocalSessionDraftCache().apply { attach(store); putLocalDraft(textId, "只留文字") }
+            val files = LocalSessionAttachmentDraftCache().apply { attach(store) }
+            files.forSession(fileId).add(pdf)
+            files.persistSession(fileId)
+            original.releaseEmpty(emptyId, activeId) { true }
+            val recovered = owner().drafts(activeId) { false }
+            assertEquals(listOf(fileId, textId), recovered.map { it.sessionId })
+            assertEquals(listOf(pdf), LocalSessionAttachmentDraftCache().apply { attach(store) }.forSession(fileId).toList())
+            assertTrue(owner().discard(recovered.last(), activeId) { false })
+            assertEquals(null, LocalSessionDraftCache().apply { attach(store) }[textId])
+            assertEquals(listOf(fileId), owner().drafts(activeId) { false }.map { it.sessionId })
+            assertEquals(listOf(pdf), LocalSessionAttachmentDraftCache().apply { attach(store) }.forSession(fileId).toList())
+            assertFalse(owner().entries().containsKey(emptyId))
+        } finally {
+            context.deleteSharedPreferences("draft-index-$suffix")
+            context.deleteSharedPreferences("draft-files-$suffix")
+        }
+    }
+
+    @Test fun acceptedItemPersistsBeforeObserverRunsAndLateReceiptCannotReviseEitherDraft() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("attachment-handoff-test", Context.MODE_PRIVATE)
+        val a = UiSessionIdentity("first", "origin", 1, null, null)
+        val b = a.copy(sessionId = "second", activationId = "other")
+        val file = LocalImportedAttachment("file.pdf", "inputs/file.pdf", "application/pdf", 100)
+        val existing = file.copy(relativePath = "inputs/existing.pdf", pdfPages = listOf(2))
+        try {
+            assertTrue(prefs.edit().clear().commit())
+            val cache = LocalSessionAttachmentDraftCache().apply { attach(prefs) }
+            cache.forSession(b.sessionId).add(existing)
+            cache.persistSession(b.sessionId)
+            assertEquals(LocalComposerAttachmentDecision.ACCEPT,
+                cache.appendImported(a, UiAttachmentReceipt.Imported(file, a)) { a })
+            assertEquals(null, cache.appendImported(a, UiAttachmentReceipt.Imported(existing, a)) { b })
+            val reopened = LocalSessionAttachmentDraftCache().apply { attach(prefs) }
+            assertEquals(listOf(file), reopened.forSession(a.sessionId).toList())
+            assertEquals(listOf(existing), reopened.forSession(b.sessionId).toList())
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun lateComposerWritesDoNotRestoreDeletedSessionDrafts() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences(LocalSessionDraftKeys.PREFERENCES, Context.MODE_PRIVATE)

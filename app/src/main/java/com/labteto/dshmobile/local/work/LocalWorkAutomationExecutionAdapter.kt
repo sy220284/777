@@ -26,6 +26,9 @@ internal class LocalWorkAutomationExecutionAdapter @Inject constructor(
                 targetSessionId = preferredSessionId,
                 timeoutMillis = timeoutMillis,
                 recoverInterrupted = recoverInterrupted,
+                automationTrigger = kotlinx.coroutines.currentCoroutineContext()[
+                    com.labteto.dshmobile.local.runtime.LocalAutomationTrigger
+                ],
             ),
         )
         val sessionId = result.sessionId
@@ -35,6 +38,7 @@ internal class LocalWorkAutomationExecutionAdapter @Inject constructor(
             output = result.output,
             status = result.status,
             detail = result.detail,
+            approvalBlockSequence = result.approvalBlockSequence,
         )
     }
 }

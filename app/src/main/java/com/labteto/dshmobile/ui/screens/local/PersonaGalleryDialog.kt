@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -57,6 +58,8 @@ import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.rootSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -79,7 +82,7 @@ internal fun PersonaGalleryScreen(
     onDelete: suspend (String) -> Result<Unit>,
     onDeleteStory: suspend (String, String) -> Result<Unit>,
     onExport: suspend (String, PersonaTransferFormat) -> Result<PersonaTransferDocument>,
-    onImport: suspend (ByteArray, String?, String?) -> Result<PersonaGalleryEntry>,
+    onImport: suspend (ByteArray, String?, String?) -> Result<String>,
     onInstallPreset: suspend (String) -> Result<Unit>,
     onSetPortrait: suspend (String, android.net.Uri) -> Result<Unit>,
     onRemovePortrait: suspend (String) -> Result<Unit>,
@@ -177,6 +180,7 @@ internal fun PersonaGalleryScreen(
     var personaDesignSection by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(0, entryOpenVersion, selectedId)
     var showPersonaDetails by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryOpenVersion, selectedId)
     var editingStoryTitle by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryOpenVersion, selectedId, selectedStoryId)
+    var awaitingImport by rememberSaveable { mutableStateOf(false) }
     var pendingExportDocument by remember { mutableStateOf<PersonaTransferDocument?>(null) }
     var showExportFormatDialog by remember { mutableStateOf(false) }
     var confirmDiscardStoryDraft by remember(selectedId, selectedStoryId) { mutableStateOf(false) }
@@ -204,15 +208,24 @@ internal fun PersonaGalleryScreen(
     fun writePendingExport(uri: android.net.Uri?) {
         val document = pendingExportDocument
         pendingExportDocument = null
-        if (uri == null || document == null) return
+        if (document == null) {
+            if (uri != null) error = exportFailedText
+            return
+        }
+        if (uri == null) {
+            busy = false
+            return
+        }
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri, "w")?.use { output ->
-                        output.write(document.bytes)
-                    } ?: error(exportFailedText)
-                }
-            }.onFailure { error = exportFailedText }
+            try {
+                runSuspendResult {
+                    withContext(Dispatchers.IO) {
+                        document.writeExportTarget { context.contentResolver.openOutputStream(uri, "w") }
+                    }
+                }.onFailure { error = exportFailedText }
+            } finally {
+                busy = false
+            }
         }
     }
 
@@ -230,12 +243,17 @@ internal fun PersonaGalleryScreen(
     )
 
     fun requestExport(entry: PersonaGalleryEntry, format: PersonaTransferFormat) {
+        if (busy || pendingExportDocument != null) return
         showExportFormatDialog = false
         busy = true
         error = null
         scope.launch {
-            onExport(entry.id, format)
-                .onSuccess { document ->
+            var launched = false
+            try {
+                runSuspendResult {
+                    val document = onExport(entry.id, format).getOrThrow()
+                    currentCoroutineContext().ensureActive()
+                    check(document.format == format)
                     pendingExportDocument = document
                     val fileName = personaExportFileName(entry.persona.name, format)
                     when (format) {
@@ -243,34 +261,54 @@ internal fun PersonaGalleryScreen(
                         PersonaTransferFormat.MARKDOWN -> exportMarkdownDocument.launch(fileName)
                         PersonaTransferFormat.WORD -> exportWordDocument.launch(fileName)
                     }
+                    launched = true
+                }.onFailure { error = it.message ?: exportFailedText }
+            } finally {
+                if (!launched) {
+                    pendingExportDocument = null
+                    busy = false
                 }
-                .onFailure { error = it.message ?: exportFailedText }
-            busy = false
+            }
         }
     }
 
     val importDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri != null) {
-            busy = true
-            error = null
-            scope.launch {
-                val document = runCatching {
-                    withContext(Dispatchers.IO) { readPersonaShareDocument(context, uri) }
-                }.getOrElse {
-                    error = it.message ?: importFailedText
-                    busy = false
-                    return@launch
-                }
-                onImport(document.bytes, document.fileName, document.mimeType)
-                    .onSuccess { imported ->
-                        selectedId = imported.id
-                        selectedStoryId = null
-                    }
-                    .onFailure { error = it.message ?: importFailedText }
+        if (!awaitingImport) return@rememberLauncherForActivityResult
+        awaitingImport = false
+        if (uri == null) {
+            busy = false
+            return@rememberLauncherForActivityResult
+        }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                runSuspendResult {
+                    val document = withContext(Dispatchers.IO) { readPersonaShareDocument(context, uri) }
+                    val importedId = onImport(document.bytes, document.fileName, document.mimeType).getOrThrow()
+                    currentCoroutineContext().ensureActive()
+                    selectedId = importedId
+                    selectedStoryId = null
+                }.onFailure { error = it.message ?: importFailedText }
+            } finally {
                 busy = false
             }
+        }
+    }
+
+    fun requestImport() {
+        if (busy || awaitingImport) return
+        busy = true
+        awaitingImport = true
+        error = null
+        try {
+            importDocument.launch(arrayOf("application/json", "text/plain", "text/markdown", PERSONA_WORD_MIME))
+        } catch (_: Exception) {
+            awaitingImport = false
+            busy = false
+            error = importFailedText
         }
     }
 
@@ -695,16 +733,7 @@ internal fun PersonaGalleryScreen(
                         notice = null
                     },
                     onCreate = onCreate,
-                    onImport = {
-                        importDocument.launch(
-                            arrayOf(
-                                "application/json",
-                                "text/plain",
-                                "text/markdown",
-                                PERSONA_WORD_MIME,
-                            ),
-                        )
-                    },
+                    onImport = ::requestImport,
                     onInstallPreset = { presetId ->
                         busy = true
                         error = null
@@ -1004,4 +1033,10 @@ internal fun PersonaGalleryScreen(
             }
         }
     }
+}
+
+/** The chosen destination is the only write target; a failure must not reopen or replay it. */
+internal suspend fun PersonaTransferDocument.writeExportTarget(open: () -> java.io.OutputStream?) {
+    currentCoroutineContext().ensureActive()
+    checkNotNull(open()).use { it.write(bytes) }
 }

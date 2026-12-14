@@ -11,12 +11,12 @@ internal data class LocalSessionNavigationRequest(
 }
 
 /** One requested destination, retained through restore. Never perform IO or callbacks under lock. */
-internal class LocalSessionNavigationInbox {
+internal class LocalSessionNavigationInbox(private val foregroundLock: Any) {
     private var latest: LocalSessionNavigationRequest? = null
     private var pending = false
 
     fun offer(request: LocalSessionNavigationRequest) {
-        val discarded = synchronized(this) {
+        val discarded = synchronized(foregroundLock) {
             val prior = latest.takeIf { pending }
             latest = request
             pending = true
@@ -25,17 +25,21 @@ internal class LocalSessionNavigationInbox {
         discarded?.settlePreview()
     }
 
-    @Synchronized fun take(): LocalSessionNavigationRequest? {
-        if (!pending) return null
+    fun take(): LocalSessionNavigationRequest? = synchronized(foregroundLock) {
+        if (!pending) return@synchronized null
         pending = false
-        return latest
+        latest
     }
 
-    @Synchronized fun isCurrent(request: LocalSessionNavigationRequest): Boolean = latest === request
-    @Synchronized fun hasPending(): Boolean = pending
+    // Offer and the final foreground rebind must have the same linearization point.
+    // Session IDs are not tickets: a second tap on B also invalidates the earlier B.
+    fun isCurrent(request: LocalSessionNavigationRequest): Boolean =
+        synchronized(foregroundLock) { latest === request && !pending }
+
+    fun hasPending(): Boolean = synchronized(foregroundLock) { pending }
 
     fun clear() {
-        val discarded = synchronized(this) {
+        val discarded = synchronized(foregroundLock) {
             val prior = latest
             latest = null
             pending = false
@@ -45,9 +49,8 @@ internal class LocalSessionNavigationInbox {
     }
 
     fun offerIfEmpty(request: LocalSessionNavigationRequest) {
-        synchronized(this) {
-            if (!pending && (latest == null || latest === request)) {
-                latest = request
+        synchronized(foregroundLock) {
+            if (!pending && latest === request) {
                 pending = true
                 return
             }

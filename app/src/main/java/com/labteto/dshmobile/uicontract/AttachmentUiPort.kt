@@ -4,7 +4,8 @@ import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 
 data class ImportUiAttachmentCommand(val identity: UiSessionIdentity, val contentUri: String)
 sealed interface UiAttachmentReceipt {
-    data class Imported(val attachment: LocalImportedAttachment) : UiAttachmentReceipt
+    /** Echo the admitted binding; a stale copy must never be re-targeted to a new draft. */
+    data class Imported(val attachment: LocalImportedAttachment, val identity: UiSessionIdentity) : UiAttachmentReceipt
     data class Rejected(val reason: UiCommandRejection) : UiAttachmentReceipt
     data object GrantRevoked : UiAttachmentReceipt
     data class Failed(val message: String?) : UiAttachmentReceipt

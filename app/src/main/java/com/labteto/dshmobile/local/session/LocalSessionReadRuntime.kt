@@ -48,6 +48,7 @@ class LocalSessionReadRuntime @Inject internal constructor(
         sessionId: String,
         cursor: ArchivedPageCursor?,
         query: String,
+        sourceMessageId: String? = null,
     ): ArchivedPage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         access.authorizeNavigationPreview(sessionId)
         val record = requireNotNull(sessionStorage.coordinator.read(sessionId)) { "历史记录已不存在" }
@@ -60,34 +61,13 @@ class LocalSessionReadRuntime @Inject internal constructor(
         val reset = log.resetGeneration
         check(cursor == null || (cursor.epoch == epoch && cursor.reset == reset)) { "历史已更新，请重新加载" }
         val pager = LocalSessionTranscriptPager(log)
-        val raw = record.messages.ifEmpty { record.transcriptWindow }
-        var next = cursor
-        var result: List<LocalHarnessMessage>
-        do {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val start = next
-            val legacyEnd = start?.legacyEnd ?: if (start == null &&
-                record.transcriptProjectedThroughSequence == null && record.messages.isNotEmpty()
-            ) raw.size else null
-            val events = if (legacyEnd == null) pager.page(start?.events, limit = 64) else null
-            if (events == null || (start == null && events.messages.isEmpty() && events.nextCursor == null)) {
-                // Old pre-migration sessions can contain a snapshot transcript without any events.
-                val end = legacyEnd ?: raw.size
-                val from = (end - 64).coerceAtLeast(0)
-                result = raw.subList(from, end)
-                next = if (from > 0) ArchivedPageCursor(sessionId, query, epoch, reset, legacyEnd = from) else null
-            } else {
-                result = events.messages
-                next = events.nextCursor?.let { ArchivedPageCursor(sessionId, query, epoch, reset, events = it) }
-            }
-            if (query.isNotBlank()) result = result.filter {
-                it.archivedText().contains(query, ignoreCase = true) || it.speakerName.orEmpty().contains(query, ignoreCase = true)
-            }
-        } while (result.isEmpty() && next != null)
+        val page = record.readArchiveRows(cursor, query, sourceMessageId, epoch, reset) {
+            pager.page(it, limit = 64)
+        }
         check(!log.isClosed && log.resetGeneration == reset && log.historyInstanceIdentity == epoch) {
             "历史已更新，请重新加载"
         }
-        ArchivedPage(result.toList(), next)
+        page
     }
 
     internal fun previewTail(sessionId: String, limit: Int): List<LocalHarnessMessage> {
@@ -106,6 +86,57 @@ class LocalSessionReadRuntime @Inject internal constructor(
         LocalSessionTranscriptPager(
             eventLog = access.authorizedLog(sessionId),
         ).all()
+}
+
+/** Same 64-row window for event-backed archives and pre-migration snapshots. An anchor is
+ * a single row, not a text search or permission to display a substitute when it disappeared. */
+internal suspend fun LocalHarnessSession.readArchiveRows(
+    cursor: ArchivedPageCursor?,
+    query: String,
+    sourceMessageId: String?,
+    epoch: String,
+    reset: Long,
+    readEvents: (LocalTranscriptPageCursor?) -> LocalTranscriptPage,
+): ArchivedPage {
+    require(isArchivedRecord())
+    require(sourceMessageId == null || (sourceMessageId.isNotBlank() && query.isEmpty() && cursor == null))
+    val raw = messages.ifEmpty { transcriptWindow }
+    var next = cursor
+    var result: List<LocalHarnessMessage>
+    do {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        val start = next
+        val legacyEnd = start?.legacyEnd ?: if (start == null &&
+            transcriptProjectedThroughSequence == null && messages.isNotEmpty()
+        ) raw.size else null
+        val events = if (legacyEnd == null) readEvents(start?.events) else null
+        if (events == null || (start == null && events.messages.isEmpty() && events.nextCursor == null)) {
+            // Old pre-migration sessions can contain a snapshot transcript without any events.
+            val end = legacyEnd ?: raw.size
+            val from = (end - 64).coerceAtLeast(0)
+            result = raw.subList(from, end)
+            next = if (from > 0) ArchivedPageCursor(id, query, epoch, reset, legacyEnd = from) else null
+        } else {
+            result = events.messages
+            next = events.nextCursor?.let { ArchivedPageCursor(id, query, epoch, reset, events = it) }
+        }
+        val before = start?.events
+        val after = next?.events
+        if (before != null && after != null) {
+            check(after.beforeSequenceExclusive < before.beforeSequenceExclusive ||
+                (after.beforeSequenceExclusive == before.beforeSequenceExclusive &&
+                    (after.resumeMessageIndex ?: -1) < (before.resumeMessageIndex ?: -1))) {
+                "历史翻页未推进，请重新加载"
+            }
+        }
+        if (sourceMessageId != null) {
+            result = result.filter { it.id == sourceMessageId }
+            check(result.size <= 1) { "来源消息标识不唯一" }
+        } else if (query.isNotBlank()) result = result.filter {
+            it.archivedText().contains(query, ignoreCase = true) || it.speakerName.orEmpty().contains(query, ignoreCase = true)
+        }
+    } while (result.isEmpty() && next != null)
+    return ArchivedPage(result.toList(), next.takeIf { sourceMessageId == null })
 }
 
 /** Opaque continuation for explicit archive navigation; cannot be reused across sessions or queries. */

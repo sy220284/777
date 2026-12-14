@@ -46,6 +46,7 @@ import com.labteto.dshmobile.local.work.LocalAgentTeamMemberUiState
 import com.labteto.dshmobile.local.work.LocalAgentTeamTaskUiState
 import com.labteto.dshmobile.local.work.LocalAgentTeamUiState
 import com.labteto.dshmobile.local.work.LocalAgentChildUiState
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.uicontract.UiWorkAgentOperation
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.SyButton
@@ -146,7 +147,8 @@ internal fun LocalAgentTeamStatusBar(
 @Composable
 internal fun LocalAgentTeamSheet(
     team: LocalAgentTeamUiState,
-    onMemberOutput: (String) -> String,
+    identity: UiSessionIdentity?,
+    onMemberOutput: TeamOutputReader,
     onSendMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     onStopMember: suspend (String) -> LocalWorkUiActionResult,
     onStopAll: suspend () -> LocalWorkUiActionResult,
@@ -158,12 +160,17 @@ internal fun LocalAgentTeamSheet(
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val scope = rememberCoroutineScope()
     val toast = rememberSyToast()
-    var selectedMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMemberId by rememberSaveable(identity?.activationId) { mutableStateOf<String?>(null) }
+    var selectedJobId by rememberSaveable(identity?.activationId) { mutableStateOf<String?>(null) }
     var confirmStopAll by remember { mutableStateOf(false) }
     var stopAllBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(team.rebuilding, team.members.map { it.id }, selectedMemberId) {
-        if (!team.rebuilding && selectedMemberId != null && team.members.none { it.id == selectedMemberId }) {
+    LaunchedEffect(team.rebuilding, team.members.map { it.id to it.jobId }, selectedMemberId, selectedJobId) {
+        if (!team.rebuilding && selectedMemberId != null &&
+            team.members.none { it.id == selectedMemberId && it.jobId == selectedJobId }
+        ) {
             selectedMemberId = null
+            selectedJobId = null
+            toast.second("助手已移除或任务已更换，已停止读取原任务输出。")
         }
     }
 
@@ -240,29 +247,34 @@ internal fun LocalAgentTeamSheet(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
                     team.members.sortedBy(::teamMemberPriority).forEach { member ->
-                        TeamMemberRow(
-                            member = member,
-                            selected = member.id == selectedMemberId,
-                            onClick = {
-                                selectedMemberId =
-                                    if (selectedMemberId == member.id) null else member.id
-                            },
-                        )
-                        AnimatedVisibility(
-                            visible = member.id == selectedMemberId,
-                            enter = fadeIn(teamFadeSpec()) +
-                                expandVertically(animationSpec = teamRevealSpec()),
-                            exit = fadeOut(teamFadeSpec()) +
-                                shrinkVertically(animationSpec = teamRevealSpec()),
-                        ) {
-                            TeamMemberDetail(
+                        androidx.compose.runtime.key(member.id, member.jobId) {
+                            val selected = member.id == selectedMemberId && member.jobId == selectedJobId
+                            TeamMemberRow(
                                 member = member,
-                                onMemberOutput = onMemberOutput,
-                                onSendMemberMessage = onSendMemberMessage,
-                                onStopMember = onStopMember,
-                                onFeedback = toast.second,
-                                onLeadFollowup = onLeadFollowup,
+                                selected = selected,
+                                onClick = {
+                                    selectedMemberId = if (selected) null else member.id
+                                    selectedJobId = if (selected) null else member.jobId
+                                },
                             )
+                            AnimatedVisibility(
+                                visible = selected,
+                                enter = fadeIn(teamFadeSpec()) +
+                                    expandVertically(animationSpec = teamRevealSpec()),
+                                exit = fadeOut(teamFadeSpec()) +
+                                    shrinkVertically(animationSpec = teamRevealSpec()),
+                            ) {
+                                TeamMemberDetail(
+                                    member = member,
+                                    selected = selected,
+                                    outputKey = TeamOutputKey(identity, member.id, member.jobId),
+                                    onMemberOutput = onMemberOutput,
+                                    onSendMemberMessage = onSendMemberMessage,
+                                    onStopMember = onStopMember,
+                                    onFeedback = toast.second,
+                                    onLeadFollowup = onLeadFollowup,
+                                )
+                            }
                         }
                     }
                 }
@@ -483,7 +495,9 @@ private fun TeamMemberRow(
 @Composable
 private fun TeamMemberDetail(
     member: LocalAgentTeamMemberUiState,
-    onMemberOutput: (String) -> String,
+    selected: Boolean,
+    outputKey: TeamOutputKey,
+    onMemberOutput: TeamOutputReader,
     onSendMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     onStopMember: suspend (String) -> LocalWorkUiActionResult,
     onFeedback: (String) -> Unit,
@@ -495,21 +509,20 @@ private fun TeamMemberDetail(
     var draft by rememberSaveable(member.id) { mutableStateOf("") }
     var sending by remember(member.id) { mutableStateOf(false) }
     var stopping by remember(member.id) { mutableStateOf(false) }
-    var output by remember(member.jobId) { mutableStateOf("") }
-    var outputReadFailed by remember(member.jobId) { mutableStateOf(false) }
-    var outputRetry by remember(member.jobId) { mutableStateOf(0) }
+    var output by remember(outputKey) { mutableStateOf(TeamOutputState(outputKey)) }
+    var outputRetry by remember(outputKey) { mutableStateOf(0) }
 
-    // May touch durable job state; keep synchronous reads off the Compose dispatcher.
-    LaunchedEffect(member.jobId, member.activity, outputRetry) {
+    // Cancellation stops a hidden row, even while its exit animation is still mounted.
+    LaunchedEffect(selected, outputKey, member.activity, outputRetry) {
+        if (!selected) return@LaunchedEffect
         do {
             try {
-                val next = withContext(Dispatchers.IO) { onMemberOutput(member.jobId) }
-                output = next
-                outputReadFailed = false
+                val next = withContext(Dispatchers.IO) { onMemberOutput(outputKey) }
+                output = output.receive(outputKey, next)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                outputReadFailed = true
+                output = output.copy(failed = true)
             }
             if (member.activity != "running" && member.activity != "stopping") break
             delay(900)
@@ -546,8 +559,8 @@ private fun TeamMemberDetail(
                     color = colors.primary,
                 )
             }
-            TeamMemberWorksite(member, output)
-            if (outputReadFailed) {
+            if (!output.failed || output.body.isNotBlank()) TeamMemberWorksite(member, output.body)
+            if (output.failed) {
                 Text(
                     stringResource(R.string.local_team_output_read_failed),
                     style = SyType.caption11.withReadingWeight(),

@@ -6,6 +6,8 @@ import hashlib,json,os,re,shutil,subprocess,sys,urllib.request
 from device_video import DeviceVideoRecorder
 
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/ci'))
+from run_prebuilt_android_tests import PERFORMANCE, parse_results, performance_samples
 OUT=ROOT/'app/build/outputs/ui-audit';OUT.mkdir(parents=True,exist_ok=True)
 VIDEOS=OUT/'videos';VIDEOS.mkdir(exist_ok=True)
 CLASSES=[
@@ -17,6 +19,7 @@ CLASSES=[
  'com.shenyan.designsystem.components.SyLiquidRefractionAndroidTest',
  'com.shenyan.designsystem.components.ShenyanAtlasVisualCaptureTest',
  'com.labteto.dshmobile.ui.screens.local.DeviceScrollFrameAndMemoryTest',
+ 'com.labteto.dshmobile.local.DevicePerformanceBaselineTest',
  'com.shenyan.designsystem.components.MobileActionReadabilityTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceBrowseLayoutTest',
  'com.labteto.dshmobile.ui.screens.local.UiPolishInteractionRegressionTest',
@@ -26,8 +29,22 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.settings.SettingsNavigationStateRestorationTest',
  'com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest',
  'com.labteto.dshmobile.ui.audit.ContentPagesAuditTest',
+ 'com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalColdStartupRegressionTest',
+ 'com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest',
+ 'com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.tasks.AutomationArchiveScreenTest',
+ 'com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest',
+ 'com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.GalleryArchiveInteractionTest',
+ 'com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest',
+ 'com.labteto.dshmobile.ui.screens.local.V6EditingSheetReachabilityTest',
+ # Legacy scene fixture only; no retired chat entry or model request.
+ 'com.labteto.dshmobile.local.chat.ChatExpressionFreedomDeviceTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionDraftPersistenceAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalAttachmentSelectionRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest',
@@ -102,18 +119,23 @@ if os.environ.get('DSH_NATIVE_UI_PREBUILT_APKS') == '1':
  print('Verified Android device-test APKs against workflow build manifest',flush=True)
 else:
  subprocess.run(['./gradlew','--max-workers=2',':app:assembleDebug',':app:assembleDebugAndroidTest','--stacktrace','--console=plain'],cwd=ROOT,check=True)
+tested_apks=expected if os.environ.get('DSH_NATIVE_UI_PREBUILT_APKS') == '1' else {
+ str(apk.relative_to(ROOT)): hashlib.sha256(apk.read_bytes()).hexdigest() for apk in (debug,test)
+}
+(OUT/'tested-apks.json').write_text(json.dumps(tested_apks,indent=2),encoding='utf-8')
 for apk in (debug,test):checked(['adb','install','--no-streaming','-r',str(apk)])
 
+performance_outputs={}
 for name in CLASSES:
  def run_class(name=name):
   p=subprocess.run(['adb','shell','-n','am','instrument','-w','-r','-e','class',name,
     'com.sy220284.dshmobile.debug.test/androidx.test.runner.AndroidJUnitRunner'],cwd=ROOT,text=True,capture_output=True,timeout=1800 if name.endswith('SettingsPageAuditTest') else 1200 if name.endswith('ContentPagesAuditTest') else 600)
   text=p.stdout+'\n'+p.stderr
   (OUT/(name.rsplit('.',1)[1]+'.txt')).write_text(text)
-  match=re.search(r'OK \((\d+) tests?\)',text)
-  if p.returncode or not match or int(match.group(1))==0 or ('INSTRUMENTATION_STATUS: class='+name) not in text:
-   raise RuntimeError('Native class did not produce passing non-empty results: '+text[-5000:])
-  return {'class':name,'tests':int(match.group(1))}
+  if p.returncode:raise RuntimeError('Android instrumentation failed: '+text[-5000:])
+  cases=parse_results(text,[name])
+  if name in PERFORMANCE:performance_outputs[name]=text
+  return {'class':name,'tests':len(cases),'methods':[method for _,method,_,_ in cases]}
  phase(name.rsplit('.',1)[1],run_class,record=True)
  # Bundled CLI startup is a prerequisite for every subsequent Work/Agent UI
  # journey. If its real Android smoke fails, preserve its video and manifest,
@@ -133,6 +155,21 @@ for name in CLASSES:
   print('关键运行时设备验收失败，已保存日志、崩溃缓冲区与录屏，终止本次无效的后续巡检',flush=True)
   sys.exit(1)
 
+def check_performance():
+ # Coverage is separate from functional success and is not a latency threshold.
+ try:
+  def prop(key):
+   return checked(['adb','shell','-n','getprop',key]).strip()
+  api=prop('ro.build.version.sdk')
+  abi,model=prop('ro.product.cpu.abi'),prop('ro.product.model')
+  if not abi or not model:raise ValueError('设备型号或 ABI 缺失')
+  samples=performance_samples(performance_outputs,api)
+  return {'scope':'sample-coverage-only','api':api,'abi':abi,'model':model,
+          'apk_sha256':tested_apks[str(debug.relative_to(ROOT))],'scenarios':samples}
+ except (ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+  raise RuntimeError('性能采样未验证：'+str(exc)) from exc
+phase('performance-sample-coverage',check_performance)
+
 def export_components():
  return checked(['adb','pull','/sdcard/Android/data/com.sy220284.dshmobile.debug/files/ui-audit/.',str(OUT/'components')])
 phase('export-native-component-images',export_components)
@@ -151,6 +188,10 @@ def baseline():
   tag=info.get('tag_name','')
   if not re.fullmatch(r'v\d+\.\d+\.\d+-777\.\d+',tag):
    raise RuntimeError('Latest release has an unexpected tag: '+str(tag))
+  target=info.get('target_commitish')
+  if (info.get('draft') is not False or info.get('prerelease') is not False
+      or not isinstance(target,str) or not re.fullmatch(r'[0-9a-f]{40}',target)):
+   raise RuntimeError('Expected a published formal release with an exact source SHA')
   assets=[asset for asset in info.get('assets',[]) if asset.get('name')=='app-release.apk']
   if len(assets)!=1:raise RuntimeError('Latest formal release must have exactly one release APK')
   asset=assets[0]
@@ -169,15 +210,16 @@ def baseline():
   digest=published_digest.removeprefix('sha256:')
   if hashlib.sha256(release.read_bytes()).hexdigest()!=digest:
    raise RuntimeError('Release APK SHA-256 differs from published asset metadata')
-  evidence={'tag':tag,'apk_sha256':digest,'size':size,'asset_url':url}
+  evidence={'tag':tag,'target_commitish':target,'apk_sha256':digest,'size':size,'asset_url':url}
   (OUT/'baseline-release.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
   print('Verified published baseline:',json.dumps(evidence,ensure_ascii=False),flush=True)
   return checked(['python3','tools/ui/native-page-audit.py','--apk',str(release),
    '--package','com.sy220284.dshmobile','--expected-sha256',digest,
-   '--output',str(OUT/'baseline')],timeout=420)
+   '--baseline-tag',tag,'--baseline-commit',target,'--output',str(OUT/'baseline')],timeout=420)
  finally:
   release.unlink(missing_ok=True)
 phase('installed-release-page-tour',baseline,record=True)
-phase('candidate-page-tour',lambda:checked(['python3','tools/ui/native-page-audit.py','--apk',str(debug),'--package','com.sy220284.dshmobile.debug','--output',str(OUT/'candidate')],timeout=420),record=True)
+phase('candidate-page-tour',lambda:checked(['python3','tools/ui/native-page-audit.py','--apk',str(debug),'--package','com.sy220284.dshmobile.debug',
+ '--expected-sha256',tested_apks[str(debug.relative_to(ROOT))],'--output',str(OUT/'candidate')],timeout=420),record=True)
 print(json.dumps(summary,ensure_ascii=False,indent=2),flush=True)
 sys.exit(0 if all(item['passed'] for item in summary) else 1)

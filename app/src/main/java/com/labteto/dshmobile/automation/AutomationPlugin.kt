@@ -149,6 +149,7 @@ class AutomationPlugin(
                         appendLine("recorded_status=${task.status}")
                     } else {
                         appendLine("status=${task.status}")
+                        appendLine("schedule_generation=${task.scheduleGeneration}")
                         appendLine("next_run_at=${task.nextRunAt}")
                     }
                     appendLine("recurring_minutes=${task.recurringMinutes ?: 0}")
@@ -160,13 +161,17 @@ class AutomationPlugin(
         register(
             context,
             name = "cancel_scheduled_task",
-            description = "取消并删除 Android 后台 Harness 任务",
-            properties = mapOf("id" to "string"),
-            required = setOf("id"),
+            description = "取消并删除列表中已确认的后台任务。须提供同一条记录的 id 和 schedule_generation",
+            properties = automationCancellationFields,
+            required = automationCancellationFields.keys,
             access = ToolAccess.SESSION_WRITE,
             approval = ToolApprovalPolicy.ALWAYS,
         ) { input ->
-            scheduler.cancelTask(input.required("id")).toString()
+            val generation = requireCancellationGeneration(input["schedule_generation"])
+            check(scheduler.cancelTask(input.required("id"), generation)) {
+                "任务已变更或无法删除，请重新查看列表并确认目标"
+            }
+            "true"
         }
         context.capabilities.register(
             com.labteto.dshmobile.harness.capability.CapabilityDescriptor("android-scheduler"),

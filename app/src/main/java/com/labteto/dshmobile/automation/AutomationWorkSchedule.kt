@@ -6,7 +6,10 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 
 /** New/edited typed schedules use one anchored calendar/interval engine. */
 internal fun automationDispatchPolicy(
@@ -33,12 +36,20 @@ internal fun usesChainedAutomationScheduling(task: AutomationTask): Boolean =
 internal fun automationWorkName(id: String, generation: Long): String =
     if (generation == 0L) "harness-automation-$id" else "harness-automation-$id-g$generation"
 
+/** Distinct work names let a settled chain arm the next tick without cancelling itself.
+ * One-offs and legacy periodic work retain their existing names and WorkManager types. */
+internal fun automationDeliveryName(task: AutomationTask): String =
+    if (usesChainedAutomationScheduling(task)) {
+        "harness-automation-tick:${task.id}:${task.scheduleGeneration}:${task.nextRunAt}"
+    } else automationWorkName(task.id, task.scheduleGeneration)
+
 internal fun enqueueAutomationOneTime(
     workManager: WorkManager,
     id: String,
     generation: Long,
     runAt: Long,
     policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
+    deliveryName: String = automationWorkName(id, generation),
 ) {
     val request = OneTimeWorkRequestBuilder<HarnessAutomationWorker>()
         .setInitialDelay((runAt - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
@@ -46,11 +57,12 @@ internal fun enqueueAutomationOneTime(
             Data.Builder()
                 .putString(HarnessAutomationScheduler.KEY_TASK_ID, id)
                 .putLong(HarnessAutomationScheduler.KEY_SCHEDULE_GENERATION, generation)
+                .putLong(HarnessAutomationScheduler.KEY_SCHEDULED_FOR, runAt)
                 .build(),
         )
         .addTag(HarnessAutomationScheduler.WORK_TAG)
         .build()
-    workManager.enqueueUniqueWork(automationWorkName(id, generation), policy, request)
+    workManager.enqueueUniqueWork(deliveryName, policy, request)
 }
 
 internal fun enqueueAutomationPeriodic(
@@ -89,10 +101,11 @@ internal fun reconcileAutomationSchedules(
 ) {
     val tasks = store.list()
     for (name in retiredAutomationWorkNames(tasks)) workManager.cancelUniqueWork(name)
+    for (task in tasks) reconcileQueuedManualClaim(task, store, workManager)
     tasks.asSequence()
         .filter { !it.isReadOnlyArchive && it.status == AutomationStatus.SCHEDULED }
         .forEach { task ->
-            val runAt = task.nextRunAt.coerceAtLeast(System.currentTimeMillis())
+            val runAt = task.nextRunAt // Delay is clamped separately; identity is never changed on startup.
             if (usesChainedAutomationScheduling(task) || task.recurringMinutes == null) {
                 enqueueAutomationOneTime(
                     workManager,
@@ -100,6 +113,7 @@ internal fun reconcileAutomationSchedules(
                     task.scheduleGeneration,
                     runAt,
                     ExistingWorkPolicy.KEEP,
+                    automationDeliveryName(task),
                 )
             } else {
                 enqueueAutomationPeriodic(
@@ -111,6 +125,23 @@ internal fun reconcileAutomationSchedules(
                 )
             }
         }
+}
+
+/** A process may stop between recording a manual claim and enqueueing it. Only a
+ * confirmed missing/terminal request that has NOT started can release that exact claim. */
+private fun reconcileQueuedManualClaim(task: AutomationTask, store: AutomationStore, manager: WorkManager) {
+    val id = task.activeManualRunId ?: return
+    if (task.isReadOnlyArchive || task.activeManualStartedAt != null || task.activeExecutionId != null) return
+    val uuid = runCatching { UUID.fromString(id) }.getOrNull() ?: return
+    val lookup = manager.getWorkInfoById(uuid)
+    lookup.addListener({
+        val info = runCatching { lookup.get() }.getOrElse { return@addListener }
+        if (info == null || info.state.isFinished) {
+            store.compensateManualEnqueueFailure(
+                task.id, task.scheduleGeneration, id, "上次手动请求没有开始执行，请重新确认",
+            )
+        }
+    }, Dispatchers.IO.asExecutor())
 }
 
 /** Retire scheduled and both manual request generations without touching the persisted task.

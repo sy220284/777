@@ -4,6 +4,8 @@
     <string name="local_archived_session_title">历史记录</string>
     <string name="local_archived_session_hint">这段记录已归档，只能查看和搜索。新会话不会带入这里的内容。</string>
     <string name="local_archived_session_new">新建会话</string>
+    <string name="local_archived_diary_source">日记来源消息</string>
+    <string name="local_archived_browse_all">浏览完整归档</string>
     <string name="local_archived_session_search">搜索历史消息</string>
     <string name="local_archived_session_earlier">查看更早的消息</string>
     <string name="local_archived_session_failure">暂时无法读取这段历史，原记录已保留。</string>

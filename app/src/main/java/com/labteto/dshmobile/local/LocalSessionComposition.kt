@@ -4,12 +4,14 @@ import com.labteto.dshmobile.local.persistence.LocalHarnessPreferences
 import android.content.Context
 import com.labteto.dshmobile.harness.session.ConversationHandoffBuilder
 import com.labteto.dshmobile.local.interaction.LocalApprovalPreferences
+import com.labteto.dshmobile.local.model.hasOnlyModelSelections
 import com.labteto.dshmobile.local.model.recordLocalModelSelection
 import com.labteto.dshmobile.local.runtime.MAX_HANDOFF_CHARS
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionStorageRuntime
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalSessionLifecyclePort
+import com.labteto.dshmobile.local.session.LocalPendingDraft
 import com.labteto.dshmobile.local.session.LocalPendingSessionRegistry
 import com.labteto.dshmobile.local.work.LocalWorkComposition
 import com.labteto.dshmobile.local.work.LocalWorkRunRegistry
@@ -53,6 +55,7 @@ internal class LocalSessionComposition @Inject constructor(
         scope = scope,
         state = runtimeStateStore.projection,
         transitionMutex = transitionMutex,
+        navigationInbox = LocalSessionNavigationInbox(runtimeStateStore.foregroundRunHandle.lock),
         jobs = runtimeStateStore.jobManager,
         sessionCoordinator = sessionStorage.coordinator,
         pendingSessions = pendingSessions,
@@ -86,6 +89,7 @@ internal class LocalSessionComposition @Inject constructor(
         cancelWorkRunsAndJoin = { sessionIds -> cancelWorkRunsAndJoin(sessionIds) },
         resetModelHistory = { runtimeStateStore.foregroundRunHandle.modelHistory.reset() },
         persist = { loader.persistCurrent() },
+        hasNoEditorWork = { id -> sessionStorage.eventLogs.get(id).hasOnlyModelSelections() },
         loadSession = { id, current -> loader.loadSession(id, canPublish = current) },
         restartInterruptedSafeJobs = workComposition::schedulePersistentRecovery,
         startNextQueuedTurnIfIdle = wake::startNextIfIdle,
@@ -105,6 +109,8 @@ internal class LocalSessionComposition @Inject constructor(
     override fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>?): Boolean =
         coordinator.switchSession(sessionId, settled)
 
+    override suspend fun pendingDrafts() = coordinator.pendingDrafts()
+    override suspend fun discardDraft(draft: LocalPendingDraft) = coordinator.discardDraft(draft)
     override suspend fun deleteSessionIds(ids: Set<String>): Set<String> = coordinator.deleteSessionIds(ids)
 
     private suspend fun cancelWorkRunsAndJoin(sessionIds: Set<String>) {

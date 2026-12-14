@@ -3,7 +3,11 @@ package com.labteto.dshmobile
 import android.app.UiModeManager
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,11 +16,15 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import com.labteto.dshmobile.connection.HostsStore
 import com.labteto.dshmobile.connection.ThemePreferenceValues
+import com.labteto.dshmobile.local.LocalStartupPhase
 import com.labteto.dshmobile.local.presentation.ChatGptSettingsController
+import com.labteto.dshmobile.local.runtime.LocalRuntimeKernel
 import com.labteto.dshmobile.notify.DshNotifications
 import com.labteto.dshmobile.ui.AppRoot
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import javax.inject.Provider
 import javax.inject.Inject
 
 // 朝夕 E8.17 独立界面未进入现行功能树；当前唯一启动入口由 V6 原生页面接管。
@@ -24,7 +32,8 @@ import javax.inject.Inject
 class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var hostsStore: HostsStore
-    @Inject lateinit var chatGptAccounts: ChatGptSettingsController
+    @Inject lateinit var runtimeKernel: LocalRuntimeKernel
+    @Inject lateinit var chatGptAccounts: Provider<ChatGptSettingsController>
     @Inject lateinit var notifications: DshNotifications
 
     private val requestedLocalSession = mutableStateOf<String?>(null)
@@ -50,8 +59,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Account reconciliation depends on the session owner. Collection stops on pause,
+        // without cancelling process initialization or consuming a pending notification.
+        lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                runtimeKernel.startup.first { it == LocalStartupPhase.READY }
+                chatGptAccounts.get().refresh()
+            }
+        }
         setContent {
+            val startup by runtimeKernel.startup.collectAsStateWithLifecycle()
             AppRoot(
+                startup = startup,
+                retryStorage = runtimeKernel::retryStorage,
                 requestedLocalSessionId = requestedLocalSession.value,
                 onLocalSessionRequestConsumed = {
                     requestedLocalSession.value = null
@@ -61,11 +81,6 @@ class MainActivity : AppCompatActivity() {
         }
         // Permission is requested by an explicit user action in Settings,
         // after an explanation, rather than interrupting first launch.
-    }
-
-    override fun onResume() {
-        super.onResume()
-        lifecycleScope.launch { chatGptAccounts.refresh() }
     }
 
     private fun notificationLocalSession(intent: Intent): String? =

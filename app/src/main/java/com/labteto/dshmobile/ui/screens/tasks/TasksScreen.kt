@@ -146,6 +146,7 @@ private fun WorkTasksScreen(
     }
     var createMenuOpen by rememberSaveable { mutableStateOf(false) }
     val editingTaskIdState = rememberSaveable { mutableStateOf<String?>(null) }
+    val editingGenerationState = rememberSaveable { mutableStateOf<Long?>(null) }
     val promptState = rememberSaveable { mutableStateOf("") }
     val cadenceState = rememberSaveable { mutableStateOf(AutomationCadence.ONCE) }
     val firstRunAtState = rememberSaveable {
@@ -156,6 +157,7 @@ private fun WorkTasksScreen(
     val createErrorState = rememberSaveable { mutableStateOf<String?>(null) }
     val editorState = TaskEditorStateRefs(
         editingTaskId = editingTaskIdState,
+        editingGeneration = editingGenerationState,
         prompt = promptState,
         cadence = cadenceState,
         firstRunAt = firstRunAtState,
@@ -166,6 +168,7 @@ private fun WorkTasksScreen(
     fun resetEditor() {
         showCreate = false
         editingTaskIdState.value = null
+        editingGenerationState.value = null
         promptState.value = ""
         cadenceState.value = AutomationCadence.ONCE
         firstRunAtState.value = System.currentTimeMillis() + 60L * 60_000L
@@ -180,6 +183,7 @@ private fun WorkTasksScreen(
     fun startEdit(task: AutomationTask) {
         if (task.isReadOnlyArchive) return
         editingTaskIdState.value = task.id
+        editingGenerationState.value = task.scheduleGeneration
         promptState.value = task.prompt
         cadenceState.value = cadenceForTask(task)
         firstRunAtState.value = maxOf(
@@ -341,13 +345,13 @@ private fun WorkTasksScreen(
                             TaskCard(
                                 task = selectedTask,
                                 enabled = selectedTask.id !in state.busyIds,
-                                onCancel = { viewModel.cancel(selectedTask.id) },
-                                onPause = { viewModel.pause(selectedTask.id) },
-                                onResume = { viewModel.resume(selectedTask.id) },
-                                onRunNow = { viewModel.runNow(selectedTask.id) },
+                                onCancel = { viewModel.cancel(selectedTask) },
+                                onPause = { viewModel.pause(selectedTask) },
+                                onResume = { viewModel.resume(selectedTask) },
+                                onRunNow = { viewModel.runNow(selectedTask) },
                                 onEdit = { startEdit(selectedTask) },
                                 onOpenSession = onOpenSession,
-                                onApproveBlocked = { viewModel.approveBlocked(selectedTask.id) },
+                                onApproveBlocked = { viewModel.approveBlocked(selectedTask) },
                             )
                         }
                         else -> Column(

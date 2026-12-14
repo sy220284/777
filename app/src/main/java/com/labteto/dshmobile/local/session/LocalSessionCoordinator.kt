@@ -43,6 +43,7 @@ internal data class LocalSessionTranscriptRestore(
     val index: LocalTranscriptRuntimeIndex,
     val projectedThroughSequence: Long,
     val needsPersist: Boolean,
+    val replayHead: LocalSessionReplayHead,
 )
 
 /**
@@ -121,21 +122,8 @@ internal class LocalSessionCoordinator(
                 .takeLast(runtimeWindowMessages)
             else -> stored.messages.takeLast(runtimeWindowMessages)
         }
-        val durableLatest = eventLog.latestSequence()
-        if (cursor < -1L || cursor > durableLatest) {
-            throw SessionProjectionCursorAheadException(
-                "会话投影游标 $cursor 超出事件日志末尾 $durableLatest；已停止自动恢复以保护历史",
-            )
-        }
-        // During a cold session switch, tool/step/ledger events can vastly
-        // outnumber visible transcript updates. Decode only visible candidates.
-        val tailEvents = eventLog.visibleTranscriptEventsAfter(cursor)
-        val projected = projectSessionTranscriptTail(
-            snapshotMessages = baseWindow,
-            events = tailEvents,
-            sequenceExclusive = cursor,
-            maxMessages = runtimeWindowMessages,
-        )
+        val head = eventLog.replayHead()
+        requireSessionSnapshotCursorsWithinLog(stored, head.through)
         val indexBase = when {
             migration != null -> migration.index
             stored.transcriptIndex.totalMessageCount > 0L -> stored.transcriptIndex
@@ -143,35 +131,19 @@ internal class LocalSessionCoordinator(
             stored.transcriptWindow.isNotEmpty() -> buildLocalTranscriptRuntimeIndex(stored.transcriptWindow)
             else -> LocalTranscriptRuntimeIndex()
         }
-        // A malformed visible event stops transcript replay. Keep its event
-        // and later candidates out of the derived index as well.
-        val projectedIndex = projectLocalTranscriptRuntimeIndexTail(
-            snapshot = indexBase,
-            events = tailEvents.takeWhile { it.sequence <= projected.projectedThroughSequence },
-            sequenceExclusive = cursor,
-        ).copy(
-            // Old builds could persist false forever. Current edit/variant actions validate the
-            // actual active transcript at use time, so old storage must not disable them.
-            branchingEligible = true,
-        )
-        // Mark every already committed event through the stable pre-query high
-        // watermark as considered, including the invisible events skipped by
-        // SQL. Never advance past a visible event actually projected.
-        val replayedThrough = safeTranscriptReplayHighWatermark(
-            projectedThrough = projected.projectedThroughSequence,
-            latestCandidateSequence = tailEvents.lastOrNull()?.sequence ?: cursor,
-            durableLatest = durableLatest,
-        )
+        val restored = eventLog.replayTranscriptWindow(head, cursor, baseWindow, indexBase, runtimeWindowMessages)
+        eventLog.requireCurrentReplay(head)
         return LocalSessionTranscriptRestore(
-            messages = projected.messages,
-            index = projectedIndex,
-            projectedThroughSequence = replayedThrough,
+            messages = restored.window,
+            index = restored.index,
+            projectedThroughSequence = restored.projectedThroughSequence,
             needsPersist = migration != null ||
                 legacyBaseline != null ||
                 stored.messages.isNotEmpty() ||
-                stored.transcriptWindow != projected.messages ||
-                stored.transcriptIndex != projectedIndex ||
-                replayedThrough != stored.transcriptProjectedThroughSequence,
+                stored.transcriptWindow != restored.window ||
+                stored.transcriptIndex != restored.index ||
+                restored.projectedThroughSequence != stored.transcriptProjectedThroughSequence,
+            replayHead = head,
         )
     }
 
@@ -182,4 +154,25 @@ internal class LocalSessionCoordinator(
         const val LEGACY_TRANSCRIPT_PROJECTION_BASELINE_EVENT =
             "session/transcript-projection-baseline"
     }
+}
+
+/** No cursor or index escapes this fold until the complete ordered stream validates. */
+internal fun LocalSessionEventLog.replayTranscriptWindow(
+    head: LocalSessionReplayHead,
+    cursor: Long,
+    baseWindow: List<LocalHarnessMessage>,
+    baseIndex: LocalTranscriptRuntimeIndex,
+    windowSize: Int,
+): LocalTranscriptSnapshotMigration = withReplayPages(head, cursor, types = null) { pages ->
+    var lastCandidate = cursor
+    val ordered = pages.onEach { lastCandidate = it.last().sequence }.flatten()
+    val projected = projectOrderedSessionTranscriptTail(baseWindow, ordered, cursor, windowSize, baseIndex = baseIndex)
+    check(projected.projectedThroughSequence == lastCandidate) { "会话投影不完整，已停止恢复并保留原记录" }
+    LocalTranscriptSnapshotMigration(
+        window = projected.messages,
+        index = checkNotNull(projected.index).copy(branchingEligible = true),
+        projectedThroughSequence = safeTranscriptReplayHighWatermark(
+            projected.projectedThroughSequence, lastCandidate, head.through,
+        ),
+    )
 }

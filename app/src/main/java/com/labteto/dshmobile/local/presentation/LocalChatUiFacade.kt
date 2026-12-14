@@ -3,15 +3,11 @@ package com.labteto.dshmobile.local.presentation
 import com.labteto.dshmobile.local.chat.ChatCharacterState
 import com.labteto.dshmobile.local.chat.ChatContextState
 import com.labteto.dshmobile.local.chat.visibleStoryStages
-import com.labteto.dshmobile.local.chat.ChatDiaryEntry
 import com.labteto.dshmobile.local.chat.ChatPersonaGalleryStore
 import com.labteto.dshmobile.local.chat.PersonaAutoFillService
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaGalleryPreparedImport
 import com.labteto.dshmobile.local.chat.PersonaGallerySaveOutcome
 import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.chat.PersonaTransferDocument
-import com.labteto.dshmobile.local.chat.PersonaTransferFormat
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,13 +39,6 @@ class LocalChatUiFacade @Inject constructor(
     internal fun renameStory(id: String, storyId: String, title: String) = gallery.renameStory(id, storyId, title)
     internal fun deleteHistoryMessage(id: String, storyId: String, messageKey: String) =
         gallery.deleteHistoryMessage(id, storyId, messageKey)
-
-    internal fun exportPersonaDocument(id: String, format: PersonaTransferFormat, diaryEntries: List<ChatDiaryEntry>): PersonaTransferDocument =
-        gallery.exportPersonaDocument(id, format, diaryEntries)
-    internal fun preparePersonaDocumentImport(bytes: ByteArray, fileName: String?, mimeType: String?): PersonaGalleryPreparedImport =
-        gallery.preparePersonaDocumentImport(bytes, fileName, mimeType)
-    internal fun commitPersonaDocumentImport(prepared: PersonaGalleryPreparedImport): PersonaGalleryEntry =
-        gallery.commitPersonaDocumentImport(prepared)
 
     internal suspend fun autoFillPersona(
         model: String,

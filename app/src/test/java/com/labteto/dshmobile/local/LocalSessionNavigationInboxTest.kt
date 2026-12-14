@@ -9,7 +9,7 @@ import org.junit.Test
 
 class LocalSessionNavigationInboxTest {
     @Test fun replacedAndDiscardedRequestsAlwaysReleaseOnlyTheirOwnPreview() {
-        val inbox = LocalSessionNavigationInbox()
+        val inbox = LocalSessionNavigationInbox(Any())
         val first = LocalSessionNavigationRequest("B", CompletableDeferred())
         val newer = LocalSessionNavigationRequest("B", CompletableDeferred())
         inbox.offer(first)
@@ -26,7 +26,7 @@ class LocalSessionNavigationInboxTest {
 
     @Test
     fun supersededSlowRestoreCannotPublishEvenWhenTheNextDestinationIsInvalid() {
-        val inbox = LocalSessionNavigationInbox()
+        val inbox = LocalSessionNavigationInbox(Any())
         val slow = LocalSessionNavigationRequest("slow", CompletableDeferred())
         inbox.offer(slow)
         val restoring = requireNotNull(inbox.take())
@@ -43,7 +43,7 @@ class LocalSessionNavigationInboxTest {
 
     @Test
     fun tappingTheSameDestinationAgainStillSupersedesThePreviousActivation() {
-        val inbox = LocalSessionNavigationInbox()
+        val inbox = LocalSessionNavigationInbox(Any())
         inbox.offer(LocalSessionNavigationRequest("same"))
         val old = requireNotNull(inbox.take())
         inbox.offer(LocalSessionNavigationRequest("same"))
@@ -55,13 +55,16 @@ class LocalSessionNavigationInboxTest {
 
     @Test
     fun failedStaleRetryCannotOverwriteNewerTapAndDeleteClearsQueue() {
-        val inbox = LocalSessionNavigationInbox()
+        val inbox = LocalSessionNavigationInbox(Any())
         val old = LocalSessionNavigationRequest("old")
         inbox.offer(LocalSessionNavigationRequest("work"))
         inbox.offerIfEmpty(old)
         assertEquals(LocalSessionNavigationRequest("work"), inbox.take())
         inbox.offer(old)
+        val taken = requireNotNull(inbox.take())
         inbox.clear()
+        inbox.offerIfEmpty(taken)
+        assertFalse(inbox.isCurrent(taken))
         assertEquals(false, inbox.hasPending())
         assertNull(inbox.take())
     }

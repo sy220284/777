@@ -9,6 +9,7 @@ internal data class LocalAutomationRunResult(
     val output: String,
     val status: LocalAutomationRunStatus = LocalAutomationRunStatus.DELIVERED,
     val detail: String? = null,
+    val approvalBlockSequence: Long? = null,
     val nextRunAtHint: Long? = null,
     val waitingForUserReply: Boolean = false,
 ) {

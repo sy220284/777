@@ -39,20 +39,19 @@ internal fun migrateLegacyTranscriptSnapshot(
 
     val existingCompletion = eventLog.latest(LOCAL_TRANSCRIPT_MIGRATION_COMPLETE_EVENT)
     if (existingCompletion != null) {
-        val rebuilt = LocalSessionTranscriptPager(eventLog).all()
-        return@withWriterLease LocalTranscriptSnapshotMigration(
-            window = rebuilt.takeLast(boundedWindow),
-            index = buildLocalTranscriptRuntimeIndex(rebuilt),
-            projectedThroughSequence = eventLog.latestSequence(),
+        val baseline = eventLog.latest(LOCAL_TRANSCRIPT_MIGRATION_BASELINE_EVENT, existingCompletion.sequence)
+        check(baseline != null && baseline.sequence == existingCompletion.data.longValue("baseline_sequence")) {
+            "原始迁移基线不完整，已停止恢复并保留原记录"
+        }
+        return@withWriterLease eventLog.replayTranscriptWindow(
+            eventLog.replayHead(), baseline.sequence, emptyList(), LocalTranscriptRuntimeIndex(), boundedWindow,
         )
     }
 
     val source = session.transcriptProjectedThroughSequence?.let { cursor ->
-        projectSessionTranscriptTail(
-            snapshotMessages = session.messages,
-            events = eventLog.snapshotAfter(cursor),
-            sequenceExclusive = cursor,
-        ).messages
+        eventLog.withReplayPages(eventLog.replayHead(), cursor, types = null) { pages ->
+            projectOrderedSessionTranscriptTail(session.messages, pages.flatten(), cursor).messages
+        }
     } ?: session.messages
     val chunkCount = chunkCount(source.size, boundedChunk)
     val resumable = findResumableLegacyMigration(

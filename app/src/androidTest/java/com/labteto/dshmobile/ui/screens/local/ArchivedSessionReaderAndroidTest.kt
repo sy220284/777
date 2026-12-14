@@ -17,6 +17,30 @@ import org.junit.Test
 class ArchivedSessionReaderAndroidTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun diarySourceNeverSubstitutesTheLatestTextOrOffersAnActionOnTheOldRecord() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        var browsed = false
+        compose.setContent {
+            DshTheme {
+                ArchivedSessionSheet(
+                    sessionId = "old", title = "历史",
+                    sourceMessageId = "source",
+                    read = { _, _, _ ->
+                        ArchivedPage(listOf(LocalHarnessMessage("different", "user", "不是来源", createdAt = 1L)), null)
+                    },
+                    onBrowseArchive = { browsed = true },
+                    onDismiss = {},
+                    onNewSession = { error("source view must stay inert") },
+                )
+            }
+        }
+        compose.onNodeWithText(ctx.getString(R.string.chat_diary_source_unavailable)).assertExists()
+        compose.onNodeWithText("不是来源").assertDoesNotExist()
+        compose.onNodeWithText(ctx.getString(R.string.local_archived_session_new)).assertDoesNotExist()
+        compose.onNodeWithText(ctx.getString(R.string.local_archived_browse_all)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(true, browsed) }
+    }
+
     @Test fun pagingHistoryDoesNotStartOrActivateASession() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val opened = mutableListOf<String>()

@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebhookResultRetentionTest {
+    @Test fun lateCancellationOnlySettlesTheOriginalQueueOnce() {
+        val store = WebhookResultStore(preferences(linkedMapOf()), Json)
+        for (status in WebhookRunStatus.entries) {
+            store.update("request", status)
+            store.cancelQueued("request", "first")
+            store.cancelQueued("request", "second")
+            val actual = requireNotNull(store.get("request"))
+            if (status == WebhookRunStatus.QUEUED) {
+                assertEquals(WebhookRunStatus.CANCELLED, actual.status)
+                assertEquals("first", actual.error)
+            } else {
+                assertEquals(status, actual.status)
+                assertNull(actual.error)
+            }
+        }
+    }
+
     @Test fun completedTrafficNeverDeletesAnOlderActiveExecutionReceipt() {
         val values = linkedMapOf<String, String>()
         val store = WebhookResultStore(preferences(values), Json)

@@ -11,6 +11,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalWorkAutomationSessionTest {
+    @Test fun localStartupTimeoutIsSettleableButCallerCancellationStillPropagates() = runTest {
+        val timeout = runCatching { awaitWorkAutomationReady { true } }.exceptionOrNull()
+        assertTrue("任务准备超时必须走普通失败回执，不得当作调用者取消：$timeout", timeout is IllegalStateException &&
+            timeout !is kotlinx.coroutines.CancellationException)
+        val cancelled = runCatching {
+            kotlinx.coroutines.withTimeout(100L) { awaitWorkAutomationReady { true } }
+        }.exceptionOrNull()
+        assertTrue(cancelled is kotlinx.coroutines.TimeoutCancellationException)
+        var loading = true
+        awaitWorkAutomationReady { loading.also { loading = false } }
+        assertFalse(loading)
+    }
+
     @Test fun newIdentityIsReadableAfterColdReopenBeforeExecutionStarts() = runTest {
         val root = kotlin.io.path.createTempDirectory("automation-identity-").toFile()
         try {

@@ -18,6 +18,39 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SqliteSessionEventDatabaseAndroidTest {
+    @Test fun replayPagesStopAtTheSampledGenerationAndExcludeLaterCommits() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "sqlite-replay-${UUID.randomUUID()}.db"
+        try {
+            SqliteSessionEventDatabase(context, Json, name).use { db ->
+                val log = LocalSessionEventLog(context.getDatabasePath(name), Json, sessionId = "test", sqlite = db)
+                repeat(3) {
+                    List(SESSION_REPLAY_PAGE_SIZE) { index ->
+                        "plan/mode" to buildJsonObject { put("active", index % 2 == 0) }
+                    }.chunked(128).forEach { batch -> db.appendBatch("test", batch) }
+                }
+                val head = log.replayHead()
+                val seen = mutableListOf<Long>()
+                log.withReplayPages(head, -1L, setOf("plan/mode")) { pages ->
+                    pages.forEachIndexed { index, page ->
+                        assertEquals(SESSION_REPLAY_PAGE_SIZE, page.size)
+                        if (index == 0) log.append("plan/mode", buildJsonObject { put("active", false) })
+                        seen += page.map { it.sequence }
+                    }
+                }
+                assertEquals((0L..head.through).toList(), seen)
+                assertTrue(runCatching { log.requireCurrentReplay(head) }.isFailure)
+                val changed = log.replayHead()
+                assertEquals(listOf(changed.through), log.withReplayPages(changed, head.through, setOf("plan/mode")) {
+                    it.flatten().map { event -> event.sequence }.toList()
+                })
+                db.clearSession("test")
+                assertNotEquals(changed.instance, log.replayHead().instance)
+                assertTrue(runCatching { log.requireCurrentReplay(changed) }.isFailure)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun fileProjectionStreamsOnlyItsTypesAndResumesAfterItsWatermark() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "sqlite-file-projection-${UUID.randomUUID()}.db"
@@ -155,9 +188,9 @@ class SqliteSessionEventDatabaseAndroidTest {
                 ).single().sequence)
                 assertEquals(163L, db.latestSequence("history"))
                 assertEquals(listOf(0L, 161L, 162L, 163L),
-                    db.visibleEventsAfter("history", -1L).map { it.sequence })
+                    db.replayPage("history", -1L, 163L, types = null).map { it.sequence })
                 assertEquals(listOf(161L, 162L, 163L),
-                    db.visibleEventsAfter("history", 0L).map { it.sequence })
+                    db.replayPage("history", 0L, 163L, types = null).map { it.sequence })
             }
         } finally {
             context.deleteDatabase(name)

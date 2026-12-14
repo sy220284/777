@@ -42,6 +42,7 @@ class HarnessAutomationScheduler @Inject constructor(
 
     private fun cancelCapturedWork(task: AutomationTask) {
         workManager.cancelUniqueWork(workName(task.id, task.scheduleGeneration))
+        if (usesChainedAutomationScheduling(task)) workManager.cancelUniqueWork(automationDeliveryName(task))
         workManager.cancelUniqueWork(manualWorkName(task.id, task.scheduleGeneration))
         // Retire pre-migration manual work without touching new generation-scoped requests.
         workManager.cancelUniqueWork(manualWorkName(task.id))
@@ -123,37 +124,26 @@ class HarnessAutomationScheduler @Inject constructor(
             }.use { output -> output.write(bytes) }
         }
 
-    fun pauseTask(id: String): Boolean {
-        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
-        // Pausing a blocked Work task and then resuming it would bypass the
-        // single-call approval fence and replay the prompt from the beginning.
-        if (task.status == AutomationStatus.BLOCKED) return false
-        if (task.status == AutomationStatus.PAUSED) return true
-        require(task.scheduleGeneration < Long.MAX_VALUE) { "自动任务排程 generation 已耗尽" }
-        val paused = store.updateIf(
-            id,
-            predicate = { it.scheduleGeneration == task.scheduleGeneration },
-        ) {
-            it.copy(
-                status = AutomationStatus.PAUSED,
-                scheduleGeneration = it.scheduleGeneration + 1L,
-            )
+    fun pauseTask(id: String, expectedGeneration: Long): Boolean {
+        val task = store.get(id)?.takeIf { it.scheduleGeneration == expectedGeneration } ?: return false
+        val paused = store.updateSchedule(id, expectedGeneration) {
+            it.copy(status = AutomationStatus.PAUSED)
         } ?: return false
-        cancelCapturedWork(task)
-        return paused.status == AutomationStatus.PAUSED
+        if (paused.scheduleGeneration != expectedGeneration) cancelCapturedWork(task)
+        return true
     }
 
-    fun resumeTask(id: String): Boolean {
-        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
-        if (task.status != AutomationStatus.PAUSED) return false
-
+    fun resumeTask(id: String, expectedGeneration: Long): Boolean {
+        val task = store.get(id)?.takeIf {
+            !it.isReadOnlyArchive && it.scheduleGeneration == expectedGeneration && it.status == AutomationStatus.PAUSED
+        } ?: return false
         val now = System.currentTimeMillis()
         val runAt = when {
             usesChainedAutomationScheduling(task) ->
                 nextAnchoredAutomationRun(task, now) ?: now
             else -> task.nextRunAt.coerceAtLeast(now)
         }
-        val resumed = store.updateIf(id, { it.scheduleGeneration == task.scheduleGeneration && it.status == AutomationStatus.PAUSED }) {
+        val resumed = store.updateSchedule(id, expectedGeneration, AutomationStatus.PAUSED) {
             it.copy(
                 status = AutomationStatus.SCHEDULED,
                 nextRunAt = runAt,
@@ -170,13 +160,20 @@ class HarnessAutomationScheduler @Inject constructor(
         return true
     }
 
-    fun runTaskNow(id: String, approvalResume: Boolean = false): Boolean {
-        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
+    fun runTaskNow(
+        id: String,
+        expectedGeneration: Long,
+        expectedApproval: AutomationPendingApproval? = null,
+    ): Boolean {
+        val approvalResume = expectedApproval != null
+        val task = store.get(id)?.takeIf {
+            !it.isReadOnlyArchive && it.scheduleGeneration == expectedGeneration
+        } ?: return false
         // Blocked Work may contain a side-effectful tool; ordinary "Run now"
         // would start the prompt from the beginning and could repeat that effect.
         if (task.status == AutomationStatus.BLOCKED &&
             !approvalResume) return false
-        if (approvalResume && (task.status != AutomationStatus.BLOCKED || task.workSessionId.isNullOrBlank())) return false
+        if (task.pendingApproval != expectedApproval || task.reviewableApproval != expectedApproval) return false
         val request = OneTimeWorkRequestBuilder<HarnessAutomationWorker>()
             .setInputData(
                 Data.Builder()
@@ -191,7 +188,7 @@ class HarnessAutomationScheduler @Inject constructor(
         // Submit and persist under the SAME AutomationStore monitor. Two callers can
         // no longer reorder claim(A)/enqueue(A) with claim(B)/enqueue(B).
         val claimId = request.id.toString()
-        val operation = store.claimAndSubmitManualRun(id, task.scheduleGeneration, claimId) {
+        val operation = store.claimAndSubmitManualRun(id, task.scheduleGeneration, claimId, expectedApproval) {
             workManager.enqueueUniqueWork(
                 manualWorkName(id, task.scheduleGeneration),
                 ExistingWorkPolicy.REPLACE,
@@ -235,10 +232,10 @@ class HarnessAutomationScheduler @Inject constructor(
         recurringMinutes: Long?,
         scheduleType: AutomationScheduleType,
         notify: Boolean? = null,
-        expectedGeneration: Long? = null,
+        expectedGeneration: Long,
     ): Boolean {
         val current = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
-        if (expectedGeneration != null && current.scheduleGeneration != expectedGeneration) return false
+        if (current.scheduleGeneration != expectedGeneration) return false
         require(prompt.isNotBlank()) { "任务提示词不能为空" }
         val recurring = when (scheduleType) {
             AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW -> return false
@@ -266,13 +263,8 @@ class HarnessAutomationScheduler @Inject constructor(
             checkedAutomationMinutesToMillis(recurring, "任务周期", allowZero = false)
         }
         val nextRun = firstRunAtMillis.coerceAtLeast(System.currentTimeMillis())
-        require(current.scheduleGeneration < Long.MAX_VALUE) { "自动任务排程 generation 已耗尽" }
-        var scheduleChanged = false
-        val updated = store.updateIf(
-            id,
-            predicate = { it.scheduleGeneration == current.scheduleGeneration },
-        ) { latest ->
-            val candidate = latest.copy(
+        val updated = store.updateSchedule(id, expectedGeneration) { latest ->
+            latest.copy(
                 prompt = prompt.trim(),
                 nextRunAt = nextRun,
                 recurringMinutes = recurring,
@@ -284,13 +276,8 @@ class HarnessAutomationScheduler @Inject constructor(
                 lastError = null,
                 failureStreak = 0,
             )
-            if (candidate == latest) latest else {
-                scheduleChanged = true
-                candidate.copy(scheduleGeneration = latest.scheduleGeneration + 1L)
-            }
         } ?: return false
-        // Saving unchanged settings must not cancel a live WorkManager request.
-        if (!scheduleChanged) return true
+        if (updated.scheduleGeneration == expectedGeneration) return true
         if (updated.status != AutomationStatus.PAUSED) {
             if (usesChainedAutomationScheduling(updated) || updated.recurringMinutes == null) {
                 enqueueOneTime(id, nextRun, updated.scheduleGeneration)
@@ -302,9 +289,11 @@ class HarnessAutomationScheduler @Inject constructor(
         return true
     }
 
-    fun cancelTask(id: String): Boolean {
-        val task = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
-        if (!store.removeIfGeneration(id, task.scheduleGeneration)) return false
+    fun cancelTask(id: String, expectedGeneration: Long): Boolean {
+        val task = store.get(id)?.takeIf {
+            !it.isReadOnlyArchive && it.scheduleGeneration == expectedGeneration
+        } ?: return false
+        if (!store.removeIfGeneration(id, expectedGeneration)) return false
         cancelCapturedWork(task)
         return true
     }
@@ -312,7 +301,7 @@ class HarnessAutomationScheduler @Inject constructor(
     internal fun enqueueNextChained(id: String, runAt: Long, generation: Long) {
         store.withCurrentGeneration(id, generation) { current ->
             if (current.status == AutomationStatus.SCHEDULED && current.nextRunAt == runAt) {
-                enqueueAutomationOneTime(workManager, id, generation, runAt, ExistingWorkPolicy.REPLACE)
+                enqueueAutomationOneTime(workManager, id, generation, runAt, ExistingWorkPolicy.KEEP, automationDeliveryName(current))
             }
         }
     }
@@ -325,7 +314,7 @@ class HarnessAutomationScheduler @Inject constructor(
     ) {
         store.withCurrentGeneration(id, generation) { current ->
             if (current.status == AutomationStatus.SCHEDULED && current.nextRunAt == runAt) {
-                enqueueAutomationOneTime(workManager, id, generation, runAt, policy)
+                enqueueAutomationOneTime(workManager, id, generation, runAt, policy, automationDeliveryName(current))
             }
         }
     }
@@ -347,6 +336,7 @@ class HarnessAutomationScheduler @Inject constructor(
         const val KEY_TASK_ID = "task_id"
         const val KEY_MANUAL_RUN = "manual_run"
         const val KEY_SCHEDULE_GENERATION = "schedule_generation"
+        const val KEY_SCHEDULED_FOR = "scheduled_for"
         const val KEY_APPROVAL_RESUME = "approval_resume"
         const val WORK_TAG = "harness-automation"
         fun workName(id: String, generation: Long = 0L) = automationWorkName(id, generation)

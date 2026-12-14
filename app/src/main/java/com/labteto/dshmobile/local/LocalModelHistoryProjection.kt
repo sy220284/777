@@ -7,6 +7,7 @@ import com.labteto.dshmobile.local.model.LocalCanonicalModelCodec
 import com.labteto.dshmobile.local.model.LocalModelPromptUpdateMode
 import com.labteto.dshmobile.local.model.reorderInterleavedSystemPromptUpdates
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
+import com.labteto.dshmobile.local.session.LocalSessionReplayHead
 import com.labteto.dshmobile.local.session.assistantModelMessageFromEvent
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -47,49 +48,71 @@ internal fun restoreLocalModelHistory(
     legacyFallback: List<JsonObject>,
     codec: ModelHistoryCheckpointCodec,
 ): LocalModelHistoryRestore {
-    val latestCheckpointIndex = events.indexOfLast { event ->
-        event.type == ModelHistoryCheckpointCodec.EVENT_TYPE
-    }
+    val seed = selectHistorySeed(
+        events.asReversed().asSequence().filter { it.type == ModelHistoryCheckpointCodec.EVENT_TYPE },
+        legacyFallback, codec,
+    )
+    return seed.replay(events.asSequence().filter { it.sequence > seed.after })
+}
 
-    var checkpointIndex = -1
-    var checkpointMessages: List<JsonObject>? = null
-    var checkpointAsOfSequence: Long? = null
-    for (index in events.indices.reversed()) {
-        val event = events[index]
-        if (event.type != ModelHistoryCheckpointCodec.EVENT_TYPE) continue
-        val decoded = codec.decodeCheckpoint(event.data) ?: continue
-        val decodedWatermark = decoded.asOfSequence
-        if (decodedWatermark != null && decodedWatermark >= event.sequence) continue
-        checkpointIndex = index
-        checkpointMessages = decoded.messages
-        checkpointAsOfSequence = decodedWatermark
-        break
-    }
+/** Foreground restore never constructs a list of all semantic events. */
+internal fun restorePagedModelHistory(
+    eventLog: LocalSessionEventLog,
+    head: LocalSessionReplayHead,
+    legacyFallback: List<JsonObject>,
+    codec: ModelHistoryCheckpointCodec,
+): LocalModelHistoryRestore {
+    val checkpoints = generateSequence(
+        { eventLog.latest(ModelHistoryCheckpointCodec.EVENT_TYPE, head.through + 1L) },
+        { olderThan -> eventLog.latest(ModelHistoryCheckpointCodec.EVENT_TYPE, olderThan.sequence) },
+    )
+    val seed = selectHistorySeed(checkpoints, legacyFallback, codec)
+    if (seed.usedLegacyFallback) return seed.replay(emptySequence())
+    // The chosen checkpoint is already decoded. Do not fetch another copy or decode
+    // skipped checkpoint payloads when replaying an earlier explicit watermark.
+    return eventLog.withReplayPages(
+        head, seed.after, LOCAL_MODEL_HISTORY_REPLAY_TYPES - ModelHistoryCheckpointCodec.EVENT_TYPE,
+    ) { pages -> seed.replay(pages.flatten()) }
+}
 
-    val usedLegacyFallback = checkpointMessages == null && legacyFallback.isNotEmpty()
-    val history = when {
-        checkpointMessages != null -> checkpointMessages.toMutableList()
-        usedLegacyFallback -> legacyFallback.toMutableList()
-        else -> mutableListOf()
-    }
-    val replayStart = when {
-        checkpointIndex >= 0 && checkpointAsOfSequence != null ->
-            events.indexOfFirst { event -> event.sequence > checkpointAsOfSequence!! }
-                .takeIf { it >= 0 }
-                ?: events.size
-        checkpointIndex >= 0 -> checkpointIndex + 1
-        usedLegacyFallback -> events.size
-        else -> 0
-    }
+private data class ModelHistorySeed(
+    val messages: List<JsonObject>,
+    val after: Long,
+    val usedLegacyFallback: Boolean,
+    val needsCheckpoint: Boolean,
+)
 
+private fun selectHistorySeed(
+    newestFirst: Sequence<LocalSessionEventLog.Event>,
+    legacyFallback: List<JsonObject>,
+    codec: ModelHistoryCheckpointCodec,
+): ModelHistorySeed {
+    var skippedInvalid = false
+    for (event in newestFirst) {
+        val decoded = try {
+            codec.decodeCheckpoint(event.data)
+        } catch (_: IllegalArgumentException) {
+            null // Invalid JSON shape; only this disposable checkpoint is unusable.
+        }
+        val asOf = decoded?.asOfSequence
+        if (decoded == null || (asOf == null && "as_of_sequence" in event.data) ||
+            (asOf != null && asOf >= event.sequence)
+        ) {
+            skippedInvalid = true
+            continue
+        }
+        return ModelHistorySeed(decoded.messages, asOf ?: event.sequence, false, skippedInvalid || asOf == null)
+    }
+    return ModelHistorySeed(legacyFallback, -1L, legacyFallback.isNotEmpty(), skippedInvalid)
+}
+
+/** Incomplete tool batches and prompt updates may span pages. Finalize exactly once. */
+private fun ModelHistorySeed.replay(events: Sequence<LocalSessionEventLog.Event>): LocalModelHistoryRestore {
+    val history = messages.toMutableList()
     var replayed = false
-    for (index in replayStart until events.size) {
-        if (applyModelHistoryEvent(history, events[index])) replayed = true
+    if (!usedLegacyFallback) for (event in events) {
+        if (applyModelHistoryEvent(history, event)) replayed = true
     }
-
-    val invalidCheckpointAfterRestore = latestCheckpointIndex > checkpointIndex
-    val checkpointNeedsWatermark =
-        checkpointMessages != null && checkpointAsOfSequence == null
     val reorderedHistory = reorderInterleavedSystemPromptUpdates(history)
     val (sanitizedHistory, repairedStructure) = sanitizeRestoredModelHistory(reorderedHistory)
     return LocalModelHistoryRestore(
@@ -99,8 +122,7 @@ internal fun restoreLocalModelHistory(
         checkpointRecommended =
             usedLegacyFallback ||
                 replayed ||
-                invalidCheckpointAfterRestore ||
-                checkpointNeedsWatermark ||
+                needsCheckpoint ||
                 repairedStructure ||
                 reorderedHistory != history,
     )

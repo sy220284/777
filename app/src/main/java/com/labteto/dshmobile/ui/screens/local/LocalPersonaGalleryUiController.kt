@@ -3,6 +3,11 @@ package com.labteto.dshmobile.ui.screens.local
 import android.content.Context
 import android.net.Uri
 import com.labteto.dshmobile.observability.AppLog
+import com.labteto.dshmobile.uicontract.ExportPersonaDocumentCommand
+import com.labteto.dshmobile.uicontract.ImportPersonaDocumentCommand
+import com.labteto.dshmobile.uicontract.PersonaTransferUiPort
+import com.labteto.dshmobile.uicontract.UiPersonaExportReceipt
+import com.labteto.dshmobile.uicontract.UiPersonaImportReceipt
 import com.labteto.dshmobile.uicontract.PersonaAuthoringUiPort
 import com.labteto.dshmobile.uicontract.PersonaPortraitUiCommand
 import com.labteto.dshmobile.uicontract.PersonaPortraitUiPort
@@ -21,6 +26,8 @@ import com.labteto.dshmobile.local.chat.PersonaTransferFormat
 import com.labteto.dshmobile.local.presentation.isMeaningfulGalleryPersona
 import com.labteto.dshmobile.local.presentation.LocalChatUiFacade
 import com.labteto.dshmobile.local.presentation.LocalUiRuntime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,13 +45,13 @@ internal class LocalPersonaGalleryUiController(
     private val authoring: PersonaAuthoringUiPort,
     private val identitySnapshot: () -> com.labteto.dshmobile.uicontract.UiSessionIdentity?,
     private val portraits: PersonaPortraitUiPort,
+    private val transfer: PersonaTransferUiPort,
     private val appContext: Context,
     private val scope: CoroutineScope,
 ) {
     private val state = runtime.state
     private val galleryRead = Mutex()
     private val _gallery = MutableStateFlow<List<PersonaGalleryEntry>>(emptyList())
-    private val transfer = LocalPersonaTransferCoordinator(runtime, chatUi)
     val gallery: StateFlow<List<PersonaGalleryEntry>> = _gallery.asStateFlow()
     suspend fun galleryHistory(id: String, storyId: String, cursor: String?) = chatUi.galleryHistory(id, storyId, cursor)
     val personaPresets: List<PersonaPreset> = PersonaPresetCatalog.presets
@@ -183,16 +190,19 @@ suspend fun renameGalleryStory(id: String, storyId: String, title: String): Resu
 internal suspend fun exportGalleryPersona(
     id: String,
     format: PersonaTransferFormat,
-): Result<PersonaTransferDocument> = runSuspendResult { transfer.export(id, format) }
+): Result<PersonaTransferDocument> = runSuspendResult {
+    when (val receipt = transfer.export(ExportPersonaDocumentCommand(id, format))) {
+        is UiPersonaExportReceipt.Ready -> receipt.document
+        is UiPersonaExportReceipt.Failed -> error(receipt.message ?: "导出人物档案失败")
+    }
+}
 
 internal suspend fun importGalleryPersona(
     bytes: ByteArray,
     fileName: String?,
     mimeType: String?,
-): Result<PersonaGalleryEntry> = runSuspendResult {
-    transfer.import(bytes, fileName, mimeType).also {
-        refreshGalleryAfterCommit()
-    }
+): Result<String> = transfer.importGalleryDocument(ImportPersonaDocumentCommand(bytes, fileName, mimeType)) { committed ->
+    if (committed) refreshGalleryAfterCommit() else reloadGallery()
 }
 
 suspend fun installPersonaPreset(id: String): Result<Unit> = runSuspendResult {
@@ -224,4 +234,23 @@ suspend fun deleteGalleryStory(id: String, storyId: String): Result<Unit> = runS
     }
 }
 
+}
+
+/** Map one receipt to one read. Never resubmit a transfer to recover a failed gallery refresh.
+ * If cancellation crosses an atomic file commit, reconcile the list without selecting an entry. */
+internal suspend fun PersonaTransferUiPort.importGalleryDocument(
+    command: ImportPersonaDocumentCommand,
+    refresh: suspend (committed: Boolean) -> Unit,
+): Result<String> = runSuspendResult {
+    val receipt = try {
+        import(command)
+    } catch (cancelled: CancellationException) {
+        withContext(NonCancellable) { refresh(false) }
+        throw cancelled
+    }
+    withContext(NonCancellable) { refresh(receipt is UiPersonaImportReceipt.Imported) }
+    when (receipt) {
+        is UiPersonaImportReceipt.Imported -> receipt.galleryId
+        is UiPersonaImportReceipt.Failed -> error(receipt.message ?: "导入人物档案失败，请先刷新图集")
+    }
 }

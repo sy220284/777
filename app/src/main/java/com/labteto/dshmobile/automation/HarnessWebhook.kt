@@ -261,7 +261,8 @@ class WebhookController @Inject constructor(
 
 @AndroidEntryPoint
 class HarnessWebhookService : Service() {
-    @Inject lateinit var automationRuntime: LocalAutomationRuntime
+    @Inject lateinit var runtimeKernel: com.labteto.dshmobile.local.runtime.LocalRuntimeKernel
+    @Inject lateinit var automationRuntime: javax.inject.Provider<LocalAutomationRuntime>
     @Inject lateinit var controller: WebhookController
     @Inject lateinit var tokenStore: WebhookTokenStore
     @Inject lateinit var resultStore: WebhookResultStore
@@ -386,19 +387,25 @@ class HarnessWebhookService : Service() {
             val prompt = parsePrompt(body.toString(Charsets.UTF_8), headers["content-type"])
             if (prompt.isBlank()) return respond(client, 400, """{"error":"empty prompt"}""")
 
-            if (!executionLimiter.tryAcquire()) {
-                return respond(client, 429, """{"error":"webhook queue full"}""")
-            }
-            var handedOff = false
-            try {
-                val requestId = UUID.randomUUID().toString()
-                resultStore.update(requestId, status = WebhookRunStatus.QUEUED)
-                respond(client, 202, """{"accepted":true,"request_id":"$requestId","result_url":"/result/$requestId"}""")
-                val job = scope.launch {
+            val requestId = UUID.randomUUID().toString()
+            val admitted = handOffWebhookRun(
+                limiter = executionLimiter,
+                status = { resultStore.get(requestId)?.status },
+                update = { status, error ->
+                    if (status == WebhookRunStatus.CANCELLED) resultStore.cancelQueued(requestId, error)
+                    else resultStore.update(requestId, status, error = error)
+                },
+                acknowledge = {
+                    respond(client, 202, """{"accepted":true,"request_id":"$requestId","result_url":"/result/$requestId"}""")
+                },
+                launchExecution = { scope.launch {
                     try {
                         executeWebhookRun(
                             update = { status, result, error -> resultStore.update(requestId, status, result, error) },
-                            run = { automationRuntime.runPrompt(prompt) },
+                            run = {
+                                check(runtimeKernel.awaitStorageReady()) { "本机会话存储尚未就绪，任务未开始" }
+                                automationRuntime.get().runPrompt(prompt)
+                            },
                         )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -418,31 +425,9 @@ class HarnessWebhookService : Service() {
                             AppLog.error("HarnessWebhookService", "Webhook 未知结果回执也无法提交", recoveryError)
                         }
                     }
-                }
-                job.invokeOnCompletion { cause ->
-                    try {
-                        if (
-                            shouldMarkWebhookQueuedCancellation(
-                                cause = cause,
-                                currentStatus = resultStore.get(requestId)?.status,
-                            )
-                        ) {
-                            resultStore.update(
-                                requestId,
-                                status = WebhookRunStatus.CANCELLED,
-                                error = "Webhook 服务已停止",
-                            )
-                        }
-                    } catch (error: Exception) {
-                        AppLog.error("HarnessWebhookService", "Webhook 取消回执提交失败", error)
-                    } finally {
-                        executionLimiter.release()
-                    }
-                }
-                handedOff = true
-            } finally {
-                if (!handedOff) executionLimiter.release()
-            }
+                } },
+            )
+            if (!admitted) return respond(client, 429, """{"error":"webhook queue full"}""")
         }
     }
 

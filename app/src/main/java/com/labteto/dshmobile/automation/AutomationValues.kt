@@ -92,8 +92,20 @@ data class AutomationRunReceipt(
     val sessionId: String? = null,
     val resultPreview: String? = null,
     val errorPreview: String? = null,
+    val executionId: String? = null,
 )
 
+
+/** The execution awaiting review is distinct from the periodic schedule and the enqueue UUID. */
+@Serializable
+data class AutomationPendingApproval(
+    val executionId: String,
+    val generation: Long,
+    val sessionId: String,
+    val blockedSequence: Long,
+    val manual: Boolean,
+    val detail: String,
+)
 
 @Serializable
 data class AutomationTask(
@@ -134,7 +146,17 @@ data class AutomationTask(
     val activeManualRunId: String? = null,
     /** Durable admission marker for this exact manual WorkManager run, not the scheduled lastRunAt. */
     val activeManualStartedAt: Long? = null,
+    /** Distinct per delivery, even when WorkManager reuses a periodic request UUID. */
+    val activeExecutionId: String? = null,
+    val pendingApproval: AutomationPendingApproval? = null,
 ) {
+    val reviewableApproval: AutomationPendingApproval?
+        get() = pendingApproval?.takeIf {
+            !isReadOnlyArchive && it.generation == scheduleGeneration && it.sessionId == workSessionId &&
+                it.sessionId.isNotBlank() && it.executionId.isNotBlank() && it.blockedSequence >= 0 &&
+                (it.manual || status == AutomationStatus.BLOCKED)
+        }
+
     /** Read-time policy only. Never rewrite historical statuses, generation, targets or receipts. */
     val isReadOnlyArchive: Boolean
         get() = mode != AutomationMode.WORK || targetSessionId != null || actorName != null ||

@@ -20,11 +20,14 @@ data class UiAutomationSchedule(
 sealed interface AutomationUiCommand {
     data class Create(val identity: UiSessionIdentity?, val schedule: UiAutomationSchedule) : AutomationUiCommand
     data class Update(val id: String, val expectedGeneration: Long, val schedule: UiAutomationSchedule) : AutomationUiCommand
-    data class Delete(val id: String) : AutomationUiCommand
-    data class Pause(val id: String) : AutomationUiCommand
-    data class Resume(val id: String) : AutomationUiCommand
-    data class RunNow(val id: String) : AutomationUiCommand
-    data class ApproveBlocked(val id: String, val expectedGeneration: Long) : AutomationUiCommand
+    data class Delete(val id: String, val expectedGeneration: Long) : AutomationUiCommand
+    data class Pause(val id: String, val expectedGeneration: Long) : AutomationUiCommand
+    data class Resume(val id: String, val expectedGeneration: Long) : AutomationUiCommand
+    data class RunNow(val id: String, val expectedGeneration: Long) : AutomationUiCommand
+    data class ApproveBlocked(
+        val id: String, val expectedGeneration: Long,
+        val expectedExecutionId: String, val expectedBlockedSequence: Long,
+    ) : AutomationUiCommand
 }
 enum class UiAutomationRejection { STALE_CONTEXT, STALE_TASK, INVALID_INPUT, MISSING, OWNER_REJECTED }
 sealed interface AutomationUiReceipt {

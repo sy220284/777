@@ -60,6 +60,7 @@ import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
 import com.shenyan.designsystem.components.SySceneBackgroundSurface
 import com.shenyan.designsystem.components.SyMaterialSurface
+import com.labteto.dshmobile.local.session.LocalPendingDraft
 import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
@@ -119,6 +120,9 @@ internal fun LocalSessionDrawer(
     running: Boolean,
     onNewSession: () -> Unit,
     onSwitchSession: (String) -> Unit,
+    readDrafts: suspend () -> List<LocalPendingDraft>,
+    onOpenDraft: (LocalPendingDraft) -> Unit,
+    onDiscardDraft: suspend (LocalPendingDraft) -> Boolean,
     onDeleteSessions: suspend (Set<String>) -> Int,
     onRenameSession: (String, String) -> Boolean,
     onTogglePinSession: (String) -> Unit,
@@ -178,6 +182,24 @@ internal fun LocalSessionDrawer(
         if (globalSearchOpenRequest > 0) searchOpen = true
     }
     var selectionOpen by remember { mutableStateOf(false) }
+    // Never save a private preview to a Bundle, or scan the draft store on every model delta.
+    var drafts by remember(drawerOpen, currentSessionId) { mutableStateOf(emptyList<LocalPendingDraft>()) }
+    var draftToDiscard by remember(drawerOpen, currentSessionId) { mutableStateOf<LocalPendingDraft?>(null) }
+    var draftError by remember { mutableStateOf(false) }
+    var draftBusy by remember { mutableStateOf(false) }
+    var draftReload by remember { mutableStateOf(0) }
+    LaunchedEffect(drawerOpen, currentSessionId, draftReload) {
+        if (drawerOpen) {
+            try {
+                drafts = readDrafts()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                drafts = emptyList()
+                draftError = true
+            }
+        }
+    }
     var renameTargetId by remember { mutableStateOf<String?>(null) }
     var createSectionDialog by remember { mutableStateOf(false) }
     var renameSectionId by remember { mutableStateOf<String?>(null) }
@@ -411,6 +433,18 @@ internal fun LocalSessionDrawer(
                     }
                 }
 
+                if (!searchOpen && !selectionOpen && drafts.isNotEmpty()) {
+                    item(key = "drawer-draft-heading") {
+                        DrawerSectionTitle(stringResource(R.string.local_draft_heading), drafts.size)
+                    }
+                    itemsIndexed(drafts, key = { _, draft -> "draft:" + draft.sessionId }) { index, draft ->
+                        LocalPendingDraftRow(
+                            draft, index + 1,
+                            onOpen = { if (!draftBusy) onOpenDraft(draft) },
+                            onDiscard = { if (!draftBusy) draftToDiscard = draft },
+                        )
+                    }
+                }
                 if (matchedPersonas.isNotEmpty()) {
                     item(key = "drawer-persona-heading") {
                         DrawerSectionTitle(
@@ -734,6 +768,42 @@ internal fun LocalSessionDrawer(
             }
         }
         }
+        draftToDiscard?.let { draft ->
+            ConfirmDialog(
+                title = stringResource(R.string.local_draft_discard),
+                body = stringResource(R.string.local_draft_discard_message),
+                confirmLabel = stringResource(R.string.local_draft_discard),
+                onDismiss = { draftToDiscard = null },
+                onConfirm = {
+                    draftToDiscard = null
+                    draftBusy = true
+                    deleteScope.launch {
+                        try {
+                            if (!onDiscardDraft(draft)) draftError = true
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            draftError = true
+                        } finally {
+                            draftBusy = false
+                            draftReload++
+                        }
+                    }
+                },
+            )
+        }
+        if (draftError) {
+            com.labteto.dshmobile.ui.shenyan.SyDialog(
+                title = stringResource(R.string.local_draft_error),
+                onDismiss = { draftError = false },
+            ) {
+                SyButton(
+                    text = stringResource(R.string.common_retry),
+                    onClick = { draftError = false; draftReload++ },
+                    variant = SyButtonVariant.Primary,
+                )
+            }
+        }
         if (sectionError != null) {
             com.labteto.dshmobile.ui.shenyan.SyDialog(
                 title = "分区操作未完成",
@@ -872,4 +942,27 @@ internal fun LocalSessionDrawer(
         }
 
     }
+}
+
+@Composable
+internal fun LocalPendingDraftRow(
+    draft: LocalPendingDraft,
+    position: Int,
+    onOpen: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val title = draft.preview.ifBlank { stringResource(R.string.local_draft_attachments, position) }
+    SyCategoryRow(
+        icon = FeatherIcons.Edit3,
+        title = title,
+        subtitle = if (draft.hasAttachments) stringResource(R.string.local_draft_files) else null,
+        onClick = onOpen,
+        trailing = {
+            SyIconButton(
+                icon = FeatherIcons.Trash2,
+                contentDescription = stringResource(R.string.local_draft_discard_label, title),
+                onClick = onDiscard,
+            )
+        },
+    )
 }

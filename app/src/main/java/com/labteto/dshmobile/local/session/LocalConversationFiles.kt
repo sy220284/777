@@ -3,7 +3,7 @@ package com.labteto.dshmobile.local.session
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Rebuild the current local session's file view from its durable event log.
@@ -29,97 +29,163 @@ internal fun localConversationFiles(
     return index.snapshot(fileAt)
 }
 
-/** Derived, incrementally replayable references; the event stream remains the authority. */
+/** Keep the owner of each reference, not just the last occurrence of its path. A queue edit
+ * replaces a single row; it must not revoke another message's or a tool's reference. */
 internal class LocalConversationFileIndex {
-    private val artifactSeq = linkedMapOf<String, Long>()
-    private val involvedSeq = linkedMapOf<String, Long>()
+    private data class MessageRefs(val sequence: Long, val paths: Set<String>, val artifact: Boolean)
+    private data class ToolRefs(val paths: Map<String, Boolean>, val resultIds: Set<String>)
+    private data class Order(val artifacts: List<String>, val involved: List<String>)
+
+    // Only compact, immutable references are shared with a detached incremental replay.
+    private val messages = linkedMapOf<String, MessageRefs>()
+    private val legacy = linkedMapOf<String, Long>()
+    private val tools = linkedMapOf<Long, ToolRefs>()
+    @Volatile private var order: Order? = null
 
     fun copy(): LocalConversationFileIndex = LocalConversationFileIndex().also {
-        it.artifactSeq.putAll(artifactSeq)
-        it.involvedSeq.putAll(involvedSeq)
+        it.messages.putAll(messages)
+        it.legacy.putAll(legacy)
+        it.tools.putAll(tools)
     }
 
-    private fun remember(raw: String?, artifact: Boolean, seq: Long) {
-        val path = normalizeLocalWorkspacePath(raw) ?: return
-        if (artifact) {
-            artifactSeq[path] = maxOf(artifactSeq[path] ?: Long.MIN_VALUE, seq)
-            involvedSeq.remove(path)
-        } else if (path !in artifactSeq) {
-            involvedSeq[path] = maxOf(involvedSeq[path] ?: Long.MIN_VALUE, seq)
-        }
-    }
-
-    private fun rememberTranscript(data: JsonObject, sequence: Long) {
-        decodeTranscriptMessages(data).orEmpty().filter { it.role == "user" }.forEach { message ->
-            ATTACHMENT_PATH.findAll(message.content).forEach { remember(it.groupValues[1], false, sequence) }
-            message.blocks.forEach { block ->
-                val path = when (block) {
+    private fun messageRefs(message: LocalHarnessMessage, sequence: Long): MessageRefs {
+        val paths = buildSet {
+            if (message.role == "user") {
+                ATTACHMENT_PATH.findAll(message.content).forEach { match ->
+                    normalizeLocalWorkspacePath(match.groupValues[1])?.let(::add)
+                }
+            }
+            for (block in message.blocks) {
+                val raw = when (block) {
                     is LocalMessageBlock.Image -> block.relativePath
                     is LocalMessageBlock.File -> block.relativePath
                     else -> null
                 }
-                remember(path, false, sequence)
+                normalizeLocalWorkspacePath(raw)?.let(::add)
             }
         }
+        return MessageRefs(sequence, paths, message.role != "user")
     }
 
     fun apply(event: LocalSessionEventLog.Event) {
-        if (event.type == "chat/active-transcript") {
-            // A destructive edit/branch materialization defines the only active chat timeline.
-            // Old tool/file events after the retained prefix must not leak back into the UI.
-            artifactSeq.clear()
-            involvedSeq.clear()
-            rememberTranscript(event.data, event.sequence)
+        order = null
+        val delta = decodeQueuedUserTranscriptDelta(event)
+        if (delta != null) {
+            val before = messages[delta.messageId] ?: return
+            val replacement = delta.replacement
+            if (replacement == null) messages.remove(delta.messageId)
+            else messages[delta.messageId] = messageRefs(replacement, before.sequence)
             return
         }
-        when (event.type) {
-            LOCAL_AGENT_INBOX_EVENT_TYPE -> rememberTranscript(event.data, event.sequence)
-            "user/message" -> {
-                rememberTranscript(event.data, event.sequence)
-                val text = event.data["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                ATTACHMENT_PATH.findAll(text).forEach { remember(it.groupValues[1], false, event.sequence) }
+        val rows = checkNotNull(decodeTranscriptMessages(event.data)) { "会话文件历史损坏，请重新读取" }
+        if (event.isActiveTranscriptBoundary() || event.type == "session/transcript-projection-baseline" ||
+            event.type == LOCAL_TRANSCRIPT_MIGRATION_BASELINE_EVENT
+        ) {
+            messages.clear()
+            legacy.clear()
+            // A provider call ID can repeat. Retain only declarations and results proven by
+            // surviving tool rows, never all the outputs of the discarded future.
+            val kept = rows.filter { it.role == "tool" }
+            val declarations = kept.mapNotNullTo(hashSetOf()) { it.toolDeclaredSequence }
+            val resultIds = kept.mapTo(hashSetOf()) { it.id }
+            tools.entries.removeAll { (sequence, tool) ->
+                sequence !in declarations && tool.resultIds.none { it in resultIds }
             }
+        }
+        if (event.type == "assistant/message") {
+            (event.data["replaces"] as? JsonPrimitive)?.contentOrNull?.let { old ->
+                messages.remove(old)
+                messages.remove(chatReasoningTranscriptId(old))
+            }
+        }
+        val legacyText = if (event.type == "user/message") {
+            (event.data["content"] as? JsonPrimitive)?.contentOrNull
+        } else null
+        for (message in rows) {
+            if (message.id in messages) continue
+            val refs = messageRefs(message, event.sequence).let { typed ->
+                // Older producers only exposed attachment paths in the outer event text.
+                if (legacyText != null && rows.size == 1 && message.role == "user" && typed.paths.isEmpty()) {
+                    messageRefs(message.copy(content = legacyText), event.sequence)
+                } else typed
+            }
+            // Keep empty user rows as valid targets for later queued edits.
+            if (message.role == "user" || refs.paths.isNotEmpty()) messages[message.id] = refs
+        }
+        if (legacyText != null && rows.isEmpty()) {
+            // Legacy rows have no stable ID. Never index the same typed message a second time.
+            ATTACHMENT_PATH.findAll(legacyText).forEach { match ->
+                normalizeLocalWorkspacePath(match.groupValues[1])?.let { legacy[it] = event.sequence }
+            }
+        }
+        if (event.type == "tool/call" || event.type == "tool/result") rememberTool(event, rows)
+    }
+
+    private fun rememberTool(event: LocalSessionEventLog.Event, rows: List<LocalHarnessMessage>) {
+        val paths = linkedMapOf<String, Boolean>()
+        fun remember(raw: String?, artifact: Boolean) {
+            val path = normalizeLocalWorkspacePath(raw) ?: return
+            paths[path] = artifact || paths[path] == true
+        }
+        when (event.type) {
             "tool/call" -> {
-                val name = event.data["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val name = (event.data["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val args = event.data["arguments"] as? JsonObject ?: return
                 val artifactTool = isLocalArtifactTool(name)
                 for (key in LOCAL_FILE_KEYS) {
                     if (key == "path" && name.lowercase() in LOCAL_DIRECTORY_PATH_TOOLS) continue
-                    val path = args[key]?.jsonPrimitive?.contentOrNull
-                    remember(path, artifactTool || key in LOCAL_ARTIFACT_PATH_KEYS, event.sequence)
+                    val path = (args[key] as? JsonPrimitive)?.contentOrNull
+                    remember(path, artifactTool || key in LOCAL_ARTIFACT_PATH_KEYS)
                 }
             }
             "tool/result" -> {
-                val name = event.data["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val text = event.data["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val name = (event.data["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val text = (event.data["content"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 LOCAL_ARTIFACT_RESULT.findAll(text).forEach { match ->
-                    remember(match.groupValues[1].substringBefore('（').trim(), true, event.sequence)
+                    remember(match.groupValues[1].substringBefore('（').trim(), true)
                 }
                 LOCAL_WRITE_RESULT.findAll(text).forEach { match ->
-                    remember(match.groupValues[1].substringBefore('（').trim(), isLocalArtifactTool(name), event.sequence)
+                    remember(match.groupValues[1].substringBefore('（').trim(), isLocalArtifactTool(name))
                 }
                 if (name.lowercase() in LOCAL_GLOB_TOOLS) {
                     text.lineSequence()
                         .map(String::trim)
                         .filter { it.isNotBlank() && !it.startsWith("未找到") }
-                        .forEach { remember(it, false, event.sequence) }
+                        .forEach { remember(it, false) }
                 }
                 if (name.lowercase() in LOCAL_SEARCH_TOOLS) {
                     text.lineSequence().forEach { line ->
                         LOCAL_SEARCH_RESULT.find(line)?.groupValues?.getOrNull(1)?.let {
-                            remember(it, false, event.sequence)
+                            remember(it, false)
                         }
                     }
                 }
             }
         }
+        if (paths.isNotEmpty()) {
+            tools[event.sequence] = ToolRefs(paths, rows.filter { it.role == "tool" }.mapTo(hashSetOf()) { it.id })
+        }
+    }
+
+    private fun orderedPaths(): Order {
+        val artifacts = mutableMapOf<String, Long>()
+        val involved = legacy.toMutableMap()
+        fun add(path: String, artifact: Boolean, sequence: Long) {
+            val target = if (artifact) artifacts else involved
+            target[path] = maxOf(target[path] ?: Long.MIN_VALUE, sequence)
+        }
+        for (refs in messages.values) for (path in refs.paths) add(path, refs.artifact, refs.sequence)
+        for ((seq, tool) in tools) for ((path, artifact) in tool.paths) add(path, artifact, seq)
+        involved.keys.removeAll(artifacts.keys)
+        fun sorted(paths: Map<String, Long>) = paths.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+            .map { it.key }
+        return Order(sorted(artifacts), sorted(involved))
     }
 
     fun snapshot(fileAt: (String) -> LocalWorkspaceFile?): LocalConversationFiles {
-        fun rows(source: Map<String, Long>): List<LocalWorkspaceFile> = source.entries
-            .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-            .mapNotNull { fileAt(it.key) }
-        return LocalConversationFiles(artifacts = rows(artifactSeq), involved = rows(involvedSeq))
+        val paths = order ?: orderedPaths().also { order = it }
+        return LocalConversationFiles(paths.artifacts.mapNotNull(fileAt), paths.involved.mapNotNull(fileAt))
     }
 }
 

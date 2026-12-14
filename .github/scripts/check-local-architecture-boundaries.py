@@ -259,7 +259,35 @@ def assembled_feature_factories(shell: str, expected: set[str]) -> set[str]:
     return set(calls)
 
 
+def gallery_transfer_connected(bindings: str, view_model: str, controller: str) -> bool:
+    """DI alone is not an entry point. Require both archive actions to reach the injected port."""
+    bindings, view_model, controller = [
+        re.sub(r'"(?:\\.|[^"\\])*"', '""', strip_comments(source))
+        for source in (bindings, view_model, controller)
+    ]
+    if not re.search(r'\bLocalPersonaTransferOwner\b\s*,?\s*\)\s*:\s*[\w.]*PersonaTransferUiPort\b', bindings):
+        return False
+    port = re.search(r'(\w+)\s*:\s*[\w.]*PersonaTransferUiPort\b', view_model)
+    if not port or not re.search(r'LocalPersonaGalleryUiController\s*\([^)]*\b' + re.escape(port[1]) + r'\b', view_model):
+        return False
+    if re.search(r'\b(?:LocalPersonaTransferCoordinator|preparePersonaDocumentImport|commitPersonaDocumentImport|exportPersonaDocument)\b', controller):
+        return False
+    return (
+        'PersonaTransferUiPort' in controller
+        and all(re.search(r'\b' + action + r'\s*\(', controller) for action in ('import', 'export'))
+        and all(re.search(r'\b' + command + r'\s*\(', controller)
+                for command in ('ImportPersonaDocumentCommand', 'ExportPersonaDocumentCommand'))
+    )
+
+
 def self_test() -> None:
+    binding = "fun transfer(owner: LocalPersonaTransferOwner): PersonaTransferUiPort = owner"
+    vm = "val port: PersonaTransferUiPort; LocalPersonaGalleryUiController(transfer = port)"
+    both = "val transfer: PersonaTransferUiPort; transfer.import(ImportPersonaDocumentCommand()); transfer.export(ExportPersonaDocumentCommand())"
+    assert gallery_transfer_connected(binding, vm, both)
+    assert not gallery_transfer_connected(binding, "", "")
+    assert not gallery_transfer_connected(binding, vm, both.replace("transfer.import(", "// transfer.import("))
+    assert not gallery_transfer_connected(binding, vm, both + "; LocalPersonaTransferCoordinator()")
     target = "com.labteto.dshmobile.local.work.LocalSubagentRunner"
     assert target in local_references("val runner = " + target + "()")
     assert target in local_references("import " + target + " as Runner")
@@ -649,8 +677,26 @@ for required in ("LocalUsageMode.CHAT", 'chatMode == "GROUP"', "isArchivedRecord
 guard = foreground_restore.find("require(!stored.isArchivedRecord())")
 if guard < 0 or guard > foreground_restore.find("log.repairInterruptedTail()"):
     die("Archive recognition must run before event repair or activation")
-if foreground_restore.count("if (!canPublish())") < 2:
-    die("Both cold restore and live session publication must check the latest navigation tap")
+for required in ("publishSession(restoredState.copy(modelState = refreshed), staged, canPublish)",
+                 "publishSession(visibleState, staged, canPublish)",
+                 "state, staged, canPublish,", "beforeRebind = activateRoute", "afterRebind = selection::apply"):
+    if required not in foreground_restore:
+        die("Cold and live publication must bind route and preference behind one navigation fence: " + required)
+session_composition = strip_comments(read(
+    "app/src/main/java/com/labteto/dshmobile/local/LocalSessionComposition.kt"
+))
+if "LocalSessionNavigationInbox(runtimeStateStore.foregroundRunHandle.lock)" not in session_composition:
+    die("Navigation and foreground binding must use the same admission lock")
+session_binding = strip_comments(read(
+    "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalRuntimeStateStore.kt"
+)).split("internal fun publishRestoredSession(", 1)[-1].split("internal fun activateSession(", 1)[0]
+cursor = 0
+for required in ("synchronized(foregroundRunHandle.lock)", "if (!canPublish()) return false",
+                 "beforeRebind()", "activateSession(restored.sessionId)", "mutable.value = restored", "afterRebind()"):
+    at = session_binding.find(required, cursor)
+    if at < 0:
+        die("Navigation admission must precede any foreground changes while holding the owner lock: " + required)
+    cursor = at + len(required)
 
 for required in (
     "object LocalWorkSessionLifecyclePlanner",
@@ -854,6 +900,14 @@ for relative, request_type, result_type in (
             die(relative + " lost required execution lifecycle capability: " + required)
 
 feature_execution_composition = strip_comments(read(COMPOSITION_PATH))
+gallery_ui = UI_SOURCE_ROOT / "screens/local"
+if not gallery_transfer_connected(
+    feature_execution_composition,
+    (gallery_ui / "LocalHarnessViewModel.kt").read_text(encoding="utf-8"),
+    (gallery_ui / "LocalPersonaGalleryUiController.kt").read_text(encoding="utf-8"),
+):
+    die("Gallery transfers must consume the injected owner for both actions; DI alone is not a call path")
+
 for adapter in (
     "LocalWorkAutomationExecutionAdapter",
 ):

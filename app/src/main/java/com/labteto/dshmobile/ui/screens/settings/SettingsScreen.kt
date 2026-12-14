@@ -185,6 +185,7 @@ fun SettingsScreen(
     val settings by viewModel.state.collectAsStateWithLifecycle()
     val localHarness by viewModel.localHarnessState.collectAsStateWithLifecycle()
     val approvalMode by viewModel.approvalMode.collectAsStateWithLifecycle()
+    val reviewApproval = com.labteto.dshmobile.ui.rememberApprovalPolicyPrompt(viewModel.approvalPolicy)
     val deepSeekPricing by viewModel.deepSeekPricing.collectAsStateWithLifecycle()
     val usageAnalytics by viewModel.usageAnalytics.collectAsStateWithLifecycle()
     val searchUsage by viewModel.searchUsage.collectAsStateWithLifecycle()
@@ -904,7 +905,7 @@ fun SettingsScreen(
                                             .heightIn(min = SyMetric.touch)
                                             .clip(RoundedCornerShape(SyMetric.radiusControl))
                                             .selectable(selected = mode == approvalMode, role = Role.RadioButton,
-                                                onClick = { viewModel.configureApprovalMode(mode) })
+                                                onClick = { reviewApproval(mode, null) })
                                             .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),

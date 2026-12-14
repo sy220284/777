@@ -77,6 +77,8 @@ class AutomationStore internal constructor(
             // WorkManager request identity claimed by the previous generation.
             activeManualRunId = null,
             activeManualStartedAt = null,
+            activeExecutionId = null,
+            pendingApproval = null,
         )
         val current = document.tasks.filterNot { it.id == task.id } + admitted
         write(document.copy(tasks = current, generationWatermark = admitted.scheduleGeneration))
@@ -96,11 +98,15 @@ class AutomationStore internal constructor(
         id: String,
         generation: Long,
         requestId: String,
+        expectedApproval: AutomationPendingApproval? = null,
         submit: () -> T,
     ): T? {
         require(requestId.isNotBlank()) { "手动执行请求身份不能为空" }
         val current = read().tasks.firstOrNull { it.id == id } ?: return null
-        if (current.isReadOnlyArchive || current.scheduleGeneration != generation) return null
+        if (current.isReadOnlyArchive || current.scheduleGeneration != generation ||
+            current.status == AutomationStatus.RUNNING || current.activeManualStartedAt != null) return null
+        if (current.pendingApproval != expectedApproval || current.reviewableApproval != expectedApproval ||
+            (expectedApproval == null && current.status == AutomationStatus.BLOCKED)) return null
         updateIf(id, predicate = { it.scheduleGeneration == generation }) {
             it.copy(activeManualRunId = requestId, activeManualStartedAt = null)
         } ?: return null
@@ -122,7 +128,8 @@ class AutomationStore internal constructor(
         requestId: String,
         reason: String,
     ): Boolean = updateIf(id, predicate = {
-        it.scheduleGeneration == generation && it.activeManualRunId == requestId
+        it.scheduleGeneration == generation && it.activeManualRunId == requestId &&
+            it.activeManualStartedAt == null && it.activeExecutionId == null
     }) { task ->
         task.copy(activeManualRunId = null, activeManualStartedAt = null, lastError = reason.take(4000))
     } != null
@@ -136,6 +143,30 @@ class AutomationStore internal constructor(
         write(document.copy(tasks = remaining, generationWatermark = maxOf(document.generationWatermark,
             document.tasks.maxOfOrNull { it.scheduleGeneration } ?: -1L)))
         return true
+    }
+
+    /**
+     * The editor, pause and resume all use the generation actually shown to the user.
+     * Check occupancy inside the same store transaction as the generation change: a manual
+     * WorkRequest may have been admitted or reached approval since the UI snapshot.
+     */
+    internal fun updateSchedule(
+        id: String,
+        expectedGeneration: Long,
+        expectedStatus: AutomationStatus? = null,
+        transform: (AutomationTask) -> AutomationTask,
+    ): AutomationTask? = updateIf(id, predicate = { current ->
+        current.scheduleGeneration == expectedGeneration &&
+            (expectedStatus == null || current.status == expectedStatus) &&
+            current.status != AutomationStatus.BLOCKED && current.status != AutomationStatus.RUNNING &&
+            current.pendingApproval == null && current.activeExecutionId == null &&
+            current.activeManualRunId == null && current.activeManualStartedAt == null
+    }) { current ->
+        val candidate = transform(current)
+        if (candidate == current) current else {
+            require(expectedGeneration < Long.MAX_VALUE) { "自动任务排程 generation 已耗尽" }
+            candidate.copy(scheduleGeneration = expectedGeneration + 1L)
+        }
     }
 
     @Synchronized

@@ -154,6 +154,9 @@ internal fun LocalSessionStorageCard(
             modifier = Modifier.fillMaxWidth(),
         )
         if (status?.pendingRestore == true) {
+            status.restorePauseReason?.let { reason ->
+                Text(reason, style = SyType.std14.withReadingWeight(), color = colors.warningInk)
+            }
             SyButton(
                 text = "取消未开始的备份恢复",
                 onClick = onCancelRestore,

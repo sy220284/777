@@ -6,6 +6,17 @@ import com.labteto.dshmobile.local.session.LocalHarnessSession
 import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.session.LocalSessionCoordinator
 import java.util.UUID
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Both preparation entry points settle an expired local wait, but never absorb caller cancellation. */
+internal suspend fun awaitWorkAutomationReady(isLoading: () -> Boolean) {
+    val ready = withTimeoutOrNull(15_000L) {
+        while (isLoading()) delay(50)
+        true
+    }
+    check(ready == true) { "Work 执行会话准备超时" }
+}
 
 /** Work-owned identity admission, committed before a Worker receives the session ID. */
 internal suspend fun resolveLocalWorkAutomationSession(

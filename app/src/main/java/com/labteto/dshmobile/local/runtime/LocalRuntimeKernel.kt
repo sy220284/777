@@ -5,8 +5,8 @@ import android.content.Context
 import com.labteto.dshmobile.observability.AppLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -22,30 +22,45 @@ import kotlinx.coroutines.launch
  * root, keeping Shared Runtime independent from product semantics.
  */
 @Singleton
-class LocalRuntimeKernel @Inject internal constructor(
-    @ApplicationContext context: Context,
-    private val runtimeStateStore: LocalRuntimeStateStore,
-    private val bootstrap: LocalRuntimeBootstrapPort,
+class LocalRuntimeKernel internal constructor(
+    private val initialIdentity: () -> String,
+    private val stateProvider: Provider<LocalRuntimeStateStore>,
+    private val bootstrapProvider: Provider<LocalRuntimeBootstrapPort>,
+    openStorage: () -> Unit,
 ) {
-    private val started = AtomicBoolean(false)
-    private val preferences = LocalHarnessPreferences.from(context)
+    @Inject
+    internal constructor(
+        @ApplicationContext context: Context,
+        stateProvider: Provider<LocalRuntimeStateStore>,
+        bootstrapProvider: Provider<LocalRuntimeBootstrapPort>,
+        storageProvider: Provider<LocalSessionStorageStartup>,
+    ) : this(
+        initialIdentity = { runtimeStartupIdentity(context) },
+        stateProvider = stateProvider,
+        bootstrapProvider = bootstrapProvider,
+        // Same Hilt singleton as Files, Studio, snapshots and the event log. No second database.
+        openStorage = { storageProvider.get() },
+    )
+
+    private val runtimeStateStore by lazy { stateProvider.get() }
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO +
             CoroutineExceptionHandler { _, throwable ->
-                AppLog.error("LocalRuntimeKernel", "runtime coroutine failure", throwable)
-                runtimeStateStore.projection.publishError(
-                    throwable.message?.takeIf(String::isNotBlank)
-                        ?: "本机 Runtime 后台任务失败：${throwable::class.java.simpleName}",
-                )
+                AppLog.error("LocalRuntimeKernel", "runtime coroutine failure cause_type=${throwable.javaClass.simpleName}")
+                runtimeStateStore.projection.publishError("本机后台任务未完成，请稍后重试。")
             },
     )
 
-    fun start() {
-        if (!started.compareAndSet(false, true)) return
-        val initialSessionId = preferences.getString(KEY_SESSION_ID, null)
-            ?.takeIf(String::isNotBlank)
-            ?: UUID.randomUUID().toString()
-        preferences.edit().putString(KEY_SESSION_ID, initialSessionId).apply()
+    private val gate = LocalRuntimeStartupGate(scope, openStorage, ::bindRuntime)
+    val startup = gate.state
+
+    fun start() = gate.start()
+    fun retryStorage() = gate.retryStorage()
+    internal suspend fun awaitStorageReady() = gate.awaitReady(timeoutMillis = 60_000L)
+
+    private fun bindRuntime() {
+        val bootstrap = bootstrapProvider.get()
+        val initialSessionId = initialIdentity()
         bootstrap.initialize(scope, initialSessionId)
         scope.launch {
             try {
@@ -53,14 +68,23 @@ class LocalRuntimeKernel @Inject internal constructor(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                AppLog.error("LocalRuntimeKernel", "runtime bootstrap failed", error)
+                AppLog.error("LocalRuntimeKernel", "runtime bootstrap failed cause_type=${error.javaClass.simpleName}")
                 runtimeStateStore.projection.update {
                     it.copy(
                         loading = false,
-                        error = "本机 Runtime 初始化失败：${error.message ?: error::class.java.simpleName}",
+                        error = "本机会话准备未完成，请重新打开应用。",
                     )
                 }
             }
         }
     }
+}
+
+internal fun runtimeStartupIdentity(context: Context): String {
+    val preferences = LocalHarnessPreferences.from(context)
+    val initialSessionId = preferences.getString(KEY_SESSION_ID, null)
+        ?.takeIf(String::isNotBlank)
+        ?: UUID.randomUUID().toString()
+    preferences.edit().putString(KEY_SESSION_ID, initialSessionId).apply()
+    return initialSessionId
 }

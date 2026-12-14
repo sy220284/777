@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.harness.session.SessionMigrationRegistry
 import com.labteto.dshmobile.local.model.LocalMediaDatabase
+import com.labteto.dshmobile.local.runtime.LocalSessionStorageStartup
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -46,6 +47,32 @@ class SqliteRestoreCompatibilityAndroidTest {
 
         val pending get() = root.resolve("local-harness/.sqlite-restore-pending-test")
         val attachments get() = root.resolve("local-harness/workspace/.dsh/attachments")
+        val startupPending get() = root.resolve("local-harness/.sqlite-restore-pending-default")
+        val activeSnapshots get() = getDatabasePath("local_session_snapshots_v1.db")
+        val activeEvents get() = getDatabasePath("local_session_events_v1.db")
+        fun stageDefault(archive: ByteArray) {
+            SqliteSessionSnapshotStore(this, Json).use { snapshots ->
+                SqliteSessionEventDatabase(this, Json).use { events ->
+                    assertEquals(1, SqliteSessionStorageManager(this, snapshots, events).stageRestore(archive))
+                }
+            }
+        }
+        fun liveSession() {
+            populate("local")
+            receipts("mine")
+            snap.copyTo(activeSnapshots)
+            log.copyTo(activeEvents)
+        }
+        fun restart(block: (LocalSessionStorageStartup) -> Unit) {
+            val startup = LocalSessionStorageStartup(this, Json, emptySet()) { error("Premature Studio open") }
+            try {
+                block(startup)
+            } finally {
+                startup.events.close()
+                startup.snapshots.close()
+            }
+        }
+
         val snap get() = getDatabasePath("snap.db")
         val log get() = getDatabasePath("log.db")
         fun <T> manage(block: (SqliteSessionStorageManager) -> T): T =
@@ -254,6 +281,51 @@ class SqliteRestoreCompatibilityAndroidTest {
             "SELECT session_id FROM session_event_cursors").toSet())
     }
 
+    @Test fun sessionOnlyArchiveNeverReusesALocalStudioOwnerAfterItsSessionWasRemoved() = devices { source, target ->
+        source.populate("incoming")
+        target.studioReceipt()
+        val before = SqliteSessionMediaArchive.hash(target.studio)
+        assertFalse(target.snap.exists())
+        assertFalse(target.log.exists())
+
+        target.restore(source)
+
+        val imported = target.read(target.snap, "SELECT id FROM session_snapshots").single()
+        assertNotEquals("same", imported)
+        assertEquals(listOf(imported), target.read(target.log, "SELECT session_id FROM session_event_cursors"))
+        assertEquals(listOf(imported), target.read(target.log, "SELECT session_id FROM session_events"))
+        assertEquals(listOf("same"), target.read(target.studio, "SELECT session_id FROM media"))
+        assertEquals(before, SqliteSessionMediaArchive.hash(target.studio))
+    }
+
+    @Test fun unrelatedAndGlobalStudioRecordsDoNotRenameOrdinaryImports() = devices { source, target ->
+        source.populate("incoming")
+        target.studioReceipt()
+        SQLiteDatabase.openDatabase(target.studio.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("UPDATE media SET session_id='unrelated',payload=replace(payload,'\"sessionId\":\"same\"','\"sessionId\":\"unrelated\"')")
+            db.execSQL("INSERT INTO media VALUES('global',NULL,2,0,0,?)",
+                arrayOf("""{"id":"global","result":{"id":"global","kind":"text","createdAtMillis":2,"provider":"test","model":"test","textOutput":"same"}}"""))
+        }
+        val before = SqliteSessionMediaArchive.hash(target.studio)
+        target.restore(source)
+        assertEquals(listOf("same"), target.read(target.snap, "SELECT id FROM session_snapshots"))
+        assertEquals(before, SqliteSessionMediaArchive.hash(target.studio))
+    }
+
+    @Test fun aNewStudioOwnerAfterOrdinaryAdmissionPausesBeforeTheFirstWrite() = devices { source, target ->
+        source.populate("incoming")
+        target.stageDefault(source.zip())
+        target.studioReceipt()
+        val before = SqliteSessionMediaArchive.hash(target.studio)
+        target.restart { startup ->
+            assertTrue(startup.manager.status().restorePauseReason != null)
+            assertFalse(target.startupPending.resolve("INSTALLING").exists())
+            assertNull(startup.snapshots.read("same"))
+            assertTrue(startup.manager.cancelPendingRestore())
+        }
+        assertEquals(before, SqliteSessionMediaArchive.hash(target.studio))
+    }
+
     @Test fun aNewStudioDatabaseMustLinkItsReceiptsToTheImportedSibling() = devices { source, target ->
         source.populate("imported", old = true)
         source.studioReceipt()
@@ -273,6 +345,140 @@ class SqliteRestoreCompatibilityAndroidTest {
         assertEquals("same", result.getValue("textOutput").jsonPrimitive.content)
     }
 
+    @Test fun missingLegacyHintsMatchNativeWritesInBothDirectionsAndKeepInternalEventsHidden() = devices { source, target ->
+        source.populate("archived", old = true)
+        target.populate("local")
+        val entries = buildList {
+            add("session/transcript-migration-baseline" to "{}")
+            repeat(140) { index ->
+                add("user/message" to """{"transcript" : [{"id":"u$index","role":"user","content":"正文$index","created_at":$index}]}""")
+                add("tool/result" to """{"internal":{"transcript":[]},"note":"not a visible message"}""")
+            }
+            add("agent/inbox/spliced" to
+                """{"action":"queued-user-timeline","transcript_delta":{"operation":"remove","message_id":"u1"}}""")
+            add("agent/inbox/spliced" to """{"action":"other","transcript_delta":{}}""")
+            add("assistant/message" to """{"replaces":"prior"}""")
+            add("request" to """{"messages":[{"role":"user","content":"internal"}]}""")
+        }
+        // Construct the actual old shape, not a v7 database with only its version changed.
+        val oldDb = source.getDatabasePath("legacy-v2.db")
+        SQLiteDatabase.openOrCreateDatabase(oldDb, null).use { db ->
+            db.execSQL("CREATE TABLE session_event_cursors (session_id TEXT PRIMARY KEY, next_sequence INTEGER, instance TEXT)")
+            db.execSQL("CREATE TABLE session_events (session_id TEXT, sequence INTEGER, event_type TEXT, " +
+                "created_at INTEGER, schema_version INTEGER, payload TEXT, PRIMARY KEY(session_id,sequence))")
+            db.execSQL("INSERT INTO session_event_cursors VALUES ('same',?,'legacy')", arrayOf<Any>(entries.size))
+            db.beginTransaction()
+            try {
+                entries.forEachIndexed { seq, (type, payload) ->
+                    db.execSQL("INSERT INTO session_events VALUES ('same',?,?,1,1,?)", arrayOf<Any>(seq, type, payload))
+                }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+            db.version = 2
+        }
+        oldDb.copyTo(source.log, overwrite = true)
+        target.restore(source)
+        val imported = target.read(target.snap, "SELECT id FROM session_summaries WHERE id!='same'").single()
+        val expected = listOf(0L) + (1L..279L step 2) + listOf(281L, 283L)
+        fun visible(db: SqliteSessionEventDatabase, id: String): List<Long> {
+            val head = db.replayHead(id)
+            val forward = mutableListOf<Long>()
+            var after = -1L
+            while (after < head.through) {
+                val rows = db.replayPage(id, after, head.through, null)
+                if (rows.isEmpty()) break
+                forward.addAll(rows.map { it.sequence })
+                after = rows.last().sequence
+            }
+            val reverse = mutableListOf<Long>()
+            var before = Long.MAX_VALUE
+            while (true) {
+                val rows = db.pageVisibleBeforeNewestFirst(id, before, limit = 17)
+                if (rows.isEmpty()) break
+                reverse.addAll(rows.map { it.sequence })
+                before = rows.last().sequence
+            }
+            assertEquals(forward, reverse.asReversed())
+            return forward
+        }
+        SqliteSessionEventDatabase(target, Json, target.log.name).use { db ->
+            assertEquals(expected, visible(db, imported))
+            assertEquals(entries.size.toLong() - 1L, db.latestSequence(imported))
+            assertEquals(entries.size.toString(), target.read(target.log,
+                "SELECT count(*) FROM session_events WHERE session_id!='same'").single())
+            val log = LocalSessionEventLog(File(target.cacheDir, "read"), Json, sessionId = imported, sqlite = db)
+            try {
+                assertEquals((0 until 140).filterNot { it == 1 }.map { "u$it" },
+                    LocalSessionTranscriptPager(log).all(pageSize = 19).map { it.id })
+            } finally { log.close() }
+            for (batch in entries.chunked(100)) {
+                db.appendBatch("written", batch.map { (type, payload) -> type to Json.parseToJsonElement(payload).jsonObject })
+            }
+            assertEquals(expected, visible(db, "written"))
+        }
+        SqliteSessionEventDatabase(source, Json, oldDb.name).use { upgraded ->
+            assertEquals(expected, visible(upgraded, "same"))
+        }
+    }
+
+    @Test fun sameArchiveWithAnExistingSiblingIsRejectedBeforeReadyWithoutPartialImports() = devices { source, target ->
+        source.populate("incoming")
+        source.writeLog { db ->
+            db.execSQL("INSERT INTO session_event_cursors VALUES('additional',1,'other')")
+            db.execSQL("INSERT INTO session_events(session_id,sequence,event_type,created_at,schema_version,payload) " +
+                "VALUES('additional',0,'user/message',29,1,'{}')")
+        }
+        target.populate("local")
+        val archive = source.zip()
+        assertEquals(1, target.manage { it.stageRestore(archive) })
+        assertEquals(1, target.manage { it.applyPendingRestore() })
+        assertThrows(RestoreIdentityConflict::class.java) {
+            target.manage { it.stageRestore(archive) }
+        }
+        assertFalse(target.pending.exists())
+        // One incoming identity now collides with a previous sibling. The other is absent.
+        target.writeLog { db ->
+            db.execSQL("DELETE FROM session_events WHERE session_id='additional'")
+            db.execSQL("DELETE FROM session_event_cursors WHERE session_id='additional'")
+        }
+        val before = listOf(target.snap, target.log).map(SqliteSessionMediaArchive::hash)
+        assertThrows(RestoreIdentityConflict::class.java) {
+            target.manage { it.stageRestore(archive) }
+        }
+        assertFalse(target.pending.exists())
+        assertEquals(before, listOf(target.snap, target.log).map(SqliteSessionMediaArchive::hash))
+        assertEquals(listOf("incoming", "local"), target.read(target.snap,
+            "SELECT title FROM session_summaries ORDER BY title"))
+        assertTrue(target.read(target.log,
+            "SELECT session_id FROM session_event_cursors WHERE session_id='additional'").isEmpty())
+    }
+
+    @Test fun earlierReadyWithRepeatedAliasesCanPauseTwiceAndCancelBeforeAnyInstall() = devices { source, target ->
+        source.populate("incoming")
+        target.liveSession()
+        val archive = source.zip()
+        target.stageDefault(archive)
+        val oldPlan = target.filesDir.resolve("saved-plan")
+        assertTrue(target.startupPending.copyRecursively(oldPlan))
+        target.restart { assertEquals(2, it.snapshots.ids().size) }
+        // A previous app version allowed this second READY. Remove only the synthetic
+        // admission stamp so this test exercises the alias guard, not a changed revision.
+        assertTrue(oldPlan.resolve("DESTINATION").delete())
+        assertTrue(oldPlan.renameTo(target.startupPending))
+        repeat(2) { index ->
+            target.restart { startup ->
+                assertEquals(2, startup.snapshots.ids().size)
+                assertTrue(startup.manager.status().restorePauseReason.orEmpty().contains("恢复已暂停"))
+                assertFalse(target.startupPending.resolve("INSTALLING").exists())
+                assertFalse(target.startupPending.resolve(".merge-plan/PREPARED").exists())
+                if (index == 1) assertTrue(startup.manager.cancelPendingRestore())
+            }
+        }
+        assertFalse(target.startupPending.exists())
+        assertEquals(listOf("incoming", "local"), target.read(target.activeSnapshots,
+            "SELECT title FROM session_summaries ORDER BY title"))
+    }
+
     @Test fun duplicateSessionIdMapsOnlyAuthoritativeKeysAndKeepsGroupHistoryAndOpaqueFields() = devices { source, target ->
         source.populate("imported", old = true)
         source.receipts("foreign")
@@ -289,5 +495,97 @@ class SqliteRestoreCompatibilityAndroidTest {
         assertEquals("""{"id":"same","sessionId":"same","literal":"same"}""", payload.getValue("unknown").toString())
         assertEquals(listOf("""{"id":"same","content":"imported","extra":{"session_id":"same"}}"""),
             target.read(target.log, "SELECT payload FROM session_events WHERE session_id!='same'"))
+    }
+
+    @Test fun coldStartSharesTheInstalledEventInstanceAndDefersMediaUntilAfterMigration() = devices { source, target ->
+        source.populate("restored", old = true)
+        source.receipts("foreign")
+        SqliteSessionSnapshotStore(target, Json).use { snapshots ->
+            SqliteSessionEventDatabase(target, Json).use { events ->
+                assertEquals(1, SqliteSessionStorageManager(target, snapshots, events).stageRestore(source.zip()))
+            }
+        }
+        var mediaRequested = false
+        val startup = LocalSessionStorageStartup(target, Json, emptySet()) {
+            mediaRequested = true
+            error("Media must remain lazy")
+        }
+        try {
+            val registry = LocalSessionEventLogRegistry(startup)
+            assertSame(startup.events, registry.sqliteDatabase)
+            assertTrue(startup.events.legacyAdoptionFinished())
+            assertFalse(startup.events.legacyImportCommitted("foreign"))
+            assertEquals(0L, startup.events.latestSequence("same"))
+            assertEquals("restored", startup.snapshots.read("same")?.document?.payload?.get("title")?.jsonPrimitive?.content)
+            assertFalse(mediaRequested)
+            assertFalse(target.attachments.exists())
+        } finally {
+            startup.events.close()
+            startup.snapshots.close()
+        }
+    }
+
+    @Test fun aNewLocalSessionPausesOnTwoColdStartsAndTheExistingSettingsActionCanCancel() = devices { source, target ->
+        source.populate("incoming")
+        target.stageDefault(source.zip())
+        target.liveSession()
+        repeat(2) { launch ->
+            target.restart { startup ->
+                assertEquals("local", startup.snapshots.read("same")?.document?.payload?.get("title")?.jsonPrimitive?.content)
+                assertTrue(startup.events.legacyImportCommitted("mine"))
+                assertTrue(startup.manager.status().pendingRestore)
+                assertTrue(startup.manager.status().restorePauseReason.orEmpty().contains("恢复已暂停"))
+                assertFalse(target.startupPending.resolve("INSTALLING").exists())
+                if (launch == 1) {
+                    assertTrue(startup.manager.cancelPendingRestore())
+                    assertFalse(startup.manager.status().pendingRestore)
+                    assertNull(startup.manager.status().restorePauseReason)
+                }
+            }
+        }
+        assertFalse(target.startupPending.exists())
+        assertEquals(listOf("local"), target.read(target.activeSnapshots, "SELECT title FROM session_summaries"))
+    }
+
+    @Test fun newEventAfterMergeAdmissionCannotSilentlyChangeTheApprovedDestination() = devices { source, target ->
+        source.populate("incoming")
+        target.liveSession()
+        target.stageDefault(source.zip())
+        SQLiteDatabase.openDatabase(target.activeEvents.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("INSERT INTO session_events(session_id,sequence,event_type,created_at,schema_version,payload) " +
+                "VALUES('same',1,'user/message',29,1,'{}')")
+            db.execSQL("UPDATE session_event_cursors SET next_sequence=2 WHERE session_id='same'")
+        }
+        target.restart { startup ->
+            assertEquals(1L, startup.events.latestSequence("same"))
+            assertEquals(listOf("same"), startup.snapshots.ids())
+            assertFalse(target.startupPending.resolve(".merge-plan").exists())
+            assertTrue(startup.manager.cancelPendingRestore())
+        }
+    }
+
+    @Test fun partialInstallationIsNeverPublishedAsACancellableConflict() = devices { source, target ->
+        source.populate("incoming")
+        target.stageDefault(source.zip())
+        target.liveSession()
+        target.startupPending.resolve("INSTALLING").writeBytes(byteArrayOf(1))
+        assertThrows(IllegalStateException::class.java) {
+            target.restart { fail("Partial installation must not publish any owner") }
+        }
+        assertTrue(target.startupPending.resolve("READY").isFile)
+        assertFalse(target.startupPending.resolve("PAUSED").exists())
+        assertEquals(listOf("local"), target.read(target.activeSnapshots, "SELECT title FROM session_summaries"))
+    }
+
+    @Test fun coldStartFinishesAnInterruptedInstallInsteadOfOpeningThePreviousEventDatabase() = devices { source, target ->
+        source.populate("incoming")
+        target.stageDefault(source.zip())
+        target.startupPending.resolve("INSTALLING").writeBytes(byteArrayOf(1))
+        target.startupPending.resolve("snapshot.sqlite").copyTo(target.activeSnapshots)
+        target.restart { startup ->
+            assertEquals("incoming", startup.snapshots.read("same")?.document?.payload?.get("title")?.jsonPrimitive?.content)
+            assertEquals(0L, startup.events.latestSequence("same"))
+            assertFalse(target.startupPending.exists())
+        }
     }
 }

@@ -13,4 +13,16 @@ internal object SqliteSessionConsistencyGate {
     private val lock = ReentrantReadWriteLock(true)
     fun acquireMutation(): Lock = lock.readLock().also { it.lock() }
     fun acquireExclusive(): Lock = lock.writeLock().also { it.lock() }
+
+    /** One synchronous lease: never dispatch between installing the pair and adopting legacy rows.
+     * Migration receipts may take nested, same-thread shared leases. No other writer can enter. */
+    fun initializeStorage(restore: () -> Unit, migrate: () -> Unit) {
+        val lease = acquireExclusive()
+        try {
+            restore()
+            migrate()
+        } finally {
+            lease.unlock()
+        }
+    }
 }

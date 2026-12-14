@@ -46,6 +46,7 @@ interface SettingsUiPort {
     val apiModelPresets: List<LocalModelPreset>
     val chatGptState: StateFlow<ChatGptUiState>
     val approvalMode: StateFlow<LocalApprovalMode>
+    val approvalPolicy: ApprovalPolicyUiPort
     fun memoryContext(): LocalSettingsMemoryContext
     fun executionPolicySummary(): UiExecutionPolicySnapshot
     fun configureApprovalMode(mode: LocalApprovalMode)

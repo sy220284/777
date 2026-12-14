@@ -2,6 +2,8 @@ package com.labteto.dshmobile.local
 
 import com.labteto.dshmobile.local.session.isArchivedRecord
 
+import com.labteto.dshmobile.local.model.LocalModelGateway
+import com.labteto.dshmobile.local.work.LocalWorkResumeAdmission
 import com.labteto.dshmobile.local.work.LocalRuntimeOwnershipPolicy
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeLease
@@ -23,13 +25,28 @@ internal class LocalForegroundTurnWakeCoordinator @Inject constructor(
     private val runtimeStateStore: LocalRuntimeStateStore,
     private val work: LocalWorkComposition,
     private val workRuns: LocalWorkRunRegistry,
+    private val modelGateway: LocalModelGateway,
 ) {
-    internal fun startNextIfIdle(): Job? {
+    internal suspend fun startNextIfIdle(): Job? = startNextIfIdle { true }
+
+    internal suspend fun startNextIfIdle(canStart: () -> Boolean): Job? {
+        val sessionId = runtimeStateStore.currentSessionId
+        return LocalWorkResumeAdmission.check(modelGateway::hasCredential) { admission ->
+            startChecked(sessionId, canStart, admission)
+        }
+    }
+
+    private fun startChecked(
+        sessionId: String,
+        canStart: () -> Boolean,
+        admission: LocalWorkResumeAdmission,
+    ): Job? {
         val handle = runtimeStateStore.foregroundRunHandle
-        if (handle.recoveryBlockedReason != null || handle.cancellationRequested) return null
         return synchronized(handle.lock) {
+            if (!canStart() || runtimeStateStore.currentSessionId != sessionId ||
+                handle.recoveryBlockedReason != null || handle.cancellationRequested
+            ) return@synchronized null
             val snapshot = runtimeStateStore.state.value
-            val sessionId = runtimeStateStore.currentSessionId
             if (snapshot.sessionId != sessionId || snapshot.usageMode != LocalUsageMode.WORK ||
                 snapshot.loading || snapshot.sessions.any { it.id == sessionId && it.isArchivedRecord() }
             ) return@synchronized null
@@ -45,7 +62,7 @@ internal class LocalForegroundTurnWakeCoordinator @Inject constructor(
                 sessionId,
                 LocalSessionRuntimeKind.FOREGROUND,
             ) ?: return@synchronized null
-            handoffForegroundSessionLease(lease) { work.turnStarter.startNextResumed(lease) }
+            handoffForegroundSessionLease(lease) { work.turnStarter.startNextResumed(lease, admission) }
         }
     }
 }

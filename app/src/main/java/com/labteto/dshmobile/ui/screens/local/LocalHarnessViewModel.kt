@@ -53,6 +53,7 @@ class LocalHarnessViewModel @Inject constructor(
     private val chatUi: LocalChatUiFacade,
     personaAuthoring: com.labteto.dshmobile.uicontract.PersonaAuthoringUiPort,
     personaPortraits: com.labteto.dshmobile.uicontract.PersonaPortraitUiPort,
+    personaTransfer: com.labteto.dshmobile.uicontract.PersonaTransferUiPort,
     private val sessionUi: LocalSessionUiFacade,
     private val toolsUi: LocalToolsUiFacade,
 
@@ -120,6 +121,7 @@ class LocalHarnessViewModel @Inject constructor(
         authoring = personaAuthoring,
         identitySnapshot = conversationPorts::identitySnapshot,
         portraits = personaPortraits,
+        transfer = personaTransfer,
         chatUi = chatUi,
         appContext = appContext,
         scope = viewModelScope,
@@ -185,7 +187,7 @@ class LocalHarnessViewModel @Inject constructor(
         bytes: ByteArray,
         fileName: String?,
         mimeType: String?,
-    ): Result<PersonaGalleryEntry> =
+    ): Result<String> =
         personaGalleryController.importGalleryPersona(bytes, fileName, mimeType)
     suspend fun installPersonaPreset(id: String): Result<Unit> =
         personaGalleryController.installPersonaPreset(id)
@@ -197,7 +199,8 @@ class LocalHarnessViewModel @Inject constructor(
         sessionId: String,
         cursor: com.labteto.dshmobile.local.session.ArchivedPageCursor?,
         query: String,
-    ) = runtime.session.archivedPage(sessionId, cursor, query)
+        sourceMessageId: String? = null,
+    ) = runtime.session.archivedPage(sessionId, cursor, query, sourceMessageId)
 
     internal suspend fun prepareTranscriptHistory(
         sessionId: String,
@@ -277,28 +280,20 @@ class LocalHarnessViewModel @Inject constructor(
         if (ids.isEmpty() || !state.value.sessions.mapTo(hashSetOf()) { it.id }.containsAll(ids)) return false
         return sectionStore.assign(ids, sectionId)
     }
+    internal suspend fun pendingDrafts() = appServer.session.pendingDrafts()
+    internal suspend fun discardDraft(draft: com.labteto.dshmobile.local.session.LocalPendingDraft) =
+        appServer.session.discardDraft(draft)
+
     suspend fun deleteSessions(ids: Set<String>): Set<String> = withContext(Dispatchers.IO) {
         when (val receipt = appServer.session.delete(ids)) {
             is UiSessionDeletionReceipt.Deleted -> receipt.sessionIds
             is UiSessionDeletionReceipt.Failed -> error(receipt.message ?: "会话删除未完成")
         }
     }
-    /** Session identity is validated again by the Attachment Owner after Android file import. */
-    suspend fun importAttachment(uri: Uri): LocalImportedAttachment {
-        val identity = appServer.session.snapshot().identity
-            ?: error("当前会话正在切换，请重新选择附件")
-        return when (val receipt = appServer.attachments.import(
-            com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand(identity, uri.toString())
-        )) {
-            is com.labteto.dshmobile.uicontract.UiAttachmentReceipt.Imported -> receipt.attachment
-            is com.labteto.dshmobile.uicontract.UiAttachmentReceipt.Rejected ->
-                error("附件导入被拒绝：" + receipt.reason)
-            is com.labteto.dshmobile.uicontract.UiAttachmentReceipt.Failed ->
-                error(receipt.message ?: "附件导入失败")
-            com.labteto.dshmobile.uicontract.UiAttachmentReceipt.GrantRevoked ->
-                error("文件访问权限已失效，请重新选择附件")
-        }
-    }
+    /** A platform result belongs to its launching activation, not the currently visible snapshot. */
+    suspend fun importAttachment(
+        command: com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand,
+    ): com.labteto.dshmobile.uicontract.UiAttachmentReceipt = appServer.attachments.import(command)
     internal suspend fun remoteGitBranchesForUi(repository: String) =
         toolsUi.remoteGitBranchesForUi(repository)
     internal suspend fun compareLocalGitForUi(repository: String, includeUntracked: Boolean) =
@@ -419,12 +414,7 @@ class LocalHarnessViewModel @Inject constructor(
     }
     fun eventSequenceForUi(sessionId: String) = workReadUi.eventSequenceForUi(sessionId)
     /** Resolve the current binding before every team action; never reuse a stale job identity. */
-    internal fun teamMemberOutput(jobId: String): String {
-        val snapshot = teamUi.snapshot()
-        val identity = snapshot.identity ?: return ""
-        val member = snapshot.members.firstOrNull { it.jobId == jobId } ?: return ""
-        return teamUi.readOutput(identity, member.id, member.jobId).message
-    }
+    internal fun teamMemberOutput(key: TeamOutputKey) = readMemberOutput(teamUi, key)
 
     private fun teamActionResult(result: com.labteto.dshmobile.uicontract.UiWorkTeamResult): LocalWorkUiActionResult {
         val accepted = result.receipt is com.labteto.dshmobile.uicontract.UiCommandReceipt.Accepted ||
@@ -485,16 +475,10 @@ class LocalHarnessViewModel @Inject constructor(
             com.labteto.dshmobile.uicontract.WorkTeamUiCommand.StopTeam(identity, snapshot.members.map { it.jobId }.toSet())
         ))
     }
-    fun approve(callId: String) = runtime.work.answerApproval(callId, true)
-    fun deny(callId: String) = runtime.work.answerApproval(callId, false)
-    fun useDefaultApproval() = runtime.work.useDefaultApproval()
-    fun enableAutoApproval() = runtime.work.enableAutoApproval()
-    fun enableAutoApprovalForPending(callId: String) = runtime.work.enableAutoApprovalForPending(callId)
-    fun enableDeviceApprovalLease(callId: String) = runtime.work.enableDeviceApprovalLease(callId)
+    internal val approvalPolicy get() = settingsUi.approvalPolicy
+    internal fun answerApproval(command: WorkConversationUiCommand.AnswerApproval) = appServer.work.submit(command)
     fun disableDeviceApprovalLease() = runtime.work.disableDeviceApprovalLease()
-    fun disableAutoApproval() = runtime.work.disableAutoApproval()
-    fun answerQuestion(callId: String, answer: String) = runtime.work.answerQuestion(callId, answer)
-    fun cancelQuestion(callId: String) = runtime.work.cancelQuestion(callId)
+    internal fun answerQuestion(command: WorkConversationUiCommand.AnswerQuestion) = appServer.work.submit(command)
     internal fun stop(identity: UiSessionIdentity?) {
         identity ?: return
         appServer.work.submit(WorkConversationUiCommand.Stop(identity))
@@ -502,6 +486,9 @@ class LocalHarnessViewModel @Inject constructor(
     fun newSession() = runtime.session.createSession(LocalConversationMode.INDEPENDENT)
     fun createSession(mode: LocalConversationMode) = runtime.session.createSession(mode)
     fun setPlanMode(enabled: Boolean) = runtime.work.setPlanMode(enabled)
+    // The navigation owner has settled. The collected shell projection may still be one frame behind.
+    internal fun isShowingSession(sessionId: String): Boolean = state.value.sessionId == sessionId
+
     fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null) =
         runtime.session.switchSession(sessionId, settled)
     fun clearCredential() = runtime.model.clearCredential()

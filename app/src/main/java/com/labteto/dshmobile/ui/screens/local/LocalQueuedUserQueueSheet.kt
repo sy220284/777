@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.labteto.dshmobile.uicontract.UiCommandReceipt
+import com.labteto.dshmobile.uicontract.UiQueuedUserCommand
 import com.labteto.dshmobile.uicontract.UiQueuedUserPort
 import com.labteto.dshmobile.uicontract.UiQueuedUserSnapshot
 import com.labteto.dshmobile.ui.shenyan.SyButton
@@ -78,7 +79,7 @@ internal fun LocalQueuedUserQueueSheet(
     var busy by remember(port, sessionId) { mutableStateOf(false) }
     var error by remember(port, sessionId) { mutableStateOf<String?>(null) }
     var confirmRemoval by rememberSaveable(sessionId) { mutableStateOf<String?>(null) }
-    var editingId by remember(port, sessionId) { mutableStateOf<String?>(null) }
+    var editing by remember(port, sessionId) { mutableStateOf<UiQueuedUserCommand.Edit?>(null) }
     var editingText by remember(port, sessionId) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
@@ -106,7 +107,6 @@ internal fun LocalQueuedUserQueueSheet(
                 when (result) {
                     UiCommandReceipt.Accepted -> {
                         confirmRemoval = null
-                        editingId = null
                         refresh()
                     }
                     is UiCommandReceipt.Rejected -> error = "会话或任务状态已变化，请重新打开队列"
@@ -120,6 +120,74 @@ internal fun LocalQueuedUserQueueSheet(
             } finally {
                 busy = false
             }
+        }
+    }
+
+    // Keep the editor outside the row's lifetime: the queue can advance while the user types.
+    @Composable
+    fun QueueEditor(original: UiQueuedUserCommand.Edit) {
+        val stale = snapshot.identity != original.identity || snapshot.inputs.none {
+            it.id == original.messageId && it.editRevision == original.expectedRevision
+        }
+        if (stale) {
+            Text("消息已变更或不再排队。修改没有提交，可复制后取消编辑。",
+                style = SyType.small13.withReadingWeight(), color = colors.dangerInk)
+        }
+        SyTextField(
+            value = editingText,
+            onValueChange = { editingText = it },
+            modifier = Modifier.fillMaxWidth().testTag("queue-edit-text"),
+            minLines = 2,
+            maxLines = 6,
+            enabled = !busy,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            SyButton(
+                text = "取消编辑",
+                onClick = { editing = null; editingText = ""; error = null },
+                enabled = !busy,
+                size = SyButtonSize.Small,
+                variant = SyButtonVariant.Ghost,
+            )
+            SyButton(
+                text = "保存到队列",
+                onClick = {
+                    if (busy || stale || editing !== original) return@SyButton
+                    val nextText = editingText
+                    busy = true
+                    error = null
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) { port.edit(original.copy(text = nextText)) }
+                            when (result) {
+                                UiCommandReceipt.Accepted, UiCommandReceipt.OutcomeUnknown -> {
+                                    editing = null
+                                    editingText = ""
+                                    refresh()
+                                    if (result == UiCommandReceipt.OutcomeUnknown) {
+                                        error = "修改已持久保存，请核对恢复后的会话状态"
+                                    }
+                                }
+                                is UiCommandReceipt.Failed -> error = result.message
+                                else -> {
+                                    refresh()
+                                    if (snapshot.inputs.any { it.editRevision == original.expectedRevision }) {
+                                        error = "当前无法保存这条消息，请稍后重试"
+                                    }
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = failure.message ?: "保存排队消息失败"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy && !stale && editingText.isNotBlank() && editingText.trim() != original.text.trim(),
+                size = SyButtonSize.Small,
+            )
         }
     }
 
@@ -180,11 +248,14 @@ internal fun LocalQueuedUserQueueSheet(
         error?.let {
             Text(it, style = SyType.small13.withReadingWeight(), color = colors.dangerInk)
         }
-        if (snapshot.inputs.isEmpty()) {
+        val rendered = snapshot
+        val opened = editing
+        if (opened != null && rendered.inputs.none { it.id == opened.messageId }) QueueEditor(opened)
+        if (rendered.inputs.isEmpty()) {
             Text("目前没有等待执行的用户消息",
                 style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
         }
-        snapshot.inputs.forEachIndexed { index, input ->
+        rendered.inputs.forEachIndexed { index, input ->
             androidx.compose.runtime.key(input.id) {
                 var handleCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
                 SyFlatSurface(
@@ -273,11 +344,14 @@ internal fun LocalQueuedUserQueueSheet(
                         SyButton(
                             text = "编辑",
                             onClick = {
-                                editingId = input.id
+                                val identity = rendered.identity ?: return@SyButton
+                                if (busy || editing != null) return@SyButton
+                                editing = UiQueuedUserCommand.Edit(identity, input.id, input.editRevision, input.preview)
                                 editingText = input.preview
                                 confirmRemoval = null
+                                error = null
                             },
-                            enabled = !busy,
+                            enabled = !busy && opened == null,
                             size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
                         )
                         SyButton(
@@ -285,76 +359,13 @@ internal fun LocalQueuedUserQueueSheet(
                             onClick = {
                                 if (confirmRemoval != input.id) {
                                     confirmRemoval = input.id
-                                    editingId = null
                                 } else change { identity -> port.remove(identity, input.id) }
                             },
-                            enabled = !busy,
+                            enabled = !busy && opened == null,
                             size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
                         )
                     }
-                    if (editingId == input.id) {
-                        SyTextField(
-                            value = editingText,
-                            onValueChange = { editingText = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 2,
-                            maxLines = 6,
-                            enabled = !busy,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            SyButton(
-                                text = "取消编辑",
-                                onClick = { editingId = null },
-                                enabled = !busy,
-                                size = SyButtonSize.Small,
-                                variant = SyButtonVariant.Ghost,
-                            )
-                            SyButton(
-                                text = "保存到队列",
-                                onClick = {
-                                    val identity = snapshot.identity ?: return@SyButton
-                                    if (identity.sessionId != sessionId || busy) return@SyButton
-                                    val nextText = editingText
-                                    busy = true
-                                    error = null
-                                    scope.launch {
-                                        try {
-                                            val result = withContext(Dispatchers.IO) {
-                                                port.edit(identity, input.id, nextText)
-                                            }
-                                            when (result) {
-                                                UiCommandReceipt.Accepted -> {
-                                                    editingId = null
-                                                    refresh()
-                                                }
-                                                UiCommandReceipt.OutcomeUnknown -> {
-                                                    editingId = null
-                                                    refresh()
-                                                    error = "修改已持久保存，请核对恢复后的会话状态"
-                                                }
-                                                is UiCommandReceipt.Rejected ->
-                                                    error = "会话已变化或消息正在执行，请刷新重试"
-                                                is UiCommandReceipt.Failed -> error = result.message
-                                                else -> error = "排队消息未被修改，请刷新列表"
-                                            }
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (failure: Exception) {
-                                            error = failure.message ?: "保存排队消息失败"
-                                        } finally {
-                                            busy = false
-                                        }
-                                    }
-                                },
-                                enabled = !busy && editingText.isNotBlank() &&
-                                    editingText.trim() != input.preview.trim(),
-                                size = SyButtonSize.Small,
-                            )
-                        }
-                    }
+                    if (opened != null && opened.messageId == input.id) QueueEditor(opened)
                     }
                 }
             }

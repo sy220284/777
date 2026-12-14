@@ -19,6 +19,28 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** A deterministic, pre-install admission failure. Never catch general storage errors as conflicts. */
+internal class RestoreIdentityConflict : IllegalArgumentException(
+    "这份备份的记录编号与已导入的副本冲突，未合并任何记录。请核对本机已有副本。",
+)
+
+/** Ordinary Session archives may not open the Studio writer, read payloads or import
+ * media, but must reserve the IDs still owning local work. Include deleted/pending
+ * records too: they can return to the active collection after the import. */
+internal fun reservedStudioSessions(studio: File): Set<String> {
+    if (!studio.exists()) return emptySet()
+    return SQLiteDatabase.openDatabase(studio.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+        db.rawQuery(
+            "SELECT DISTINCT session_id FROM media WHERE session_id IS NOT NULL ORDER BY session_id",
+            null,
+        ).use { rows ->
+            buildSet {
+                while (rows.moveToNext()) rows.getString(0).takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+    }
+}
+
 /** Crash-replayable, additive Session + Media Studio merger.
  * Never replace the running databases. A complete pair of merged images is prepared
  * and fsync'd before the first destination is installed at next process startup.
@@ -62,6 +84,66 @@ internal class SqliteCrossDeviceMerge(
                 buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
             }
         }
+
+    private data class Identities(val sessions: Set<String>, val media: Set<String>)
+
+    /** A Studio receipt may outlive its session, and a revision may outlive its parent.
+     * Reserve those identities on both devices before assigning any imported ID. No
+     * placeholder records are created, and null owners stay in the global archive. */
+    private fun identities(snapshot: File, events: File, studio: File?): Identities {
+        val sessions = mutableSetOf<String>()
+        if (snapshot.exists()) sessions += ids(snapshot, "session_snapshots", "id")
+        if (events.exists()) sessions += ids(events, "session_event_cursors", "session_id")
+        if (studio == null || !studio.exists()) return Identities(sessions, emptySet())
+        val media = mutableSetOf<String>()
+        SQLiteDatabase.openDatabase(studio.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery(
+                "SELECT id,session_id,json_extract(payload,'$.job.revisionOf')," +
+                    "json_extract(payload,'$.result.revisionOf'),json_extract(payload,'$.video.revisionOf') FROM media",
+                null,
+            ).use { rows ->
+                while (rows.moveToNext()) {
+                    media.add(rows.getString(0))
+                    rows.getString(1)?.takeIf(String::isNotBlank)?.let(sessions::add)
+                    for (i in 2..4) rows.getString(i)?.takeIf(String::isNotBlank)?.let(media::add)
+                }
+            }
+        }
+        return Identities(sessions, media)
+    }
+
+    private fun aliases(
+        domain: String, source: String, incoming: Set<String>, local: Set<String>,
+    ): Map<String, String> {
+        val mapped = buildMap {
+            for (id in incoming) if (id in local) put(id, newId(domain, source, id))
+        }
+        if (mapped.values.any { it in local || it in incoming } ||
+            mapped.values.size != mapped.values.toSet().size
+        ) throw RestoreIdentityConflict()
+        return mapped
+    }
+
+    // Never silently skip a colliding row: a new backup may carry both previously
+    // imported and entirely new owners. Apply the same reservation rule to the whole pair
+    // before READY and to old plans at cold start. Only hash archives with overlapping IDs.
+    fun checkAliases(
+        incomingSnapshot: File, incomingEvents: File, incomingStudio: File?,
+        localSnapshot: File, localEvents: File, localStudio: File?, reservedSessions: Set<String>,
+    ): Boolean {
+        val source = identities(incomingSnapshot, incomingEvents, incomingStudio)
+        val local = identities(localSnapshot, localEvents, localStudio)
+        val occupied = local.sessions + reservedSessions
+        val needsAlias = source.sessions.any(occupied::contains)
+        if (needsAlias) {
+            aliases("session", digest(incomingSnapshot) + digest(incomingEvents), source.sessions, occupied)
+        }
+        if (source.media.any(local.media::contains)) {
+            aliases("media", digest(requireNotNull(incomingStudio)), source.media, local.media)
+        }
+        return needsAlias
+    }
+
     private fun newId(domain: String, source: String, id: String) =
         UUID.nameUUIDFromBytes("777-import:$domain:$source:$id".toByteArray()).toString()
     /**
@@ -127,7 +209,12 @@ internal class SqliteCrossDeviceMerge(
                 db.beginTransaction()
                 try {
                     order.filter(sourceTables::contains).forEach { table ->
-                        src.rawQuery("SELECT * FROM $table",null).use { rows ->
+                        // Import into a current image bypasses SQLiteOpenHelper.onUpgrade. Derive
+                        // the missing hint on the read side; preserve already indexed rows verbatim.
+                        val columns = if (table == "session_events" && !src.hasTranscriptHint() && db.hasTranscriptHint()) {
+                            "*, $LEGACY_TRANSCRIPT_HINT_SQL AS visible_hint"
+                        } else "*"
+                        src.rawQuery("SELECT $columns FROM $table",null).use { rows ->
                             while (rows.moveToNext()) {
                                 val values = ContentValues()
                                 rows.columnNames.forEachIndexed { i,col ->
@@ -203,8 +290,7 @@ internal class SqliteCrossDeviceMerge(
         }
     }
 
-    private fun studioFileNames(sourceDir: File): Map<String,String> {
-        val source = LocalMediaStudioBackupSnapshot(context,json).validate(sourceDir)
+    private fun studioFileNames(source: LocalMediaStudioBackupSnapshot.Prepared): Map<String,String> {
         val target = File(context.filesDir,"media-studio")
         val occupied = target.listFiles().orEmpty().map(File::getName).toMutableSet()
         return buildMap {
@@ -277,48 +363,35 @@ internal class SqliteCrossDeviceMerge(
             }
             val snapshotBefore=digest(snapshot)
             val eventsBefore=digest(events)
-            val localIds=ids(mergedSnap,"session_snapshots","id") +
-                ids(mergedEvents,"session_event_cursors","session_id")
-            val sourceIds=ids(importedSnap,"session_snapshots","id") +
-                ids(importedEvents,"session_event_cursors","session_id")
-            val mapping=sourceIds.intersect(localIds).associateWith {
-                newId("session",sourceSnapHash+sourceEventHash,it)
-            }
-            require(mapping.values.none { it in localIds || it in sourceIds } &&
-                mapping.values.size==mapping.values.toSet().size) { "导入会话身份重映射冲突" }
-            mergeDatabase(mergedSnap, importedSnap, SqliteRestorePreflight.snapshots, mapping)
-            mergeDatabase(mergedEvents, importedEvents, SqliteRestorePreflight.events, mapping)
-            var originalStudio:String?=null
-            var sourceStudio:String?=null
-            var mergedStudioHash:String?=null
-            var fileNames=emptyMap<String,String>()
-            if(full) {
-                val stageStudio=File(pending,"media-studio-stage")
-                val importedStudio=File(stageStudio,"media-studio.sqlite")
-                LocalMediaStudioBackupSnapshot(context,json).validate(stageStudio)
-                sourceStudio=digest(importedStudio)
-                val mergedStudio = File(folder, "studio.sqlite")
+            val mergedStudio = File(folder, "studio.sqlite")
+            val incoming = if (full) {
+                val prepared = LocalMediaStudioBackupSnapshot(context, json).validate(
+                    File(pending, "media-studio-stage"),
+                )
                 prepareImage(studio, mergedStudio, SqliteRestorePreflight.STUDIO_VERSION) { db ->
                     LocalMediaDatabase(context, json).use { it.onCreate(db) }
                 }
-                originalStudio = digest(studio)
-                fileNames = studioFileNames(stageStudio)
-                val localMedia = ids(mergedStudio, "media", "id")
-                val importedMedia = ids(importedStudio, "media", "id")
-                val aliases = localMedia.intersect(importedMedia).associateWith {
-                    newId("media", requireNotNull(sourceStudio), it)
-                }
-                require(aliases.values.none { it in localMedia || it in importedMedia } &&
-                    aliases.values.size == aliases.values.toSet().size) { "媒体身份重映射冲突" }
-                mergeDatabase(mergedStudio, importedStudio, SqliteRestorePreflight.studio,
-                    mapping, aliases, fileNames)
-                mergedStudioHash=digest(mergedStudio)
+                prepared
+            } else null
+            val originalStudio = if (full) digest(studio) else null
+            val sourceStudio = incoming?.database?.let(::digest)
+            val local = identities(mergedSnap, mergedEvents, mergedStudio.takeIf { full })
+            val source = identities(importedSnap, importedEvents, incoming?.database)
+            val occupied = if (full) local.sessions else local.sessions + reservedStudioSessions(studio)
+            val mapping = aliases("session", sourceSnapHash + sourceEventHash, source.sessions, occupied)
+            mergeDatabase(mergedSnap, importedSnap, SqliteRestorePreflight.snapshots, mapping)
+            mergeDatabase(mergedEvents, importedEvents, SqliteRestorePreflight.events, mapping)
+            val fileNames = incoming?.let(::studioFileNames).orEmpty()
+            val mergedStudioHash = incoming?.let {
+                val media = aliases("media", requireNotNull(sourceStudio), source.media, local.media)
+                mergeDatabase(mergedStudio, it.database, SqliteRestorePreflight.studio, mapping, media, fileNames)
+                digest(mergedStudio)
             }
             val plan=Plan(sourceSnapHash,sourceEventHash,sourceStudio,snapshotBefore,eventsBefore,
                 originalStudio,digest(mergedSnap),digest(mergedEvents),mergedStudioHash,
                 fileNames,ids(importedSnap,"session_snapshots","id").size)
             (listOf(mergedSnap,mergedEvents) +
-                (if(full) listOf(File(folder,"studio.sqlite")) else emptyList()))
+                (if (full) listOf(mergedStudio) else emptyList()))
                 .forEach(DurableFileCommit::syncFile)
             DurableFileCommit.syncDirectory(folder)
             DurableFileCommit.replace(ready,json.encodeToString(plan).toByteArray())

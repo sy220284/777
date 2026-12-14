@@ -81,6 +81,26 @@ class AgentInputQueueMutationTest {
         assertEquals(edited, queue.snapshot().single())
     }
 
+    @Test fun textReturningToTheSameValueDoesNotRestoreAnOldEditorOrInvalidateAnUnchangedReorder() {
+        val queue = AgentInputQueue()
+        val opened = user("a")
+        val next = user("b")
+        assertTrue(queue.offer(opened))
+        assertTrue(queue.offer(next))
+        assertTrue(queue.reorderUsersCommitted(listOf("b", "a")) {})
+        val second = opened.copy(content = "revised", memoryInput = "revised")
+        assertTrue(queue.replaceUserCommitted(opened, second) {})
+        val reverted = opened.copy()
+        assertTrue(queue.replaceUserCommitted(second, reverted) {})
+        assertEquals(opened, reverted) // persistent value is identical; the editor is not.
+        var writes = 0
+        assertFalse(queue.replaceUserCommitted(opened, second) { writes++ })
+        assertEquals(0, writes)
+        assertEquals(listOf(next, reverted), queue.snapshot())
+        assertTrue(queue.replaceUserCommitted(reverted, second) { writes++ })
+        assertEquals(1, writes)
+    }
+
     @Test fun replacementCannotImpersonateAgentOrChangeModelRole() {
         val queue = AgentInputQueue()
         val original = user("a")

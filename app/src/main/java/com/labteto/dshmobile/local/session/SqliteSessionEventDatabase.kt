@@ -18,6 +18,24 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
+/** SQL counterpart of isVisibleTranscriptCandidate for old stores without the derived column.
+ * Inspect top-level fields only: nested tool/request data is not a transcript event. */
+internal const val LEGACY_TRANSCRIPT_HINT_SQL = """
+    CASE WHEN event_type IN ('chat/active-transcript','work/active-transcript',
+        'session/transcript-projection-baseline','session/transcript-migration-baseline') THEN 1
+    WHEN json_type(payload, '$.transcript') IS NOT NULL THEN 1
+    WHEN event_type='assistant/message' AND json_type(payload, '$.replaces') IS NOT NULL THEN 1
+    WHEN event_type='$LOCAL_AGENT_INBOX_EVENT_TYPE' AND json_extract(payload, '$.action')='$LOCAL_QUEUED_USER_TIMELINE_ACTION'
+        AND json_type(payload, '$.transcript_delta') IS NOT NULL THEN 1
+    ELSE 0 END
+"""
+
+internal fun SQLiteDatabase.hasTranscriptHint(): Boolean =
+    rawQuery("PRAGMA table_info(session_events)", null).use { rows ->
+        while (rows.moveToNext()) if (rows.getString(1) == "visible_hint") return@use true
+        false
+    }
+
 /**
  * SQLite implementation of the append-only Session Event persistence primitive.
  *
@@ -75,21 +93,9 @@ class SqliteSessionEventDatabase(
         // Two unmerged draft schemas used version=3: one added visible_hint,
         // the other introduced assets. Detect actual column presence instead
         // of assuming the version number uniquely identifies those drafts.
-        val hasHint = db.rawQuery("PRAGMA table_info(session_events)", null).use { cursor ->
-            var found = false
-            while (cursor.moveToNext()) if (cursor.getString(1) == "visible_hint") found = true
-            found
-        }
-        if (!hasHint) {
+        if (!db.hasTranscriptHint()) {
             db.execSQL("ALTER TABLE session_events ADD COLUMN visible_hint INTEGER NOT NULL DEFAULT 0")
-            db.execSQL(
-                "UPDATE session_events SET visible_hint=1 WHERE " +
-                    "event_type IN ('chat/active-transcript','work/active-transcript'," +
-                    "'session/transcript-projection-baseline','session/transcript-migration-baseline') " +
-                    "OR instr(payload, ?) > 0 OR " +
-                    "(event_type='assistant/message' AND instr(payload, ?) > 0)",
-                arrayOf("\"transcript\":", "\"replaces\":"),
-            )
+            db.execSQL("UPDATE session_events SET visible_hint=1 WHERE $LEGACY_TRANSCRIPT_HINT_SQL")
         }
         createVisibleEventIndex(db)
         SqliteAssetEventIndex.createSchema(db)
@@ -495,16 +501,38 @@ class SqliteSessionEventDatabase(
         )
     }
 
-    /** Indexed forward replay for user-visible transcript projections. */
-    fun visibleEventsAfter(
-        sessionId: String, sequenceExclusive: Long,
+    /** Read the cursor and generation atomically, never from two different incarnations. */
+    internal fun replayHead(sessionId: String): LocalSessionReplayHead {
+        validateSessionId(sessionId)
+        return readableDatabase.rawQuery(
+            "SELECT next_sequence,instance FROM session_event_cursors WHERE session_id=?",
+            arrayOf(sessionId),
+        ).use { rows ->
+            if (!rows.moveToFirst()) LocalSessionReplayHead(-1L, null)
+            else LocalSessionReplayHead(rows.getLong(0) - 1L, rows.getString(1))
+        }
+    }
+
+    /** Keyset paging; null types selects the native visibility index, not the full archive. */
+    internal fun replayPage(
+        sessionId: String,
+        after: Long,
+        through: Long,
+        types: Set<String>?,
     ): List<SessionEvent> {
         validateSessionId(sessionId)
+        require(after >= -1L && through >= after)
+        val filter = if (types == null) {
+            "visible_hint=1"
+        } else {
+            require(types.size in 1..32)
+            "event_type IN (" + types.joinToString(",") { "?" } + ")"
+        }
         return queryPage(
-            "SELECT sequence,event_type,created_at,schema_version,payload " +
-                "FROM session_events WHERE session_id=? AND visible_hint=1 AND sequence>? " +
-                "ORDER BY sequence ASC",
-            arrayOf(sessionId, sequenceExclusive.toString()),
+            "SELECT sequence,event_type,created_at,schema_version,payload FROM session_events " +
+                "WHERE session_id=? AND sequence>? AND sequence<=? AND $filter " +
+                "ORDER BY sequence ASC LIMIT $SESSION_REPLAY_PAGE_SIZE",
+            arrayOf(sessionId, after.toString(), through.toString(), *types.orEmpty().toTypedArray()),
         )
     }
 

@@ -98,7 +98,7 @@ internal fun LocalConversationErrorCard(
                         size = SyButtonSize.Small,
                     )
                 }
-                sendRejectMessage == null && restoreRequest != null -> {
+                sendRejectMessage == null && !restoreRequest.isNullOrBlank() -> {
                     SyButton(
                         text = stringResource(R.string.local_restore_request),
                         onClick = { onRestoreRequest(restoreRequest) },

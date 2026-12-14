@@ -23,6 +23,7 @@ import com.labteto.dshmobile.uicontract.UiMessageSnapshot
 import com.labteto.dshmobile.uicontract.UiQuestionSnapshot
 import com.labteto.dshmobile.uicontract.UiSceneStatus
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
+import com.labteto.dshmobile.uicontract.UiQueuedUserCommand
 import com.labteto.dshmobile.uicontract.UiQueuedUserInput
 import com.labteto.dshmobile.uicontract.UiQueuedUserSnapshot
 import com.labteto.dshmobile.uicontract.UiQueuedUserPort
@@ -131,21 +132,19 @@ class LocalConversationUiPortComposition @Inject internal constructor(
                 val pending = workOwner.queuedUserInputs()
                 UiQueuedUserSnapshot(
                     identity = identity(current),
-                    inputs = pending.map { UiQueuedUserInput(it.id, it.text) },
+                    inputs = pending.map { UiQueuedUserInput(it.id, it.text, it.editRevision) },
                 )
             }
         }
 
         override fun edit(
-            identity: UiSessionIdentity,
-            messageId: String,
-            replacement: String,
+            command: UiQueuedUserCommand.Edit,
         ): UiCommandReceipt = synchronized(stateStore.foregroundRunHandle.lock) {
             val current = stateStore.state.value
-            admission(current, identity)?.let { return@synchronized it }
+            admission(current, command.identity)?.let { return@synchronized it }
             if (current.loading) return@synchronized UiCommandReceipt.Rejected(UiCommandRejection.LOADING)
             val outcome = try {
-                workOwner.editQueuedUserInput(messageId, replacement)
+                workOwner.editQueuedUserInput(command.messageId, command.expectedRevision, command.text)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -256,16 +255,20 @@ class LocalConversationUiPortComposition @Inject internal constructor(
                 }
                 is WorkConversationUiCommand.SendWithTeam -> workOwner.sendWithTeam(command.text, command.attachments).toUiReceipt()
                 is WorkConversationUiCommand.AnswerQuestion -> {
-                    if (state.work.pendingQuestion?.requestId != command.pendingId || !approvalOwner.answerQuestion(command.pendingId, command.answer))
+                    if (state.loading || stateStore.currentSessionId != state.sessionId ||
+                        command.pendingId.isBlank() || state.work.pendingQuestion?.requestId != command.pendingId ||
+                        approvalOwner.pendingQuestion()?.requestId != command.pendingId ||
+                        !approvalOwner.answerQuestion(command.pendingId, command.answer)) {
                         UiCommandReceipt.Rejected(UiCommandRejection.QUESTION_EXPIRED)
-                    else UiCommandReceipt.Accepted
+                    } else UiCommandReceipt.Accepted
                 }
                 is WorkConversationUiCommand.SendText -> workOwner.send(command.text).toUiReceipt()
                 is WorkConversationUiCommand.EditUserMessage -> UiCommandReceipt.MessageEdited(workOwner.editAndResendUserMessage(command.messageId, command.replacement).toUiEditOutcome())
                 is WorkConversationUiCommand.RegenerateReply -> operationReceipt(workOwner.regenerateReply(command.messageId))
                 is WorkConversationUiCommand.Stop -> stopReceipt { workOwner.cancel(command.identity.sessionId) }
                 is WorkConversationUiCommand.AnswerApproval -> {
-                    if (state.work.pendingApproval?.requestId != command.pendingId ||
+                    if (state.loading || stateStore.currentSessionId != state.sessionId ||
+                        command.pendingId.isBlank() || state.work.pendingApproval?.requestId != command.pendingId ||
                         approvalOwner.pendingApproval()?.requestId != command.pendingId ||
                         !approvalOwner.answerApproval(command.pendingId, command.approved)) {
                         UiCommandReceipt.Rejected(UiCommandRejection.APPROVAL_EXPIRED)

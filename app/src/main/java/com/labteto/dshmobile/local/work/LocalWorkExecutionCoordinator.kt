@@ -154,7 +154,10 @@ internal class LocalWorkExecutionCoordinator internal constructor(
             )
         }
 
-        val deferred = detachedScope.async(start = CoroutineStart.LAZY) {
+        val deferred = detachedScope.async(
+            context = request.automationTrigger ?: kotlin.coroutines.EmptyCoroutineContext,
+            start = CoroutineStart.LAZY,
+        ) {
             runDetached(
                 prompt,
                 sessionId,
@@ -183,6 +186,7 @@ internal class LocalWorkExecutionCoordinator internal constructor(
                 output = result.output,
                 status = result.status,
                 detail = result.detail,
+                approvalBlockSequence = result.approvalBlockSequence,
             )
         } catch (timeout: TimeoutCancellationException) {
             if (!currentCoroutineContext().isActive) throw timeout
@@ -459,6 +463,7 @@ internal class LocalWorkExecutionCoordinator internal constructor(
 
     override fun editQueuedUserInput(
         messageId: String,
+        expectedRevision: String,
         replacement: String,
     ): LocalUserMessageEditResult = synchronized(runtimeStateStore.foregroundRunHandle.lock) {
         val state = runtimeStateStore.state.value
@@ -469,7 +474,8 @@ internal class LocalWorkExecutionCoordinator internal constructor(
         // A consumed or removed input is never a request to rewind history. A second check in
         // the editor's queue CAS also protects against consumption during transcript loading.
         val original = handle.pendingInputs.snapshot().firstOrNull {
-            it.id == messageId && it.kind == QueuedAgentInputKind.USER && messageId.isNotBlank()
+            it.id == messageId && it.kind == QueuedAgentInputKind.USER && messageId.isNotBlank() &&
+                it.editRevision == expectedRevision
         } ?: return@synchronized LocalUserMessageEditResult.MESSAGE_MISSING
         if (original.memoryInput == replacement.trim()) return@synchronized LocalUserMessageEditResult.UNCHANGED
 
@@ -477,7 +483,7 @@ internal class LocalWorkExecutionCoordinator internal constructor(
         try {
             val edited = LocalQueuedUserMessageEditor(
                 eventLogFor(state.sessionId), handle.pendingInputs,
-            ).edit(messageId, replacement)
+            ).edit(original, replacement)
                 ?: return@synchronized LocalUserMessageEditResult.MESSAGE_MISSING
             committed = true
             handle.transcriptProjectionCursor =

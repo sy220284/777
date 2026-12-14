@@ -113,7 +113,7 @@ class SettingsViewModel @Inject constructor(
 
     fun executionPolicySummary(): UiExecutionPolicySnapshot = localHarness.executionPolicySummary()
 
-    fun configureApprovalMode(mode: LocalApprovalMode) = localHarness.configureApprovalMode(mode)
+    internal val approvalPolicy get() = localHarness.approvalPolicy
 
     fun configureImageInputMode(mode: com.labteto.dshmobile.local.model.LocalImageInputMode) {
         localHarness.configureImageInputMode(mode)

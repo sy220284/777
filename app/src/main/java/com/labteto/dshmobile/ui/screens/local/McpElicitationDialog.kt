@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,7 +49,7 @@ private fun selectedMcpOptions(raw: String): List<String>? {
 @Composable
 internal fun McpElicitationDialog(
     question: LocalQuestion,
-    onAnswer: (String) -> Boolean,
+    onAnswer: suspend (String) -> Boolean,
     onDismiss: () -> Unit,
 ) {
     val fields = question.mcpFormFields.orEmpty()
@@ -61,8 +63,11 @@ internal fun McpElicitationDialog(
     }
     var opened by rememberSaveable(question.requestId) { mutableStateOf(false) }
     var error by rememberSaveable(question.requestId) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     fun submit(value: String) {
-        if (!onAnswer(value)) error = "此追问已结束，请返回当前会话查看最新状态"
+        scope.launch {
+            if (!onAnswer(value)) error = "追问未能提交，请查看当前会话状态"
+        }
     }
     val valid = fields.all { field ->
         val raw = drafts[field.name].orEmpty()

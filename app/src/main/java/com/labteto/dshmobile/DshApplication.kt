@@ -66,6 +66,7 @@ class DshApplication : Application() {
         // No periodic worker: startup is an existing lifecycle trigger. Durable
         // resumable chunks and all user/session data remain untouched.
         maintenanceScope.launch {
+            if (!localRuntimeKernelProvider.get().awaitStorageReady()) return@launch
             LocalWorkspaceIntermediateMaintenance(
                 File(filesDir, "local-harness/workspace"),
             ).cleanup()

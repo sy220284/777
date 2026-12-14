@@ -18,5 +18,7 @@ internal interface LocalSessionLifecyclePort {
 
     fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null): Boolean
 
+    suspend fun pendingDrafts(): List<LocalPendingDraft>
+    suspend fun discardDraft(draft: LocalPendingDraft): Boolean
     suspend fun deleteSessionIds(ids: Set<String>): Set<String>
 }

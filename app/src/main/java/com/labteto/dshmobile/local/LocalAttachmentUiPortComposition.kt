@@ -75,9 +75,12 @@ class LocalAttachmentUiPortComposition @Inject internal constructor(
             val imported = files.importAttachment(uri)
             // A copied workspace file does not authorize adding it to a different active composer.
             if (!current(command)) UiAttachmentReceipt.Rejected(UiCommandRejection.STALE_IDENTITY)
-            else UiAttachmentReceipt.Imported(imported)
+            else UiAttachmentReceipt.Imported(imported, command.identity)
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { attachmentImportFailureReceipt(failure) }
+        catch (failure: Exception) {
+            if (!current(command)) UiAttachmentReceipt.Rejected(UiCommandRejection.STALE_IDENTITY)
+            else attachmentImportFailureReceipt(failure)
+        }
     }
 }
 

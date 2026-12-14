@@ -2,6 +2,8 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.junit4.createComposeRule
+import com.labteto.dshmobile.local.session.LocalPendingDraft
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
@@ -13,6 +15,32 @@ import org.junit.Test
 
 class LocalSessionDrawerRapidInteractionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun separateDraftRowsOpenTheirOwnIdAndDiscardDoesNotAlsoOpen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val drafts = listOf(
+            LocalPendingDraft("first", "未发送的文字", false, "r1"),
+            LocalPendingDraft("files", "", true, "r2"),
+        )
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                Column {
+                    drafts.forEachIndexed { index, draft ->
+                        LocalPendingDraftRow(draft, index + 1,
+                            onOpen = { actions += "open:" + draft.sessionId },
+                            onDiscard = { actions += "discard:" + draft.sessionId })
+                    }
+                }
+            }
+        }
+        val fileTitle = context.getString(R.string.local_draft_attachments, 2)
+        compose.onNodeWithText(drafts.first().preview).performClick()
+        compose.onNodeWithText(fileTitle).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.local_draft_discard_label, fileTitle))
+            .performClick()
+        compose.runOnIdle { assertEquals(listOf("open:first", "open:files", "discard:files"), actions) }
+    }
 
     @Test fun repeatedGalleryWorkspaceAndTaskTapsRemainLiveTogether() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

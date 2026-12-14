@@ -73,9 +73,9 @@ internal class LocalWorkRunBinding(
             }
         }
 
-        override fun clearPendingApproval(callId: String) {
+        override fun clearPendingApproval(requestId: String) {
             state.update { current ->
-                if (current.work.pendingApproval?.callId == callId) {
+                if (current.work.pendingApproval?.requestId == requestId) {
                     current.copy(work = current.work.copy(pendingApproval = null))
                 } else current
             }
@@ -87,9 +87,9 @@ internal class LocalWorkRunBinding(
             }
         }
 
-        override fun clearPendingQuestion(callId: String) {
+        override fun clearPendingQuestion(requestId: String) {
             state.update { current ->
-                if (current.work.pendingQuestion?.callId == callId) {
+                if (current.work.pendingQuestion?.requestId == requestId) {
                     current.copy(work = current.work.copy(pendingQuestion = null))
                 } else current
             }
@@ -266,4 +266,15 @@ internal fun projectJobSnapshotToRunStates(
             )
         }
     }
+}
+
+
+/** Capture the route once, even when this binding is reused for the next queued input. */
+internal class LocalBoundWorkTurn(private val binding: LocalWorkRunBinding) {
+    private val route = binding.state.value.modelState
+    val value: com.labteto.dshmobile.local.LocalHarnessState
+        get() {
+            val live = binding.aggregateSnapshot()
+            return if (live.modelState === route) live else live.copy(modelState = route)
+        }
 }

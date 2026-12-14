@@ -112,25 +112,28 @@ class MemoryManager @Inject constructor(
             importance = importance.coerceIn(0, 100),
             subjectKey = subjectKey,
         )
-        val current = store.listActive(
-            allowedScopes = setOf(scope),
-            projectId = projectId,
-            lineageId = lineageId,
-            limit = 2_000,
-        )
-        val replaced = conflicts.findReplacement(candidate, current)
-        val remembered = store.remember(
-            content = candidate.content,
-            scope = candidate.scope,
-            kind = candidate.kind,
-            projectId = projectId.takeIf { candidate.scope == MemoryScope.PROJECT },
-            lineageId = lineageId.takeIf { candidate.scope == MemoryScope.LINEAGE },
-            sourceSessionId = sourceSessionId,
-            sourceMessageId = sourceMessageId,
-            subjectKey = candidate.subjectKey,
-            importance = candidate.importance,
-            replaceIds = replaced?.let { setOf(it.id) }.orEmpty(),
-        )
+        // Resolve a typed replacement and commit it on the same store revision. Ordinary
+        // memories need no conflict scan: identical confirmations are handled by the store.
+        val remembered = synchronized(store) {
+            val replaced = if (kind == MemoryKind.RELATIONSHIP_STATE || kind == MemoryKind.RELATIONSHIP_FACT) {
+                conflicts.findReplacement(
+                    candidate,
+                    store.listActive(setOf(scope), projectId, lineageId, limit = 2_000, allowedKinds = setOf(kind)),
+                )
+            } else null
+            store.remember(
+                content = candidate.content,
+                scope = candidate.scope,
+                kind = candidate.kind,
+                projectId = projectId.takeIf { candidate.scope == MemoryScope.PROJECT },
+                lineageId = lineageId.takeIf { candidate.scope == MemoryScope.LINEAGE },
+                sourceSessionId = sourceSessionId,
+                sourceMessageId = sourceMessageId,
+                subjectKey = candidate.subjectKey,
+                importance = candidate.importance,
+                replaceIds = replaced?.let { setOf(it.id) }.orEmpty(),
+            )
+        }
         // The memory record has already been committed. Optional consolidation must not
         // transform a successful write into a false failure (or trigger duplicate retries).
         try {

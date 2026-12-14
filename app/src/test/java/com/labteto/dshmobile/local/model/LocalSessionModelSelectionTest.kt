@@ -3,6 +3,9 @@ package com.labteto.dshmobile.local.model
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,6 +19,31 @@ class LocalSessionModelSelectionTest {
 
     private fun eventLog(sessionId: String): LocalSessionEventLog =
         LocalSessionEventLog(File(temporary.root, "$sessionId.events.jsonl"), json, sessionId = sessionId)
+
+    @Test fun emptyEditorCanHaveMultipleModelSelectionsAcrossReplayPages() {
+        val log = eventLog("editor")
+        assertTrue(log.hasOnlyModelSelections())
+        log.recordLocalModelSelection("initial")
+        assertTrue(log.hasOnlyModelSelections())
+        repeat(130) { log.recordLocalModelSelection("profile-$it") }
+        assertTrue(log.hasOnlyModelSelections())
+        assertEquals("profile-129", log.selectedLocalModelProfileId())
+        log.close()
+        assertTrue(eventLog("editor").hasOnlyModelSelections())
+    }
+
+    @Test fun onlyContiguousKnownModelFactsProveTheEditorEmpty() {
+        listOf("user/message", "run/start", "future/event", LOCAL_SESSION_MODEL_SELECTION_EVENT)
+            .forEachIndexed { index, event ->
+                val log = eventLog("protected-$index")
+                log.recordLocalModelSelection("initial")
+                log.append(event, buildJsonObject { put("other", "unrecognized") })
+                assertFalse(log.hasOnlyModelSelections())
+                log.recordLocalModelSelection("changed")
+                assertFalse(log.hasOnlyModelSelections())
+                assertEquals("changed", log.selectedLocalModelProfileId())
+            }
+    }
 
     @Test fun differentConversationsKeepIndependentSelectionsAcrossReloads() {
         val first = eventLog("chat-one")

@@ -4,7 +4,10 @@ import com.labteto.dshmobile.local.runtime.LocalAutomationWorkException
 import com.labteto.dshmobile.local.runtime.LocalHarnessBlockedException
 import com.labteto.dshmobile.local.work.LocalWorkAutomationExecutionPort
 import javax.inject.Inject
+import com.labteto.dshmobile.local.runtime.LocalAutomationTrigger
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import javax.inject.Singleton
 
 /** Scheduled and Webhook tasks are the only executable automation requests. */
@@ -37,17 +40,21 @@ class LocalAutomationRuntime @Inject internal constructor(
         preferredSessionId: String? = null,
         timeoutMillis: Long = 5 * 60_000L,
         recoverInterrupted: Boolean = false,
-    ): LocalAutomationRunResult = workExecution.run(
-        text = text,
-        preferredSessionId = preferredSessionId,
-        timeoutMillis = timeoutMillis,
-        recoverInterrupted = recoverInterrupted,
-    ).let { result ->
+        trigger: LocalAutomationTrigger? = null,
+    ): LocalAutomationRunResult = withContext(trigger ?: EmptyCoroutineContext) {
+        workExecution.run(
+            text = text,
+            preferredSessionId = preferredSessionId,
+            timeoutMillis = timeoutMillis,
+            recoverInterrupted = recoverInterrupted,
+        )
+    }.let { result ->
         LocalAutomationRunResult(
             sessionId = result.sessionId,
             output = result.output,
             status = result.status,
             detail = result.detail,
+            approvalBlockSequence = result.approvalBlockSequence,
         )
     }
 }

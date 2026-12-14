@@ -453,35 +453,10 @@ class LocalWorkRuntime @Inject internal constructor(
         if (binding?.interactions?.answerApprovalFromUi(requestId, approved) == true) return true
         return runtimeStateStore.foregroundInteractions.answerApprovalFromUi(requestId, approved)
     }
-    internal fun useDefaultApproval() =
-        runtimeStateStore.performVisibleOperation("审批设置保存失败") { approvals.useDefaultApproval() }
-    internal fun enableAutoApproval() =
-        runtimeStateStore.performVisibleOperation("审批设置保存失败") { approvals.enableAutoApproval() }
-    internal fun enableAutoApprovalForPending(callId: String) =
-        runtimeStateStore.performVisibleOperation("审批设置保存失败") { approvals.enableAutoApprovalForPending(callId) }
-    internal fun enableDeviceApprovalLease(callId: String) =
-        runtimeStateStore.performVisibleOperation("审批设置保存失败") { approvals.enableDeviceApprovalLease(callId) }
     internal fun disableDeviceApprovalLease() =
         runtimeStateStore.performVisibleOperation("设备授权撤销保存失败") {
             approvals.disableDeviceApprovalLease(runtimeStateStore.state.value.sessionId)
         }
-    internal fun disableAutoApproval() =
-        runtimeStateStore.performVisibleOperation("审批设置保存失败") { approvals.disableAutoApproval() }
-    internal fun answerQuestion(callId: String, answer: String): Boolean {
-        val binding = workRunRegistry.live(runtimeStateStore.currentSessionId)
-        val accepted = if (binding != null) {
-            binding.interactions.answerQuestion(callId, answer)
-        } else {
-            runtimeStateStore.foregroundInteractions.answerQuestion(callId, answer)
-        }
-        if (!accepted) runtimeStateStore.projection.publishError("当前问题已结束或会话已变化，请查看最新任务状态")
-        return accepted
-    }
-    internal fun cancelQuestion(callId: String) {
-        val binding = workRunRegistry[runtimeStateStore.currentSessionId]
-        if (binding?.interactions?.cancelQuestion(callId) == true) return
-        runtimeStateStore.foregroundInteractions.cancelQuestion(callId)
-    }
     internal fun stop() = runtimeStateStore.performVisibleOperation("停止任务时保存失败") {
         val sessionId = runtimeStateStore.currentSessionId
         val snapshot = runtimeStateStore.state.value

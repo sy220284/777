@@ -8,7 +8,14 @@ import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.jobs.LocalJobInfo
 import com.labteto.dshmobile.local.jobs.LocalPersistentJobStore
+import com.labteto.dshmobile.harness.session.SessionRepairResult
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.decodeLocalAgentInboxPending
+import com.labteto.dshmobile.local.model.LocalModelProfile
+import com.labteto.dshmobile.local.model.LocalModelSelectionState
 import com.labteto.dshmobile.local.model.LocalModelState
+import com.labteto.dshmobile.local.model.recordLocalModelSelection
+import com.labteto.dshmobile.local.runtime.LocalAgentRunCoordinator
 import com.labteto.dshmobile.local.runtime.LocalAgentRunHandle
 import com.labteto.dshmobile.local.runtime.LocalRuntimeJobOwner
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
@@ -275,7 +282,7 @@ class LocalWorkRunRegistryTest {
     }
 
     @Test
-    fun staleWorkBindingCannotCheckpointOrOverwriteCurrentSessionAfterReplacement() {
+    fun staleWorkBindingCannotCheckpointOrOverwriteCurrentSessionAfterReplacement() = runTest {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(LocalHarnessState(
             loading = false, sessionId = "session-a", usageMode = LocalUsageMode.WORK,
@@ -325,7 +332,7 @@ class LocalWorkRunRegistryTest {
     }
 
     @Test
-    fun finishTurnDetachesIdleBindingAndMirrorsDurableHistoryToVisibleRuntime() {
+    fun finishTurnDetachesIdleBindingAndMirrorsDurableHistoryToVisibleRuntime() = runTest {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(
             LocalHarnessState(
@@ -372,7 +379,148 @@ class LocalWorkRunRegistryTest {
     }
 
     @Test
-    fun finishTurnClaimsQueuedInputAndKeepsBindingOwnedForNextRun() {
+    fun recoveredInputUsesItsOwnDurableRouteAndFreshInputUsesTheNextSessionChoice() = runTest {
+        val a = LocalModelProfile("a", "deepseek-chat", "https://api.deepseek.com", contextWindowTokensOverride = 8192)
+        val b = LocalModelProfile("b", "deepseek-reasoner", "https://api.deepseek.com", contextWindowTokensOverride = 65536)
+        val next = LocalModelState(true, b.model, b.baseUrl, LocalModelSelectionState(listOf(a, b), b.id))
+        val session = "selection"
+        val first = binding(session)
+        try {
+            val coordinator = LocalAgentRunCoordinator({ first.eventLog })
+            val context = coordinator.start(
+                session, LocalUsageMode.WORK, a.model, a.baseUrl, a,
+                planMode = false, policy = LocalForegroundAction.TASK.policy, safeAutoApprovalEnabled = false,
+                maxSteps = 8, input = "resume", memoryInput = "resume",
+            )
+            first.eventLog.recordLocalModelSelection(b.id)
+            val decision = requireNotNull(coordinator.recoveryDecision(session, SessionRepairResult()))
+            assertEquals(context.runId, decision.runId)
+            val restored = LocalForegroundRecoveryCoordinator(coordinator) { true }.restore(
+                session, decision, listOf(a, b), first.runHandle.pendingInputs, first.eventLog,
+            )
+            assertTrue(restored.autoResumeAllowed)
+            assertEquals(a, restored.profile)
+        } finally {
+            first.eventLog.close()
+        }
+
+        val active = binding(session)
+        val runtime = LocalRuntimeStateStore()
+        runtime.initialize(LocalHarnessState(loading = false, sessionId = session,
+            usageMode = LocalUsageMode.WORK, modelState = next))
+        val registry = LocalWorkRunRegistry(runtime)
+        val original = Job()
+        val resumed = Job()
+        val successor = Job()
+        try {
+            val pending = requireNotNull(decodeLocalAgentInboxPending(
+                requireNotNull(active.eventLog.latest(LOCAL_AGENT_INBOX_EVENT_TYPE)).data,
+            ))
+            active.runHandle.pendingInputs.restore(pending)
+            active.runHandle.pendingInputs.offer(QueuedAgentInput("new", id = "new"))
+            active.state.value = active.state.value.copy(modelState = next)
+            active.runHandle.job = original
+            registry.attach(active)
+            assertSame(resumed, registry.finishTurn(active, original, hasCredential = { it == a }) { _, _ -> resumed })
+            val actual = active.state.value
+            assertEquals(a, actual.modelState.modelSelection.activeProfile)
+            assertEquals(runtime.contextBudgetCharsFor(actual.modelState, runtime.resourceSnapshot()),
+                actual.kernel.contextBudgetChars)
+            assertEquals(LocalForegroundAction.TASK, active.activeAction)
+            assertEquals(b, runtime.state.value.modelState.modelSelection.activeProfile)
+            assertSame(successor, registry.finishTurn(active, resumed) { _, _ -> successor })
+            assertEquals(b, active.state.value.modelState.modelSelection.activeProfile)
+            assertEquals(LocalForegroundAction.REPLY, active.activeAction)
+        } finally {
+            original.cancel(); resumed.cancel(); successor.cancel()
+            registry.detach(active); active.eventLog.close()
+        }
+    }
+
+    @Test
+    fun unprovableRecoveryCannotConsumeItsQueueOrUseTheVisibleModel() = runTest {
+        val runtime = LocalRuntimeStateStore()
+        runtime.initialize(LocalHarnessState(loading = false, sessionId = "missing", usageMode = LocalUsageMode.WORK))
+        val registry = LocalWorkRunRegistry(runtime)
+        val active = binding("missing")
+        val original = Job()
+        try {
+            val waiting = QueuedAgentInput("recover", id = "run-recovery:missing-source")
+            active.runHandle.pendingInputs.offer(waiting)
+            active.runHandle.job = original
+            registry.attach(active)
+            var calls = 0
+            assertNull(registry.finishTurn(active, original) { _, _ -> calls++; Job() })
+            assertEquals(0, calls)
+            assertEquals(listOf(waiting), runtime.foregroundRunHandle.pendingInputs.snapshot())
+            assertTrue(runtime.state.value.error.orEmpty().contains("模型"))
+            assertNull(active.eventLog.latest(LOCAL_AGENT_INBOX_EVENT_TYPE))
+        } finally {
+            original.cancel(); registry.detach(active); active.eventLog.close()
+        }
+    }
+
+    @Test
+    fun pickerUpdatesAndLaterStepsCannotRewriteAnAdmittedTurn() {
+        val active = binding("steps")
+        try {
+            val a = LocalModelProfile("a", "deepseek-chat", "https://api.deepseek.com")
+            val b = LocalModelProfile("b", "deepseek-reasoner", "https://api.deepseek.com")
+            val catalog = LocalModelSelectionState(listOf(a, b), a.id)
+            val launch = LocalModelState(true, a.model, a.baseUrl, catalog)
+            active.state.value = active.state.value.copy(modelState = launch)
+            val admitted = LocalBoundWorkTurn(active)
+            assertEquals(a, admitted.value.modelState.modelSelection.activeProfile)
+            active.eventLog.recordLocalModelSelection(b.id)
+            active.state.value = active.state.value.copy(
+                modelState = LocalModelState(true, b.model, b.baseUrl, catalog.copy(activeProfileId = b.id)),
+                error = "latest projection",
+            )
+            assertEquals(a, admitted.value.modelState.modelSelection.activeProfile)
+            assertEquals("latest projection", admitted.value.error)
+            assertEquals(b, LocalBoundWorkTurn(active).value.modelState.modelSelection.activeProfile)
+        } finally { active.eventLog.close() }
+    }
+
+    @Test
+    fun typedContinuationCannotAcquireAChangedBudgetOrAnotherCredential() = runTest {
+        val active = binding("resume")
+        try {
+            val profile = LocalModelProfile("a", "deepseek-chat", "https://api.deepseek.com",
+                credentialBinding = "version-a", contextWindowTokensOverride = 8192)
+            val coordinator = LocalAgentRunCoordinator({ active.eventLog })
+            val original = coordinator.start(
+                "resume", LocalUsageMode.WORK, profile.model, profile.baseUrl, profile,
+                planMode = false, policy = LocalForegroundAction.TASK.policy, safeAutoApprovalEnabled = false,
+                maxSteps = 8, input = "first", memoryInput = "first",
+            )
+            val queued = LocalWorkResumeCommand(original.runId, active.eventLog.latestSequence(),
+                "WORK_BUDGET_EXHAUSTED", 1, "initial").toQueueInput(LocalForegroundAction.TASK)
+            val inbox = active.runHandle.pendingInputs
+            inbox.offer(queued)
+            val next = LocalModelProfile("b", "deepseek-reasoner", "https://api.deepseek.com")
+            active.eventLog.recordLocalModelSelection(next.id)
+            suspend fun claim(candidate: LocalModelProfile) = LocalWorkResumeAdmission.check({ it == profile }) { check ->
+                inbox.claimNextWorkTurn(
+                    "resume", active.eventLog, active.state.value.work,
+                    LocalModelState(true, next.model, next.baseUrl, LocalModelSelectionState(listOf(candidate, next), next.id)),
+                    check,
+                )
+            }
+            for (changed in listOf(profile.copy(contextWindowTokensOverride = 16384), profile.copy(credentialBinding = "version-b"))) {
+                assertTrue(runCatching { claim(changed) }.exceptionOrNull() is LocalResumeRouteUnavailable)
+                assertEquals(listOf(queued), inbox.snapshot())
+                assertNull(active.eventLog.latest(LOCAL_AGENT_INBOX_EVENT_TYPE))
+            }
+            val actual = requireNotNull(claim(profile))
+            assertEquals(profile, actual.model.modelSelection.activeProfile)
+            assertEquals(queued, actual.input)
+            assertEquals(0, inbox.size())
+        } finally { active.eventLog.close() }
+    }
+
+    @Test
+    fun finishTurnClaimsQueuedInputAndKeepsBindingOwnedForNextRun() = runTest {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(
             LocalHarnessState(
@@ -431,7 +579,7 @@ class LocalWorkRunRegistryTest {
     }
 
     @Test
-    fun staleDurableGoalContinuationIsDiscardedBeforeAnyModelWorkAndUserMessageSurvives() {
+    fun staleDurableGoalContinuationIsDiscardedBeforeAnyModelWorkAndUserMessageSurvives() = runTest {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(LocalHarnessState(sessionId = "session-a", usageMode = LocalUsageMode.WORK))
         val registry = LocalWorkRunRegistry(runtime)
@@ -479,7 +627,7 @@ class LocalWorkRunRegistryTest {
     }
 
     @Test
-    fun onlyStaleGoalContinuationReleasesOwnerWithoutLaunchingNextRun() {
+    fun onlyStaleGoalContinuationReleasesOwnerWithoutLaunchingNextRun() = runTest {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(LocalHarnessState(sessionId = "session-a", usageMode = LocalUsageMode.WORK))
         val registry = LocalWorkRunRegistry(runtime)
@@ -534,7 +682,7 @@ class LocalWorkRunRegistryTest {
     }
 
     @Test
-    fun snapshotFailureCannotKeepFinishedBindingOrProjectionAlive() {
+    fun snapshotFailureCannotKeepFinishedBindingOrProjectionAlive() = runTest {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(LocalHarnessState(sessionId = "session-a", usageMode = LocalUsageMode.WORK))
         val registry = LocalWorkRunRegistry(runtime, persistBinding = { throw java.io.IOException("snapshot full") })
@@ -556,7 +704,7 @@ class LocalWorkRunRegistryTest {
     }
 
     @Test
-    fun cancellationNeverStartsRemainderAndReturnsItToForegroundOwner() {
+    fun cancellationNeverStartsRemainderAndReturnsItToForegroundOwner() = runTest {
         val runtime = LocalRuntimeStateStore()
         runtime.initialize(LocalHarnessState(sessionId = "session-a", usageMode = LocalUsageMode.WORK))
         val registry = LocalWorkRunRegistry(runtime)

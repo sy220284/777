@@ -12,6 +12,8 @@ import com.labteto.dshmobile.local.model.LocalModelRunContext
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.resolveRecoveryModelProfile
 import com.labteto.dshmobile.local.runtime.LocalAgentRunRouteIdentity
+import com.labteto.dshmobile.local.runtime.LocalAutomationTrigger
+import kotlinx.coroutines.currentCoroutineContext
 import com.labteto.dshmobile.local.runtime.LOCAL_AUTOMATION_RUN_CHECKPOINT_EVENT
 import com.labteto.dshmobile.local.model.truncateWithoutSplittingSurrogatePair
 import com.labteto.dshmobile.local.runtime.LOCAL_TRANSCRIPT_RUNTIME_WINDOW_MESSAGES
@@ -33,7 +35,7 @@ import com.labteto.dshmobile.local.session.localTranscriptIndexForSession
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.booleanOrNull
@@ -89,8 +91,21 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
         val session = requireWorkAutomationSession(sessionStorage.coordinator.read(sessionId))
         val boundState = boundState(session)
         val boundEventLog = sessionStorage.eventLogs.get(sessionId)
-        val pendingApproval = if (recoverInterrupted) approvalLedger.authorized(sessionId) else null
+        val trigger = currentCoroutineContext()[LocalAutomationTrigger]
+        val approval = trigger?.takeIf { recoverInterrupted && it.approvalBlockSequence != null }
+        val checkpoint = approval?.let { boundEventLog.latest(LOCAL_AUTOMATION_RUN_CHECKPOINT_EVENT) }
+        val matches = approval != null && checkpoint?.data?.get("automation_trigger") == approval.provenance
+        val completed = matches &&
+            checkpoint.data["status"]?.jsonPrimitive?.contentOrNull == "completed" &&
+            approvalLedger.completedAfterApproval(sessionId, approval, checkpoint.sequence)
+        if (matches && !completed) {
+            approvalLedger.finalizedFailure(sessionId, approval)?.let { return@withOwner it }
+        }
+        val pendingApproval = if (matches && !completed) approvalLedger.authorized(sessionId, approval) else null
         val recovery = try {
+            if (approval != null && pendingApproval == null && !completed) {
+                throw LocalHarnessBlockedException("原审批或执行记录已变更，已停止续跑。", sessionId)
+            }
             if (pendingApproval != null) {
                 LocalWorkAutomationRecoveryPlan(prompt, profile = approvedModelProfile(boundEventLog))
             } else if (recoverInterrupted) {
@@ -101,6 +116,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                     profiles = runtimeStateStore.state.value.modelProfiles,
                     agentRunCoordinator = sessionStorage.agentRunCoordinator,
                     contextPolicy = LocalWorkRecoveryContextPolicy,
+                    trigger = trigger,
                 )
             } else {
                 LocalWorkAutomationRecoveryPlan(prompt)
@@ -118,6 +134,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
             ensureRecoveredTranscript(
                 session = session,
                 output = output,
+                trigger = trigger,
                 eventLog = boundEventLog,
             )
             return@withOwner LocalWorkAutomationResult(sessionId = sessionId, output = output)
@@ -131,8 +148,9 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
             content = prompt,
             createdAt = System.currentTimeMillis(),
         )
-        if ((!recoverInterrupted || !hasMatchingUser(boundEventLog, prompt)) && pendingApproval == null) {
+        if ((!recoverInterrupted || !hasMatchingUser(boundEventLog, prompt, trigger)) && pendingApproval == null) {
             boundEventLog.append("user/message", buildJsonObject {
+                trigger?.let { put("automation_trigger", it.provenance) }
                 put("content", prompt)
                 put("automation", true)
                 put("transcript", encodeTranscriptMessages(listOf(userMessage)))
@@ -153,7 +171,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                 val execute: suspend () -> LocalSubagentResult = {
                     val continuation = pendingApproval?.let { granted ->
                         approvalLedger.execute(granted) { call ->
-                            work.executeApprovedAutomationTool(sessionId, call)
+                            work.executeApprovedAutomationTool(sessionId, call, granted)
                         }
                     }
                     runner.runResult(
@@ -184,6 +202,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                     messages = if (pendingApproval != null) emptyList() else listOf(userMessage),
                     finalRole = "system",
                     finalContent = reason,
+                    trigger = trigger,
                     eventLog = boundEventLog,
                 )
                 return@withOwner LocalWorkAutomationResult(
@@ -191,6 +210,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                     output = reason,
                     status = LocalWorkAutomationStatus.BLOCKED,
                     detail = reason,
+                    approvalBlockSequence = trigger?.let { approvalLedger.blockedSequence(sessionId, it) },
                 )
             }
 
@@ -216,6 +236,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                 messages = if (pendingApproval != null) emptyList() else listOf(userMessage),
                 finalRole = if (status == LocalWorkAutomationStatus.DELIVERED) "assistant" else "system",
                 finalContent = output,
+                trigger = trigger,
                 eventLog = boundEventLog,
             )
             LocalWorkAutomationResult(
@@ -223,8 +244,10 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                 output = output,
                 status = status,
                 detail = output.takeIf { status != LocalWorkAutomationStatus.DELIVERED },
+                approvalBlockSequence = pendingApproval?.blockSequence,
             )
         } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
             AppLog.warn("WorkAutomation", "failure=true operation=run_scheduled_work " +
                 "session_id=${sessionId.take(80)} cause_type=TimeoutCancellationException")
             val detail = "后台任务执行超时，已停止本轮任务"
@@ -233,6 +256,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                 messages = if (pendingApproval != null) emptyList() else listOf(userMessage),
                 finalRole = "system",
                 finalContent = detail,
+                trigger = trigger,
                 eventLog = boundEventLog,
             )
             LocalWorkAutomationResult(
@@ -250,6 +274,8 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                 status = LocalWorkAutomationStatus.BLOCKED, detail = detail,
             )
         } catch (error: Exception) {
+            // An error projecting the transcript cannot reopen an already settled approval.
+            if (approval != null) approvalLedger.finalizedFailure(sessionId, approval)?.let { return@withOwner it }
             AppLog.warn("WorkAutomation", "failure=true operation=run_scheduled_work " +
                 "session_id=${sessionId.take(80)} cause_type=${error.javaClass.simpleName}")
             val detail = "后台任务失败：" + (error.message ?: error::class.java.simpleName)
@@ -258,6 +284,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
                 messages = if (pendingApproval != null) emptyList() else listOf(userMessage),
                 finalRole = "system",
                 finalContent = detail,
+                trigger = trigger,
                 eventLog = boundEventLog,
             )
             LocalWorkAutomationResult(
@@ -295,9 +322,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
     }
 
     private suspend fun awaitReady() {
-        withTimeout(15_000L) {
-            while (runtimeStateStore.state.value.loading) delay(50)
-        }
+        awaitWorkAutomationReady { runtimeStateStore.state.value.loading }
         require(runtimeStateStore.state.value.modelState.configured) { "本机 Harness 尚未配置模型" }
     }
 
@@ -352,19 +377,23 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
     private fun hasMatchingUser(
         eventLog: LocalSessionEventLog,
         prompt: String,
+        trigger: LocalAutomationTrigger?,
     ): Boolean {
         val latest = eventLog.latest("user/message") ?: return false
-        return latest.data["automation"]?.jsonPrimitive?.booleanOrNull == true &&
+        return trigger != null && latest.data["automation_trigger"] == trigger.provenance &&
+            latest.data["automation"]?.jsonPrimitive?.booleanOrNull == true &&
             latest.data["content"]?.jsonPrimitive?.contentOrNull == prompt
     }
 
     private fun ensureRecoveredTranscript(
         session: LocalHarnessSession,
         output: String,
+        trigger: LocalAutomationTrigger?,
         eventLog: LocalSessionEventLog,
     ) {
         val latestAssistant = eventLog.latest("assistant/message")
-        val alreadyPersisted = latestAssistant?.data?.get("automation")
+        val alreadyPersisted = trigger != null && latestAssistant?.data?.get("automation_trigger") == trigger.provenance &&
+            latestAssistant.data["automation"]
             ?.jsonPrimitive?.booleanOrNull == true &&
             latestAssistant.data["content"]?.jsonPrimitive?.contentOrNull == output
         if (alreadyPersisted) return
@@ -373,6 +402,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
             messages = emptyList(),
             finalRole = "assistant",
             finalContent = output,
+            trigger = trigger,
             eventLog = eventLog,
         )
     }
@@ -382,6 +412,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
         messages: List<LocalHarnessMessage>,
         finalRole: String,
         finalContent: String,
+        trigger: LocalAutomationTrigger?,
         eventLog: LocalSessionEventLog,
     ) {
         val finalMessage = LocalHarnessMessage(
@@ -394,6 +425,7 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
             if (finalRole == "assistant") "assistant/message" else "system/message",
             buildJsonObject {
                 put("automation", true)
+                trigger?.let { put("automation_trigger", it.provenance) }
                 put("content", finalMessage.content)
                 put("transcript", encodeTranscriptMessages(listOf(finalMessage)))
             },

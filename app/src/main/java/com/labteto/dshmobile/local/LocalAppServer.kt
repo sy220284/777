@@ -144,7 +144,7 @@ internal class LocalAppServer @Inject constructor(
         is UiAppServerCommand.Media -> UiAppServerReply.Media(media.submit(command.command))
         is UiAppServerCommand.Memory -> UiAppServerReply.Memory(memory.submit(command.command))
         is UiAppServerCommand.Queue -> UiAppServerReply.Queue(when (val action = command.command) {
-            is UiQueuedUserCommand.Edit -> queuedUsers.edit(action.identity, action.messageId, action.text)
+            is UiQueuedUserCommand.Edit -> queuedUsers.edit(action)
             is UiQueuedUserCommand.Remove -> queuedUsers.remove(action.identity, action.messageId)
             is UiQueuedUserCommand.Reorder -> queuedUsers.reorder(action.identity, action.orderedIds)
         })

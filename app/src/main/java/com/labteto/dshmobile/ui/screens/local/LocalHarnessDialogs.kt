@@ -68,6 +68,7 @@ import com.labteto.dshmobile.local.presentation.PersonaPresetCatalog
 import com.labteto.dshmobile.local.chat.PersonaLoreEntry
 import com.labteto.dshmobile.local.interaction.LocalApproval
 import com.labteto.dshmobile.local.interaction.LocalApprovalImpact
+import com.labteto.dshmobile.local.interaction.redactedTarget
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.ui.agentApprovalPurposeRes
 import com.labteto.dshmobile.ui.agentOperationLabelRes
@@ -110,11 +111,9 @@ internal fun NewSessionModeDialog(
 internal fun ApprovalDialog(
     approval: LocalApproval,
     safeAutoApprovalEnabled: Boolean,
-    onApprove: () -> Unit,
-    onDeny: () -> Unit,
-    onAutoApprove: () -> Unit,
-    onApproveDeviceTurn: () -> Unit,
+    buttons: LocalApprovalButtons,
 ) {
+    val target = remember(approval) { approval.redactedTarget() }
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val impactLabel = stringResource(
         when (approval.impact) {
@@ -124,10 +123,10 @@ internal fun ApprovalDialog(
             LocalApprovalImpact.CRITICAL -> R.string.local_approval_impact_critical
         },
     )
-    SyResponsiveSheet(title = stringResource(R.string.local_approval_title), onDismiss = onDeny,
+    SyResponsiveSheet(title = stringResource(R.string.local_approval_title), onDismiss = buttons.onDeny,
         dismissEnabled = false, showDragHandle = false, scrollable = true, seamlessBackground = false) {
         Text(
-            stringResource(agentOperationLabelRes(approval.toolName)),
+            stringResource(agentOperationLabelRes(approval.toolName)) + " · " + target,
             style = SyType.base16Strong.withReadingWeight(),
             color = colors.text,
         )
@@ -174,19 +173,19 @@ internal fun ApprovalDialog(
 
         SyButton(
             stringResource(R.string.local_approval_once),
-            onApprove,
+            buttons.onApprove,
             modifier = Modifier.fillMaxWidth(),
         )
         SyButton(
             stringResource(R.string.local_approval_reject),
-            onDeny,
+            buttons.onDeny,
             modifier = Modifier.fillMaxWidth(),
             variant = SyButtonVariant.Outline,
         )
         if (!safeAutoApprovalEnabled) {
             SyButton(
                 stringResource(R.string.local_approval_enable_safe),
-                onAutoApprove,
+                buttons.onAutoApprove,
                 modifier = Modifier.fillMaxWidth(),
                 variant = SyButtonVariant.Ghost,
             )
@@ -200,7 +199,7 @@ internal fun ApprovalDialog(
         if (approval.canApproveDeviceTurn) {
             SyButton(
                 stringResource(R.string.local_approval_device_turn),
-                onApproveDeviceTurn,
+                buttons.onApproveDeviceTurn,
                 modifier = Modifier.fillMaxWidth(),
                 variant = SyButtonVariant.Ghost,
             )
@@ -212,7 +211,7 @@ internal fun ApprovalDialog(
 internal fun QuestionDialog(
     question: String,
     options: List<String>,
-    onAnswer: (String) -> Boolean,
+    onAnswer: suspend (String) -> Boolean,
     onDismiss: () -> Unit,
     requireConfirmation: Boolean = false,
     questionId: String = question,
@@ -221,8 +220,9 @@ internal fun QuestionDialog(
     var answer by rememberSaveable(questionId) { mutableStateOf("") }
     var selected by rememberSaveable(questionId) { mutableStateOf("") }
     var failed by rememberSaveable(questionId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     fun submit(value: String) {
-        failed = !onAnswer(value)
+        scope.launch { failed = !onAnswer(value) }
     }
     SyResponsiveSheet(
         title = stringResource(R.string.local_question_title),

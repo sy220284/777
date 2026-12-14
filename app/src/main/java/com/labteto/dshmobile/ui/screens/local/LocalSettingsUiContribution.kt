@@ -4,6 +4,15 @@ import com.labteto.dshmobile.local.feature.LocalFeatureModuleId
 import com.labteto.dshmobile.ui.screens.settings.SettingsDestination
 import com.labteto.dshmobile.ui.screens.settings.SettingsScreen
 
+/** First launch, composer errors and model management share the same destination and Back stack. */
+internal fun openLocalModelSettings(
+    prepare: (SettingsDestination) -> Unit,
+    push: (LocalFeaturePage) -> Unit,
+) {
+    prepare(SettingsDestination.MODELS)
+    push(LocalFeaturePage.SETTINGS)
+}
+
 // FEATURE_TREE: {"id":"settings.minimax.quota","path":"第一层｜产品功能与界面 / 设置与个人配置 / 用量与成本 / MiniMax 侧边栏套餐额度","entry":"localSettingsFeatureUiContribution","owner":"SETTINGS","test":"app/src/test/java/com/labteto/dshmobile/ui/screens/local/MiniMaxQuotaNavigationTest.kt#quotaDrawerOpensQuotaDirectlyAndClosesDrawer"}
 internal fun localSettingsFeatureUiContribution(
     settingsDestination: SettingsDestination,

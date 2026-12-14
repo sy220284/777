@@ -1,10 +1,7 @@
 package com.labteto.dshmobile.local.memory
 
 import com.labteto.dshmobile.local.LocalUsageMode
-import com.labteto.dshmobile.local.record
 import com.labteto.dshmobile.local.session.LocalConversationMode
-import com.labteto.dshmobile.local.tools.optionalString
-import com.labteto.dshmobile.local.tools.string
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -50,8 +47,9 @@ internal class LocalMemoryTools(
                     allowedScopes = allowedMemoryScopes(state.conversationMode),
                     projectId = state.projectId,
                     lineageId = state.lineageId,
-                    limit = 200,
-                ).filter { it.kind in allowedMemoryKinds(state.usageMode) }.take(20)
+                    allowedKinds = allowedMemoryKinds(state.usageMode),
+                    limit = 20,
+                )
                 if (records.isEmpty()) {
                     "当前作用域没有长期记忆"
                 } else {
@@ -85,6 +83,7 @@ internal class LocalMemoryTools(
                     runCatching { MemoryKind.valueOf(requestedKind.uppercase()) }.getOrNull()
                         ?: return "记忆类型无效：$requestedKind"
                 }
+                if (kind !in allowedMemoryKinds(state.usageMode)) return "当前作用域不允许写入该记忆类型"
                 val record = runCatching {
                     manager.remember(
                         content = args.string("content"),
@@ -102,8 +101,6 @@ internal class LocalMemoryTools(
             }
             "memory_update" -> {
                 if (!allowMutation) return "该子任务无权修改长期记忆"
-                val current = visibleRecord(args.string("id"))
-                    ?: return "没有找到当前作用域内匹配的长期记忆"
                 val requestedKind = args.optionalString("kind")?.let { raw ->
                     runCatching { MemoryKind.valueOf(raw.uppercase()) }.getOrNull()
                         ?: return "记忆类型无效：$raw"
@@ -116,46 +113,52 @@ internal class LocalMemoryTools(
                 ) {
                     return "memory_update 至少需要 content、kind、importance 或 pinned 之一"
                 }
-                val updated = runCatching {
-                    manager.update(
+                withVisibleRecord(args.string("id")) { current, kinds ->
+                    if (requestedKind != null && requestedKind !in kinds) return "当前作用域不允许写入该记忆类型"
+                    val updated = manager.update(
                         existing = current,
                         content = args.optionalString("content"),
                         kind = requestedKind,
                         importance = args.optionalInt("importance"),
                         pinned = args.optionalBoolean("pinned"),
                     )
-                }.getOrElse { error ->
-                    return error.message ?: "长期记忆更新失败"
+                    "已更新长期记忆：id=${updated.id} ${updated.content}"
                 }
-                "已更新长期记忆：id=${updated.id} ${updated.content}"
             }
             "memory_forget" -> {
                 if (!allowMutation) return "该子任务无权停用长期记忆"
-                val current = visibleRecord(args.string("id"))
-                    ?: return "没有找到当前作用域内匹配的长期记忆"
-                if (store.forget(current.id)) {
-                    "已停用长期记忆：id=${current.id}"
-                } else {
-                    "长期记忆已经停用：id=${current.id}"
+                withVisibleRecord(args.string("id")) { current, _ ->
+                    if (store.forget(current.id, expectedUpdatedAt = current.updatedAt)) {
+                        "已停用长期记忆：id=${current.id}"
+                    } else {
+                        "长期记忆已经停用：id=${current.id}"
+                    }
                 }
             }
             else -> error("未知记忆工具：$name")
         }
     }
-    private fun visibleRecord(rawId: String): MemoryRecord? {
-        val current = context()
-        val visible = store.listActive(
-            allowedScopes = allowedMemoryScopes(current.conversationMode),
-            projectId = current.projectId,
-            lineageId = current.lineageId,
-            limit = 200,
-        ).filter { it.kind in allowedMemoryKinds(current.usageMode) }
-        val exact = visible.firstOrNull { it.id == rawId }
-        if (exact != null) return exact
-        val prefixMatches = visible.filter { it.id.startsWith(rawId) }
-        require(prefixMatches.size <= 1) { "记忆编号前缀不唯一，请提供更完整的 id" }
-        return prefixMatches.singleOrNull()
+
+    private inline fun withVisibleRecord(
+        rawId: String,
+        action: (MemoryRecord, Set<MemoryKind>) -> String,
+    ): String {
+        val state = context()
+        val kinds = allowedMemoryKinds(state.usageMode)
+        return try {
+            val current = store.resolveActiveId(
+                rawId = rawId,
+                allowedScopes = allowedMemoryScopes(state.conversationMode),
+                projectId = state.projectId,
+                lineageId = state.lineageId,
+                allowedKinds = kinds,
+            ) ?: return "没有找到当前作用域内匹配的长期记忆"
+            action(current, kinds)
+        } catch (error: IllegalArgumentException) {
+            error.message ?: "长期记忆操作失败"
+        }
     }
+
     private fun JsonObject.string(key: String): String = optionalString(key)?.takeIf { it.isNotBlank() } ?: error("缺少参数：$key")
     private fun JsonObject.optionalString(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
     private fun JsonObject.optionalInt(key: String): Int? = this[key]?.jsonPrimitive?.intOrNull

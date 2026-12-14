@@ -4,8 +4,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.serialization.json.Json
 
 class AutomationToolContractTest {
+    @Test fun cancellationUsesTheExplicitGenerationReturnedByTheTaskList() {
+        assertEquals(setOf("id", "schedule_generation"), automationCancellationFields.keys)
+        assertTrue(automationToolMetadata("cancel_scheduled_task").usageNotes.any { "schedule_generation" in it })
+        fun generation(text: String) = requireCancellationGeneration(Json.parseToJsonElement(text))
+        assertEquals(0L, generation("0"))
+        assertEquals(43L, generation("43"))
+        for (invalid in listOf("null", "-1", "1.5", "{}", "true")) {
+            assertTrue(runCatching { generation(invalid) }.isFailure)
+        }
+        assertTrue(runCatching { requireCancellationGeneration(null) }.isFailure)
+    }
+
+
     @Test
     fun ordinaryWorkAndBackgroundLanguageDoesNotPreselectSchedulers() {
         val names = listOf(

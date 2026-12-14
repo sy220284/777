@@ -26,8 +26,6 @@ import com.labteto.dshmobile.local.model.LocalModelGateway
 import com.labteto.dshmobile.local.model.LocalEffectiveModelContracts
 import com.labteto.dshmobile.local.model.LocalModelPresets
 import com.labteto.dshmobile.local.model.normalizeModelBaseUrl
-import com.labteto.dshmobile.local.model.forPersistedSessionModel
-import com.labteto.dshmobile.local.model.selectedLocalModelProfileId
 import com.labteto.dshmobile.local.model.LocalModelReply
 import com.labteto.dshmobile.local.model.LocalToolCall
 import com.labteto.dshmobile.local.model.durableToolResultContent
@@ -116,14 +114,6 @@ internal class LocalWorkAgentTurnExecutor(
     private val workspacePath: String
         get() = sessionStorage.files.workspace.path
 
-    private class BoundRunState(
-        private val binding: LocalWorkRunBinding,
-    ) {
-        /** Read-only compatibility snapshot for Shared request APIs; Work writes stay domain-owned. */
-        val value: LocalHarnessState
-            get() = binding.aggregateSnapshot()
-    }
-
     internal suspend fun run(
         input: String,
         memoryInput: String = input,
@@ -133,6 +123,7 @@ internal class LocalWorkAgentTurnExecutor(
         continuation: com.labteto.dshmobile.harness.agent.AgentContinuationRef? = null,
     ) {
         // Capture once before suspension. finishTurn can bind a successor before this finally exits.
+        val runState = LocalBoundWorkTurn(binding)
         val action = binding.activeAction
         val runPolicy = action.policy
         val canExecute = runPolicy.allowToolExecution
@@ -155,7 +146,6 @@ internal class LocalWorkAgentTurnExecutor(
                 LocalSessionRuntimeKind.FOREGROUND,
                 preownedLease,
             ) {
-            val runState = BoundRunState(binding)
             val runEventLog = binding.eventLog
             // Final Goal fence: a user can change Work after inbox consumption but
             // before this lazy coroutine obtains its Session runtime ownership.
@@ -211,6 +201,7 @@ internal class LocalWorkAgentTurnExecutor(
                 it.copy(
                     work = it.work.copy(
                         workflowProgress = null,
+                        failedRequest = null,
                         deviceApprovalLease = false,
                     ),
                     kernel = it.kernel.copy(running = true),
@@ -340,24 +331,7 @@ internal class LocalWorkAgentTurnExecutor(
                     while (true) {
                     val observedSteer = binding.steeringRevision.value
                     if (canExecute) workModelHistoryRuntime.claimTaskSteering(binding, action)
-                    // This callback is entered once per model request, after the previous
-                    // request and its tool results have settled. Switching here never mutates
-                    // the route of a request already in flight.
-                    val beforeModel = binding.state.value.modelState
-                    val selectedModel = beforeModel.forPersistedSessionModel(
-                        runEventLog.selectedLocalModelProfileId(),
-                    )
-                    if (selectedModel.modelSelection.activeProfileId !=
-                        beforeModel.modelSelection.activeProfileId
-                    ) {
-                        binding.state.update { current ->
-                            current.copy(modelState = current.modelState.forPersistedSessionModel(
-                                selectedModel.modelSelection.activeProfileId,
-                            ))
-                        }
-                        needsContextRefresh = true
-                        workModelHistoryRuntime.updateContextMetrics(binding)
-                    }
+                    // A model picker change belongs to the next user turn, not this step.
                     val snapshot = runState.value
                     if (canExecute && observedSteer != projectedSteeringRevision) {
                         val effectiveInput = runHistory.snapshot().asReversed()
@@ -370,7 +344,6 @@ internal class LocalWorkAgentTurnExecutor(
                         needsContextRefresh = true
                     }
                     if (needsContextRefresh) {
-                        // Route changes and user steering share one context rebuild.
                         // The live skill directory is read only at the model boundary.
                         workPromptContext = contextComposer.composeWorkTurnContext(
                             input = effectiveSkillInput,
@@ -573,6 +546,7 @@ internal class LocalWorkAgentTurnExecutor(
                             step = modelStep + 1,
                             options = com.labteto.dshmobile.local.LocalModelRequestOptions(
                                 toolsOverride = tools,
+                                profile = selectedProfile,
                                 publishPreviewEnabled = true,
                                 previewDeltaTransformFactory = {
                                     val preview = com.labteto.dshmobile.local.presentation.document.LocalReplyUiDocumentPreview()
@@ -1052,7 +1026,11 @@ internal class LocalWorkAgentTurnExecutor(
                                     })
                                     runTranscript.applyMessages(listOf(transcriptMessage), turnEnd.sequence)
                                     workModelHistoryRuntime.checkpointAtTurnBoundary(binding, "turn/failed")
-                                    binding.state.update { it.copy(error = "执行失败：$detail") }
+                                    binding.state.update {
+                                        it.withTerminalRequestFailure(
+                                            sourceMessageId.takeIf { continuation == null }, memoryInput, transcriptMessage,
+                                        )
+                                    }
                                 }
                                 workModelHistoryRuntime.persist(binding)
                             }
@@ -1153,7 +1131,7 @@ internal class LocalWorkAgentTurnExecutor(
                         // Freeze the model/project identity before the queued successor
                         // selects a new route. The Goal is finalized by onIdle below.
                         val closing = binding.aggregateSnapshot()
-                        workRunRegistry.finishTurn(binding, ownerJob, onIdle = {
+                        workRunRegistry.finishTurn(binding, ownerJob, hasCredential = modelGateway::hasCredential, onIdle = {
                             if (canExecute && shouldAutoContinueWorkGoalAfterForm(
                                     completedGoalDisposition, waitingForReplyFormSubmission)) {
                                 driveLocalWorkGoalAfterTurn(

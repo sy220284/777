@@ -13,7 +13,6 @@ import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
 import com.labteto.dshmobile.local.presentation.LocalHarnessShellState
 import com.labteto.dshmobile.local.send.LocalSendFeedbackState
-import com.labteto.dshmobile.ui.screens.settings.SettingsDestination
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -32,8 +31,7 @@ internal fun localShellFeatureUiContribution(
     workActions: LocalWorkFeatureUiActions,
     nativeDocuments: NativeV6Documents,
     onOpenWorkArtifact: (String) -> Unit,
-    onSettingsDestinationChange: (SettingsDestination) -> Unit,
-    onPushFeature: (LocalFeaturePage) -> Unit,
+    onConfigureModel: () -> Unit,
     onNewSession: () -> Unit,
     composerHandoff: List<String>,
     skillDisplayNames: Map<String, String>,
@@ -57,6 +55,7 @@ internal fun localShellFeatureUiContribution(
             !shell.loading && frame.sessionId == shell.sessionId && frame.usageMode == shell.usageMode &&
                 (!frame.configured || it.profileId == activeModelProfile?.id)
         }
+        val approval = nativeApprovalActions(binding, actions.approvalPolicy, actions.answerApproval)
         LocalConversationSurface(
             // The renderer must use exactly the binding admitted for these callbacks.
             state = if (binding == frame.composerIdentity) frame else frame.copy(composerIdentity = binding),
@@ -81,10 +80,7 @@ internal fun localShellFeatureUiContribution(
             transcriptHistory = transcriptHistory,
             transcriptJumpTarget = transcriptJumpTarget,
             onTranscriptJumpConsumed = onTranscriptJumpConsumed,
-            onConfigure = {
-                onSettingsDestinationChange(SettingsDestination.ROOT)
-                onPushFeature(LocalFeaturePage.SETTINGS)
-            },
+            onConfigure = onConfigureModel,
             onSelectModel = actions.selectModel,
             onSend = { text, files -> actions.send(binding, text, files, false) },
             onSendTask = { text, files -> actions.send(binding, text, files, true) },
@@ -110,13 +106,15 @@ internal fun localShellFeatureUiContribution(
             onRenameSession = { title -> actions.renameSession(surface.sessionId, title) },
             onDeleteSession = { scope.launch { actions.deleteSessions(setOf(frame.sessionId)) } },
             onPlanModeChange = actions.setPlanMode,
-            onApprove = actions.approve,
-            onDeny = actions.deny,
-            onAutoApprovePending = actions.enableAutoApprovalForPending,
-            onApproveDeviceTurn = actions.enableDeviceApprovalLease,
+            onApprove = { approval.answer(it, true) },
+            onDeny = { approval.answer(it, false) },
+            onAutoApprovePending = approval.review,
+            onApproveDeviceTurn = approval.deviceTurn,
             onDisableDeviceTurn = actions.disableDeviceApprovalLease,
-            onAnswerQuestion = actions.answerQuestion,
-            onCancelQuestion = actions.cancelQuestion,
+            onAnswerQuestion = { answer ->
+                submitNativeQuestion(binding, frame.pendingQuestion, answer, actions.answerQuestion) ==
+                    com.labteto.dshmobile.uicontract.UiCommandReceipt.Accepted
+            },
         )
     }
 }

@@ -14,9 +14,8 @@ import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.agent.encodeLocalAgentInboxEvent
 import com.labteto.dshmobile.local.jobs.LocalJobInfo
 import com.labteto.dshmobile.local.jobs.syncForegroundJobs
+import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.durableModelHistorySnapshot
-import com.labteto.dshmobile.local.model.forPersistedSessionModel
-import com.labteto.dshmobile.local.model.selectedLocalModelProfileId
 import com.labteto.dshmobile.local.runtime.MAX_PENDING_INPUTS
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionStorageRuntime
@@ -210,10 +209,27 @@ class LocalWorkRunRegistry internal constructor(
      * projection. The caller supplies only a lazy execution factory; the Agent loop remains
      * Work-owned with no process-level fallback.
      */
-    internal fun finishTurn(
+    internal suspend fun finishTurn(
         binding: LocalWorkRunBinding,
         completedJob: Job?,
+        hasCredential: suspend (LocalModelProfile) -> Boolean = { false },
         onIdle: () -> Unit = {},
+        startNext: (QueuedAgentInput, LocalWorkRunBinding) -> Job,
+    ): Job? = try {
+        LocalWorkResumeAdmission.check(hasCredential) { admission ->
+            finishCheckedTurn(binding, completedJob, admission, onIdle, startNext)
+        }
+    } catch (cancelled: CancellationException) {
+        // A cancelled availability check still owns the binding, not a consumed inbox head.
+        completedJob?.let { releaseCompletedTurn(binding, it) }
+        throw cancelled
+    }
+
+    private fun finishCheckedTurn(
+        binding: LocalWorkRunBinding,
+        completedJob: Job?,
+        admission: LocalWorkResumeAdmission,
+        onIdle: () -> Unit,
         startNext: (QueuedAgentInput, LocalWorkRunBinding) -> Job,
     ): Job? = synchronized(runtimeStateStore.foregroundRunHandle.lock) {
         // A previous binding may settle after a session was reopened with the same id.
@@ -223,52 +239,32 @@ class LocalWorkRunRegistry internal constructor(
 
         var successor: Job? = null
         try {
-            try {
-                checkpointModelHistory(binding, "work/background-turn-end")
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                reportPersistenceFailure(binding, "Work 回合检查点保存失败", error)
-                return@synchronized null
-            }
-            persistDerivedBinding(binding)
-            if (binding.runHandle.cancellationRequested) return@synchronized null
+            if (!admission.rechecking) {
+                try {
+                    checkpointModelHistory(binding, "work/background-turn-end")
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    reportPersistenceFailure(binding, "Work 回合检查点保存失败", error)
+                    return@synchronized null
+                }
+                persistDerivedBinding(binding)
+                if (binding.runHandle.cancellationRequested) return@synchronized null
 
-            // Last admission opportunity belongs to this run owner. User inputs may arrive
-            // while the model is running; the opportunistic follow-up must not jump over them.
-            if (binding.runHandle.pendingInputs.size() == 0) onIdle()
+                // Last admission opportunity belongs to this run owner. User inputs may arrive
+                // while the model is running; the opportunistic follow-up must not jump over them.
+                if (binding.runHandle.pendingInputs.size() == 0) onIdle()
+            }
             if (binding.runHandle.cancellationRequested) return@synchronized null
             // A queued input accepted before the form was presented is not the user's
             // answer to that form. Preserve the durable inbox, but do not consume any
             // pending turn until a new real user send has crossed this decision point.
             if (hasOutstandingWorkReplyForm(binding.eventLog)) return@synchronized null
 
-            // Re-validate persisted Goal follow-ups immediately before consuming them.
-            // A goal may have changed after admission (or while the device was suspended).
-            // Stale continuations are durably discarded without entering model history.
-            fun nextAdmissibleInput(): QueuedAgentInput? {
-                while (true) {
-                    var staleGoal = false
-                    val polled = binding.runHandle.pendingInputs.pollCommitted { input, remaining ->
-                        staleGoal = shouldDiscardWorkGoalContinuation(
-                            input, remaining, binding.workState.snapshot(), binding.eventLog)
-                        val message = input.modelMessage ?: buildJsonObject {
-                            put("role", "user")
-                            put("content", input.content)
-                        }
-                        binding.eventLog.append(
-                            LOCAL_AGENT_INBOX_EVENT_TYPE,
-                            encodeLocalAgentInboxEvent(
-                                action = if (staleGoal) "goal-continuation-discarded-stale" else "resumed",
-                                pending = remaining,
-                                affected = listOf(input),
-                                modelMessages = if (staleGoal) emptyList() else listOf(message),
-                            ),
-                        )
-                    } ?: return null
-                    if (!staleGoal) return polled
-                }
-            }
-            val next = nextAdmissibleInput() ?: return@synchronized null
+            val selected = binding.state.value
+            val admitted = binding.runHandle.pendingInputs.claimNextWorkTurn(
+                binding.sessionId, binding.eventLog, selected.work, selected.modelState, admission,
+            ) ?: return@synchronized null
+            val next = admitted.input
             // A separate user input is a fresh task allowance. Only internal continuation
             // inputs retain the bounded count for their original interrupted task.
             if (next.kind == QueuedAgentInputKind.WORK_CONTINUATION) {
@@ -288,18 +284,13 @@ class LocalWorkRunRegistry internal constructor(
             }
             binding.state.update { current ->
                 current.copy(
+                    modelState = admitted.model,
                     kernel = current.kernel.copy(
                         queuedInputCount = binding.runHandle.pendingInputs.size(),
                     ),
                 )
             }
             binding.runHandle.modelHistory.append(durableMessage)
-            // A new queued turn is the safe route-change boundary: the previous turn's
-            // in-flight model requests stay frozen, while this successor uses the user's choice.
-            val selectedProfileId = binding.eventLog.selectedLocalModelProfileId()
-            binding.state.update { current ->
-                current.copy(modelState = current.modelState.forPersistedSessionModel(selectedProfileId))
-            }
             refreshBindingContextMetrics(binding)
             persistDerivedBinding(binding)
             binding.activeAction = next.foregroundAction()
@@ -311,7 +302,7 @@ class LocalWorkRunRegistry internal constructor(
             reportPersistenceFailure(binding, "Work 续轮失败，已有输入保留在会话日志", error)
             null
         } finally {
-            if (successor == null) releaseFinishedBinding(binding)
+            if (successor == null && !admission.waiting) releaseFinishedBinding(binding)
         }
     }
 

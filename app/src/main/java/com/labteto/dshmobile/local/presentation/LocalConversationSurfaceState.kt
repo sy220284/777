@@ -10,6 +10,7 @@ import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.local.work.LocalAgentTeamUiState
+import com.labteto.dshmobile.local.work.LocalFailedWorkRequest
 
 /** Live composer projection. Archive reads do not bind this state. */
 data class LocalConversationSurfaceState(
@@ -39,6 +40,7 @@ data class LocalConversationSurfaceState(
     val pendingQuestion: LocalQuestion? = null,
     val team: LocalAgentTeamUiState = LocalAgentTeamUiState(),
     val composerIdentity: com.labteto.dshmobile.uicontract.UiSessionIdentity? = null,
+    val failedRequest: LocalFailedWorkRequest? = null,
 )
 
 internal fun LocalHarnessState.toWorkSurfaceUiState(): LocalConversationSurfaceState =
@@ -52,6 +54,10 @@ internal fun LocalHarnessState.toWorkSurfaceUiState(): LocalConversationSurfaceS
         workspacePath = workspacePath,
         imageInputMode = modelState.imageInputMode,
         error = error,
+        failedRequest = work.failedRequest?.takeIf { failed ->
+            failed.sessionId == sessionId && failed.terminal.content == error &&
+                messages.lastOrNull() == failed.terminal && failed.source in messages
+        },
         sessions = sessions,
         model = modelState.model,
         baseUrl = modelState.baseUrl,

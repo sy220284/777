@@ -2,6 +2,9 @@ package com.labteto.dshmobile.local
 
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.interaction.LocalApproval
+import com.labteto.dshmobile.ui.screens.local.nativeApprovalButtons
+import com.labteto.dshmobile.ui.screens.local.submitNativeApproval
+import com.labteto.dshmobile.ui.screens.local.submitNativeQuestion
 import com.labteto.dshmobile.local.interaction.LocalInteractionCoordinator
 import com.labteto.dshmobile.local.interaction.LocalInteractionStatePort
 import com.labteto.dshmobile.local.interaction.LocalQuestion
@@ -29,6 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 /** Boundary/admission tests. External model/tool execution and device interaction remain S2 evidence. */
@@ -60,10 +64,10 @@ class LocalConversationUiPortTest {
         }
         override fun editAndResendUserMessage(messageId: String, replacement: String): LocalUserMessageEditResult =
             error("A queue edit must never enter the history owner")
-        override fun editQueuedUserInput(messageId: String, replacement: String): LocalUserMessageEditResult {
-            val pos = queued.indexOfFirst { it.id == messageId }
+        override fun editQueuedUserInput(messageId: String, expectedRevision: String, replacement: String): LocalUserMessageEditResult {
+            val pos = queued.indexOfFirst { it.id == messageId && it.editRevision == expectedRevision }
             if (pos < 0) return LocalUserMessageEditResult.MESSAGE_MISSING
-            queued[pos] = queued[pos].copy(text = replacement)
+            queued[pos] = queued[pos].copy(text = replacement, editRevision = "next")
             return LocalUserMessageEditResult.SENT
         }
         val queued = mutableListOf<com.labteto.dshmobile.local.agent.LocalQueuedUserPreview>()
@@ -176,9 +180,13 @@ class LocalConversationUiPortTest {
     }
     @Test fun queueActionsRequireExactSessionIdentityAndDispatchToCurrentFeature() {
         val fixture = Fixture(LocalUsageMode.WORK)
-        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("message-1", "准备执行的消息")
-        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("message-2", "下一个消息")
-        val identity = requireNotNull(fixture.port.queuedUsers.snapshot().identity)
+        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("message-1", "准备执行的消息", "v1")
+        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("message-2", "下一个消息", "v2")
+        val snapshot = fixture.port.queuedUsers.snapshot()
+        val identity = requireNotNull(snapshot.identity)
+        val edit = com.labteto.dshmobile.uicontract.UiQueuedUserCommand.Edit(
+            identity, "message-1", snapshot.inputs.first().editRevision, "更新排队指令",
+        )
         assertEquals(listOf("message-1", "message-2"), fixture.port.queuedUsers.snapshot().inputs.map { it.id })
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
             fixture.port.queuedUsers.remove(identity.copy(activationId = "expired"), "message-1"))
@@ -187,9 +195,10 @@ class LocalConversationUiPortTest {
         assertEquals(UiCommandReceipt.Accepted,
             fixture.port.queuedUsers.reorder(identity, listOf("message-2", "message-1")))
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            fixture.port.queuedUsers.edit(identity.copy(activationId = "expired"), "message-1", "stale"))
+            fixture.port.queuedUsers.edit(edit.copy(identity = identity.copy(activationId = "expired"))))
         assertEquals(UiCommandReceipt.Accepted,
-            fixture.port.queuedUsers.edit(identity, "message-1", "更新排队指令"))
+            fixture.port.queuedUsers.edit(edit))
+        assertEquals(UiCommandReceipt.NotAdmitted, fixture.port.queuedUsers.edit(edit.copy(text = "过期改写")))
         assertEquals("更新排队指令",
             fixture.port.queuedUsers.snapshot().inputs.first { it.id == "message-1" }.preview)
         assertEquals(listOf("message-2", "message-1"), fixture.work.latestOrder)
@@ -198,7 +207,7 @@ class LocalConversationUiPortTest {
         assertEquals(listOf("message-2"), fixture.port.queuedUsers.snapshot().inputs.map { it.id })
 
         assertEquals(UiCommandReceipt.NotAdmitted,
-            fixture.port.queuedUsers.edit(identity, "message-1", "already consumed"))
+            fixture.port.queuedUsers.edit(edit.copy(expectedRevision = "next", text = "already consumed")))
         assertEquals(listOf("message-1"), fixture.work.removedIds)
         assertTrue(fixture.work.sent.isEmpty())
         assertTrue(fixture.work.tasks.isEmpty())
@@ -206,7 +215,7 @@ class LocalConversationUiPortTest {
 
     @Test fun queueRequestsCannotMutateDuringSessionTransition() {
         val fixture = Fixture(LocalUsageMode.WORK)
-        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("pending", "queued")
+        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("pending", "queued", "pending-1")
         val identity = requireNotNull(fixture.port.queuedUsers.snapshot().identity)
         assertTrue(fixture.store.beginSessionTransition())
         try {
@@ -281,6 +290,106 @@ class LocalConversationUiPortTest {
         assertTrue(f.work.sent.isEmpty())
     }
 
+    @Test fun nativeQuestionUsesTheRenderedWaiterForSubmitAndCancellation() = runTest {
+        val f = Fixture(LocalUsageMode.WORK)
+        val interaction = f.store.foregroundInteractions
+        val port = LocalConversationUiPortComposition(f.store, f.work, object : LocalWorkApprovalUiPort {
+            override fun pendingQuestion() = interaction.pendingQuestionForUi()
+            override fun answerQuestion(pendingId: String, answer: String?) =
+                interaction.answerQuestionFromUi(pendingId, answer)
+            override fun pendingApproval() = null
+            override fun answerApproval(pendingId: String, approved: Boolean) = error("not an approval")
+        })
+        fun render(): (String?) -> UiCommandReceipt {
+            val frame = f.store.state.value
+            val identity = port.identityForFrame(frame)
+            return { answer -> submitNativeQuestion(identity, frame.work.pendingQuestion, answer, port.work::submit) }
+        }
+        val question = LocalQuestion("shared-call", "继续吗？")
+        val expired = UiCommandReceipt.Rejected(UiCommandRejection.QUESTION_EXPIRED)
+        try {
+            val first = async { interaction.awaitQuestion(question) }
+            runCurrent()
+            val origin = render()
+            assertEquals(expired, submitNativeQuestion(port.work.snapshot().identity, question, "旧答复") {
+                error("a model call id is not a request id")
+            })
+            assertEquals(UiCommandReceipt.Accepted, origin("第一问"))
+            assertEquals("第一问", first.await())
+            val second = async { interaction.awaitQuestion(question.copy(question = "下一问")) }
+            runCurrent()
+            val late = render()
+            assertEquals(expired, origin(null))
+            assertEquals(expired, origin("第一问"))
+            assertFalse(second.isCompleted)
+            f.store.activateSession("b")
+            f.store.activateSession("a")
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), late(null))
+            assertFalse(second.isCompleted)
+            assertEquals(UiCommandReceipt.Accepted, render()(null))
+            assertEquals(com.labteto.dshmobile.local.interaction.LOCAL_QUESTION_CANCELLED_RESPONSE, second.await())
+        } finally {
+            interaction.cancelAll()
+        }
+    }
+
+    @Test fun nativeApprovalCallbacksUseRenderedIdentityAndOnlyTheIssuedRequest() = runTest {
+        val f = Fixture(LocalUsageMode.WORK)
+        val interaction = f.store.foregroundInteractions
+        val port = LocalConversationUiPortComposition(f.store, f.work, object : LocalWorkApprovalUiPort {
+            override fun pendingQuestion() = null
+            override fun answerQuestion(pendingId: String, answer: String?) = false
+            override fun pendingApproval() = interaction.pendingApprovalForUi()
+            override fun answerApproval(pendingId: String, approved: Boolean) =
+                interaction.answerApprovalFromUi(pendingId, approved)
+        })
+        val pending = LocalApproval("shared-call", "write_file", "write", "{}", "write")
+        var receipt: UiCommandReceipt? = null
+        var policyRequest: String? = null
+        var leaseRequest: String? = null
+        fun render() = f.store.state.value.let { frame ->
+            val binding = port.identityForFrame(frame)
+            nativeApprovalButtons(requireNotNull(frame.work.pendingApproval),
+                onApprove = { receipt = submitNativeApproval(binding, it, true, port.work::submit) },
+                onDeny = { receipt = submitNativeApproval(binding, it, false, port.work::submit) },
+                onAutoApprovePending = { policyRequest = it },
+                onApproveDeviceTurn = { leaseRequest = it },
+            )
+        }
+        try {
+            val first = async { interaction.awaitApproval(pending) }
+            runCurrent()
+            val original = render()
+            original.onAutoApprove()
+            original.onApproveDeviceTurn()
+            val ownerId = requireNotNull(interaction.pendingApprovalForUi()?.requestId)
+            original.onApprove()
+            assertEquals(UiCommandReceipt.Accepted, receipt)
+            assertEquals(ownerId, policyRequest)
+            assertEquals(ownerId, leaseRequest)
+            assertTrue(first.await())
+            val second = async { interaction.awaitApproval(pending) }
+            runCurrent()
+            original.onDeny()
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.APPROVAL_EXPIRED), receipt)
+            val late = render()
+            f.store.activateSession("b")
+            f.store.activateSession("a")
+            late.onApprove()
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), receipt)
+            assertNotNull(interaction.pendingApprovalForUi())
+            render().onDeny()
+            assertEquals(UiCommandReceipt.Accepted, receipt)
+            assertFalse(second.await())
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.APPROVAL_EXPIRED),
+                submitNativeApproval(port.work.snapshot().identity, "", true) { error("must not dispatch") })
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.APPROVAL_EXPIRED),
+                submitNativeApproval(null, "id", false) { error("must not dispatch") })
+        } finally {
+            interaction.cancelAll()
+        }
+    }
+
     @Test fun onlyRealPendingApprovalWaiterCanBeResolvedAndDuplicateIsRejected() = runTest {
         val f = Fixture(LocalUsageMode.WORK)
         val interaction = LocalInteractionCoordinator(object : LocalInteractionStatePort {
@@ -289,9 +398,11 @@ class LocalConversationUiPortTest {
             override fun setPendingApproval(approval: LocalApproval?) {
                 f.state.value = f.state.value.copy(work = f.state.value.work.copy(pendingApproval = approval))
             }
-            override fun clearPendingApproval(callId: String) { setPendingApproval(null) }
+            override fun clearPendingApproval(requestId: String) {
+                if (pendingApproval()?.requestId == requestId) setPendingApproval(null)
+            }
             override fun setPendingQuestion(question: LocalQuestion?) = Unit
-            override fun clearPendingQuestion(callId: String) = Unit
+            override fun clearPendingQuestion(requestId: String) = Unit
             override fun clearPendingInteractions() { setPendingApproval(null) }
             override fun deviceApprovalLeaseEnabled() = false
             override fun setDeviceApprovalLease(enabled: Boolean) = Unit

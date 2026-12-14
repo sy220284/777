@@ -31,6 +31,8 @@ FULL = (
 )
 
 UI = (
+    "app/src/main/java/com/labteto/dshmobile/local/presentation/**",
+    "app/src/main/java/com/labteto/dshmobile/uicontract/**",
     "app/src/main/java/com/labteto/dshmobile/notify/**",
     "app/src/androidTest/java/com/labteto/dshmobile/notify/**",
     "app/src/main/java/com/labteto/dshmobile/local/chat/**",
@@ -59,6 +61,15 @@ MARKET = (
 )
 
 STORAGE = (
+    "app/src/main/java/com/labteto/dshmobile/DshApplication.kt",
+    "app/src/main/java/com/labteto/dshmobile/local/Local*Session*Composition.kt",
+    "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalRuntimeKernel.kt",
+    "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalHarnessStartup.kt",
+    "app/src/main/java/com/labteto/dshmobile/local/persistence/**",
+    "app/src/main/java/com/labteto/dshmobile/local/model/LocalMedia*.kt",
+    "app/src/main/java/com/labteto/dshmobile/local/attachment/Sqlite*.kt",
+    "app/src/main/java/com/labteto/dshmobile/ui/screens/settings/LocalSessionStorage*.kt",
+    "app/src/androidTest/java/com/labteto/dshmobile/local/model/LocalMedia*.kt",
     "app/src/main/java/com/labteto/dshmobile/local/model/LocalRequestMessageSurface.kt",
     "app/src/main/java/com/labteto/dshmobile/local/LocalRequestEvidenceSurfaceMemo.kt",
     "app/src/main/java/com/labteto/dshmobile/local/LocalModelRequestCoordinator.kt",
@@ -112,7 +123,7 @@ def changed_files():
     if not re.fullmatch(r"[0-9a-f]{40}", base) or not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("缺少有效 PR base/head 提交 SHA")
     output = subprocess.check_output(
-        ["git", "diff", "--name-only", "--diff-filter=ACMRTD", "-z", f"{base}...{head}"]
+        ["git", "diff", "--name-only", "--diff-filter=ACMRTD", "--no-renames", "-z", f"{base}...{head}"]
     )
     return [file.decode("utf-8") for file in output.split(b"\0") if file]
 

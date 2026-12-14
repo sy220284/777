@@ -42,6 +42,7 @@ class LocalSettingsRuntime @Inject internal constructor(
     private val web: LocalWebProvider,
     private val sessionStorage: LocalSessionStorageRuntime,
     private val approvalPreferences: LocalApprovalPreferences,
+    private val approvals: com.labteto.dshmobile.local.work.LocalWorkApprovalCoordinator,
     private val executionPolicy: LocalManagedExecutionPolicy,
     runtimeStateStore: LocalRuntimeStateStore,
 ) : com.labteto.dshmobile.uicontract.SettingsUiPort {
@@ -52,7 +53,8 @@ class LocalSettingsRuntime @Inject internal constructor(
     override val chatGptState: StateFlow<ChatGptUiState> = chatGpt.state
     override val approvalMode: StateFlow<LocalApprovalMode> = approvalPreferences.approvalMode
 
-    override fun configureApprovalMode(mode: LocalApprovalMode) = approvalPreferences.setApprovalMode(mode)
+    override val approvalPolicy: com.labteto.dshmobile.uicontract.ApprovalPolicyUiPort get() = approvals
+    override fun configureApprovalMode(mode: LocalApprovalMode) = approvals.setApprovalModeFromUi(mode)
 
     override fun memoryContext(): LocalSettingsMemoryContext = runtimeState.value.let {
         LocalSettingsMemoryContext(it.conversationMode, it.projectId, it.lineageId)

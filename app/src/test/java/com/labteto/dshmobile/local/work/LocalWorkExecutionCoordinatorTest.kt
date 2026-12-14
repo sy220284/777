@@ -75,10 +75,10 @@ class LocalWorkExecutionCoordinatorTest {
     }
 
     @Test fun callerTimeoutCancelsOwnedExecutionAndPropagatesInsteadOfReturningFailure() = runTest {
-        val started = CompletableDeferred<Unit>()
+        val started = java.util.concurrent.CountDownLatch(1)
         val cleaned = CompletableDeferred<Unit>()
         val coordinator = coordinator(RecordingTurnPort(), runDetached = { _, _, _, _ ->
-            started.complete(Unit)
+            started.countDown()
             try { kotlinx.coroutines.awaitCancellation() } finally { cleaned.complete(Unit) }
         })
         val caller = async {
@@ -87,7 +87,10 @@ class LocalWorkExecutionCoordinatorTest {
             }
         }
         try {
-            started.await()
+            // The detached job uses a real IO thread. Suspending on the test dispatcher here
+            // advances virtual time to the timeout before that thread has necessarily started.
+            runCurrent()
+            assertTrue("后台执行必须先启动", started.await(5, java.util.concurrent.TimeUnit.SECONDS))
             advanceTimeBy(100)
             runCurrent()
             try { caller.await(); org.junit.Assert.fail("调用方超时必须传播取消") }
@@ -150,6 +153,22 @@ class LocalWorkExecutionCoordinatorTest {
         assertEquals(1, fake.startCalls)
         assertEquals("完成这项任务", fake.lastPrepared?.content)
         assertEquals("完成这项任务", fake.lastPrepared?.memoryInput)
+    }
+
+    @Test fun workerTriggerSurvivesTheDetachedScopeWithoutASecondTaskOwner() = runTest {
+        val trigger = com.labteto.dshmobile.local.runtime.LocalAutomationTrigger("task", 3L, "execution")
+        val coordinator = coordinator(RecordingTurnPort(),
+            prepareDetachedSession = { _, id, _ -> requireNotNull(id) },
+            runDetached = { _, target, _, _ ->
+                assertEquals(trigger, kotlinx.coroutines.currentCoroutineContext()[
+                    com.labteto.dshmobile.local.runtime.LocalAutomationTrigger
+                ])
+                LocalWorkAutomationResult(requireNotNull(target), "完成")
+            })
+        val runtime = com.labteto.dshmobile.local.automation.LocalAutomationRuntime(
+            LocalWorkAutomationExecutionAdapter(coordinator),
+        )
+        assertEquals("完成", runtime.runWork("同文", "s", trigger = trigger).output)
     }
 
     @Test
@@ -232,16 +251,17 @@ class LocalWorkExecutionCoordinatorTest {
                 )),
             )
         })
-        val id = owner.queuedUserInputs().single().id
+        val opened = owner.queuedUserInputs().single()
+        val id = opened.id
         assertTrue(runtime.beginSessionTransition())
         try {
-            assertEquals(LocalUserMessageEditResult.BUSY, owner.editQueuedUserInput(id, "切换时编辑"))
+            assertEquals(LocalUserMessageEditResult.BUSY, owner.editQueuedUserInput(id, opened.editRevision, "切换时编辑"))
             assertEquals(listOf(input), queue.snapshot())
         } finally {
             runtime.endSessionTransition()
         }
         assertEquals(input, queue.poll())
-        val result = owner.editQueuedUserInput(id, "过期编辑")
+        val result = owner.editQueuedUserInput(id, opened.editRevision, "过期编辑")
         assertEquals(0, rewrites)
         assertEquals(0, fake.startCalls)
         assertEquals(LocalUserMessageEditResult.MESSAGE_MISSING, result)
@@ -276,17 +296,37 @@ class LocalWorkExecutionCoordinatorTest {
             var saves = 0
             val owner = coordinator(fake, runtime, eventLogFor = { log }, enqueueSnapshot = { saves++; true },
                 prepareEditedTurn = { _, _ -> error("排队消息不允许历史重写") })
-            assertEquals(LocalUserMessageEditResult.SENT, owner.editQueuedUserInput(input.id, "更新后"))
+            val opened = owner.queuedUserInputs().first()
+            val secondReader = owner.queuedUserInputs().first()
+            assertEquals(LocalUserMessageEditResult.SENT, owner.editQueuedUserInput(input.id, opened.editRevision, "更新后"))
+            val committed = log.latestSequence()
+            assertEquals(LocalUserMessageEditResult.MESSAGE_MISSING,
+                owner.editQueuedUserInput(input.id, secondReader.editRevision, "另一个窗口的编辑"))
+            assertEquals(committed, log.latestSequence())
             val current = queue.snapshot()
             assertEquals(2, current.size)
             assertEquals(input.id, current.first().id)
             assertEquals("更新后", current.first().memoryInput)
             assertEquals(LocalForegroundAction.TASK, foregroundActionOf(current.first().modelMessage))
             assertEquals(next, current.last())
-            assertEquals(LocalUserMessageEditResult.UNCHANGED, owner.editQueuedUserInput(input.id, "更新后"))
+            assertEquals(LocalUserMessageEditResult.UNCHANGED, owner.editQueuedUserInput(input.id, current.first().editRevision, "更新后"))
             assertEquals(1, saves)
             assertEquals(current, decodeLocalAgentInboxPending(requireNotNull(log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE)).data))
             assertEquals(listOf("更新后", "下一句"), runtime.state.value.messages.map { it.content })
+            val afterFirstEdit = owner.queuedUserInputs().first()
+            val persisted = decodeLocalAgentInboxPending(requireNotNull(log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE)).data)
+            queue.restore(requireNotNull(persisted))
+            assertEquals(LocalUserMessageEditResult.MESSAGE_MISSING,
+                owner.editQueuedUserInput(input.id, afterFirstEdit.editRevision, "恢复前的编辑"))
+            assertEquals(committed, log.latestSequence())
+            assertEquals(1, saves)
+            assertEquals("更新后", queue.snapshot().first().memoryInput)
+            assertEquals(LocalUserMessageEditResult.SENT,
+                owner.editQueuedUserInput(input.id, owner.queuedUserInputs().first().editRevision, "待处理"))
+            assertEquals(LocalUserMessageEditResult.MESSAGE_MISSING,
+                owner.editQueuedUserInput(input.id, opened.editRevision, "旧窗口再改"))
+            assertEquals("待处理", queue.snapshot().first().memoryInput)
+            assertEquals(2, saves)
             assertEquals(0, fake.startCalls)
         } finally {
             log.close()

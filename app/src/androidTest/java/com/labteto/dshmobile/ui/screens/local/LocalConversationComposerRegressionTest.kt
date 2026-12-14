@@ -9,7 +9,12 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -93,6 +98,7 @@ class LocalConversationComposerRegressionTest {
         }
         compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send)).performClick()
         compose.onNodeWithTag("composer-send-unconfirmed").assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.runOnIdle { assertEquals("暂存的原稿", draft.value) }
     }
 
@@ -122,6 +128,52 @@ class LocalConversationComposerRegressionTest {
         compose.runOnIdle { receipt.complete(LocalSendResult.Started) }
         compose.waitForIdle()
         compose.runOnIdle { assertEquals("提交期间编辑的新稿", draft.value) }
+    }
+
+    @Test
+    fun duplicateNamesHaveOrderedActionsAndUnavailablePreviewIsAnnouncedPolitely() {
+        val images = listOf(
+            LocalImportedAttachment("同名.png", "inputs/one.png", "image/png", 4),
+            LocalImportedAttachment("同名.png", "inputs/two.png", "image/png", 4),
+            LocalImportedAttachment("同名.pdf", "inputs/three.pdf", "application/pdf", 8),
+        )
+        val removals = mutableListOf<Int>()
+        var skipped = 0
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(loading = false, configured = true,
+                        sessionId = "names", usageMode = LocalUsageMode.WORK),
+                    activeModelProfile = null, input = "留在草稿里", attachments = images,
+                    onRemoveAttachment = { removals += it }, onSelectPdfPages = { _, _ -> },
+                    attachmentImportProgress = 2 to 3, onCancelAttachmentImport = { skipped++ },
+                    onInputChange = {}, onClearAttachments = { error("must not clear") },
+                    onOpenAttachmentPicker = {}, onSend = { _, _ -> error("must not submit") },
+                    onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        val remove = context.getString(R.string.common_remove)
+        val fallback = "无法预览第 1 个附件：同名.png"
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription(fallback)).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithContentDescription(fallback).assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithContentDescription(remove + "第 1 个附件：同名.png").assertIsDisplayed()
+        compose.onNodeWithTag("composer-attachments").performScrollToIndex(1)
+        compose.onNodeWithContentDescription(remove + "第 2 个附件：同名.png").performClick()
+        compose.onNodeWithTag("composer-attachments").performScrollToIndex(2)
+        compose.onNodeWithContentDescription(
+            context.getString(R.string.local_pdf_choose_pages) + "，第 3 个附件：同名.pdf",
+        ).assertIsDisplayed()
+        compose.onNodeWithContentDescription(remove + "第 3 个附件：同名.pdf").assertIsDisplayed()
+        compose.onNodeWithTag("composer-cancel-import").performClick()
+        compose.onNodeWithText("留在草稿里").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(listOf(1), removals)
+            assertEquals(1, skipped)
+        }
     }
 
     @Test
@@ -341,6 +393,49 @@ class LocalConversationComposerRegressionTest {
         compose.runOnIdle { assertEquals("", draft.value); draft.value = "/steer 仅文本" }
         compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send)).performClick()
         compose.runOnIdle { assertEquals(listOf("task:这一次执行", "ordinary:/steer 仅文本"), deliveries) }
+    }
+
+    @Test
+    fun reviewingTaskAdjustmentNeverChangesTheOrdinaryQueueAction() {
+        val draft = mutableStateOf("原稿")
+        val deliveries = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(
+                        loading = false, configured = true, sessionId = "work",
+                        usageMode = LocalUsageMode.WORK, running = true,
+                    ),
+                    activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                    onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                    onClearAttachments = {}, onOpenAttachmentPicker = {},
+                    onSend = { text, _ -> deliveries += "ordinary:$text"; LocalSendResult.Queued },
+                    onSendTask = { text, _ -> deliveries += "task:$text"; LocalSendResult.Queued },
+                    onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        val review = context.getString(R.string.local_work_steer_now)
+        val confirm = context.getString(R.string.local_work_submit_steer)
+        val queue = context.getString(R.string.local_work_submit_queue)
+        compose.onNodeWithText(review).performClick()
+        compose.onNodeWithText(context.getString(R.string.local_work_steer_boundary)).assertIsDisplayed()
+        compose.onNodeWithText(confirm).assertExists()
+        compose.onNodeWithText(queue).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("ordinary:原稿"), deliveries)
+            draft.value = "更新任务"
+        }
+        compose.onNodeWithText(confirm).assertDoesNotExist()
+        compose.onNodeWithText(review).performClick()
+        compose.runOnIdle { draft.value = "另一份稿" }
+        compose.onNodeWithText(confirm).assertDoesNotExist()
+        compose.onNodeWithText(review).performClick()
+        compose.onNodeWithText(confirm).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("ordinary:原稿", "task:/steer 另一份稿"), deliveries)
+            assertEquals("", draft.value)
+        }
     }
 
     @Test

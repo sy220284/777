@@ -16,6 +16,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertTextContains
+import com.labteto.dshmobile.uicontract.UiQueuedUserCommand
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.swipeDown
@@ -44,10 +48,10 @@ class ShenyanAtlasClosureTest {
         val identity = UiSessionIdentity("queue-fixture", "activation", 1, null, null)
         val writes = AtomicInteger()
         var snapshot = UiQueuedUserSnapshot(identity,
-            listOf(UiQueuedUserInput("one", "第一条"), UiQueuedUserInput("two", "第二条")))
+            listOf(UiQueuedUserInput("one", "第一条", "1"), UiQueuedUserInput("two", "第二条", "2")))
         val port = object : UiQueuedUserPort {
             override fun snapshot() = snapshot
-            override fun edit(identity: UiSessionIdentity, messageId: String, replacement: String) = UiCommandReceipt.NotAdmitted
+            override fun edit(command: UiQueuedUserCommand.Edit) = UiCommandReceipt.NotAdmitted
             override fun remove(identity: UiSessionIdentity, messageId: String) = UiCommandReceipt.NotAdmitted
             override fun reorder(identity: UiSessionIdentity, orderedIds: List<String>): UiCommandReceipt {
                 check(identity == snapshot.identity)
@@ -76,6 +80,36 @@ class ShenyanAtlasClosureTest {
         first.performTouchInput { up() }
         compose.waitUntil(10_000) { writes.get() == 1 }
         assertEquals(listOf("two", "one"), snapshot.inputs.map { it.id })
+    }
+
+    @Test fun rejectedQueueEditKeepsItsTextWhenTheOriginalItemHasAlreadyLeft() {
+        val identity = UiSessionIdentity("queue-fixture", "active", 1, null, null)
+        val submissions = java.util.concurrent.CopyOnWriteArrayList<UiQueuedUserCommand.Edit>()
+        val port = object : UiQueuedUserPort {
+            override fun snapshot() = UiQueuedUserSnapshot(identity,
+                if (submissions.isEmpty()) listOf(UiQueuedUserInput("one", "原始输入", "v1")) else emptyList())
+            override fun edit(command: UiQueuedUserCommand.Edit): UiCommandReceipt {
+                submissions.add(command)
+                return UiCommandReceipt.NotAdmitted
+            }
+            override fun remove(identity: UiSessionIdentity, messageId: String) = error("unexpected removal")
+            override fun reorder(identity: UiSessionIdentity, orderedIds: List<String>) = error("unexpected reorder")
+        }
+        compose.setContent { DshTheme { LocalQueuedUserQueueSheet(port, identity.sessionId, 1) {} } }
+        compose.onNodeWithTag("sy-snap-stop-2").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("queue-drag-one")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("编辑").performClick()
+        compose.onNodeWithTag("queue-edit-text").performTextReplacement("留下未提交的新稿")
+        compose.onNodeWithText("保存到队列").performClick()
+        compose.waitUntil(10_000) {
+            submissions.isNotEmpty() &&
+                compose.onAllNodes(androidx.compose.ui.test.hasTestTag("queue-drag-one")).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(listOf(UiQueuedUserCommand.Edit(identity, "one", "v1", "留下未提交的新稿")), submissions.toList())
+        compose.onNodeWithTag("queue-edit-text").assertTextContains("留下未提交的新稿")
+        compose.onNodeWithText("取消编辑").performClick()
     }
 
     @Test fun radialMenuInvokesOneActionAndDismisses() {

@@ -23,8 +23,9 @@ class LocalSessionRuntime @Inject internal constructor(
     internal fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null) =
         lifecycle.switchSession(sessionId, settled)
 
-    internal suspend fun archivedPage(sessionId: String, cursor: ArchivedPageCursor?, query: String) =
-        sessionRead.archivedPage(sessionId, cursor, query)
+    internal suspend fun archivedPage(
+        sessionId: String, cursor: ArchivedPageCursor?, query: String, sourceMessageId: String? = null,
+    ) = sessionRead.archivedPage(sessionId, cursor, query, sourceMessageId)
 
     internal fun transcriptTailForUi(sessionId: String, limit: Int) =
         sessionRead.transcriptTail(sessionId, limit)

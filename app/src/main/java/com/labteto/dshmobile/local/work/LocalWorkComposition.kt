@@ -436,8 +436,8 @@ internal class LocalWorkComposition @Inject constructor(
     )
 
     internal suspend fun executeApprovedAutomationTool(
-        sessionId: String, call: LocalToolCall,
-    ): AgentToolResult = backgroundTools.executeApprovedAutomationTool(call, sessionId)
+        sessionId: String, call: LocalToolCall, grant: WorkAutomationApprovalResumeLedger.Pending,
+    ): AgentToolResult = backgroundTools.executeApprovedAutomationTool(call, sessionId, grant)
 
     internal fun schedulePersistentRecovery() {
         // Both startup and session switches must wait for the full durable projection before

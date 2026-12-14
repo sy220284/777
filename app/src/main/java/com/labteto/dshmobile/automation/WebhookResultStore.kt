@@ -112,6 +112,14 @@ class WebhookResultStore internal constructor(
         )
     }
 
+    /** A delayed cancellation cannot replace a running or already reconciled receipt. */
+    @Synchronized
+    internal fun cancelQueued(id: String, detail: String?) {
+        if (get(id)?.status == WebhookRunStatus.QUEUED) {
+            update(id, WebhookRunStatus.CANCELLED, error = detail)
+        }
+    }
+
     /** Reconcile nonterminal receipts once at service process start; never replay side effects. */
     @Synchronized
     fun settleInterruptedFromPreviousProcess(): Int {

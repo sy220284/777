@@ -5,9 +5,12 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
+import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
 import com.labteto.dshmobile.local.session.LocalSessionDraftKeys
 import com.labteto.dshmobile.local.session.LocalSessionDraftKeys.FILES_PREFIX
 import com.labteto.dshmobile.local.session.LocalSessionDraftKeys.TEXT_PREFIX
+import com.labteto.dshmobile.uicontract.UiAttachmentReceipt
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -48,6 +51,17 @@ internal class LocalSessionDraftCache {
         pending.forEach { (id, text) -> store.writeDraft(id, TEXT_PREFIX, text) }
     }
 
+    /** HOME can be rebuilt with an empty saved state. Read the durable draft before prepending
+     * a task/tool prompt, even if this is the very first frame of the returning surface. */
+    fun attachAndApplyHandoff(store: SharedPreferences, sessionId: String, handoff: List<String>): Boolean {
+        attach(store)
+        if (sessionId.isBlank() || handoff.size != 2 || handoff[0] != sessionId || handoff[1].isBlank()) return false
+        if (LocalSessionDraftKeys.isDeleted(sessionId)) return false
+        val previous = this[sessionId]
+        putLocalDraft(sessionId, if (previous == null) handoff[1] else handoff[1] + "\n\n" + previous)
+        return true
+    }
+
     fun putLocalDraft(sessionId: String, value: String) {
         val text = value.takeIf(String::isNotBlank)
         if (text == null) values.remove(sessionId) else values[sessionId] = text
@@ -66,6 +80,21 @@ internal class LocalSessionDraftCache {
                 }
             }
     }
+}
+
+/** The click can outlive the rendered error or race a keystroke before recomposition. */
+internal fun LocalConversationSurfaceState.restorableText(
+    current: LocalConversationSurfaceState,
+    draft: String,
+    hasAttachments: Boolean,
+): String? {
+    val offered = failedRequest ?: return null
+    val identity = composerIdentity ?: return null
+    if (identity.sessionId != sessionId || identity != current.composerIdentity || sessionId != current.sessionId ||
+        offered.sessionId != sessionId || offered != current.failedRequest || offered.terminal.content != current.error ||
+        current.running || current.loading || draft.isNotEmpty() || hasAttachments ||
+        LocalSessionDraftKeys.isDeleted(sessionId)) return null
+    return offered.source.content.takeIf { it.isNotBlank() }
 }
 
 /** Session-scoped references. File contents remain in the existing local attachment store. */
@@ -97,6 +126,29 @@ internal class LocalSessionAttachmentDraftCache {
     fun forSession(sessionId: String): SnapshotStateList<LocalImportedAttachment> =
         if (LocalSessionDraftKeys.isDeleted(sessionId)) mutableStateListOf()
         else values.getOrPut(sessionId) { mutableStateListOf() }
+
+    /** Publish on the main thread before yielding. The active-list observer can already be gone
+     * when a navigation arrives, so every accepted item persists against the launching ID here. */
+    fun appendImported(
+        origin: UiSessionIdentity,
+        receipt: UiAttachmentReceipt.Imported,
+        current: () -> UiSessionIdentity?,
+    ): LocalComposerAttachmentDecision? = synchronized(LocalSessionDraftKeys) {
+        if (origin != receipt.identity || current() != origin || LocalSessionDraftKeys.isDeleted(origin.sessionId)) {
+            return@synchronized null
+        }
+        val files = forSession(origin.sessionId)
+        val file = receipt.attachment
+        if (files.any { it.relativePath == file.relativePath }) {
+            return@synchronized LocalComposerAttachmentDecision.DUPLICATE
+        }
+        val decision = localComposerAttachmentDecision(files, file)
+        if (decision == LocalComposerAttachmentDecision.ACCEPT) {
+            files.add(file)
+            persistSession(origin.sessionId)
+        }
+        decision
+    }
 
     /** Called from snapshotFlow for the current session after actual attachment mutations. */
     fun persistSession(sessionId: String) {
