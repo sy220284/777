@@ -10,10 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -23,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.MaterialTheme
 import com.shenyan.designsystem.components.SyFlatSurface
 import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialTier
@@ -42,8 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -172,14 +165,6 @@ internal fun LocalConversationComposer(
         }
     }
 
-    val density = LocalDensity.current
-    val windowHeight = LocalWindowInfo.current.containerSize.height
-    val availableHeight = with(density) {
-        (windowHeight - WindowInsets.ime.getBottom(this) - WindowInsets.statusBars.getTop(this) -
-            WindowInsets.navigationBars.getBottom(this)).toDp().value
-    }
-    val lineHeight = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp().value }
-    val editorMaxLines = localComposerMaxLines(availableHeight, lineHeight)
     val modelLimits by LocalModelPerformanceControls.state.collectAsStateWithLifecycle()
     val showAdjustment = onSendTask != null && composerBound && shouldShowWorkSteeringChoice(
         mode = state.usageMode,
@@ -300,6 +285,36 @@ internal fun LocalConversationComposer(
             modifier = Modifier.testTag("composer-execute-once"),
         )
     }
+    // Changes to the queue, binding or session invalidate the previous confirmation.
+    val stopSource = rememberConversationActionOwner(
+        state.sessionId, state.composerIdentity, state.running && composerBound, state.queuedInputCount,
+    )
+    var confirmingStop by remember(stopSource) { mutableStateOf(false) }
+    if (confirmingStop) {
+        SyDialog(title = "停止本次任务？", onDismiss = { confirmingStop = false }) {
+            Text(
+                "同时取消 ${state.queuedInputCount} 个待发项，不会自动重发。未提交的草稿会保留。",
+                style = SyType.std14.withReadingWeight(), color = colors.text,
+            )
+            SyButton(
+                "停止并取消待发项", variant = SyButtonVariant.Danger,
+                modifier = Modifier.fillMaxWidth().testTag("composer-stop-confirm"),
+                onClick = {
+                    stopSource.ifCurrent {
+                        if (confirmingStop) {
+                            confirmingStop = false
+                            onStop()
+                        }
+                    }
+                },
+            )
+            SyButton(
+                stringResource(R.string.common_cancel), onClick = { confirmingStop = false },
+                modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Ghost,
+            )
+        }
+    }
+
     @Composable
     fun PrimaryActionControl() {
         val stopPrimary = state.running
@@ -312,23 +327,26 @@ internal fun LocalConversationComposer(
             iconSize = 32.dp,
             tint = if ((stopPrimary && composerBound) || canSend) colors.onPrimary else colors.text,
             contentDescription = when {
+                stopPrimary && state.queuedInputCount > 0 -> "停止任务并取消 ${state.queuedInputCount} 个待发项"
                 stopPrimary -> stringResource(R.string.chat_composer_stop)
                 else -> stringResource(R.string.chat_composer_send)
             },
-            onClick = if (stopPrimary) onStop else { { submit() } },
+            modifier = Modifier.testTag(if (stopPrimary) "composer-stop" else "composer-send"),
+            onClick = {
+                if (!stopPrimary) submit() else stopSource.ifCurrent {
+                    if (state.queuedInputCount == 0) onStop() else {
+                        keyboardController?.hide()
+                        confirmingStop = true
+                    }
+                }
+            },
             enabled = (stopPrimary && composerBound) || canSend,
             containerColor = colors.primary,
             visualSize = 32.dp,
         )
     }
 
-    SyConversationComposer(
-        surfaceColor = v6ConversationComposerSurface(backgroundState, LocalSyColors.current),
-        shadowElevation = 0.dp,
-        // This composer owns a targeted row reveal. Avoid a second parent size animation while
-        // the IME is already animating the whole surface.
-        animateSize = false,
-    ) {
+    val draftContent: @Composable (Int) -> Unit = { editorMaxLines ->
         if (!composerBound && !state.loading) {
             Text(
                 stringResource(R.string.local_composer_binding_sync),
@@ -496,8 +514,22 @@ internal fun LocalConversationComposer(
                     onReasoningModeChange = { if (!state.running) onReasoningModeChange(it) },
                 )
             },
-            primaryAction = { PrimaryActionControl() },
+            primaryAction = { if (!state.running) PrimaryActionControl() },
         )
+    }
+    SyConversationComposer(
+        surfaceColor = v6ConversationComposerSurface(backgroundState, LocalSyColors.current),
+        shadowElevation = 0.dp,
+        // This composer owns a targeted row reveal. Avoid a second parent size animation while
+        // the IME is already animating the whole surface.
+        animateSize = false,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.weight(1f)) {
+                ComposerDraftViewport(state.sessionId, draftContent)
+            }
+            if (state.running) PrimaryActionControl()
+        }
     }
 }
 

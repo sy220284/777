@@ -16,7 +16,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -43,7 +41,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
-import com.shenyan.designsystem.components.SyFlatSurface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -105,7 +102,6 @@ import com.labteto.dshmobile.ui.components.ConversationScrollTarget
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
 import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyGlassCard
 import com.shenyan.designsystem.components.SyIconButton
@@ -426,7 +422,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     var teamLaunchSawRunning by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var showTeamPanel by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var teamCardDismissed by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var approvalNoticeExpanded by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
     val loadedSearchState = rememberV6LoadedConversationSearchState(state.sessionId)
     var showWorkEvidence by rememberSaveable(state.sessionId) { mutableStateOf(false) }
@@ -791,8 +786,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     )
 
     val toastFeedback = com.labteto.dshmobile.ui.shenyan.rememberSyToast()
-    Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().background(rootSurfaceColor).safeDrawingPadding().imePadding()) {
+    val pageHeader: @Composable () -> Unit = {
         SyMaterialSurface(
             modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = SyHostMetrics.screenHorizontal, vertical = SyMetric.gapMd)
@@ -862,55 +856,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 }
             }
         }
-
-        if (state.usageMode == LocalUsageMode.WORK && state.deviceApprovalLease) {
-            SyFlatSurface(
-                color = colors.warning.copy(alpha = .18f),
-                shape = SyShapes.block,
-                modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapXs),
-            ) {
-                Row(
-                    Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                ) {
-                    Column(
-                        Modifier.weight(1f)
-                            .heightIn(min = SyMetric.touch)
-                            .clickable { approvalNoticeExpanded = !approvalNoticeExpanded },
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            stringResource(R.string.local_device_approval_on),
-                            style = SyType.small13Strong.withReadingWeight(),
-                            color = colors.warningInk,
-                        )
-                        Text(
-                            if (approvalNoticeExpanded) stringResource(R.string.local_approval_scope_hide)
-                            else stringResource(R.string.local_approval_scope_show),
-                            style = SyType.caption11.withReadingWeight(),
-                            color = colors.textSecondary,
-                        )
-                    }
-                    SyButton(
-                        stringResource(R.string.common_close),
-                        onDisableDeviceTurn,
-                        modifier = Modifier.heightIn(min = SyMetric.touch),
-                        variant = SyButtonVariant.Ghost,
-                    )
-                }
-                if (approvalNoticeExpanded) {
-                    Text(
-                        stringResource(R.string.local_device_approval_scope),
-                        style = SyType.caption11.withReadingWeight(),
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(scrollConnection)) {
+    }
+    val pageTranscript: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize().nestedScroll(scrollConnection)) {
             val transcriptBody: @Composable () -> Unit = {
             LazyColumn(
                 state = listState,
@@ -1229,7 +1177,8 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 },
             )
         }
-
+    }
+    val pageNotices: @Composable () -> Unit = {
         val sendRejectMessage = sendFeedback.rejectReason
             ?.takeIf { sendFeedback.sessionId == state.sessionId }
             ?.let { reason -> localSendRejectMessage(reason, sendFeedback.rejectLimit) }
@@ -1273,21 +1222,17 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 vertical = SyMetric.gapSm,
             ),
         )
-
-        if (state.queuedInputCount > 0 && queuedUserPort != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                SyButton(
-                    text = "待执行消息 · " + state.queuedInputCount,
-                    onClick = { queuedMessagesOpen = true },
-                    size = SyButtonSize.Small,
-                    variant = SyButtonVariant.Outline,
-                )
-            }
-        }
-
+    }
+    Box(Modifier.fillMaxSize()) {
+    ConversationPage(
+        modifier = Modifier.fillMaxSize().background(rootSurfaceColor).safeDrawingPadding().imePadding(),
+        state = state,
+        onRevoke = onDisableDeviceTurn,
+        onOpenQueue = queuedUserPort?.let { { queuedMessagesOpen = true } },
+        header = pageHeader,
+        transcript = pageTranscript,
+        notices = pageNotices,
+    ) {
         LocalConversationComposer(
             state = state,
             composerBound = state.composerIdentity != null,
