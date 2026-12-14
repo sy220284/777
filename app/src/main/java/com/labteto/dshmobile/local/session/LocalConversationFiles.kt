@@ -1,9 +1,12 @@
 package com.labteto.dshmobile.local.session
 
+import com.labteto.dshmobile.local.files.isSafeLocalArtifactPath
+import com.labteto.dshmobile.local.files.workspaceToolResultFiles
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /**
  * Rebuild the current local session's file view from its durable event log.
@@ -32,9 +35,19 @@ internal fun localConversationFiles(
 /** Keep the owner of each reference, not just the last occurrence of its path. A queue edit
  * replaces a single row; it must not revoke another message's or a tool's reference. */
 internal class LocalConversationFileIndex {
-    private data class MessageRefs(val sequence: Long, val paths: Set<String>, val artifact: Boolean)
-    private data class ToolRefs(val paths: Map<String, Boolean>, val resultIds: Set<String>)
-    private data class Order(val artifacts: List<String>, val involved: List<String>)
+    private data class MessageRefs(val sequence: Long, val paths: Map<String, String>, val artifact: Boolean)
+    private data class ToolRefs(
+        val paths: Map<String, Boolean>,
+        val resultIds: Set<String>,
+        val declaration: Boolean,
+        val versions: Map<String, String?>?,
+    )
+    private data class Order(
+        val artifacts: List<String>,
+        val involved: List<String>,
+        val attachmentNames: Map<String, String>,
+        val versions: Map<String, String>,
+    )
 
     // Only compact, immutable references are shared with a detached incremental replay.
     private val messages = linkedMapOf<String, MessageRefs>()
@@ -49,19 +62,21 @@ internal class LocalConversationFileIndex {
     }
 
     private fun messageRefs(message: LocalHarnessMessage, sequence: Long): MessageRefs {
-        val paths = buildSet {
+        val paths = buildMap {
             if (message.role == "user") {
                 ATTACHMENT_PATH.findAll(message.content).forEach { match ->
-                    normalizeLocalWorkspacePath(match.groupValues[1])?.let(::add)
+                    normalizeLocalWorkspacePath(match.groupValues[1])?.let { put(it, it.substringAfterLast('/')) }
                 }
             }
             for (block in message.blocks) {
-                val raw = when (block) {
-                    is LocalMessageBlock.Image -> block.relativePath
-                    is LocalMessageBlock.File -> block.relativePath
-                    else -> null
+                val (raw, label) = when (block) {
+                    is LocalMessageBlock.Image -> block.relativePath to block.name
+                    is LocalMessageBlock.File -> block.relativePath to block.name
+                    else -> continue
                 }
-                normalizeLocalWorkspacePath(raw)?.let(::add)
+                val path = normalizeLocalWorkspacePath(raw) ?: continue
+                put(path, label.substringAfterLast('/').substringAfterLast('\\')
+                    .filterNot(Char::isISOControl).trim().ifBlank { path.substringAfterLast('/') })
             }
         }
         return MessageRefs(sequence, paths, message.role != "user")
@@ -69,6 +84,11 @@ internal class LocalConversationFileIndex {
 
     fun apply(event: LocalSessionEventLog.Event) {
         order = null
+        // A child can publish a receipt, never replace the parent's transcript.
+        if (event.type == "subagent/tool-result") {
+            rememberTool(event, emptyList(), workspaceToolResultFiles(event.data))
+            return
+        }
         val delta = decodeQueuedUserTranscriptDelta(event)
         if (delta != null) {
             val before = messages[delta.messageId] ?: return
@@ -78,6 +98,8 @@ internal class LocalConversationFileIndex {
             return
         }
         val rows = checkNotNull(decodeTranscriptMessages(event.data)) { "会话文件历史损坏，请重新读取" }
+        val result = if (event.type == "tool/result") workspaceToolResultFiles(event.data) else emptyMap()
+        var retainedToolSequences = emptyMap<String, Long>()
         if (event.isActiveTranscriptBoundary() || event.type == "session/transcript-projection-baseline" ||
             event.type == LOCAL_TRANSCRIPT_MIGRATION_BASELINE_EVENT
         ) {
@@ -91,6 +113,10 @@ internal class LocalConversationFileIndex {
             tools.entries.removeAll { (sequence, tool) ->
                 sequence !in declarations && tool.resultIds.none { it in resultIds }
             }
+            // A replay is not another write. Match the retained row by message ID, not by path.
+            retainedToolSequences = buildMap {
+                for ((sequence, tool) in tools) for (id in tool.resultIds) put(id, sequence)
+            }
         }
         if (event.type == "assistant/message") {
             (event.data["replaces"] as? JsonPrimitive)?.contentOrNull?.let { old ->
@@ -103,7 +129,11 @@ internal class LocalConversationFileIndex {
         } else null
         for (message in rows) {
             if (message.id in messages) continue
-            val refs = messageRefs(message, event.sequence).let { typed ->
+            val retained = if (message.role == "tool") retainedToolSequences[message.id] else null
+            if (message.role == "tool" && (message.toolIsError == true || !message.toolErrorCode.isNullOrBlank() ||
+                    result == null || retained != null && tools[retained]?.versions == null)
+            ) continue
+            val refs = messageRefs(message, retained ?: event.sequence).let { typed ->
                 // Older producers only exposed attachment paths in the outer event text.
                 if (legacyText != null && rows.size == 1 && message.role == "user" && typed.paths.isEmpty()) {
                     messageRefs(message.copy(content = legacyText), event.sequence)
@@ -118,10 +148,14 @@ internal class LocalConversationFileIndex {
                 normalizeLocalWorkspacePath(match.groupValues[1])?.let { legacy[it] = event.sequence }
             }
         }
-        if (event.type == "tool/call" || event.type == "tool/result") rememberTool(event, rows)
+        if (event.type == "tool/call" || event.type == "tool/result") rememberTool(event, rows, result)
     }
 
-    private fun rememberTool(event: LocalSessionEventLog.Event, rows: List<LocalHarnessMessage>) {
+    private fun rememberTool(
+        event: LocalSessionEventLog.Event,
+        rows: List<LocalHarnessMessage>,
+        result: Map<String, String?>?,
+    ) {
         val paths = linkedMapOf<String, Boolean>()
         fun remember(raw: String?, artifact: Boolean) {
             val path = normalizeLocalWorkspacePath(raw) ?: return
@@ -138,15 +172,25 @@ internal class LocalConversationFileIndex {
                     remember(path, artifactTool || key in LOCAL_ARTIFACT_PATH_KEYS)
                 }
             }
-            "tool/result" -> {
+            "tool/result", "subagent/tool-result" -> {
+                if (result == null) {
+                    if (event.type == "tool/result") {
+                        val seq = (event.data["tool_declared_sequence"] as? JsonPrimitive)?.longOrNull
+                            ?: rows.singleOrNull { it.role == "tool" }?.toolDeclaredSequence
+                        val call = seq?.let(tools::get)
+                        if (seq != null && call?.declaration == true) {
+                            // Only downgrade this attempt. Other successes for the path remain valid.
+                            tools[seq] = call.copy(paths = call.paths.mapValues { false })
+                        }
+                        val failed = rows.filter { it.role == "tool" }.mapTo(hashSetOf()) { it.id }
+                        if (failed.isNotEmpty()) tools[event.sequence] = ToolRefs(emptyMap(), failed, false, null)
+                    }
+                    return
+                }
+                for (path in result.keys) paths[path] = true
                 val name = (event.data["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val text = (event.data["content"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                LOCAL_ARTIFACT_RESULT.findAll(text).forEach { match ->
-                    remember(match.groupValues[1].substringBefore('（').trim(), true)
-                }
-                LOCAL_WRITE_RESULT.findAll(text).forEach { match ->
-                    remember(match.groupValues[1].substringBefore('（').trim(), isLocalArtifactTool(name))
-                }
+                webResultPath(name, text)?.takeIf(::isSafeLocalArtifactPath)?.let { paths[it] = true }
                 if (name.lowercase() in LOCAL_GLOB_TOOLS) {
                     text.lineSequence()
                         .map(String::trim)
@@ -163,7 +207,10 @@ internal class LocalConversationFileIndex {
             }
         }
         if (paths.isNotEmpty()) {
-            tools[event.sequence] = ToolRefs(paths, rows.filter { it.role == "tool" }.mapTo(hashSetOf()) { it.id })
+            tools[event.sequence] = ToolRefs(
+                paths, rows.filter { it.role == "tool" }.mapTo(hashSetOf()) { it.id },
+                declaration = event.type == "tool/call", versions = result,
+            )
         }
     }
 
@@ -174,19 +221,53 @@ internal class LocalConversationFileIndex {
             val target = if (artifact) artifacts else involved
             target[path] = maxOf(target[path] ?: Long.MIN_VALUE, sequence)
         }
-        for (refs in messages.values) for (path in refs.paths) add(path, refs.artifact, refs.sequence)
+        val labels = legacy.keys.associateWith { it.substringAfterLast('/') }.toMutableMap()
+        for (refs in messages.values) for ((path, label) in refs.paths) {
+            add(path, refs.artifact, refs.sequence)
+            if (!refs.artifact) labels[path] = label
+        }
         for ((seq, tool) in tools) for ((path, artifact) in tool.paths) add(path, artifact, seq)
         involved.keys.removeAll(artifacts.keys)
         fun sorted(paths: Map<String, Long>) = paths.entries
             .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
             .map { it.key }
-        return Order(sorted(artifacts), sorted(involved))
+        val versions = buildMap {
+            for ((path, sequence) in artifacts) tools[sequence]?.versions?.get(path)?.let { put(path, it) }
+        }
+        return Order(sorted(artifacts), sorted(involved), labels, versions)
     }
 
     fun snapshot(fileAt: (String) -> LocalWorkspaceFile?): LocalConversationFiles {
         val paths = order ?: orderedPaths().also { order = it }
-        return LocalConversationFiles(paths.artifacts.mapNotNull(fileAt), paths.involved.mapNotNull(fileAt))
+        val labels = mutableMapOf<String, String>()
+        val versions = mutableMapOf<String, String>()
+        fun resolve(path: String): LocalWorkspaceFile? {
+            val file = fileAt(path) ?: return null
+            paths.attachmentNames[path]?.let { labels[file.path] = it }
+            paths.versions[path]?.let { versions[file.path] = it }
+            return file
+        }
+        return LocalConversationFiles(
+            paths.artifacts.mapNotNull(::resolve), paths.involved.mapNotNull(::resolve), labels, versions,
+        )
     }
+}
+
+/** Only the producer's header is a receipt; fetched content and JSON previews are untrusted. */
+private fun webResultPath(name: String, content: String): String? = when (name) {
+    "download_file" -> content.lineSequence().first().takeIf { it.startsWith("下载完成：") }
+        ?.removePrefix("下载完成：")
+    "json_query" -> content.lineSequence().first()
+        .takeIf { it.startsWith("JSON 查询结果过大，完整结果已保存：.dsh/queries/") }
+        ?.substringAfter("完整结果已保存：")
+    "web_fetch" -> {
+        val lines = content.lineSequence().take(5).toList()
+        lines.getOrNull(4)?.takeIf {
+            it.startsWith("工作区文件：.dsh/fetches/") &&
+                (lines[3].startsWith("完整抓取内容已落盘") || lines[3].startsWith("响应超过本次 max_bytes"))
+        }?.removePrefix("工作区文件：")
+    }
+    else -> null
 }
 
 private fun normalizeLocalWorkspacePath(raw: String?): String? {
@@ -225,9 +306,5 @@ private val LOCAL_DIRECTORY_PATH_TOOLS = setOf(
 private val LOCAL_GLOB_TOOLS = setOf("glob", "glob_files")
 private val LOCAL_SEARCH_TOOLS = setOf("grep", "search", "search_text", "file_search")
 
-private val ATTACHMENT_PATH = Regex("""(?m)^\s*-[^\n]*→\s*([^（\r\n]+)（""")
-private val LOCAL_ARTIFACT_RESULT = Regex(
-    """(?im)(?:工作区文件|下载完成|完整结果已保存|成果已确认)[:：]\s*([^\r\n]+)"""
-)
-private val LOCAL_WRITE_RESULT = Regex("""(?im)(?:已写入|已编辑)\s+([^\r\n]+)""")
+private val ATTACHMENT_PATH = Regex("""(?m)^\s*-[^\n]*→\s*([^\r\n]+)（""")
 private val LOCAL_SEARCH_RESULT = Regex("""^([^:\r\n]+):\d+:""")

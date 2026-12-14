@@ -76,6 +76,7 @@ internal class LocalConversationFilesCoordinator(
             "user/message",
             "tool/call",
             "tool/result",
+            "subagent/tool-result",
             "chat/active-transcript",
             "work/active-transcript",
             "assistant/message",
