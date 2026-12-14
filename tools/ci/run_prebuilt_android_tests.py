@@ -31,6 +31,25 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.WorkspaceProjectActionsUiTest": (
+        "narrowProjectActionsWrapWithoutClippingOrCoveringEachOther",
+        "unlinkOnlyChangesAssociationAndRemovingTheRegistrationStillRequiresConfirmation",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.WorkspaceDirectoryLocationUiTest": (
+        "secondPageIsLocatedWithoutManualScrollingAndBackReturnsToTheSourcePreview",
+        "boundedLocationWaitsForAnotherClickAndRetryResumesOnlyTheFailedWindow",
+        "enteringAnotherDirectoryCancelsTheOldLocationAndCannotPublishALatePage",
+        "exhaustedDirectoryDoesNotMarkASameNamedFolderAsTheFile",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.WorkspaceReadingBandUiTest": (
+        "retryAndVersionNoticesFollowTheReadingFillWithoutCoveringTheWorkspace",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.WorkspaceBrowserScopeUiTest": (
+        "workspaceConversationSearchAndFolderBackShareOneFileAndKeepTheLabel",
+        "locatingAReviewedVersionAndRestoringNeverSubstitutesTheNewReceipt",
+        "switchingSessionsCannotRestoreThePreviousFolderOrSelection",
+        "zeroMatchesStillShowsTheHiddenSelectionAndItsTransferScope",
+    ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceFileOriginUiTest": (
         "restoredHistoricalSelectionKeepsOldDigestWhileOpeningCurrentBytes",
         "similarPathFromAnotherConversationCannotOpenAPreview",

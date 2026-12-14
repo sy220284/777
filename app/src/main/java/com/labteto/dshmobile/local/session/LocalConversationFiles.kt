@@ -4,6 +4,7 @@ import com.labteto.dshmobile.local.files.isSafeLocalArtifactPath
 import com.labteto.dshmobile.local.files.workspaceToolResultFiles
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -165,11 +166,14 @@ internal class LocalConversationFileIndex {
             "tool/call" -> {
                 val name = (event.data["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val args = event.data["arguments"] as? JsonObject ?: return
+                // Background receipts carry no declaration sequence. A planned destination is only
+                // a reference until a successful receipt actually identifies the produced file.
+                val automated = (event.data["automation"] as? JsonPrimitive)?.booleanOrNull == true
                 val artifactTool = isLocalArtifactTool(name)
                 for (key in LOCAL_FILE_KEYS) {
                     if (key == "path" && name.lowercase() in LOCAL_DIRECTORY_PATH_TOOLS) continue
                     val path = (args[key] as? JsonPrimitive)?.contentOrNull
-                    remember(path, artifactTool || key in LOCAL_ARTIFACT_PATH_KEYS)
+                    remember(path, !automated && (artifactTool || key in LOCAL_ARTIFACT_PATH_KEYS))
                 }
             }
             "tool/result", "subagent/tool-result" -> {

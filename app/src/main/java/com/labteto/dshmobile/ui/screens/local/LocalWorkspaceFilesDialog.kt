@@ -16,7 +16,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,6 +85,7 @@ import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.labteto.dshmobile.ui.theme.rootSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.NonCancellable
@@ -114,6 +118,7 @@ private class FileSelectionUi(
 private val LocalFileSelectionUi = compositionLocalOf<FileSelectionUi?> { null }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun LocalWorkspaceFilesDialog(
     mode: LocalFilesMode,
     sessionId: String,
@@ -156,7 +161,9 @@ internal fun LocalWorkspaceFilesDialog(
     entryRequest: Int = 0,
     onInitialFilePathConsumed: (String) -> Unit = {},
     initialFileOrigin: WorkspaceFileOrigin? = null,
-) {
+) = LocalWorkspaceBrowserScope(mode, sessionId, workspacePath, entryRequest, onDismiss) {
+    frame, openConversation, locate, leaveLevel ->
+    val mode = frame.mode
     var loading by remember(mode, sessionId) { mutableStateOf(true) }
     var error by remember(mode, sessionId) { mutableStateOf<String?>(null) }
     var workspace by remember(mode, sessionId) { mutableStateOf(emptyList<LocalWorkspaceFile>()) }
@@ -171,7 +178,7 @@ internal fun LocalWorkspaceFilesDialog(
     var preview by remember(mode, sessionId) { mutableStateOf<LocalWorkspaceFilePreview?>(null) }
     val previewPreviousOffsets = remember(mode, sessionId) { mutableStateListOf<Long>() }
     val targetPath = initialFilePath?.takeIf { path ->
-        initialFileOrigin == null || initialFileOrigin.matches(sessionId, path)
+        frame.isEntry && (initialFileOrigin == null || initialFileOrigin.matches(sessionId, path))
     }
     var previewPath by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(targetPath, entryRequest, mode, sessionId)
     var previewOrigin by rememberSaveable(mode, sessionId, workspacePath, entryRequest, stateSaver = workspaceFileOriginSaver) {
@@ -187,12 +194,17 @@ internal fun LocalWorkspaceFilesDialog(
         previewJob = null
         previewLoading = false
     }
-    var directory by com.labteto.dshmobile.ui.components.rememberNavigationEntryState("", entryRequest, mode, sessionId)
+    var directory by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(
+        frame.directory, entryRequest, mode, sessionId,
+    )
     var section by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(
-        if (mode == LocalFilesMode.WORKSPACE) -1 else 1, entryRequest, mode, sessionId,
+        frame.section, entryRequest, mode, sessionId,
     )
     var query by com.labteto.dshmobile.ui.components.rememberNavigationEntryState("", entryRequest, mode, sessionId)
+    // Keep scroll position when preview replaces the list or a containing folder takes the foreground.
+    val listing = rememberSaveable(section, directory, query.trim(), saver = LazyListState.Saver) { LazyListState() }
     val readGate = remember(mode, sessionId, workspacePath, entryRequest) { WorkspaceReadGate() }
+    var directoryReadJob by remember(readGate) { mutableStateOf<Job?>(null) }
     var activeRead by remember(readGate) {
         mutableStateOf(readGate.request(mode, sessionId, directory, section, query))
     }
@@ -254,12 +266,17 @@ internal fun LocalWorkspaceFilesDialog(
         candidates.filter { file ->
             isShareableWorkspacePath(file.path) &&
                 (mode == LocalFilesMode.WORKSPACE ||
-                    normalizedQuery.isBlank() || file.path.contains(normalizedQuery, ignoreCase = true))
+                    workspaceConversationMatch(file.path, normalizedQuery, conversation.attachmentNames))
         }
     }
     val visibleSharePaths = remember(shareableFiles) {
         shareableFiles.map { it.path }.distinct()
     }
+
+    val hiddenSelectionCount = if (selecting) {
+        val visible = remember(visibleSharePaths) { visibleSharePaths.toHashSet() }
+        selected.count { it !in visible }
+    } else 0
 
     fun toggle(path: String) {
         if (path !in visibleSharePaths || !isShareableWorkspacePath(path)) return
@@ -539,6 +556,7 @@ internal fun LocalWorkspaceFilesDialog(
     }
 
     fun openPreview(path: String) {
+        directoryReadJob?.cancel()
         invalidatePreview()
         previewPreviousOffsets.clear()
         val epoch = previewEpoch
@@ -636,6 +654,7 @@ internal fun LocalWorkspaceFilesDialog(
         if (next === activeRead) return
         // Invalidate immediately, before any debounce, so A -> B -> A cannot publish the first A.
         activeRead = next
+        directoryReadJob?.cancel()
         loading = true
         invalidatePreview()
         preview = null
@@ -667,7 +686,9 @@ internal fun LocalWorkspaceFilesDialog(
                         WorkspaceFirstPage(search = loadSearchPage(request.query, 0))
                     }
                     request.section == -1 -> WorkspaceFirstPage()
-                    else -> WorkspaceFirstPage(directory = loadDirectoryPage(request.directory.ifBlank { "." }, 0))
+                    else -> WorkspaceFirstPage(directory = readGate.directoryWindow(
+                        request, 0, frame.anchor, loadDirectoryPage,
+                    ))
                 }
             },
             success = { page ->
@@ -683,7 +704,9 @@ internal fun LocalWorkspaceFilesDialog(
                     LocalFilesMode.WORKSPACE -> entries.filterNot { it.isDirectory }.map { it.path }
                     LocalFilesMode.CONVERSATION -> (conversation.artifacts + conversation.involved).map { it.path }
                 }.toSet()
-                val retained = reconcileWorkspaceSelection(selected.toList(), available, complete)
+                val retained = retainedWorkspaceFiles(
+                    selected.toList(), available, complete, request.mode, request.section, request.directory,
+                )
                 val removed = selected.size - retained.size
                 if (removed > 0) {
                     selected.clear()
@@ -697,16 +720,19 @@ internal fun LocalWorkspaceFilesDialog(
         )
     }
 
-    fun fetchNextDirectoryPage() {
+    fun fetchNextDirectoryPage(continueLocation: Boolean = false) {
         val offset = nextDirectoryOffset ?: return
-        if (loading || loadingNextPage || pageReadError != null || query.isNotBlank() ||
+        if (loading || loadingNextPage || previewPath != null || query.isNotBlank() ||
             mode != LocalFilesMode.WORKSPACE || section < 0) return
         val owner = activeRead
         val currentDirectory = directory
+        val target = frame.anchor?.takeIf { continueLocation && frame.directory == currentDirectory }
+        if (target == null && pageReadError != null) return
+        pageReadError = null
         loadingNextPage = true
-        scope.launch {
+        directoryReadJob = scope.launch {
             try {
-                val page = loadDirectoryPage(currentDirectory.ifBlank { "." }, offset)
+                val page = readGate.directoryWindow(owner, offset, target, loadDirectoryPage)
                 if (readGate.owns(owner) && directory == currentDirectory && query.isBlank()) {
                     entries = entries + page.entries
                     nextDirectoryOffset = page.nextOffset
@@ -846,6 +872,7 @@ internal fun LocalWorkspaceFilesDialog(
                 error = null
             }
             query.isNotBlank() -> changeQuery("")
+            frame.returnsToSource(directory) -> leaveLevel()
             mode == LocalFilesMode.WORKSPACE && section >= 0 -> {
                 if (directory.isNotEmpty() &&
                     directory != "任务" && directory != "交付成果") {
@@ -856,11 +883,12 @@ internal fun LocalWorkspaceFilesDialog(
                 }
                 requestFiles()
             }
-            else -> onDismiss()
+            else -> leaveLevel()
         }
     }
 
     val hasInternalBackLayer =
+        !frame.isEntry ||
         preview != null ||
             previewPath != null ||
             (mode == LocalFilesMode.WORKSPACE && section >= 0) ||
@@ -894,7 +922,7 @@ internal fun LocalWorkspaceFilesDialog(
                     subtitle = headerSubtitle,
                     onBack = ::navigateBack,
                     backContentDescription = stringResource(
-                        if (preview != null || previewPath != null || directory.isNotEmpty()) {
+                        if (preview != null || previewPath != null || directory.isNotEmpty() || frame.anchor != null) {
                             R.string.local_files_back_to_files
                         } else {
                             R.string.local_files_back
@@ -961,13 +989,14 @@ internal fun LocalWorkspaceFilesDialog(
                     onSaved = { savedLocation = it },
                     onError = { shareError = it },
                 )
+                val fileNotice = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg).wallpaperReadingBand()
                 if (previewPath == null && query.isNotBlank() && mode == LocalFilesMode.WORKSPACE) {
                     Text(stringResource(R.string.local_workspace_search_scope),
-                        modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapXs),
+                        modifier = fileNotice.padding(vertical = SyMetric.gapXs),
                         style = SyType.caption11.withReadingWeight(),
                         color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary)
                 }
-                if (previewPath == null && !loading && error == null && visibleSharePaths.isNotEmpty()) {
+                if (previewPath == null && !loading && error == null && (selecting || visibleSharePaths.isNotEmpty())) {
                     if (selecting) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
@@ -987,35 +1016,42 @@ internal fun LocalWorkspaceFilesDialog(
                                 variant = SyButtonVariant.Ghost,
                             )
                         }
-                        Row(
+                        if (hiddenSelectionCount > 0) {
+                            Text(
+                                "其中 $hiddenSelectionCount 个不在当前列表，分享和保存仍会包含它们。",
+                                modifier = fileNotice.padding(vertical = SyMetric.gapXs),
+                                style = SyType.caption11.withReadingWeight(),
+                                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                            )
+                        }
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth().padding(
                                 horizontal = SyMetric.gapLg, vertical = SyMetric.gapSm,
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+                            verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
                         ) {
                             SyButton(
                                 text = stringResource(R.string.local_files_select_all),
+                                enabled = visibleSharePaths.isNotEmpty(),
                                 onClick = {
                                     val additions = visibleSharePaths.filterNot { it in selected }
                                     val remaining = (MAX_LOCAL_SHARE_FILES - selected.size).coerceAtLeast(0)
                                     selected.addAll(additions.take(remaining))
                                     shareError = if (additions.size > remaining) limitText else null
                                 },
-                                modifier = Modifier.weight(1f),
                                 size = SyButtonSize.Small,
                                 variant = SyButtonVariant.Outline,
                             )
                             SyButton(
                                 text = stringResource(R.string.local_files_share_selected),
                                 onClick = { share(selected.toList()) },
-                                modifier = Modifier.weight(1f),
                                 enabled = selected.isNotEmpty() && !sharing && !saving,
                                 size = SyButtonSize.Small,
                             )
                             SyButton(
                                 text = "保存到下载",
                                 onClick = { save(selected.toList()) },
-                                modifier = Modifier.weight(1f),
                                 enabled = selected.isNotEmpty() && !sharing && !saving,
                                 size = SyButtonSize.Small,
                                 variant = SyButtonVariant.Outline,
@@ -1037,10 +1073,19 @@ internal fun LocalWorkspaceFilesDialog(
                 }
                 if (workspaceCanTransferPreview(previewPath, preview, loading, previewLoading, error) &&
                     previewPath?.let(::isShareableWorkspacePath) == true) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
                     ) {
+                        val path = preview!!.file.path
+                        if ((mode == LocalFilesMode.CONVERSATION || query.isNotBlank()) && frame.locate(path) != frame) {
+                            SyButton(
+                                text = "所在目录", onClick = { locate(path) },
+                                enabled = !sharing && !saving,
+                                size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
+                            )
+                        }
                         SyButton(
                             text = stringResource(R.string.local_files_share_one),
                             onClick = { transferPreview(download = false) },
@@ -1062,7 +1107,7 @@ internal fun LocalWorkspaceFilesDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
                     ) {
-                        Text(location, modifier = Modifier.weight(1f),
+                        Text(location, modifier = Modifier.weight(1f).wallpaperReadingBand(),
                             style = SyType.small13.withReadingWeight())
                         SyButton(
                             text = "查看下载",
@@ -1075,14 +1120,14 @@ internal fun LocalWorkspaceFilesDialog(
                 importedLocation?.let { message ->
                     Text(
                         message,
-                        modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapSm),
+                        modifier = fileNotice.padding(vertical = SyMetric.gapSm),
                         style = SyType.small13.withReadingWeight(),
                     )
                 }
                 shareError?.let {
                     Text(
                         it,
-                        modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapSm),
+                        modifier = fileNotice.padding(vertical = SyMetric.gapSm),
                         style = SyType.small13.withReadingWeight(),
                         color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk,
                     )
@@ -1105,14 +1150,17 @@ internal fun LocalWorkspaceFilesDialog(
                         )
                     }
                     error != null -> {
-                        SyEmptyState(
-                            icon = FeatherIcons.AlertTriangle,
-                            title = if (previewPath != null) previewFailed else readFilesFailed,
-                            body = error.orEmpty(),
-                            actionText = stringResource(R.string.common_retry),
-                            onAction = { requestFiles() },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            SyEmptyState(
+                                icon = FeatherIcons.AlertTriangle,
+                                title = if (previewPath != null) previewFailed else readFilesFailed,
+                                body = error.orEmpty(),
+                                actionText = stringResource(R.string.common_retry),
+                                onAction = { requestFiles() },
+                                modifier = Modifier.padding(horizontal = SyMetric.gapLg)
+                                    .verticalScroll(rememberScrollState()).wallpaperReadingBand(),
+                            )
+                        }
                     }
                     preview != null -> LocalFilePreviewBody(
                         preview = preview!!,
@@ -1135,6 +1183,8 @@ internal fun LocalWorkspaceFilesDialog(
                         else LocalFlatFileList(
                             files = shareableFiles,
                             searchKey = query.trim(),
+                            listState = listing,
+                            names = conversation.attachmentNames,
                             hasMore = nextSearchOffset != null && mode == LocalFilesMode.WORKSPACE,
                             loadingMore = loadingNextSearchPage,
                             pageError = searchPageError,
@@ -1144,7 +1194,9 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                     mode == LocalFilesMode.WORKSPACE -> {
                         if (section == -1) {
-                            LocalWorkspaceRootList { category ->
+                            LocalWorkspaceRootList(
+                                listing, openConversation.takeIf { frame.isEntry && sessionId.isNotBlank() && !selecting },
+                            ) { category ->
                                 section = category
                                 directory = when (category) {
                                     0 -> "任务"
@@ -1156,6 +1208,8 @@ internal fun LocalWorkspaceFilesDialog(
                         } else {
                             LocalWorkspaceDirectoryList(
                                 directoryKey = directory,
+                                listState = listing,
+                                anchor = frame.anchor?.takeIf { frame.directory == directory },
                                 entries = if (section == 2 && directory.isEmpty())
                                     entries.filterNot { it.path == "任务" || it.path == "交付成果" }
                                 else entries,
@@ -1163,7 +1217,8 @@ internal fun LocalWorkspaceFilesDialog(
                                 hasMore = nextDirectoryOffset != null,
                                 loadingMore = loadingNextPage,
                                 pageError = pageReadError,
-                                onPrefetch = ::fetchNextDirectoryPage,
+                                onPrefetch = { fetchNextDirectoryPage() },
+                                onContinueLocation = { fetchNextDirectoryPage(continueLocation = true) },
                                 onRetry = { requestFiles() },
                                 section = section,
                                 isCategoryRoot = directory.isEmpty() || directory == "任务" || directory == "交付成果",
@@ -1178,9 +1233,7 @@ internal fun LocalWorkspaceFilesDialog(
                         title = stringResource(R.string.local_empty_conversation_files_title),
                         body = stringResource(R.string.local_empty_conversation_files_body),
                     )
-                    else -> ConversationLocalFileList(conversation) { file ->
-                                openPreview(file.path)
-                    }
+                    else -> ConversationLocalFileList(conversation, listing) { file -> openPreview(file.path) }
                 }
 
                 }
@@ -1203,12 +1256,7 @@ internal fun LocalWorkspaceFilesDialog(
                 projectsSheetOpen = false
                 query = ""
                 directory = if (projectRoot == ".") "" else projectRoot
-                section = when {
-                    projectRoot == "." -> -1
-                    projectRoot == "任务" || projectRoot.startsWith("任务/") -> 0
-                    projectRoot == "交付成果" || projectRoot.startsWith("交付成果/") -> 1
-                    else -> 2
-                }
+                section = if (projectRoot == ".") -1 else workspaceFolderSection(projectRoot)
                 requestFiles()
             },
             onDismiss = { projectsSheetOpen = false },
@@ -1319,6 +1367,7 @@ internal fun LocalWorkspaceFilesDialog(
             // ModalBottomSheet/Dialog owns a separate focus tree from the workspace.
             val sheetFocusManager = LocalFocusManager.current
             val sheetKeyboardController = LocalSoftwareKeyboardController.current
+            val reviewNote = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = SyMetric.gapXs)
             Text("审查范围", style = SyType.small13Strong, color = colors.text)
             androidx.compose.foundation.layout.FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -1368,7 +1417,7 @@ internal fun LocalWorkspaceFilesDialog(
                     enabled = !gitLoading && gitCommitInput.trim().length >= 7,
                     modifier = Modifier.fillMaxWidth().testTag("work_git_commit_load"),
                 )
-                Text("只接受仓库中已有的提交哈希，支持首次提交；提交内容变化时历史审查不会误复用。",
+                Text("只接受仓库中已有的提交哈希，支持首次提交；提交内容变化时历史审查不会误复用。", modifier = reviewNote,
                     style = SyType.caption11, color = colors.textSecondary)
             }
             if (gitIsLocal && compareLocalGit != null) {
@@ -1399,12 +1448,12 @@ internal fun LocalWorkspaceFilesDialog(
                 }
                 gitResult?.let { snapshot ->
                     if (snapshot.untrackedFileCount > 0) Text(
-                        "发现 " + snapshot.untrackedFileCount + " 个未跟踪文件。新文件可能包含密钥；选择后才会纳入模型审查。",
+                        "发现 " + snapshot.untrackedFileCount + " 个未跟踪文件。新文件可能包含密钥；选择后才会纳入模型审查。", modifier = reviewNote,
                         style = SyType.caption11, color = colors.warningInk)
                 }
             }
             if (gitLoading) Text("正在读取 Git 结果…", color = colors.textSecondary)
-            gitError?.let { Text(it, color = colors.dangerInk) }
+            gitError?.let { Text(it, modifier = reviewNote, color = colors.dangerInk) }
             if (gitBranches.size > 8) SySearchField(
                 gitBranchQuery, { gitBranchQuery = it },
                 placeholder = "搜索远端分支",
@@ -1443,7 +1492,7 @@ internal fun LocalWorkspaceFilesDialog(
                     )
                 }
                 if (result.truncated) {
-                    Text("差异超过 128KB，当前结果仅包含前 128KB。",
+                    Text("差异超过 128KB，当前结果仅包含前 128KB。", modifier = reviewNote,
                         style = SyType.caption11, color = colors.warningInk)
                 }
                 if (mode == LocalFilesMode.WORKSPACE && result.patch.isNotBlank() &&
@@ -1474,7 +1523,7 @@ internal fun LocalWorkspaceFilesDialog(
                         enabled = !gitLoading && !codeReviewBusy && !securityReviewBusy && !result.truncated,
                         modifier = Modifier.fillMaxWidth().testTag("work_code_review_start"),
                     )
-                    codeReviewError?.let { Text(it, color = colors.dangerInk) }
+                    codeReviewError?.let { Text(it, modifier = reviewNote, color = colors.dangerInk) }
                     codeReview?.let { saved ->
                         Text("审查结论 · " + saved.trackingRef,
                             style = SyType.small13Strong, color = colors.text)
@@ -1487,11 +1536,13 @@ internal fun LocalWorkspaceFilesDialog(
                                     modifier = Modifier.testTag("work_code_review_report"))
                             }
                         }
-                        Text("模型审查：已形成报告 · 人工接纳：" +
-                            (if (saved.humanAccepted) "已确认" else "待确认"),
-                            style = SyType.caption11, color = colors.textSecondary)
-                        Text("实际构建与测试：此处没有关联回执；请在 Work 任务结果中查看真实执行状态。",
-                            style = SyType.caption11, color = colors.textSecondary)
+                        Column(modifier = reviewNote, verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
+                            Text("模型审查：已形成报告 · 人工接纳：" +
+                                (if (saved.humanAccepted) "已确认" else "待确认"),
+                                style = SyType.caption11, color = colors.textSecondary)
+                            Text("实际构建与测试：此处没有关联回执；请在 Work 任务结果中查看真实执行状态。",
+                                style = SyType.caption11, color = colors.textSecondary)
+                        }
                         if (!saved.humanAccepted && acceptIndependentCodeReview != null) {
                             SyButton(
                                 text = "人工接纳审查结论",
@@ -1536,7 +1587,7 @@ internal fun LocalWorkspaceFilesDialog(
                         modifier = Modifier.fillMaxWidth().testTag("work_security_review_start"),
                         variant = SyButtonVariant.Outline,
                     )
-                    securityReviewError?.let { Text(it, color = colors.dangerInk) }
+                    securityReviewError?.let { Text(it, modifier = reviewNote, color = colors.dangerInk) }
                     securityReview?.let { saved ->
                         Text("安全审查 · " + saved.trackingRef,
                             style = SyType.small13Strong, color = colors.text)
@@ -1548,10 +1599,10 @@ internal fun LocalWorkspaceFilesDialog(
                             }
                         }
                         if (saved.verdict == "block") {
-                            Text("审核存在待处理风险，当前版本不可放行。修复后重新检查。",
+                            Text("审核存在待处理风险，当前版本不可放行。修复后重新检查。", modifier = reviewNote,
                                 style = SyType.caption11, color = colors.warningInk)
                         } else if (saved.humanApproved) {
-                            Text("当前版本已人工批准；修改代码后需重新审核。",
+                            Text("当前版本已人工批准；修改代码后需重新审核。", modifier = reviewNote,
                                 style = SyType.caption11, color = colors.successInk)
                         } else if (approveIndependentSecurityReview != null) {
                             SyButton(
@@ -1562,11 +1613,13 @@ internal fun LocalWorkspaceFilesDialog(
                                 variant = SyButtonVariant.Outline,
                             )
                         }
-                        Text("模型安全裁决：" + (if (saved.verdict == "allow") "未发现明确风险" else "已阻断风险") +
-                            " · 人工确认：" + (if (saved.humanApproved) "已记录" else "未通过"),
-                            style = SyType.caption11, color = colors.textSecondary)
-                        Text("实际工具授权与测试：由原工具审批和 Work 执行记录分别判断；本页的模型裁决不会替代。",
-                            style = SyType.caption11, color = colors.textSecondary)
+                        Column(modifier = reviewNote, verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
+                            Text("模型安全裁决：" + (if (saved.verdict == "allow") "未发现明确风险" else "已阻断风险") +
+                                " · 人工确认：" + (if (saved.humanApproved) "已记录" else "未通过"),
+                                style = SyType.caption11, color = colors.textSecondary)
+                            Text("实际工具授权与测试：由原工具审批和 Work 执行记录分别判断；本页的模型裁决不会替代。",
+                                style = SyType.caption11, color = colors.textSecondary)
+                        }
                     }
                 }
                 Text(when {
@@ -1578,7 +1631,7 @@ internal fun LocalWorkspaceFilesDialog(
                         "已纳入所选新建文件；忽略规则仍生效，超出范围时会停止完整审查。"
                     else ->
                         "当前仅检查已跟踪文件；需要检查新建文件时可开启上方选项。"
-                }, style = SyType.caption11, color = colors.textSecondary)
+                }, modifier = reviewNote, style = SyType.caption11, color = colors.textSecondary)
             }
         }
     }
@@ -1594,8 +1647,12 @@ internal fun workspaceSectionFiles(files: List<LocalWorkspaceFile>, section: Int
     }
 
 @Composable
-private fun LocalWorkspaceRootList(onOpen: (Int) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
+private fun LocalWorkspaceRootList(
+    listState: LazyListState,
+    onConversation: (() -> Unit)?,
+    onOpen: (Int) -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize(), state = listState) {
         item(key = "workspace-task-folders") {
             LocalDirectoryRow(
                 name = stringResource(R.string.local_workspace_tasks),
@@ -1608,6 +1665,13 @@ private fun LocalWorkspaceRootList(onOpen: (Int) -> Unit) {
                 name = stringResource(R.string.local_workspace_deliverables),
                 subtitle = stringResource(R.string.local_workspace_deliverables_hint),
                 onClick = { onOpen(1) },
+            )
+        }
+        if (onConversation != null) item(key = "workspace-conversation-files") {
+            LocalDirectoryRow(
+                name = stringResource(R.string.local_files_conversation_title),
+                subtitle = "查看这次对话的附件、成果和引用文件",
+                onClick = onConversation,
             )
         }
         item(key = "workspace-other-files") {
@@ -1701,12 +1765,15 @@ internal fun LocalWorkspacePathBreadcrumb(
 @Composable
 private fun LocalWorkspaceDirectoryList(
     directoryKey: String,
+    listState: LazyListState,
+    anchor: String?,
     entries: List<LocalWorkspaceDirectoryEntry>,
     localizedInternalName: Boolean,
     hasMore: Boolean,
     loadingMore: Boolean,
     pageError: String?,
     onPrefetch: () -> Unit,
+    onContinueLocation: () -> Unit,
     onRetry: () -> Unit,
     section: Int,
     isCategoryRoot: Boolean,
@@ -1714,16 +1781,56 @@ private fun LocalWorkspaceDirectoryList(
     onOpen: suspend (LocalWorkspaceFile) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val listState = remember(directoryKey) { LazyListState() }
-    // Prefetch 40 rows ahead; next pages append without replacing the list or a "load more" row.
-    LaunchedEffect(directoryKey, entries.size, hasMore, loadingMore, pageError) {
-        if (hasMore && !loadingMore && pageError == null) {
+    val index = remember(entries, anchor) {
+        if (anchor == null) -1 else entries.indexOfFirst { it.path == anchor && !it.isDirectory }
+    }
+    LaunchedEffect(anchor, index) {
+        if (index >= 0) listState.scrollToItem(index)
+    }
+    // Never let scroll prefetch silently bypass the explicit location window.
+    val locating = anchor != null && index < 0
+    LaunchedEffect(directoryKey, entries.size, hasMore, loadingMore, pageError, locating) {
+        if (!locating && hasMore && !loadingMore && pageError == null) {
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                 .first { it >= entries.size - 40 }
             onPrefetch()
         }
     }
+    if (locating) {
+        val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg)
+                .wallpaperReadingBand().padding(vertical = SyMetric.gapXs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+        ) {
+            Text(
+                when {
+                    pageError != null -> "暂时无法定位：$pageError"
+                    loadingMore -> "正在定位原文件…"
+                    hasMore -> "这个目录还有文件，暂未找到原文件。"
+                    else -> "当前目录未找到原文件，它可能已移动或删除。"
+                },
+                modifier = Modifier.weight(1f),
+                style = SyType.small13.withReadingWeight(),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                color = if (pageError == null) colors.textSecondary else colors.warningInk,
+            )
+            if (!loadingMore) SyButton(
+                text = when {
+                    pageError != null -> stringResource(R.string.common_retry)
+                    hasMore -> "继续定位"
+                    else -> stringResource(R.string.local_files_refresh)
+                },
+                onClick = if (hasMore) onContinueLocation else onRetry,
+                size = SyButtonSize.Small,
+                variant = SyButtonVariant.Outline,
+            )
+        }
+    }
     if (entries.isEmpty() && !hasMore) {
+        if (locating) return
         LocalFilesEmpty(
             title = stringResource(
                 when {
@@ -1756,14 +1863,15 @@ private fun LocalWorkspaceDirectoryList(
                 )
             } else {
                 val file = LocalWorkspaceFile(entry.path, entry.bytes, entry.modifiedAt)
-                LocalFileRow(file, showPath = false) { scope.launch { onOpen(file) } }
+                LocalFileRow(file, showPath = false, located = file.path == anchor) { scope.launch { onOpen(file) } }
             }
         }
-        if (pageError != null) {
+        if (!locating && pageError != null) {
             item(key = "directory-page-read-error") {
                 Column {
                     Text("部分文件暂未显示：$pageError",
-                        modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
+                        modifier = Modifier.padding(horizontal = SyMetric.gapLg).wallpaperReadingBand()
+                            .padding(vertical = SyMetric.gapMd),
                         style = SyType.caption11.withReadingWeight(),
                         color = com.shenyan.designsystem.foundation.LocalSyColors.current.warningInk)
                     SyButton(text = stringResource(R.string.common_retry), onClick = onRetry,
@@ -1777,7 +1885,7 @@ private fun LocalWorkspaceDirectoryList(
 @Composable
 private fun LocalFilesEmpty(title: String, body: String) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = SyMetric.gapPage),
+        modifier = Modifier.fillMaxSize().padding(horizontal = SyMetric.gapPage).verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -1787,56 +1895,58 @@ private fun LocalFilesEmpty(title: String, body: String) {
             colorFilter = ColorFilter.tint(com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary.copy(alpha = 0.72f)),
             modifier = Modifier.size(100.dp),
         )
-        Text(
-            title,
-            style = SyType.base16Strong.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = SyMetric.gapMd),
-        )
-        Text(
-            body,
-            style = SyType.small13.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = SyMetric.gapSm),
-        )
+        Column(
+            modifier = Modifier.padding(top = SyMetric.gapMd).wallpaperReadingBand().padding(SyMetric.gapSm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                title,
+                style = SyType.base16Strong.withReadingWeight(),
+                color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                body,
+                style = SyType.small13.withReadingWeight(),
+                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = SyMetric.gapSm),
+            )
+        }
     }
 }
 
 @Composable
 private fun ConversationLocalFileList(
     files: LocalConversationFiles,
+    listState: LazyListState,
     onOpen: suspend (LocalWorkspaceFile) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (files.artifacts.isNotEmpty()) {
-            item(key = "local-artifacts-header") {
-                Text(
-                    stringResource(R.string.panel_artifacts),
-                    style = SyType.small13Strong.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                    modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-                )
-            }
-            items(files.artifacts, key = { "artifact:" + it.path }) { file ->
-                LocalFileRow(file) { scope.launch { onOpen(file) } }
-            }
+    val (attachments, other) = remember(files) {
+        files.involved.partition { it.path in files.attachmentNames }
+    }
+    val artifactsLabel = stringResource(R.string.panel_artifacts)
+    val referencesLabel = stringResource(R.string.app_project_context)
+    fun androidx.compose.foundation.lazy.LazyListScope.group(
+        key: String, label: String, rows: List<LocalWorkspaceFile>,
+    ) {
+        if (rows.isEmpty()) return
+        item(key = "local-$key-header") {
+            Text(
+                label, style = SyType.small13Strong.withReadingWeight(),
+                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
+            )
         }
-        if (files.involved.isNotEmpty()) {
-            item(key = "local-involved-header") {
-                Text(
-                    stringResource(R.string.app_project_context),
-                    style = SyType.small13Strong.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                    modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-                )
-            }
-            items(files.involved, key = { "involved:" + it.path }) { file ->
-                LocalFileRow(file) { scope.launch { onOpen(file) } }
-            }
+        items(rows, key = { "$key:" + it.path }) { file ->
+            LocalFileRow(file, displayName = files.attachmentNames[file.path]) { scope.launch { onOpen(file) } }
         }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = listState) {
+        group("artifact", artifactsLabel, files.artifacts)
+        group("attachment", "对话附件", attachments)
+        group("involved", referencesLabel, other)
     }
 }
 
@@ -1844,6 +1954,8 @@ private fun ConversationLocalFileList(
 private fun LocalFlatFileList(
     files: List<LocalWorkspaceFile>,
     searchKey: String,
+    listState: LazyListState,
+    names: Map<String, String>,
     hasMore: Boolean,
     loadingMore: Boolean,
     pageError: String?,
@@ -1852,7 +1964,6 @@ private fun LocalFlatFileList(
     onOpen: suspend (LocalWorkspaceFile) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val listState = remember(searchKey) { LazyListState() }
     LaunchedEffect(searchKey, files.size, hasMore, loadingMore, pageError) {
         if (hasMore && !loadingMore && pageError == null) {
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
@@ -1870,13 +1981,14 @@ private fun LocalFlatFileList(
             }
         }
         items(files, key = LocalWorkspaceFile::path) { file ->
-            LocalFileRow(file) { scope.launch { onOpen(file) } }
+            LocalFileRow(file, displayName = names[file.path]) { scope.launch { onOpen(file) } }
         }
         if (pageError != null) {
             item(key = "search-page-read-error") {
                 Column {
                     Text("部分搜索结果暂未显示：$pageError",
-                        modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
+                        modifier = Modifier.padding(horizontal = SyMetric.gapLg).wallpaperReadingBand()
+                            .padding(vertical = SyMetric.gapMd),
                         style = SyType.caption11.withReadingWeight(),
                         color = com.shenyan.designsystem.foundation.LocalSyColors.current.warningInk)
                     SyButton(text = stringResource(R.string.common_retry), onClick = onRetry,
@@ -2002,6 +2114,8 @@ private fun LocalDirectoryRow(
 private fun LocalFileRow(
     file: LocalWorkspaceFile,
     showPath: Boolean = true,
+    displayName: String? = null,
+    located: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
@@ -2014,6 +2128,7 @@ private fun LocalFileRow(
     val fileIconRes = workspaceFileIcon(fileName, dark)
     SyMaterialSurface(
         modifier = Modifier.fillMaxWidth()
+            .then(if (located) Modifier.testTag("workspace_located_file") else Modifier)
             .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapXs)
             .combinedClickable(
                 onClick = { if (selecting) controls?.toggle?.invoke(file.path) else onClick() },
@@ -2021,7 +2136,7 @@ private fun LocalFileRow(
             ),
         tier = SyMaterialTier.L3_CARD,
         shape = SyShapes.row,
-        tint = if (selected) colors.selected.copy(alpha = .28f)
+        tint = if (selected || located) colors.selected.copy(alpha = .28f)
             else androidx.compose.ui.graphics.Color.Unspecified,
     ) {
         Row(
@@ -2042,7 +2157,7 @@ private fun LocalFileRow(
                 verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
             ) {
                 Text(
-                    fileName,
+                    displayName ?: fileName,
                     style = SyType.std14Strong.withReadingWeight(),
                     color = colors.text,
                     maxLines = 2,
@@ -2050,7 +2165,7 @@ private fun LocalFileRow(
                 )
                 Text(
                     if (showPath) "${file.path} · ${formatBytes(file.bytes)}"
-                    else formatBytes(file.bytes),
+                    else if (located) "当前文件 · " + formatBytes(file.bytes) else formatBytes(file.bytes),
                     style = SyType.caption11.withReadingWeight(),
                     color = colors.textTertiary,
                     maxLines = 2,
@@ -2088,38 +2203,43 @@ private fun LocalFilePreviewBody(
         Modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
     ) {
-        SelectionContainer {
-            Text(
-                "${preview.file.path} · ${formatBytes(preview.file.bytes)}",
-                style = SyType.caption11.withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                modifier = Modifier.testTag("workspace_preview_full_path"),
-            )
-        }
-        workspaceVersionLabel(origin, versionAtCreation)?.let { description ->
+        Column(
+            modifier = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = SyMetric.gapXs),
+            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+        ) {
             SelectionContainer {
                 Text(
-                    description,
+                    "${preview.file.path} · ${formatBytes(preview.file.bytes)}",
                     style = SyType.caption11.withReadingWeight(),
                     color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                    modifier = Modifier.testTag("workspace_preview_created_version"),
+                    modifier = Modifier.testTag("workspace_preview_full_path"),
                 )
             }
-        }
-        if (preview.text == null) {
-            Text(
-                stringResource(R.string.local_files_binary_hint),
-                modifier = Modifier.padding(vertical = SyMetric.gapLg),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
-            )
-        } else {
-            if (preview.truncated) {
+            workspaceVersionLabel(origin, versionAtCreation)?.let { description ->
+                SelectionContainer {
+                    Text(
+                        description,
+                        style = SyType.caption11.withReadingWeight(),
+                        color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                        modifier = Modifier.testTag("workspace_preview_created_version"),
+                    )
+                }
+            }
+            if (preview.text == null) {
+                Text(
+                    stringResource(R.string.local_files_binary_hint),
+                    modifier = Modifier.padding(vertical = SyMetric.gapLg),
+                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                )
+            } else if (preview.truncated) {
                 Text(
                     "文件仍有后续内容。当前起点：" + formatBytes(preview.offset),
                     style = SyType.caption11.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
+                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
                 )
             }
+        }
+        if (preview.text != null) {
             // Compose must never lay out half a megabyte as one Text paragraph.
             // Virtualized chunks preserve the full bounded preview and selection
             // without a single pathological text-measurement operation.

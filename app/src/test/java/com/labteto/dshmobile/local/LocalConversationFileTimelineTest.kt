@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.local
 
+import com.labteto.dshmobile.local.files.LocalWorkspace
 import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.session.LOCAL_QUEUED_USER_TIMELINE_ACTION
 import com.labteto.dshmobile.local.session.LocalConversationFileIndex
@@ -12,6 +13,7 @@ import com.labteto.dshmobile.local.session.encodeTranscriptMessages
 import com.labteto.dshmobile.local.session.localConversationFiles
 import com.labteto.dshmobile.local.session.projectSessionTranscriptTail
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
+import com.labteto.dshmobile.local.work.localWorkArtifactFileVersion
 import com.labteto.dshmobile.local.work.projectLocalWorkArtifacts
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -365,5 +367,88 @@ class LocalConversationFileTimelineTest {
         assertTrue(projectLocalWorkArtifacts(events).isEmpty())
         assertTrue(index.artifacts.isEmpty())
         assertEquals(listOf("legacy.md"), index.involved.map { it.path })
+    }
+
+    // Background calls/results have automation=true and no transcript or tool_declared_sequence.
+    private fun backgroundCall(path: String, name: String = "present", key: String = "path") = buildJsonObject {
+        put("id", "reused-id")
+        put("name", name)
+        put("arguments", buildJsonObject { put(key, path) })
+        put("execution_started", false)
+        put("automation", true)
+    }
+
+    @Test fun backgroundDeclarationNeverPresentsAFileJustBecauseItAlreadyExists() {
+        val root = temp.newFolder()
+        val workspace = LocalWorkspace(root)
+        val paths = listOf("原稿.txt", "旧下载.txt", "旧导出.txt")
+        paths.forEach { workspace.write(it, "原有内容") }
+        val declarations = sequenceOf(
+            event(1, "tool/call", backgroundCall(paths[0])),
+            event(2, "tool/call", backgroundCall(paths[1], "download_file")),
+            event(3, "tool/call", backgroundCall(paths[2], "export", "output_path")),
+        )
+        val snapshot = localConversationFiles(declarations, workspace::workspaceFileAt)
+        assertTrue(snapshot.artifacts.isEmpty())
+        assertEquals(paths.reversed(), snapshot.involved.map { it.path })
+        assertTrue(paths.all { root.resolve(it).readText() == "原有内容" })
+    }
+
+    @Test fun failedBackgroundResultCannotHideAnEarlierReceiptWithTheSameCallId() {
+        val path = "复用.md"
+        val digest = "f".repeat(64)
+        val events = listOf(
+            event(1, "tool/result", receipt("write", "已写入 $path（1 字节）") {
+                put("id", "reused-id")
+                put("artifact_path", path)
+                put("artifact_sha256", digest)
+            }),
+            event(2, "tool/call", backgroundCall(path)),
+            event(3, "tool/result", receipt("present", "产物未获确认") {
+                put("id", "reused-id")
+                put("automation", true)
+                put("is_error", true)
+                put("error_code", "AUTOMATION_TOOL_ERROR")
+            }),
+        )
+        val snapshot = localConversationFiles(events.asSequence(), ::file)
+        assertEquals(listOf(path), snapshot.artifacts.map { it.path })
+        assertEquals(mapOf(path to digest), snapshot.versionsAtCreation)
+        assertEquals(1L, projectLocalWorkArtifacts(events).single().asOfSequence)
+    }
+
+    @Test fun successfulBackgroundReceiptPromotesOnlyTheActualFileAndItsVersionInBothIndexes() {
+        val root = temp.newFolder()
+        val workspace = LocalWorkspace(root)
+        val path = "确认.md"
+        workspace.write(path, "本地内容")
+        val content = workspace.present(path)
+        val version = checkNotNull(localWorkArtifactFileVersion(root, "present", content))
+        val log = LocalSessionEventLog(temp.newFolder().resolve("events.jsonl"), Json)
+        try {
+            val files = LocalConversationFilesCoordinator(
+                workspaceFilesProvider = { error("no workspace scan") },
+                workspaceFileAt = workspace::workspaceFileAt, previewWorkspaceFile = { error("no preview") },
+                eventLogFor = { log },
+            )
+            log.append("tool/call", backgroundCall(path))
+            assertEquals(listOf(path), files.conversationFiles("s").involved.map { it.path })
+            val result = log.append("tool/result", receipt("present", content) {
+                put("id", "reused-id")
+                put("automation", true)
+                put("is_error", false)
+                put("artifact_path", version.path)
+                put("artifact_sha256", version.sha256)
+                put("artifact_bytes", version.bytes)
+            })
+            val warm = files.conversationFiles("s")
+            assertEquals(listOf(path), warm.artifacts.map { it.path })
+            assertTrue(warm.involved.isEmpty())
+            assertEquals(mapOf(path to version.sha256), warm.versionsAtCreation)
+            assertEquals(warm, localConversationFiles(log.snapshot().asSequence(), workspace::workspaceFileAt))
+            val item = projectLocalWorkArtifacts(log.snapshot()).single()
+            assertEquals(result.sequence, item.asOfSequence)
+            assertEquals(version.sha256, item.versionAtCreation)
+        } finally { log.close() }
     }
 }
