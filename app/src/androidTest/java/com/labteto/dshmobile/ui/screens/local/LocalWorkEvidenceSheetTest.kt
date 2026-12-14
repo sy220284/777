@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,8 +20,12 @@ import com.labteto.dshmobile.local.presentation.LocalWorkHistoryPageUi
 import com.labteto.dshmobile.local.presentation.LocalWorkHistoryCursor
 import com.labteto.dshmobile.local.presentation.LocalWorkHistoryRecord
 import com.labteto.dshmobile.local.presentation.LocalWorkUiState
+import com.labteto.dshmobile.local.work.LocalRequirementEvidenceLink
+import com.labteto.dshmobile.local.work.LocalTodoItem
 import com.labteto.dshmobile.ui.theme.DshTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -146,6 +151,136 @@ class LocalWorkEvidenceSheetTest {
         compose.onNodeWithText("用户已接纳该版本的代码审查结果").assertExists()
         compose.onNodeWithText("独立安全审查").assertExists()
         compose.onNodeWithText("独立代码审查").assertExists()
+    }
+
+    @Test fun firstVerificationFailureKeepsTheSourceAndRetryOnlyReads() {
+        val inspections = AtomicInteger()
+        val writes = AtomicInteger()
+        val actions = evidenceActions().copy(
+            inspectArtifact = { session, item ->
+                assertEquals("work-1", session)
+                assertEquals(origin, item)
+                if (inspections.incrementAndGet() == 1) null else item.copy(versionNow = "b".repeat(64))
+            },
+            linkRequirementEvidence = { _, _, _ -> writes.incrementAndGet(); true },
+        )
+        openFromMenu(actions)
+        selectVersion()
+        waitForTag("work_evidence_retry_inspection")
+        compose.onNodeWithText("#101 · reports/result.md").assertExists()
+        compose.onNodeWithText("未能核验文件版本，尚未发起关联。").assertExists()
+        compose.onNodeWithTag("work_evidence_link_0").assertDoesNotExist()
+        compose.onNodeWithTag("work_evidence_retry_inspection").performClick()
+        waitForTag("work_evidence_link_0")
+        compose.onNodeWithTag("work_evidence_retry_inspection").assertDoesNotExist()
+        compose.onNodeWithText("b".repeat(64)).assertExists()
+        compose.runOnIdle {
+            assertEquals(2, inspections.get())
+            assertEquals(0, writes.get())
+        }
+    }
+
+    @Test fun acceptedLinkReadRetryDoesNotWriteAgain() {
+        val writes = AtomicInteger()
+        val receipts = AtomicInteger()
+        val initialRead = CompletableDeferred<Unit>()
+        val actions = evidenceActions().copy(
+            inspectArtifact = { _, item -> item.copy(versionNow = "b".repeat(64)) },
+            linkRequirementEvidence = { _, target, item ->
+                assertEquals("核对报告", target.content)
+                assertEquals("b".repeat(64), item.versionNow)
+                writes.incrementAndGet()
+                true
+            },
+            requirementEvidence = {
+                if (writes.get() == 0) {
+                    initialRead.complete(Unit)
+                    emptyList()
+                } else {
+                    if (receipts.incrementAndGet() == 1) error("receipt offline")
+                    listOf(LocalRequirementEvidenceLink(0, "核对报告", origin.reference,
+                        origin.asOfSequence, "write-1", "b".repeat(64), 105L))
+                }
+            },
+        )
+        openFromMenu(actions)
+        compose.waitUntil(5_000) { initialRead.isCompleted }
+        selectVersion()
+        waitForTag("work_evidence_link_0")
+        compose.onNodeWithTag("work_evidence_link_0").performClick()
+        waitForTag("work_evidence_retry_receipt")
+        compose.onNodeWithTag("work_evidence_link_0").assertDoesNotExist()
+        compose.onNodeWithTag("work_evidence_retry_receipt").performClick()
+        val linked = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.work_evidence_linked)
+        compose.waitUntil(5_000) {
+            receipts.get() == 2 && compose.onAllNodesWithText(linked).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("work_evidence_retry_receipt").assertDoesNotExist()
+        compose.onNodeWithTag("work_evidence_link_0").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, writes.get()) }
+    }
+
+    @Test fun aLateFailureCannotFollowTheSameSessionIntoANewOverlayEpoch() {
+        val overlays = SessionOverlayOwner()
+        val pages = AtomicInteger()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
+        val base = evidenceActions()
+        val actions = base.copy(
+            historyPage = { session, cursor ->
+                pages.incrementAndGet()
+                base.historyPage(session, cursor)
+            },
+            inspectArtifact = { _, item ->
+                if (started.complete(Unit)) {
+                    try { runBlocking { release.await() }; error("retired source") }
+                    finally { returned.complete(Unit) }
+                }
+                item.copy(versionNow = "b".repeat(64))
+            },
+            linkRequirementEvidence = { _, _, _ -> error("no write from a read") },
+        )
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalSessionOverlayEpoch provides overlays.epoch) {
+                    LocalWorkEvidenceSheet("work-1", "/tmp/work-1", actions, onOpenOrigin = {}, onDismiss = {})
+                }
+            }
+        }
+        try {
+            selectVersion()
+            compose.waitUntil(5_000) { started.isCompleted }
+            compose.runOnIdle { overlays.invalidate() }
+            compose.waitUntil(5_000) { pages.get() == 2 }
+            selectVersion()
+            waitForTag("work_evidence_link_0")
+            release.complete(Unit)
+            compose.waitUntil(5_000) { returned.isCompleted }
+            compose.onNodeWithTag("work_evidence_retry_inspection").assertDoesNotExist()
+            compose.onNodeWithTag("work_evidence_link_0").assertExists()
+        } finally { release.complete(Unit) }
+    }
+
+    private val origin = LocalArtifactUiItem("reports/result.md", "file", "write-1", 101L,
+        currentlyAvailable = true, versionAtCreation = "a".repeat(64))
+
+    private fun evidenceActions() = actions(records = listOf(
+        LocalWorkHistoryRecord(101L, "tool/result", "write", "完成", "write-1", listOf(origin)),
+    )).copy(workState = MutableStateFlow(LocalWorkUiState(sessionId = "work-1",
+        todos = listOf(LocalTodoItem("核对报告", "pending")))))
+
+    private fun selectVersion() {
+        val label = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.work_evidence_current_version)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(origin.reference).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("work_evidence_records").performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).performClick()
+    }
+
+    private fun waitForTag(tag: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun openFromMenu(

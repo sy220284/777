@@ -67,12 +67,13 @@ internal fun LocalWorkEvidenceSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val controller = remember(sessionId, actions) { LocalWorkEvidenceController(scope, sessionId, actions) }
-    DisposableEffect(controller) { onDispose { controller.close() } }
-    LaunchedEffect(controller) { controller.refresh() }
-    val state by controller.state.collectAsStateWithLifecycle()
     val work by actions.workState.collectAsStateWithLifecycle()
     val currentWork = work.takeIf { it.sessionId == sessionId }
+    val controller = remember(sessionId, workspacePath, actions, LocalSessionOverlayEpoch.current,
+        currentWork?.evidenceOwner()) { LocalWorkEvidenceController(scope, sessionId, actions) }
+    DisposableEffect(controller) { onDispose { controller.close() } }
+    LaunchedEffect(controller) { if (currentWork != null) controller.refresh() }
+    val state = androidx.compose.runtime.key(controller) { controller.state.collectAsStateWithLifecycle().value }
     var tab by remember(sessionId) { mutableStateOf("history") }
     var evidenceRequest by remember(sessionId) { mutableStateOf<Pair<String, Long>?>(null) }
     val colors = LocalSyColors.current
@@ -86,7 +87,9 @@ internal fun LocalWorkEvidenceSheet(
         )
         SyButton(stringResource(R.string.work_evidence_refresh), onClick = controller::refresh,
             enabled = !state.loading && !state.linking, variant = SyButtonVariant.Ghost)
-        if (state.linksFailed) Text(stringResource(R.string.work_evidence_link_error), modifier = evidenceNote, color = colors.dangerInk)
+        if (state.linksFailed && state.inspectionSource == null) {
+            Text(stringResource(R.string.work_evidence_link_error), modifier = evidenceNote, color = colors.dangerInk)
+        }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight).testTag("work_evidence_records"),
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg)) {
             if (state.loading) item { Text(stringResource(R.string.common_loading), color = colors.textSecondary) }
@@ -191,7 +194,8 @@ internal fun LocalWorkEvidenceSheet(
                             }
                             if (artifact.category == "file" && artifact.currentlyAvailable == true) {
                                 SyButton(stringResource(R.string.work_evidence_current_version),
-                                    onClick = { controller.inspect(artifact) }, enabled = !state.linking && !state.invalidated,
+                                    onClick = { controller.inspect(artifact) },
+                                    enabled = currentWork != null && !state.loading && !state.linking && !state.invalidated,
                                     variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
                             }
                         }
@@ -204,23 +208,59 @@ internal fun LocalWorkEvidenceSheet(
             }
         }
     }
-    state.inspected?.let { artifact ->
-        SyResponsiveSheet(stringResource(R.string.work_evidence_choose_requirement), onDismiss = controller::dismissInspection,
+    state.inspectionSource?.let { source ->
+        val artifact = state.inspected
+        val target = state.submitted
+        val title = when {
+            artifact == null -> R.string.work_evidence_current_version
+            target != null -> R.string.work_evidence_requirements
+            else -> R.string.work_evidence_choose_requirement
+        }
+        SyResponsiveSheet(stringResource(title), onDismiss = controller::dismissInspection,
             dismissEnabled = !state.linking, scrollable = true) {
             Column(modifier = evidenceNote, verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                Text(artifact.reference, style = SyType.std14Strong, color = colors.text)
-                Text(artifact.versionNow ?: stringResource(R.string.work_evidence_changed), style = SyType.small13, color = colors.textSecondary)
-                Text(stringResource(R.string.work_evidence_reference_only), style = SyType.small13, color = colors.textSecondary)
+                Text("#${source.asOfSequence} · ${source.reference}", style = SyType.std14Strong, color = colors.text)
+                if (artifact != null) {
+                    Text(artifact.versionNow.orEmpty(), style = SyType.small13, color = colors.textSecondary)
+                    Text(stringResource(R.string.work_evidence_reference_only), style = SyType.small13, color = colors.textSecondary)
+                }
             }
-            currentWork?.todos?.forEachIndexed { index, todo ->
-                SyButton(todo.content, onClick = { controller.link(LocalRequirementUiTarget(index, todo.content, currentWork.goal?.id), artifact) },
-                    enabled = !state.linking && artifact.versionNow != null && state.linkAccepted != true,
-                    variant = SyButtonVariant.Ghost, modifier = Modifier.testTag("work_evidence_link_$index"))
+            when {
+                state.linking -> Text(stringResource(R.string.common_loading), color = colors.textSecondary)
+                artifact == null -> {
+                    Text("未能核验文件版本，尚未发起关联。", modifier = evidenceNote, color = colors.dangerInk)
+                    SyButton("重新核验文件版本", onClick = { controller.retryInspection(source) },
+                        modifier = Modifier.testTag("work_evidence_retry_inspection"))
+                }
+                target == null -> {
+                    currentWork?.todos?.forEachIndexed { index, todo ->
+                        SyButton(todo.content, onClick = {
+                            controller.link(LocalRequirementUiTarget(index, todo.content, currentWork.goal?.id), artifact)
+                        }, variant = SyButtonVariant.Ghost, modifier = Modifier.testTag("work_evidence_link_$index"))
+                    }
+                    if (currentWork?.todos.isNullOrEmpty()) Text(stringResource(R.string.work_evidence_no_requirements),
+                        modifier = evidenceNote, color = colors.textSecondary)
+                }
+                else -> {
+                    Text(target.content, style = SyType.std14Strong, color = colors.text)
+                    val message = when {
+                        state.linkAccepted == true && state.receiptFound == false -> "已提交关联，当前未读到这份文件版本的关联记录。"
+                        state.linkAccepted == true -> stringResource(R.string.work_evidence_linked)
+                        state.receiptFound == true -> "已读到这份文件版本的关联记录。"
+                        state.receiptFound == false -> "当前未读到这份文件版本的关联记录。"
+                        state.linkAccepted == false -> stringResource(R.string.work_evidence_link_failed)
+                        else -> "尚未确认关联结果，请重新读取关联记录。"
+                    }
+                    Text(message, modifier = evidenceNote,
+                        color = if (state.linkAccepted == true || state.receiptFound == true) colors.textSecondary else colors.dangerInk)
+                    if (state.linksFailed) Text(stringResource(R.string.work_evidence_link_error),
+                        modifier = evidenceNote, color = colors.dangerInk)
+                    if (state.linksFailed || state.linkAccepted != true || state.receiptFound == false) {
+                        SyButton("重新读取关联记录", onClick = { controller.retryReceipt(target) },
+                            modifier = Modifier.testTag("work_evidence_retry_receipt"))
+                    }
+                }
             }
-            if (currentWork?.todos.isNullOrEmpty()) Text(stringResource(R.string.work_evidence_no_requirements), modifier = evidenceNote, color = colors.textSecondary)
-            state.linkAccepted?.let { accepted -> Text(stringResource(if (accepted) R.string.work_evidence_linked else R.string.work_evidence_link_failed),
-                modifier = evidenceNote, color = if (accepted) colors.textSecondary else colors.dangerInk) }
-            if (state.linksFailed) Text(stringResource(R.string.work_evidence_link_error), modifier = evidenceNote, color = colors.dangerInk)
         }
     }
     evidenceRequest?.let { request ->

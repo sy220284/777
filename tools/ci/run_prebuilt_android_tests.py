@@ -49,6 +49,9 @@ JOURNEY_METHODS = {
         "notificationLaunchesManifestActivityAndKeepsExactLocalSessionRoute",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest": (
+        "firstVerificationFailureKeepsTheSourceAndRetryOnlyReads",
+        "acceptedLinkReadRetryDoesNotWriteAgain",
+        "aLateFailureCannotFollowTheSameSessionIntoANewOverlayEpoch",
         "documentsListRemainsReachableFromSessionMenu",
         "openingHistoryDoesNotStartHistoricalFilePreviews",
         "concurrentCallsWithSharedExecutionIdHaveDistinctRows",
