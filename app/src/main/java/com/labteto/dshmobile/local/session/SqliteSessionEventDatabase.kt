@@ -18,6 +18,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
+/** Persistent row format, independent of SQLiteOpenHelper database migrations. */
+internal const val EVENT_SCHEMA_VERSION = 1
+
 /** SQL counterpart of isVisibleTranscriptCandidate for old stores without the derived column.
  * Inspect top-level fields only: nested tool/request data is not a transcript event. */
 internal const val LEGACY_TRANSCRIPT_HINT_SQL = """
@@ -138,7 +141,7 @@ class SqliteSessionEventDatabase(
                 if (encoded != original) {
                     db.execSQL(
                         "UPDATE session_events SET payload=? WHERE session_id=? AND sequence=?",
-                        arrayOf(encoded.toString(), session, sequence),
+                        arrayOf<Any>(encoded.toString(), session, sequence),
                     )
                     changed++
                 }
@@ -903,7 +906,6 @@ class SqliteSessionEventDatabase(
     private companion object {
         val ID_PATTERN = Regex("[A-Za-z0-9._-]{1,128}")
         val CHECKPOINT_PATTERN = Regex("[a-z0-9.-]{1,64}")
-        const val EVENT_SCHEMA_VERSION = 1
         const val MAX_TYPE_LENGTH = 256
         const val MAX_PAGE = 200
         const val MAX_BATCH = 256
