@@ -18,10 +18,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1697,29 +1701,43 @@ class LocalAgentTeamRuntimeTest {
     }
 
     @Test
-    fun coldProjectionCompletionResumesMailboxRecoveryWithoutAnotherUserAction() {
+    fun coldProjectionCompletionResumesMailboxRecoveryWithoutAnotherUserAction() = runBlocking {
         val session = "team-cold-mailbox"
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also(scopes::add)
-        val recovered = CountDownLatch(1)
+        val owner = Job(coroutineContext[Job])
+        val scope = CoroutineScope(owner + Dispatchers.IO)
+        val projectionReady = CompletableDeferred<String>()
+        val recovered = CompletableDeferred<Unit>()
         lateinit var fixture: Fixture
         val refreshQueue = LocalTeamRefreshQueue(scope) { id, reconcile ->
-            if (reconcile) fixture.runtime.recoverMailboxAfterProjection(id)
-            recovered.countDown()
+            if (reconcile) {
+                fixture.runtime.recoverMailboxAfterProjection(id)
+                recovered.complete(Unit)
+            }
         }
-        fixture = fixture(session, projectionScope = scope,
-            onProjectionReady = { refreshQueue.schedule(it, reconcile = true) })
-        appendActiveMember(fixture.log, session)
-        startLiveChild(fixture, session)
-        repeat(2_000) { fixture.log.append("test/noise", buildJsonObject { put("i", it) }) }
-        fixture.log.append(LocalAgentTeamContract.TEAM_MESSAGE_QUEUED,
-            teamMessage(session, "legacy-cold", "member-1", "文".repeat(4_001)))
-        assertTrue(fixture.runtime.uiState(session).rebuilding)
-        // Simulate a UI cold-start refresh racing with the ongoing projection rebuild.
-        refreshQueue.schedule(session, reconcile = true)
-        assertTrue("冷投影完成后必须主动恢复邮箱", recovered.await(5, TimeUnit.SECONDS))
-        val state = fixture.runtime.project(session)
-        assertTrue(state.pendingMessages.isEmpty())
-        assertTrue("legacy-cold" in state.discardedMessageIds)
+        fixture = fixture(session, projectionScope = scope, onProjectionReady = {
+            refreshQueue.schedule(it, reconcile = true)
+            projectionReady.complete(it)
+        })
+        try {
+            appendActiveMember(fixture.log, session)
+            startLiveChild(fixture, session)
+            repeat(2_000) { fixture.log.append("test/noise", buildJsonObject { put("i", it) }) }
+            fixture.log.append(LocalAgentTeamContract.TEAM_MESSAGE_QUEUED,
+                teamMessage(session, "legacy-cold", "member-1", "文".repeat(4_001)))
+            assertTrue(fixture.runtime.uiState(session).rebuilding)
+            // A UI refresh can race the completion callback; either can be coalesced.
+            refreshQueue.schedule(session, reconcile = true)
+            withTimeout(5_000) {
+                assertEquals(session, projectionReady.await())
+                recovered.await()
+            }
+            val state = fixture.runtime.project(session)
+            assertTrue(state.pendingMessages.isEmpty())
+            assertTrue("legacy-cold" in state.discardedMessageIds)
+        } finally {
+            // A second refresh can still be reading the log. Join it before @After closes the log.
+            owner.cancelAndJoin()
+        }
     }
 
     @Test
