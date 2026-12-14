@@ -38,6 +38,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest',
  'com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest',
  'com.labteto.dshmobile.ui.screens.tasks.AutomationArchiveScreenTest',
+ 'com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest',
  'com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest',
  'com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest',

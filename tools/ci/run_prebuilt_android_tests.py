@@ -31,6 +31,10 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest": (
+        "narrowPhoneKeepsBothActionsBelowTheDescription",
+        "standardPhoneKeepsBothActionsBelowTheDescription",
+    ),
     "com.labteto.dshmobile.local.BundledCliAndroidTest": (
         "warmStartRepairsIncompleteToolsAndCertificateWithoutAVersionChange",
         "allFiveCommandsExecuteFromProcessAndWorkspaceShell",

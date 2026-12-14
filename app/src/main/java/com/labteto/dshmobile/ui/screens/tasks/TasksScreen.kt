@@ -1,7 +1,5 @@
 package com.labteto.dshmobile.ui.screens.tasks
 
-import androidx.compose.foundation.shape.RoundedCornerShape
-
 import com.shenyan.designsystem.foundation.SyMetric
 
 
@@ -418,55 +416,47 @@ private fun WorkTasksScreen(
 }
 
 @Composable
-private fun TaskEmptyState(
+internal fun TaskEmptyState(
     onManualCreate: () -> Unit,
     onCreateViaChat: (() -> Unit)?,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.align(Alignment.Center).fillMaxWidth()
-                .padding(horizontal = SyMetric.gapPage),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_ui_task_empty),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(colors.textTertiary.copy(alpha = 0.72f)),
-                modifier = Modifier.padding(bottom = SyMetric.gapLg),
-            )
-            Text(
-                stringResource(R.string.tasks_empty_title),
-                style = SyType.base16Strong.withReadingWeight(),
-                color = colors.text,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                stringResource(R.string.tasks_empty_subtitle),
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textTertiary,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(bottom = SyMetric.gapLg),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = SyMetric.gapPage, vertical = SyMetric.gapLg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_ui_task_empty),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(colors.textTertiary.copy(alpha = 0.72f)),
+            modifier = Modifier.padding(bottom = SyMetric.gapLg),
+        )
+        Text(
+            stringResource(R.string.tasks_empty_title),
+            style = SyType.base16Strong.withReadingWeight(),
+            color = colors.text,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            stringResource(R.string.tasks_empty_subtitle),
+            style = SyType.small13.withReadingWeight(),
+            color = colors.textTertiary,
+            textAlign = TextAlign.Center,
+        )
+        SyButton(
+            text = stringResource(R.string.tasks_create_manual),
+            onClick = onManualCreate,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        )
+        if (onCreateViaChat != null) {
             SyButton(
-                text = stringResource(R.string.tasks_create_manual),
-                onClick = onManualCreate,
+                text = stringResource(R.string.tasks_create_via_chat),
+                onClick = onCreateViaChat,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                variant = SyButtonVariant.Outline,
             )
-            if (onCreateViaChat != null) {
-                SyButton(
-                    text = stringResource(R.string.tasks_create_via_chat),
-                    onClick = onCreateViaChat,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    variant = SyButtonVariant.Outline,
-                )
-            }
         }
     }
 }
