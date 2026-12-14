@@ -1,6 +1,10 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.harness.agent.AgentContinuationRef
+import com.labteto.dshmobile.harness.agent.QueuedAgentInput
+import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.foregroundAction
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.agent.encodeLocalAgentInboxEvent
@@ -147,7 +151,27 @@ internal class LocalWorkRunBinding(
     var automaticContinuationCount: Int = 0
 
     @Volatile
-    var continuationParentRunId: String? = null
+    internal var activeContinuation: AgentContinuationRef? = null
+        private set
+
+    /** Cold and live successors carry the same immutable provenance into the lazy executor. */
+    internal fun bindQueuedTurn(input: QueuedAgentInput) {
+        val resume = if (input.kind == QueuedAgentInputKind.WORK_CONTINUATION) {
+            requireNotNull(input.continuation) { "已持久化的 Work 续接命令缺少原任务与检查点坐标" }
+        } else null
+        activeContinuation = resume
+        activeAction = input.foregroundAction()
+        // The persisted index is prior count + 1. Output limits do not spend a failure retry.
+        if (resume != null) {
+            automaticContinuationCount =
+                if (resume.failureCode == WORK_OUTPUT_LIMIT_CONTINUATION) resume.index - 1 else resume.index
+        } else if (input.kind == QueuedAgentInputKind.USER) {
+            automaticContinuationCount = 0
+        }
+    }
+
+    internal fun offerContinuation(input: QueuedAgentInput, commit: () -> Unit): Boolean =
+        runHandle.pendingInputs.offerIfEmpty(input, canAdmit = { !runHandle.cancellationRequested }, commit = commit)
 
     val transcriptRuntime = LocalTranscriptRuntime(
         state = transcriptStatePort,

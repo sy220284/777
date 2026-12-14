@@ -65,6 +65,8 @@ class LocalForegroundRecoveryCapacityTest {
     }
 
     private suspend fun cold(
+        profiles: List<LocalModelProfile> = listOf(profile),
+        available: Boolean = true,
         check: (LocalForegroundRecoveryResult, AgentInputQueue, LocalSessionEventLog) -> Unit,
     ) {
         val log = LocalSessionEventLog(path, Json)
@@ -75,8 +77,8 @@ class LocalForegroundRecoveryCapacityTest {
             fun fromDisk() = requireNotNull(decodeLocalAgentInboxPending(log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE)!!.data))
             queue.restore(fromDisk())
             val decision = runs.recoveryDecision("s", repair, contextPolicy = LocalWorkRecoveryContextPolicy)
-            val result = LocalForegroundRecoveryCoordinator(runs) { true }
-                .restore("s", decision, listOf(profile), queue, log)
+            val result = LocalForegroundRecoveryCoordinator(runs) { available }
+                .restore("s", decision, profiles, queue, log)
             assertEquals(queue.snapshot(), fromDisk())
             check(result, queue, log)
         } finally { log.close() }
@@ -111,6 +113,32 @@ class LocalForegroundRecoveryCapacityTest {
                 assertEquals("original memory", resumed.memoryInput)
                 assertEquals(LocalForegroundAction.TASK, foregroundActionOf(resumed.modelMessage))
                 assertEquals(resumed, snapshot[14])
+            }
+        }
+    }
+
+    @Test fun temporarilyMissingOriginalRouteRetainsItsTurnAcrossColdStarts() = runTest {
+        val inputs = pending(3)
+        val recoveredId = seed(inputs)
+        var deferredSequence: Long? = null
+        repeat(2) { attempt ->
+            cold(profiles = if (attempt == 0) emptyList() else listOf(profile), available = false) { result, queue, log ->
+                assertFalse(result.autoResumeAllowed)
+                assertNotNull(result.error)
+                assertEquals(inputs, queue.snapshot())
+                val checkpoint = requireNotNull(log.latest(LOCAL_AGENT_RUN_CHECKPOINT_EVENT))
+                if (attempt == 0) deferredSequence = checkpoint.sequence
+                else assertEquals(deferredSequence, checkpoint.sequence)
+            }
+        }
+        repeat(2) {
+            cold { result, queue, _ ->
+                assertTrue(result.autoResumeAllowed)
+                assertEquals(profile, result.profile)
+                val recovered = queue.snapshot().single { it.id == recoveredId }
+                assertEquals("original memory", recovered.memoryInput)
+                assertEquals(LocalForegroundAction.TASK, foregroundActionOf(recovered.modelMessage))
+                assertEquals(inputs, queue.snapshot().filterNot { it.id == recoveredId })
             }
         }
     }

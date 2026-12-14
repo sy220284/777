@@ -271,7 +271,7 @@ internal fun queueWorkGoalProgressFollowUp(
         goalRevision = goal.revision,
     )
     val input = resume.toQueueInput(binding.activeAction)
-    val accepted = binding.runHandle.pendingInputs.offerIfEmpty(input) {
+    val accepted = binding.offerContinuation(input) {
         binding.eventLog.append(
             LOCAL_AGENT_INBOX_EVENT_TYPE,
             buildJsonObject {
@@ -289,7 +289,6 @@ internal fun queueWorkGoalProgressFollowUp(
     }
     if (!accepted) return false
     binding.automaticContinuationCount = resume.index
-    binding.continuationParentRunId = sourceRunId
     binding.state.update { state ->
         state.copy(kernel = state.kernel.copy(queuedInputCount = binding.runHandle.pendingInputs.size()))
     }

@@ -526,9 +526,9 @@ internal class LocalAgentRunCoordinator(
         )
     }
 
-    /** Capacity is backpressure, not an unresolved external effect. Keep the original
-     * execution evidence eligible after SessionRecovery closes the interrupted tail. */
-    fun deferForegroundRecoveryForCapacity(sessionId: String, runId: String, reason: String) {
+    /** Missing credentials and a full inbox are temporary. Preserve the interrupted
+     * run after SessionRecovery writes its synthetic turn/end, without authorizing replay. */
+    fun deferForegroundRecovery(sessionId: String, runId: String, reason: String) {
         appendRecoveryState(
             sessionId, runId, LocalAgentRunKind.FOREGROUND,
             LocalAgentRunCheckpointStatus.RUNNING, reason,

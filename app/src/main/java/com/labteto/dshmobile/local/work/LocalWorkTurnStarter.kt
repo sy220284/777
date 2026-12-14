@@ -1,9 +1,7 @@
 package com.labteto.dshmobile.local.work
 
 import com.labteto.dshmobile.local.agent.LocalForegroundAction
-import com.labteto.dshmobile.local.agent.foregroundAction
 import com.labteto.dshmobile.local.agent.foregroundActionOf
-import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.runtime.LocalAgentRunHandle
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
@@ -38,7 +36,7 @@ internal class LocalWorkTurnStarter(
     private val runTurn: suspend (
         input: String,
         memoryInput: String,
-        sourceMessageId: String,
+        inputId: String,
         binding: LocalWorkRunBinding,
         preownedLease: LocalSessionRuntimeLease,
     ) -> Unit,
@@ -127,6 +125,12 @@ internal class LocalWorkTurnStarter(
         } catch (blocked: LocalResumeRouteUnavailable) {
             runtimeStateStore.projection.publishError(requireNotNull(blocked.message))
             return null
+        } finally {
+            // A stale continuation can be discarded without a successor.
+            val remaining = pending.size()
+            if (remaining != selected.kernel.queuedInputCount) {
+                runtimeStateStore.projection.setForegroundQueuedInputCount(sessionId, remaining)
+            }
         } ?: return null
         val input = admitted.input
         val durableMessage = input.modelMessage ?: buildJsonObject {
@@ -134,7 +138,6 @@ internal class LocalWorkTurnStarter(
             put("content", input.content)
         }
         appendForegroundHistory(sessionId, durableMessage)
-        runtimeStateStore.projection.setForegroundQueuedInputCount(sessionId, pending.size())
         // The event is authoritative. Snapshot materialization must not prevent an admitted turn.
         runtimeStateStore.performVisibleOperation("Work 排队续跑快照保存失败") {
             check(sessionStorage.enqueueCurrentSnapshot(sessionId)) {
@@ -182,7 +185,7 @@ internal class LocalWorkTurnStarter(
         sourceMessageId: String,
         sessionLease: LocalSessionRuntimeLease,
         resumedTurn: LocalAdmittedWorkTurn? = null,
-        action: LocalForegroundAction = resumedTurn?.input?.foregroundAction() ?: LocalForegroundAction.REPLY,
+        action: LocalForegroundAction = LocalForegroundAction.REPLY,
     ): Job {
         val resumed = resumedTurn?.input
         val sessionId = requireWorkSession()
@@ -214,17 +217,9 @@ internal class LocalWorkTurnStarter(
             ),
             eventLog = sessionStorage.eventLogs.get(sessionId),
         )
-        binding.activeAction = action
+        if (resumed == null) binding.activeAction = action else binding.bindQueuedTurn(resumed)
         // The recovered foreground inbox becomes this Work run's single executable inbox.
         runHandle.pendingInputs.transferTo(binding.runHandle.pendingInputs)
-        // The cold inlet must carry the full typed continuation into the new binding.
-        if (resumed?.kind == QueuedAgentInputKind.WORK_CONTINUATION) {
-            val continuation = requireNotNull(resumed.continuation) {
-                "已持久化的 Work 续接命令缺少原任务与检查点坐标"
-            }
-            if (continuation.failureCode != WORK_OUTPUT_LIMIT_CONTINUATION) binding.automaticContinuationCount = continuation.index
-            binding.continuationParentRunId = continuation.sourceRunId
-        }
         try {
             workRunRegistry.attach(binding)
             binding.runHandle.projectionJob = scope.launch {

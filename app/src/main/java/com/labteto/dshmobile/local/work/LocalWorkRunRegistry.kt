@@ -265,19 +265,6 @@ class LocalWorkRunRegistry internal constructor(
                 binding.sessionId, binding.eventLog, selected.work, selected.modelState, admission,
             ) ?: return@synchronized null
             val next = admitted.input
-            // A separate user input is a fresh task allowance. Only internal continuation
-            // inputs retain the bounded count for their original interrupted task.
-            if (next.kind == QueuedAgentInputKind.WORK_CONTINUATION) {
-                val resume = requireNotNull(next.continuation) {
-                    "已持久化的 Work 续接命令缺少原任务与检查点坐标"
-                }
-                if (resume.failureCode != WORK_OUTPUT_LIMIT_CONTINUATION) binding.automaticContinuationCount = resume.index
-                binding.continuationParentRunId = resume.sourceRunId
-            } else if (next.kind == QueuedAgentInputKind.USER) {
-                binding.automaticContinuationCount = 0
-                binding.continuationParentRunId = null
-            }
-
             val durableMessage = next.modelMessage ?: buildJsonObject {
                 put("role", "user")
                 put("content", next.content)
@@ -293,10 +280,14 @@ class LocalWorkRunRegistry internal constructor(
             binding.runHandle.modelHistory.append(durableMessage)
             refreshBindingContextMetrics(binding)
             persistDerivedBinding(binding)
-            binding.activeAction = next.foregroundAction()
-            successor = startNext(next, binding)
-            binding.runHandle.job = successor
-            successor
+            binding.bindQueuedTurn(next)
+            val nextJob = startNext(next, binding)
+            successor = nextJob
+            binding.runHandle.job = nextJob
+            // A stopped lazy successor may never enter the executor's finally block.
+            // The identity check also makes this harmless after a later handoff.
+            nextJob.invokeOnCompletion { releaseCompletedTurn(binding, nextJob) }
+            nextJob
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             reportPersistenceFailure(binding, "Work 续轮失败，已有输入保留在会话日志", error)
@@ -333,7 +324,12 @@ class LocalWorkRunRegistry internal constructor(
         val wasCurrentOwner = detach(binding)
         binding.runHandle.projectionJob?.cancel()
         binding.runHandle.projectionJob = null
-        binding.state.update { current -> current.copy(kernel = current.kernel.copy(running = false)) }
+        binding.state.update { current ->
+            current.copy(kernel = current.kernel.copy(
+                running = false,
+                queuedInputCount = binding.runHandle.pendingInputs.size(),
+            ))
+        }
         if (
             wasCurrentOwner &&
             runtimeStateStore.currentSessionId == binding.sessionId &&
@@ -417,7 +413,9 @@ class LocalWorkRunRegistry internal constructor(
         }
 
     internal fun requestCancel(sessionId: String): Boolean =
-        bindings[sessionId]?.requestCancel() == true
+        synchronized(runtimeStateStore.foregroundRunHandle.lock) {
+            bindings[sessionId]?.requestCancel() == true
+        }
 
     internal fun detachAll(sessionIds: Set<String>): List<LocalWorkRunBinding> =
         sessionIds.mapNotNull(::detach)

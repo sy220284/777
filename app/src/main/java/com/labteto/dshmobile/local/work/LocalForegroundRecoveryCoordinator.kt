@@ -33,12 +33,9 @@ internal class LocalForegroundRecoveryCoordinator(
         if (decision.blockedReason == null && decision.queuedInput != null &&
             (exactProfile == null || !hasCredential(exactProfile))
         ) {
-            // This is not an unknown tool outcome. Preserve the original checkpoint and FIFO
-            // so that restoring the exact route can make a following load eligible again.
-            return LocalForegroundRecoveryResult(
-                error = "上次任务的原模型身份或凭据不可用，已保留输入并暂停续跑。请恢复原配置后再继续。",
-                autoResumeAllowed = false,
-            )
+            val error = "上次任务的原模型身份或凭据不可用，已保留输入并暂停续跑。请恢复原配置后再继续。"
+            agentRunCoordinator.deferForegroundRecovery(sessionId, decision.runId, error)
+            return LocalForegroundRecoveryResult(error = error, autoResumeAllowed = false)
         }
         val blocked = decision.blockedReason
         if (blocked != null) {
@@ -74,7 +71,7 @@ internal class LocalForegroundRecoveryCoordinator(
             )
         }) {
             val error = "待处理队列已满，上次任务和排队消息均已保留。请腾出一个位置后重新打开会话。"
-            agentRunCoordinator.deferForegroundRecoveryForCapacity(sessionId, decision.runId, error)
+            agentRunCoordinator.deferForegroundRecovery(sessionId, decision.runId, error)
             return LocalForegroundRecoveryResult(profile = exactProfile, error = error, autoResumeAllowed = false)
         }
 

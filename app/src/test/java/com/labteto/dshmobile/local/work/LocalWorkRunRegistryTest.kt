@@ -27,9 +27,11 @@ import com.labteto.dshmobile.local.session.LocalMessageBlock
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -635,6 +637,7 @@ class LocalWorkRunRegistryTest {
         val original = LocalGoal("原目标", id = "goal-123", startedAtSequence = 2L)
         binding.state.value = binding.state.value.copy(
             work = LocalWorkState(goal = original.copy(status = "paused")),
+            kernel = binding.state.value.kernel.copy(queuedInputCount = 1),
         )
         binding.runHandle.pendingInputs.offer(LocalWorkResumeCommand(
             sourceRunId = "previous-run",
@@ -653,6 +656,8 @@ class LocalWorkRunRegistryTest {
                 error("过期任务不能启动模型")
             })
             assertNull(registry["session-a"])
+            assertEquals(0, binding.state.value.kernel.queuedInputCount)
+            assertEquals(0, runtime.state.value.kernel.queuedInputCount)
             assertTrue(binding.eventLog.snapshot().any {
                 it.type == LOCAL_AGENT_INBOX_EVENT_TYPE &&
                     it.data["action"]?.toString()?.contains("goal-continuation-discarded-stale") == true
@@ -720,6 +725,37 @@ class LocalWorkRunRegistryTest {
             assertEquals(listOf("held"), runtime.foregroundRunHandle.pendingInputs.snapshot().map { it.id })
             assertTrue(runtime.foregroundRunHandle.cancellationRequested)
         } finally { completed.cancel(); active.eventLog.close() }
+    }
+
+    @Test
+    fun stoppingALazySuccessorBeforeItStartsReleasesItsBindingAndProjection() = runTest {
+        val runtime = LocalRuntimeStateStore()
+        runtime.initialize(LocalHarnessState(sessionId = "stop", usageMode = LocalUsageMode.WORK))
+        val registry = LocalWorkRunRegistry(runtime)
+        val active = binding("stop")
+        val completed = Job()
+        val mirror = Job()
+        active.runHandle.job = completed
+        active.runHandle.projectionJob = mirror
+        active.runHandle.pendingInputs.offer(QueuedAgentInput("next", id = "queued-next"))
+        registry.attach(active)
+        val successor = launch(start = CoroutineStart.LAZY) { error("cancelled successor ran") }
+        try {
+            assertSame(successor, registry.finishTurn(active, completed) { _, _ -> successor })
+            assertTrue(registry.requestCancel("stop"))
+            successor.join()
+            assertTrue(successor.isCancelled)
+            assertNull(registry["stop"])
+            assertNull(active.runHandle.job)
+            assertTrue(mirror.isCancelled)
+            assertTrue(runtime.foregroundRunHandle.cancellationRequested)
+        } finally {
+            successor.cancel()
+            completed.cancel()
+            mirror.cancel()
+            registry.detach(active)
+            active.eventLog.close()
+        }
     }
 
     @Test

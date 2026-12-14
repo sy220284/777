@@ -1,14 +1,20 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.local.LocalHarnessState
 import com.labteto.dshmobile.local.LocalModelException
 import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.decodeLocalAgentInboxPending
+import com.labteto.dshmobile.local.agent.encodeLocalAgentInboxEvent
 import com.labteto.dshmobile.local.model.LocalModelAdmissionState
 import com.labteto.dshmobile.local.runtime.LocalAgentRunHandle
+import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
 import com.labteto.dshmobile.local.session.LocalHarnessSession
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import java.io.File
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -93,6 +99,51 @@ class LocalWorkContinuationExecutionTest {
         assertTrue(queued.content.contains("已完成的工具副作用不能重复执行"))
         assertEquals("ANTHROPIC_TOOL_ARGUMENTS_INVALID", queued.continuation?.failureCode)
         assertFalse(queueAutomaticWorkContinuation(binding, "run-invalid", failure))
+    }
+
+    @Test fun coldAndLiveTurnsBindTheSameContinuationAndClearItOnTheNextUserInput() = withBinding { binding ->
+        val goal = LocalGoal("original", id = "goal", revision = 7L)
+        val followUp = LocalWorkResumeCommand(
+            sourceRunId = "parent", checkpointSequence = 5, failureCode = WORK_GOAL_PROGRESS_CONTINUATION,
+            index = 3, sourceMessageId = "user-1", goalId = goal.id, goalRevision = goal.revision,
+        ).toQueueInput(LocalForegroundAction.TASK)
+        val encoded = encodeLocalAgentInboxEvent("queued", listOf(followUp))
+        val replay = requireNotNull(decodeLocalAgentInboxPending(encoded)).single()
+        for (input in listOf(replay, followUp)) {
+            binding.bindQueuedTurn(input)
+            assertEquals(followUp.continuation, binding.activeContinuation)
+            assertEquals(LocalForegroundAction.TASK, binding.activeAction)
+            assertEquals(3, binding.automaticContinuationCount)
+            assertTrue(isCurrentWorkGoalContinuation(binding.activeContinuation, LocalWorkState(goal = goal)))
+            assertFalse(isCurrentWorkGoalContinuation(binding.activeContinuation,
+                LocalWorkState(goal = goal.copy(revision = 8L))))
+            binding.bindQueuedTurn(QueuedAgentInput("new", id = "user-2"))
+            assertEquals(null, binding.activeContinuation)
+            assertEquals(LocalForegroundAction.REPLY, binding.activeAction)
+            assertEquals(0, binding.automaticContinuationCount)
+        }
+    }
+
+    @Test fun outputLimitResumeKeepsPriorFailureBudgetWithoutChargingAnotherFailure() = withBinding { binding ->
+        val input = LocalWorkResumeCommand("run", 5, WORK_OUTPUT_LIMIT_CONTINUATION, 3, "source").toQueueInput()
+        binding.bindQueuedTurn(input)
+        assertEquals(2, binding.automaticContinuationCount)
+        assertEquals(input.continuation, binding.activeContinuation)
+    }
+
+    @Test fun stoppedRunCannotQueueALateStreamOrOutputLimitContinuation() = withBinding { binding ->
+        binding.eventLog.append("turn/checkpoint", buildJsonObject { put("kind", "stream") })
+        val job = Job()
+        binding.runHandle.job = job
+        assertTrue(binding.requestCancel())
+        for (limit in listOf(false, true)) {
+            assertFalse(queueAutomaticWorkContinuation(binding, "stopped", interruptedError(),
+                sourceMessageId = "user-1", outputLimitProgress = limit))
+        }
+        assertEquals(0, binding.runHandle.pendingInputs.size())
+        assertEquals(0, binding.automaticContinuationCount)
+        assertEquals(null, binding.eventLog.latest("turn/continuation-queued"))
+        assertEquals(null, binding.eventLog.latest(LOCAL_AGENT_INBOX_EVENT_TYPE))
     }
 
     @Test fun nonContinuableFailureLeavesInboxUnchanged() = withBinding { binding ->
