@@ -17,7 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonArray
 import com.labteto.dshmobile.harness.tools.functionToolSchema
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.LocalModelRunContext
 import com.labteto.dshmobile.local.model.LocalToolCall
@@ -182,7 +182,7 @@ class LocalToolExecutionCoordinatorTest {
         registerGateways(registry)
         registry.register(tool("read", ToolAccess.READ_ONLY, ToolApprovalPolicy.NEVER) { ToolResult("preview") })
         val projection = LocalToolSchemaProjection(registry, coordinator(registry))
-        val selected = projection.modelSchemas(localAgentRunPolicy(LocalUsageMode.WORK))
+        val selected = projection.modelSchemas(LocalForegroundAction.TASK.policy)
         assertEquals(listOf("tool_search", "tool_call"), projection.names(selected))
         assertFalse("read" in projection.names(selected))
     }
@@ -1269,7 +1269,7 @@ class LocalToolExecutionCoordinatorTest {
         registerGateways(registry)
         registry.register(webFetchTool { ToolResult("ok") })
         val projection = LocalToolSchemaProjection(registry, coordinator(registry))
-        val work = projection.modelSchemas(localAgentRunPolicy(LocalUsageMode.WORK))
+        val work = projection.modelSchemas(LocalForegroundAction.TASK.policy)
         val child = projection.subagentSchemas()
         assertEquals(work, child)
         assertEquals(listOf("tool_search", "tool_call"), projection.names(work))
@@ -1281,7 +1281,7 @@ class LocalToolExecutionCoordinatorTest {
         registerGateways(registry)
         registry.register(tool("write", ToolAccess.WORKSPACE_WRITE, ToolApprovalPolicy.ALWAYS) { ToolResult("ok") })
         val projection = LocalToolSchemaProjection(registry, coordinator(registry))
-        val surface = projection.modelSchemas(localAgentRunPolicy(LocalUsageMode.WORK))
+        val surface = projection.modelSchemas(LocalForegroundAction.TASK.policy)
         assertEquals(listOf("tool_search", "tool_call"), projection.names(surface))
     }
 
@@ -1373,7 +1373,7 @@ class LocalToolExecutionCoordinatorTest {
             ToolExposure.OPTIONAL) { ToolResult("ok") })
         val projection = LocalToolSchemaProjection(registry, coordinator(registry,
             networkSearchEnabled = { false }))
-        val actual = projection.modelSchemas(localAgentRunPolicy(LocalUsageMode.WORK))
+        val actual = projection.modelSchemas(LocalForegroundAction.TASK.policy)
         assertEquals(listOf("tool_search", "tool_call"), projection.names(actual))
     }
 

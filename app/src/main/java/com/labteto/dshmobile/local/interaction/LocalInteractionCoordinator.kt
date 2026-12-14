@@ -19,9 +19,9 @@ internal interface LocalInteractionStatePort {
     fun pendingQuestion(): LocalQuestion?
     fun pendingApproval(): LocalApproval?
     fun setPendingApproval(approval: LocalApproval?)
-    fun clearPendingApproval(callId: String)
+    fun clearPendingApproval(requestId: String)
     fun setPendingQuestion(question: LocalQuestion?)
-    fun clearPendingQuestion(callId: String)
+    fun clearPendingQuestion(requestId: String)
     fun clearPendingInteractions()
     fun deviceApprovalLeaseEnabled(): Boolean
     fun setDeviceApprovalLease(enabled: Boolean)
@@ -31,8 +31,7 @@ internal interface LocalInteractionStatePort {
  * Owns all user-mediated wait/response state for one local Harness run.
  *
  * One interaction mutex preserves the current UI contract of showing a single decision at a time.
- * UI approvals bind to an owner-issued waiter identity; model call IDs may be reused.
- * Internal policy changes and existing question handling keep their call-id contract.
+ * UI approvals and questions bind to owner-issued waiter identities; model call IDs may be reused.
  */
 internal class LocalInteractionCoordinator(
     private val state: LocalInteractionStatePort,
@@ -40,14 +39,12 @@ internal class LocalInteractionCoordinator(
     private data class ApprovalWaiter(
         val approval: LocalApproval,
         val response: CompletableDeferred<Boolean>,
-    ) {
-        val callId: String get() = approval.callId
-    }
+    )
 
     private data class QuestionWaiter(
         val question: LocalQuestion,
         val response: CompletableDeferred<String>,
-    ) { val callId: String get() = question.callId }
+    )
 
     private val interactionMutex = Mutex()
     private val waiterLock = Any()
@@ -68,7 +65,8 @@ internal class LocalInteractionCoordinator(
         interactionMutex.lock()
         try {
             val response = CompletableDeferred<Boolean>()
-            val activeApproval = approval.copy(requestId = UUID.randomUUID().toString())
+            val requestId = UUID.randomUUID().toString()
+            val activeApproval = approval.copy(requestId = requestId)
             synchronized(waiterLock) {
                 if (generation != cancellationGeneration) {
                     throw CancellationException("用户交互所属回合已取消")
@@ -86,7 +84,7 @@ internal class LocalInteractionCoordinator(
                     }
                 } catch (error: Throwable) {
                     approvalWaiter = null
-                    runCatching { state.clearPendingApproval(approval.callId) }
+                    runCatching { state.clearPendingApproval(requestId) }
                     throw error
                 }
             }
@@ -94,9 +92,9 @@ internal class LocalInteractionCoordinator(
                 response.await()
             } finally {
                 synchronized(waiterLock) {
-                    if (approvalWaiter?.callId == approval.callId) approvalWaiter = null
+                    if (approvalWaiter?.approval?.requestId == requestId) approvalWaiter = null
                 }
-                state.clearPendingApproval(approval.callId)
+                state.clearPendingApproval(requestId)
             }
         } finally {
             interactionMutex.unlock()
@@ -108,7 +106,8 @@ internal class LocalInteractionCoordinator(
         interactionMutex.lock()
         try {
             val response = CompletableDeferred<String>()
-            val activeQuestion = question.copy(requestId = UUID.randomUUID().toString())
+            val requestId = UUID.randomUUID().toString()
+            val activeQuestion = question.copy(requestId = requestId)
             synchronized(waiterLock) {
                 if (generation != cancellationGeneration) {
                     throw CancellationException("用户交互所属回合已取消")
@@ -124,7 +123,7 @@ internal class LocalInteractionCoordinator(
                     }
                 } catch (error: Throwable) {
                     questionWaiter = null
-                    runCatching { state.clearPendingQuestion(question.callId) }
+                    runCatching { state.clearPendingQuestion(requestId) }
                     throw error
                 }
             }
@@ -132,21 +131,14 @@ internal class LocalInteractionCoordinator(
                 response.await().trim().ifBlank { LOCAL_QUESTION_EMPTY_RESPONSE }
             } finally {
                 synchronized(waiterLock) {
-                    if (questionWaiter?.callId == question.callId) questionWaiter = null
+                    if (questionWaiter?.question?.requestId == requestId) questionWaiter = null
                 }
-                state.clearPendingQuestion(question.callId)
+                state.clearPendingQuestion(requestId)
             }
         } finally {
             interactionMutex.unlock()
         }
     }
-
-    fun answerApproval(callId: String, approved: Boolean): Boolean =
-        synchronized(waiterLock) {
-            val waiter = approvalWaiter
-            if (waiter?.callId != callId) return@synchronized false
-            waiter.response.complete(approved)
-        }
 
     /** UI authority comes from this unresolved waiter, not from a possibly reused model call ID. */
     fun pendingApprovalForUi(): LocalApproval? = synchronized(waiterLock) {
@@ -164,31 +156,24 @@ internal class LocalInteractionCoordinator(
         waiter.response.complete(approved)
     }
 
-    /** Commit an approval mode change only while this exact unresolved request still owns the wait. */
-    fun resolveApproval(callId: String, commit: (LocalApproval) -> Boolean): Boolean =
-        synchronized(waiterLock) {
-            val waiter = approvalWaiter
-            val pending = state.pendingApproval()
-            if (waiter?.callId != callId || waiter.response.isCompleted || pending?.callId != callId) {
-                return@synchronized false
-            }
-            if (!commit(pending)) return@synchronized false
-            waiter.response.complete(true)
-        }
-
     fun pendingQuestionForUi(): LocalQuestion? = synchronized(waiterLock) {
         val waiter = questionWaiter ?: return@synchronized null
         if (waiter.response.isCompleted || state.pendingQuestion()?.requestId != waiter.question.requestId) null
         else waiter.question
     }
 
-    fun resolveApprovalFromUi(requestId: String, commit: (LocalApproval) -> Boolean): Boolean = synchronized(waiterLock) {
+    /** Keep the exact waiter live during commit; future-only changes must not answer it. */
+    fun resolveApprovalFromUi(
+        requestId: String,
+        answer: Boolean = true,
+        commit: (LocalApproval) -> Boolean,
+    ): Boolean = synchronized(waiterLock) {
         val waiter = approvalWaiter ?: return@synchronized false
         val pending = state.pendingApproval() ?: return@synchronized false
         if (waiter.response.isCompleted || waiter.approval.requestId != requestId || pending.requestId != requestId)
             return@synchronized false
-        if (!commit(pending)) return@synchronized false
-        waiter.response.complete(true)
+        if (!commit(waiter.approval)) return@synchronized false
+        !answer || waiter.response.complete(true)
     }
 
     fun answerQuestionFromUi(requestId: String, answer: String?): Boolean = synchronized(waiterLock) {
@@ -197,16 +182,6 @@ internal class LocalInteractionCoordinator(
             state.pendingQuestion()?.requestId != requestId) return@synchronized false
         waiter.response.complete(answer?.trim() ?: LOCAL_QUESTION_CANCELLED_RESPONSE)
     }
-
-    fun answerQuestion(callId: String, answer: String): Boolean =
-        synchronized(waiterLock) {
-            val waiter = questionWaiter
-            if (waiter?.callId != callId) return@synchronized false
-            waiter.response.complete(answer.trim())
-        }
-
-    fun cancelQuestion(callId: String): Boolean =
-        answerQuestion(callId, LOCAL_QUESTION_CANCELLED_RESPONSE)
 
     fun cancelAll() {
         synchronized(waiterLock) {

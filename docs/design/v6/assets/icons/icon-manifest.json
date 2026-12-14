@@ -29,7 +29,7 @@
       "M9 4.8V3.7h6v1.1",
       "m8.5 13.3 2.4 2.4 4.7-5"
     ],
-    "note": "active native semantic icon"
+    "note": "定时任务；图形名称不决定是否提供操作。"
   },
   "Settings": {
     "category": "active",
@@ -61,7 +61,7 @@
       "M12 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",
       "M8 17a4 4 0 0 1 8 0"
     ],
-    "note": "active native semantic icon"
+    "note": "人设图集；图形名称不决定是否提供操作。"
   },
   "GroupChat": {
     "category": "active",
@@ -73,7 +73,7 @@
       "M16 5.6a3 3 0 0 1 0 5.6",
       "M16.8 14a4.8 4.8 0 0 1 3.6 4.6V20"
     ],
-    "note": "active native semantic icon"
+    "note": "团队进度；图形名称不决定是否提供操作。"
   },
   "Diary": {
     "category": "active",
@@ -85,7 +85,7 @@
       "M11.5 9h4",
       "M11.5 13h4"
     ],
-    "note": "active native semantic icon"
+    "note": "人物手记；图形名称不决定是否提供操作。"
   },
   "WorkspaceFiles": {
     "category": "active",
@@ -103,7 +103,7 @@
     "paths": [
       "M14.5 5.8a4.4 4.4 0 0 0-5.2 5.6L4 16.7a2.1 2.1 0 0 0 3 3l5.3-5.3a4.4 4.4 0 0 0 5.6-5.2l-3 2.1-2.1-2.1Z"
     ],
-    "note": "active native semantic icon"
+    "note": "能力中心；图形名称不决定是否提供操作。"
   },
   "Usage": {
     "category": "active",
@@ -126,7 +126,7 @@
       "M12 6.5C9 4.8 6.8 4.7 4 5.5V19c3-.9 5.5-.6 8 1 2.5-1.6 5-1.9 8-1V5.5c-2.8-.8-5-.7-8 1Z",
       "M12 6.5V20"
     ],
-    "note": "active native semantic icon"
+    "note": "阅读（保留）；图形名称不决定是否提供操作。"
   },
   "Quota": {
     "category": "active",
@@ -175,7 +175,7 @@
       "M9 8h6",
       "M9 16.5h6"
     ],
-    "note": "active native semantic icon"
+    "note": "会话与存储；图形名称不决定是否提供操作。"
   },
   "Models": {
     "category": "active",
@@ -196,7 +196,7 @@
     "paths": [
       "M3 12h4l2.5-7 4.3 14 2.8-7H21"
     ],
-    "note": "active native semantic icon"
+    "note": "模型表现；图形名称不决定是否提供操作。"
   },
   "Account": {
     "category": "active",
@@ -263,7 +263,7 @@
       "M8 10h9",
       "M8 13.5h6"
     ],
-    "note": "active native semantic icon"
+    "note": "设置与回答标识；图形名称不决定是否提供操作。"
   },
   "Projects": {
     "category": "legacy",

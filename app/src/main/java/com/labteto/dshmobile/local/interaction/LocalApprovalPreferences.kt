@@ -27,6 +27,9 @@ import kotlinx.coroutines.launch
 class LocalApprovalPreferences internal constructor(
     private val preferences: SharedPreferences,
 ) {
+    // A failed SharedPreferences.commit can still replace the process-local map.
+    // Never treat that map as an authorization until an explicit write succeeds.
+    private var writeFailed = false
     private val initialMode = readStoredMode()
     private val mode = MutableStateFlow(initialMode)
     private val autoEnabled = MutableStateFlow(initialMode == LocalApprovalMode.AUTO)
@@ -54,6 +57,7 @@ class LocalApprovalPreferences internal constructor(
 
     @Synchronized
     internal fun currentMode(legacySessionValue: Boolean = false): LocalApprovalMode {
+        if (writeFailed) return LocalApprovalMode.MANUAL
         if (!preferences.contains(KEY_APPROVAL_MODE) || preferences.contains(KEY_SAFE_AUTO_APPROVAL)) {
             val migrated = when {
                 preferences.contains(KEY_APPROVAL_MODE) -> readStoredMode()
@@ -66,7 +70,7 @@ class LocalApprovalPreferences internal constructor(
                 legacySessionValue -> LocalApprovalMode.AUTO
                 else -> LocalApprovalMode.DEFAULT
             }
-            persistMode(migrated)
+            if (!persistMode(migrated)) return LocalApprovalMode.MANUAL
         }
         val resolved = readStoredMode()
         publish(resolved)
@@ -78,7 +82,7 @@ class LocalApprovalPreferences internal constructor(
 
     @Synchronized
     internal fun setApprovalMode(value: LocalApprovalMode) {
-        persistMode(value)
+        check(persistMode(value)) { "审批设置保存失败，当前设备保持手动审批" }
         publish(value)
     }
 
@@ -103,11 +107,24 @@ class LocalApprovalPreferences internal constructor(
         return LocalApprovalMode.DEFAULT
     }
 
-    private fun persistMode(value: LocalApprovalMode) {
-        preferences.edit()
-            .putString(KEY_APPROVAL_MODE, value.name.lowercase())
+    private fun persistMode(value: LocalApprovalMode): Boolean {
+        fun commit(mode: LocalApprovalMode) = preferences.edit()
+            .putString(KEY_APPROVAL_MODE, mode.name.lowercase())
             .remove(KEY_SAFE_AUTO_APPROVAL)
-            .apply()
+            .commit()
+
+        val saved = try {
+            commit(value)
+        } catch (_: RuntimeException) {
+            false
+        }
+        writeFailed = !saved
+        if (!saved) {
+            publish(LocalApprovalMode.MANUAL)
+            // Repair the in-process map as well, even if storage is still unavailable.
+            try { commit(LocalApprovalMode.MANUAL) } catch (_: RuntimeException) { /* latched above */ }
+        }
+        return saved
     }
 
     private fun publish(value: LocalApprovalMode) {

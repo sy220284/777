@@ -11,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.LocalUsageMode
@@ -42,6 +41,7 @@ internal fun LocalWorkSteeringChoice(
     showSteering: Boolean,
     onToggle: () -> Unit,
     onSubmit: (() -> Unit)?,
+    onSubmitTask: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalSyColors.current
@@ -59,10 +59,7 @@ internal fun LocalWorkSteeringChoice(
                 )
             }
             SyPill(
-                text = stringResource(
-                    if (selected && showSteering) R.string.local_work_submit_steer
-                    else R.string.local_work_submit_queue,
-                ),
+                text = stringResource(R.string.local_work_submit_queue),
                 selected = onSubmit != null,
                 onClick = onSubmit,
             )
@@ -82,8 +79,12 @@ internal fun LocalWorkSteeringChoice(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 style = SyType.caption11.withReadingWeight(),
                 color = colors.textSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            )
+            SyPill(
+                text = stringResource(R.string.local_work_submit_steer),
+                selected = onSubmitTask != null,
+                onClick = onSubmitTask,
+                modifier = Modifier.align(Alignment.End),
             )
         }
     }

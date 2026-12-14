@@ -15,6 +15,96 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class WebhookExecutionTest {
+    @Test fun fullQueueDoesNotAcknowledgeOrAcquireAnExtraPermit() = runTest {
+        val limiter = WebhookExecutionLimiter(1)
+        assertTrue(limiter.tryAcquire())
+        assertFalse(handOffWebhookRun(
+            limiter, { error("no receipt") }, { _, _ -> error("not admitted") },
+            acknowledge = { error("no response") }, launchExecution = { error("no job") },
+        ))
+        assertEquals(1, limiter.pendingCount())
+    }
+
+    @Test fun transportFailureOrJobCreationFailureCannotLeaveAnUnownedQueue() = runTest {
+        for (failedResponse in listOf(true, false)) {
+            val states = mutableListOf<WebhookRunStatus>()
+            val limiter = WebhookExecutionLimiter(2)
+            assertTrue(limiter.tryAcquire()) // A different request still owns one slot.
+            var launches = 0
+            val failed = runCatching {
+                handOffWebhookRun(
+                    limiter, { states.lastOrNull() }, { status, _ -> states += status },
+                    acknowledge = { if (failedResponse) throw IOException("flush") },
+                    launchExecution = { launches++; throw IOException("create") },
+                )
+            }
+            assertEquals(if (failedResponse) "flush" else "create", failed.exceptionOrNull()?.message)
+            assertEquals(if (failedResponse) 0 else 1, launches)
+            assertEquals(listOf(WebhookRunStatus.QUEUED, WebhookRunStatus.CANCELLED), states)
+            assertEquals(1, limiter.pendingCount())
+        }
+    }
+
+    @Test fun cancellationDuringAcknowledgementDoesNotStartAnExecution() = runTest {
+        val states = mutableListOf<WebhookRunStatus>()
+        val limiter = WebhookExecutionLimiter(1)
+        var launches = 0
+        val handler = launch {
+            handOffWebhookRun(
+                limiter, { states.lastOrNull() }, { status, _ -> states += status },
+                acknowledge = { coroutineContext[kotlinx.coroutines.Job]?.cancel() },
+                launchExecution = { launches++; kotlinx.coroutines.Job().apply { complete() } },
+            )
+        }
+        handler.join()
+        assertTrue(handler.isCancelled)
+        assertEquals(0, launches)
+        assertEquals(listOf(WebhookRunStatus.QUEUED, WebhookRunStatus.CANCELLED), states)
+        assertEquals(0, limiter.pendingCount())
+    }
+
+    @Test fun immediateCompletionOrQueuedCancellationTransfersExactlyOnePermit() = runTest {
+        for (cancelled in listOf(true, false)) {
+            val states = mutableListOf<WebhookRunStatus>()
+            val limiter = WebhookExecutionLimiter(2)
+            assertTrue(limiter.tryAcquire())
+            assertTrue(handOffWebhookRun(
+                limiter, { states.lastOrNull() }, { status, _ -> states += status },
+                acknowledge = { assertEquals(WebhookRunStatus.QUEUED, states.single()) },
+                launchExecution = {
+                    if (cancelled) kotlinx.coroutines.Job().apply { cancel() }
+                    else launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        executeWebhookRun({ status, _, _ -> states += status }) { "ok" }
+                    }
+                },
+            ))
+            assertEquals(if (cancelled) listOf(WebhookRunStatus.QUEUED, WebhookRunStatus.CANCELLED)
+                else listOf(WebhookRunStatus.QUEUED, WebhookRunStatus.RUNNING, WebhookRunStatus.COMPLETED), states)
+            assertEquals(1, limiter.pendingCount())
+        }
+    }
+
+    @Test fun startedRunTimeoutIsInterruptedOnceAndNeverResent() = runTest {
+        val states = mutableListOf<WebhookRunStatus>()
+        val limiter = WebhookExecutionLimiter(1)
+        var executions = 0
+        assertTrue(handOffWebhookRun(
+            limiter, { states.lastOrNull() }, { status, _ -> states += status }, acknowledge = {},
+            launchExecution = {
+                launch {
+                    executeWebhookRun({ status, _, _ -> states += status }) {
+                        executions++
+                        kotlinx.coroutines.withTimeout(10L) { awaitCancellation() }
+                    }
+                }
+            },
+        ))
+        advanceUntilIdle()
+        assertEquals(1, executions)
+        assertEquals(listOf(WebhookRunStatus.QUEUED, WebhookRunStatus.RUNNING, WebhookRunStatus.INTERRUPTED), states)
+        assertEquals(0, limiter.pendingCount())
+    }
+
 
     @Test fun persistedWebhookStatusKeepsExistingWireValue() {
         val json = Json { encodeDefaults = true }

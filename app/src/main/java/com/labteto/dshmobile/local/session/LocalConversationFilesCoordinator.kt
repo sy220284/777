@@ -8,8 +8,6 @@ internal class LocalConversationFilesCoordinator(
     private val workspaceFileAt: (String) -> LocalWorkspaceFile?,
     private val previewWorkspaceFile: (String) -> LocalWorkspaceFilePreview,
     private val eventLogFor: (String) -> LocalSessionEventLog,
-    private val currentSessionId: () -> String,
-    private val currentEventLog: () -> LocalSessionEventLog,
     private val maxCacheEntries: Int = 12,
 ) {
     private data class CacheEntry(
@@ -34,33 +32,43 @@ internal class LocalConversationFilesCoordinator(
     }
 
     fun conversationFiles(sessionId: String): LocalConversationFiles {
-        val log = if (sessionId == currentSessionId()) currentEventLog() else eventLogFor(sessionId)
-        val generation = log.resetGeneration
-        val identity = log.historyInstanceIdentity
-        val eventStamp = log.latestOf(CONVERSATION_FILE_EVENT_TYPES)?.sequence ?: -1L
-        val cached = synchronized(lock) {
-            cache[sessionId]?.takeIf {
+        // Never sample the foreground twice: the requested session owns the entire read.
+        repeat(3) {
+            val log = eventLogFor(sessionId)
+            val generation = log.resetGeneration
+            val identity = log.historyInstanceIdentity
+            if (log.isClosed) return@repeat
+            val changes = log.changes.value
+            val eventStamp = log.latestOf(CONVERSATION_FILE_EVENT_TYPES)?.sequence ?: -1L
+            val previous = synchronized(lock) { cache[sessionId] }
+            val cached = previous?.takeIf {
                 it.identity == identity && it.generation == generation && it.eventStamp <= eventStamp
             }
-        }
-        if (cached?.eventStamp == eventStamp) return cached.index.snapshot(workspaceFileAt)
-
-        val index = cached?.index?.copy() ?: LocalConversationFileIndex()
-        log.forEachOfTypesAfter(cached?.eventStamp ?: -1L, CONVERSATION_FILE_EVENT_TYPES) { event ->
-            if (event.sequence <= eventStamp) index.apply(event)
-        }
-        check(!log.isClosed && generation == log.resetGeneration) { "会话文件历史已更新，请重试" }
-        val committed = synchronized(lock) {
-            val newer = cache[sessionId]?.takeIf {
-                it.identity == identity && it.generation == generation && it.eventStamp > eventStamp
+            val index = if (cached?.eventStamp == eventStamp) cached.index else {
+                val next = cached?.index?.copy() ?: LocalConversationFileIndex()
+                log.forEachOfTypesAfter(cached?.eventStamp ?: -1L, CONVERSATION_FILE_EVENT_TYPES) { event ->
+                    if (event.sequence <= eventStamp) next.apply(event)
+                }
+                next
             }
-            val value = newer ?: CacheEntry(identity, generation, eventStamp, index)
-            cache[sessionId] = value
-            while (cache.size > maxCacheEntries) cache.remove(cache.keys.first())
-            value
+            // Existence is not cached. A reset/rewrite can happen even during workspace resolution.
+            val rows = index.snapshot(workspaceFileAt)
+            if (log.isClosed || generation != log.resetGeneration) return@repeat
+            if (changes != log.changes.value &&
+                (log.latestOf(CONVERSATION_FILE_EVENT_TYPES)?.sequence ?: -1L) != eventStamp
+            ) return@repeat
+            synchronized(lock) {
+                // A parallel reader, explicit invalidation or log replacement wins over this copy.
+                if (cache[sessionId] === previous && cached?.index !== index &&
+                    !log.isClosed && generation == log.resetGeneration
+                ) {
+                    cache[sessionId] = CacheEntry(identity, generation, eventStamp, index)
+                    while (cache.size > maxCacheEntries) cache.remove(cache.keys.first())
+                }
+            }
+            if (!log.isClosed && generation == log.resetGeneration) return rows
         }
-        // Resolve real files afresh: missing or newly published bytes never require a history replay.
-        return committed.index.snapshot(workspaceFileAt)
+        error("会话文件历史已更新，请重试")
     }
 
     private companion object {
@@ -69,6 +77,11 @@ internal class LocalConversationFilesCoordinator(
             "tool/call",
             "tool/result",
             "chat/active-transcript",
+            "work/active-transcript",
+            "assistant/message",
+            "session/transcript-projection-baseline",
+            LOCAL_TRANSCRIPT_MIGRATION_BASELINE_EVENT,
+            LOCAL_TRANSCRIPT_MIGRATION_CHUNK_EVENT,
             LOCAL_AGENT_INBOX_EVENT_TYPE,
         )
     }

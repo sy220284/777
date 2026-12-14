@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Android projection adapter for the process-agnostic core job controller. */
 internal class LocalJobManager(
     scope: CoroutineScope,
-    store: LocalPersistentJobStore? = null,
+    private val store: LocalPersistentJobStore? = null,
     maxConcurrentJobs: Int = 4,
     onChanged: (List<LocalJobInfo>) -> Unit,
 ) {
@@ -175,7 +175,15 @@ internal class LocalJobManager(
 
     suspend fun stopOwnedAndJoin(sessionIds: Set<String>) = delegate.stopOwnedAndJoin(sessionIds)
 
-    suspend fun removeOwnedAndJoin(sessionIds: Set<String>) = delegate.removeOwnedAndJoin(sessionIds)
+    suspend fun removeOwnedAndJoin(sessionIds: Set<String>) =
+        delegate.removeOwnedAndJoin(sessionIds, ::persistRemoval)
+
+    fun removeStoppedOwned(sessionIds: Set<String>) =
+        delegate.removeStoppedOwned(sessionIds, ::persistRemoval)
+
+    private fun persistRemoval(retained: List<JobSnapshot>) {
+        store?.writeAfterOwnerRemoval(retained)
+    }
 }
 
 private fun JobInfo.toLocalJobInfo(): LocalJobInfo = LocalJobInfo(

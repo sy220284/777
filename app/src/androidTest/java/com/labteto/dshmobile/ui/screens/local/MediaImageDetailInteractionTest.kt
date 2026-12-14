@@ -93,14 +93,14 @@ class MediaImageDetailInteractionTest {
                     message = com.labteto.dshmobile.local.session.LocalHarnessMessage(
                         id = "reply", role = "assistant", content = "测试回复", createdAt = 1L,
                     ),
-                    chatMode = false,
-                    groupMode = false,
+
+
                     canEdit = false,
                     canRegenerate = true,
-                    canSelectVariant = false,
-                    branchInfo = null,
+
+
                     onEdit = {},
-                    onSelectVariant = { _, _ -> true },
+
                     onRegenerate = { true },
                     onCreateDocument = { createdDocuments++ },
                 )

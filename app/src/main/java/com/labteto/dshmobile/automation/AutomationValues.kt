@@ -18,10 +18,18 @@ object AutomationUiDefaults {
     const val DEFAULT_PROACTIVE_MAX_UNANSWERED = 2
 }
 
+/**
+ * Keep the original wire token, including older group or unrecognized modes. An enum default
+ * with coerceInputValues could turn a non-Work record into an executable Work definition.
+ * Only a genuinely absent field gets the historical WORK default on AutomationTask.
+ */
 @Serializable
-enum class AutomationMode {
-    WORK,
-    CHAT,
+@JvmInline
+value class AutomationMode private constructor(val name: String) : java.io.Serializable {
+    companion object {
+        val WORK = AutomationMode("WORK")
+        val CHAT = AutomationMode("CHAT") // Historical wire value, not a creation option.
+    }
 }
 
 @Serializable
@@ -84,8 +92,20 @@ data class AutomationRunReceipt(
     val sessionId: String? = null,
     val resultPreview: String? = null,
     val errorPreview: String? = null,
+    val executionId: String? = null,
 )
 
+
+/** The execution awaiting review is distinct from the periodic schedule and the enqueue UUID. */
+@Serializable
+data class AutomationPendingApproval(
+    val executionId: String,
+    val generation: Long,
+    val sessionId: String,
+    val blockedSequence: Long,
+    val manual: Boolean,
+    val detail: String,
+)
 
 @Serializable
 data class AutomationTask(
@@ -101,7 +121,7 @@ data class AutomationTask(
     val windowStartMinuteOfDay: Int? = null,
     val windowEndMinuteOfDay: Int? = null,
     val notify: Boolean = true,
-    /** Existing tasks decode as WORK; chat interactions explicitly bind to a durable chat session. */
+    /** Pre-mode Work tasks lacked this field; legacy target bindings stay read-only. */
     val mode: AutomationMode = AutomationMode.WORK,
     val targetSessionId: String? = null,
     val actorName: String? = null,
@@ -126,4 +146,21 @@ data class AutomationTask(
     val activeManualRunId: String? = null,
     /** Durable admission marker for this exact manual WorkManager run, not the scheduled lastRunAt. */
     val activeManualStartedAt: Long? = null,
-)
+    /** Distinct per delivery, even when WorkManager reuses a periodic request UUID. */
+    val activeExecutionId: String? = null,
+    val pendingApproval: AutomationPendingApproval? = null,
+) {
+    val reviewableApproval: AutomationPendingApproval?
+        get() = pendingApproval?.takeIf {
+            !isReadOnlyArchive && it.generation == scheduleGeneration && it.sessionId == workSessionId &&
+                it.sessionId.isNotBlank() && it.executionId.isNotBlank() && it.blockedSequence >= 0 &&
+                (it.manual || status == AutomationStatus.BLOCKED)
+        }
+
+    /** Read-time policy only. Never rewrite historical statuses, generation, targets or receipts. */
+    val isReadOnlyArchive: Boolean
+        get() = mode != AutomationMode.WORK || targetSessionId != null || actorName != null ||
+            scheduleType == AutomationScheduleType.SILENCE || scheduleType == AutomationScheduleType.WINDOW ||
+            silenceMinutes != null || windowStartMinuteOfDay != null || windowEndMinuteOfDay != null ||
+            status == AutomationStatus.WAITING_USER || lastUserActivityAt != null
+}

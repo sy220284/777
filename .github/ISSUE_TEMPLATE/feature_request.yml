@@ -1,43 +1,22 @@
-name: Feature request
-description: Suggest an improvement for DSH Mobile
+name: 功能建议
+description: 说明使用 777（神言神语）时希望解决的问题
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        This app mirrors the DeepSeek Harness web GUI, so the most persuasive requests are
-        either "the GUI does this and the app does not" or "a phone needs this differently
-        from a desktop".
-  - type: checkboxes
-    id: checks
-    attributes:
-      label: Before filing
-      options:
-        - label: I searched the existing issues.
-          required: true
+        可以先搜索已有建议。安全问题请走[私密报告](https://github.com/sy220284/777/security/policy)，不要在这里提交私密内容。
   - type: textarea
-    id: idea
+    id: goal
     attributes:
-      label: Feature
-      description: What should the app do, and why is it useful?
+      label: 想完成什么？
+      description: 请说说使用场景、当前入口和遇到的阻碍，无需先判断由哪个模块负责。
     validations:
       required: true
   - type: textarea
-    id: harness-parity
+    id: idea
     attributes:
-      label: Harness parity
-      description: Does the DeepSeek Harness web GUI already do this? If so, where?
-  - type: dropdown
-    id: scope
-    attributes:
-      label: Where does this have to change?
-      description: >
-        Some things the app cannot do alone — the harness pins settings, credentials,
-        model discovery, host file pickers and preset authoring to loopback, and it has no
-        authentication layer.
-      options:
-        - App only
-        - Needs something from the harness
-        - Not sure
+      label: 希望怎样使用？
+      description: 举一个不含真实隐私数据的例子，说明理想操作和结果。
     validations:
       required: true

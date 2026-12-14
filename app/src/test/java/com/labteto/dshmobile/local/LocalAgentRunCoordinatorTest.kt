@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.local
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.foregroundActionOf
 import com.labteto.dshmobile.harness.agent.AgentEvent
 import com.labteto.dshmobile.harness.agent.AgentToolCall
 import com.labteto.dshmobile.harness.agent.AgentToolSideEffect
@@ -7,7 +9,7 @@ import com.labteto.dshmobile.harness.session.ModelHistoryCheckpointCodec
 import com.labteto.dshmobile.harness.session.RecoveredToolResult
 import com.labteto.dshmobile.harness.session.SessionRecovery
 import com.labteto.dshmobile.harness.session.SessionRepairResult
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.LocalAgentRunPolicy
 import com.labteto.dshmobile.local.context.buildTrustedWorkCheckpointModelMessage
 import com.labteto.dshmobile.local.work.LocalWorkCheckpoint
 import com.labteto.dshmobile.local.runtime.LOCAL_AGENT_RUN_INPUT_EVENT
@@ -32,6 +34,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalAgentRunCoordinatorTest {
+    // Older checkpoints and non-foreground sessions have no per-turn action metadata.
+    private val legacyTaskPolicy = LocalAgentRunPolicy(toolsEnabled = true, allowToolExecution = true)
+    private val legacyTextPolicy = LocalAgentRunPolicy(toolsEnabled = false, allowToolExecution = false)
+
+    @Test
+    fun explicitTaskRecoveryKeepsItsOwnActionButPlainRepliesAreNotReplayed() {
+        for (action in listOf(LocalForegroundAction.TASK, LocalForegroundAction.TEAM, LocalForegroundAction.REPLY)) {
+            withCoordinator { coordinator, _ ->
+                val context = coordinator.start(
+                    sessionId = "s1", usageMode = LocalUsageMode.WORK,
+                    model = "deepseek-flash", baseUrl = "https://api.deepseek.com", planMode = false,
+                    policy = action.policy, safeAutoApprovalEnabled = false, maxSteps = 8,
+                    allowMutation = action.policy.allowToolExecution, input = "hello", memoryInput = "hello",
+                )
+                val first = coordinator.recoveryDecision("s1", SessionRepairResult())
+                if (action == LocalForegroundAction.REPLY) {
+                    assertNull(first)
+                } else {
+                    assertEquals(action, foregroundActionOf(first?.queuedInput?.modelMessage))
+                    coordinator.markRecoveryQueued("s1", context.runId)
+                    val next = coordinator.recoveryDecision("s1", SessionRepairResult())
+                    assertEquals(action, foregroundActionOf(next?.queuedInput?.modelMessage))
+                }
+            }
+        }
+    }
+
     @Test
     fun safeInterruptedRunQueuesStableContinuation() {
         withCoordinator { coordinator, log ->
@@ -41,7 +70,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 16,
                 input = "修复项目",
@@ -68,7 +97,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 16,
                 input = "继续项目",
@@ -123,7 +152,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 16,
                 input = "发布文件",
@@ -172,7 +201,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 8,
                 input = "检查子任务",
@@ -197,7 +226,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = true,
                 maxSteps = 8,
                 input = "后台任务",
@@ -223,7 +252,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = true,
                 maxSteps = 8,
                 input = "后台任务",
@@ -253,7 +282,7 @@ class LocalAgentRunCoordinatorTest {
         withCoordinator { coordinator, log ->
             val context = coordinator.start(
                 "s1", LocalUsageMode.WORK, "deepseek-flash", "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 8,
                 input = "生成完整成果", memoryInput = "生成完整成果",
                 kind = LocalAgentRunKind.AUTOMATION,
@@ -278,7 +307,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = true,
                 maxSteps = 8,
                 input = "修改文件",
@@ -324,7 +353,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 8,
                 input = "读取资料",
@@ -366,7 +395,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 8,
                 input = "后台继续执行",
@@ -402,7 +431,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 8,
                 input = "继续任务",
@@ -427,7 +456,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 8,
                 input = "修改外部状态",
@@ -505,7 +534,7 @@ class LocalAgentRunCoordinatorTest {
                     model = "deepseek-flash",
                     baseUrl = "https://api.deepseek.com",
                     planMode = false,
-                    policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                    policy = legacyTaskPolicy,
                     safeAutoApprovalEnabled = false,
                     maxSteps = 8,
                     input = "任务",
@@ -527,7 +556,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 16,
                 input = "给我最终结论",
@@ -560,7 +589,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.CHAT),
+                policy = legacyTextPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 1,
                 input = "你好",
@@ -601,7 +630,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 16,
                 input = "完成任务",
@@ -627,7 +656,7 @@ class LocalAgentRunCoordinatorTest {
                 model = "deepseek-flash",
                 baseUrl = "https://api.deepseek.com",
                 planMode = false,
-                policy = localAgentRunPolicy(LocalUsageMode.CHAT),
+                policy = legacyTextPolicy,
                 safeAutoApprovalEnabled = false,
                 maxSteps = 1,
                 input = "你好",
@@ -651,7 +680,7 @@ class LocalAgentRunCoordinatorTest {
         withCoordinator { coordinator, log ->
             val context = coordinator.start(
                 "s1", LocalUsageMode.WORK, "deepseek-flash", "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 8, input = "task", memoryInput = "original",
             )
             val checkpoint = requireNotNull(log.latest(LOCAL_AGENT_RUN_CHECKPOINT_EVENT))
@@ -681,7 +710,7 @@ class LocalAgentRunCoordinatorTest {
             val memory = "记住全部要求：" + instruction
             val context = coordinator.start(
                 "s1", LocalUsageMode.WORK, "deepseek-flash", "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 8,
                 input = instruction, memoryInput = memory,
             )
@@ -705,7 +734,7 @@ class LocalAgentRunCoordinatorTest {
         withCoordinator { coordinator, log ->
             val context = coordinator.start(
                 "s1", LocalUsageMode.WORK, "deepseek-flash", "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 8,
                 input = "复杂工作原始指令", memoryInput = "复杂工作原始指令",
             )
@@ -751,7 +780,7 @@ class LocalAgentRunCoordinatorTest {
         withCoordinator { coordinator, log ->
             val context = coordinator.start(
                 "s1", LocalUsageMode.WORK, "deepseek-flash", "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 8,
                 input = "原任务", memoryInput = "原任务",
             )
@@ -770,7 +799,7 @@ class LocalAgentRunCoordinatorTest {
         withCoordinator { coordinator, log ->
             coordinator.start(
                 "s1", LocalUsageMode.WORK, "deepseek-flash", "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 8, input = "write task", memoryInput = "task",
             )
             log.append("turn/start", buildJsonObject { })
@@ -796,7 +825,7 @@ class LocalAgentRunCoordinatorTest {
         withCoordinator { coordinator, _ ->
             val context = coordinator.start(
                 "s1", LocalUsageMode.WORK, "deepseek-flash", "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 8, input = "write task", memoryInput = "task",
                 kind = LocalAgentRunKind.AUTOMATION,
             )
@@ -837,7 +866,7 @@ class LocalAgentRunCoordinatorTest {
             val context = coordinator.start(
                 sessionId = "s1", usageMode = LocalUsageMode.WORK,
                 model = "deepseek-flash", baseUrl = "https://api.deepseek.com",
-                planMode = false, policy = localAgentRunPolicy(LocalUsageMode.WORK),
+                planMode = false, policy = legacyTaskPolicy,
                 safeAutoApprovalEnabled = false, maxSteps = 16,
                 input = "写长文", memoryInput = "写长文",
             )

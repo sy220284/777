@@ -50,7 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.usage.saturatingUsageAdd
 import com.labteto.dshmobile.local.TokenPromptBreakdown
 import com.labteto.dshmobile.local.TokenUsageAction
 import com.labteto.dshmobile.local.TokenUsageAggregate
@@ -59,7 +59,6 @@ import com.labteto.dshmobile.local.TokenUsageDailyBucket
 import com.labteto.dshmobile.local.TokenUsageGroupDetail
 import com.labteto.dshmobile.local.TokenUsageGroupKind
 import com.labteto.dshmobile.local.TokenUsageGroupSummary
-import com.labteto.dshmobile.local.TokenUsageModeAnalytics
 import com.labteto.dshmobile.local.TokenUsageRecord
 import com.labteto.dshmobile.local.model.DeepSeekUsageSnapshot
 import com.labteto.dshmobile.ui.shenyan.SySegment
@@ -78,20 +77,19 @@ import java.util.Locale
 import kotlin.math.max
 
 @Composable
-internal fun DeviceUsageHero(usage: DeepSeekUsageSnapshot, showEstimatedCost: Boolean = true) {
+internal fun DeviceUsageHero(
+    usage: DeepSeekUsageSnapshot,
+    showEstimatedCost: Boolean = true,
+    selectedModel: Boolean = false,
+) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val cacheValue = if (usage.cacheMeasuredTokens > 0L) {
-        String.format(Locale.US, "%.1f%%", usage.cacheHitRate * 100.0)
-    } else {
-        stringResource(R.string.usage_calculation_no_data)
-    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(SyMetric.gapSection),
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
         ) {
             Text(
-                stringResource(R.string.usage_device_total),
+                stringResource(if (selectedModel) R.string.usage_selected_model_total else R.string.usage_device_total),
                 style = SyType.small13Strong.withReadingWeight(),
                 color = colors.textSecondary,
             )
@@ -107,42 +105,53 @@ internal fun DeviceUsageHero(usage: DeepSeekUsageSnapshot, showEstimatedCost: Bo
                 style = SyType.small13.withReadingWeight(),
                 color = colors.textSecondary,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.local_usage_cache_hit_rate),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textTertiary,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(cacheValue, style = SyType.small13Strong.withReadingWeight(), color = colors.text)
-            }
         }
     }
 }
 
 @Composable
-internal fun UsageEfficiency(mode: LocalUsageMode, analytics: TokenUsageModeAnalytics) {
-    SectionHeading(
-        if (mode == LocalUsageMode.CHAT) {
-            stringResource(R.string.usage_mode_chat)
-        } else {
-            stringResource(R.string.usage_mode_work)
-        },
-    )
+internal fun UsageEfficiency(usage: DeepSeekUsageSnapshot, analytics: TokenUsageAnalyticsSnapshot) {
+    SectionHeading(stringResource(R.string.usage_efficiency))
     UsageMetricPair(
-        firstLabel = stringResource(if (mode == LocalUsageMode.CHAT) R.string.usage_avg_sent else R.string.usage_main_agent),
-        firstValue = formatTokens(if (mode == LocalUsageMode.CHAT) analytics.averageInputPerTurn else analytics.mainTokens),
-        secondLabel = stringResource(if (mode == LocalUsageMode.CHAT) R.string.usage_avg_received else R.string.usage_subagent),
-        secondValue = formatTokens(if (mode == LocalUsageMode.CHAT) analytics.averageOutputPerTurn else analytics.subagentTokens),
+        firstLabel = stringResource(R.string.local_usage_cache_hit_rate),
+        firstValue = if (usage.cacheMeasuredTokens > 0L) {
+            String.format(Locale.US, "%.1f%%", usage.cacheHitRate * 100.0)
+        } else stringResource(R.string.usage_calculation_no_data),
+        secondLabel = stringResource(R.string.usage_calculation_hit),
+        secondValue = if (usage.cacheMeasuredTokens > 0L) formatTokens(usage.cacheHitTokens)
+            else stringResource(R.string.usage_no_measured_cache),
     )
-    UsageMetricPair(
-        firstLabel = stringResource(if (mode == LocalUsageMode.CHAT) R.string.usage_avg_background else R.string.usage_avg_task_input),
-        firstValue = formatTokens(if (mode == LocalUsageMode.CHAT) analytics.averageBackgroundPerTurn else analytics.averageInputPerTurn),
-        secondLabel = stringResource(R.string.local_usage_cache_hit_rate),
-        secondValue = if (analytics.aggregate.cacheMeasuredTokens > 0L) {
-            String.format(Locale.US, "%.1f%%", analytics.aggregate.cacheHitRate * 100.0)
-        } else stringResource(R.string.usage_no_measured_cache),
-    )
+
+    // Different denominators: retain recorded turn and task averages without mixing them.
+    val turns = analytics.chat
+    if (turns.turnCount > 0) {
+        UsageMetricPair(
+            firstLabel = stringResource(R.string.usage_avg_sent),
+            firstValue = formatTokens(turns.averageInputPerTurn),
+            secondLabel = stringResource(R.string.usage_avg_received),
+            secondValue = formatTokens(turns.averageOutputPerTurn),
+        )
+        UsageValueLine(
+            stringResource(R.string.usage_avg_background), formatTokens(turns.averageBackgroundPerTurn),
+        )
+    }
+    val tasks = analytics.work
+    if (tasks.turnCount > 0) {
+        UsageMetricPair(
+            firstLabel = stringResource(R.string.usage_avg_task_input),
+            firstValue = formatTokens(tasks.averageInputPerTurn),
+            secondLabel = stringResource(R.string.usage_avg_task_output),
+            secondValue = formatTokens(tasks.averageOutputPerTurn),
+        )
+    }
+    if (tasks.mainTokens > 0L || tasks.subagentTokens > 0L) {
+        UsageMetricPair(
+            firstLabel = stringResource(R.string.usage_main_agent),
+            firstValue = formatTokens(tasks.mainTokens),
+            secondLabel = stringResource(R.string.usage_subagent),
+            secondValue = formatTokens(tasks.subagentTokens),
+        )
+    }
 }
 
 @Composable
@@ -160,7 +169,7 @@ internal fun UsageRangeSelector(selectedIndex: Int, onSelect: (Int) -> Unit) {
 }
 @Composable
 internal fun UsageDayChart(
-    days: List<Pair<Long, TokenUsageAggregate>>,
+    days: List<Pair<Long, UsageDayTokens>>,
     selectedEpochDay: Long,
     onSelect: (Long) -> Unit,
 ) {
@@ -272,14 +281,15 @@ internal fun UsageGroupRow(group: TokenUsageGroupSummary, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (group.mode == LocalUsageMode.WORK) {
-                    stringResource(
-                        R.string.usage_main_sub_summary,
-                        formatTokens(group.mainTokens),
-                        formatTokens(group.subagentTokens),
+                when {
+                    group.mainTokens > 0L || group.subagentTokens > 0L -> stringResource(
+                        R.string.usage_main_sub_summary, formatTokens(group.mainTokens), formatTokens(group.subagentTokens),
                     )
-                } else {
-                    stringResource(R.string.usage_turn_count, group.turnCount)
+                    group.turnCount > 0 -> stringResource(R.string.usage_turn_count, group.turnCount)
+                    else -> stringResource(
+                        R.string.usage_request_count,
+                        saturatingUsageAdd(group.aggregate.requestCount, group.aggregate.unreportedRequestCount),
+                    )
                 },
                 style = SyType.caption11.withReadingWeight(),
                 color = colors.textTertiary,
@@ -544,25 +554,31 @@ internal fun actionLabel(action: TokenUsageAction): String = stringResource(
     },
 )
 
-internal fun dailyWindow(
-    source: List<TokenUsageDailyBucket>,
-    mode: LocalUsageMode,
-    days: Int,
-): List<Pair<Long, TokenUsageAggregate>> {
-    val today = LocalDate.now().toEpochDay()
-    return dailyWindow(source, mode, (today - days + 1)..today)
+/** Only the two reported dimensions in the chart. Cache and reasoning are subsets. */
+internal data class UsageDayTokens(val inputTokens: Long = 0L, val outputTokens: Long = 0L) {
+    val totalTokens: Long get() = saturatingUsageAdd(inputTokens, outputTokens)
 }
+
+internal fun TokenUsageDailyBucket.combinedTokens(): UsageDayTokens = UsageDayTokens(
+    inputTokens = saturatingUsageAdd(saturatingUsageAdd(chat.inputTokens, work.inputTokens), other.inputTokens),
+    outputTokens = saturatingUsageAdd(saturatingUsageAdd(chat.outputTokens, work.outputTokens), other.outputTokens),
+)
 
 internal fun dailyWindow(
     source: List<TokenUsageDailyBucket>,
-    mode: LocalUsageMode,
     days: LongRange,
-): List<Pair<Long, TokenUsageAggregate>> {
+): List<Pair<Long, UsageDayTokens>> {
     val byDay = source.associateBy(TokenUsageDailyBucket::epochDay)
-    return days.map { epochDay ->
-        epochDay to (byDay[epochDay]?.forMode(mode) ?: TokenUsageAggregate())
-    }
+    return days.map { epochDay -> epochDay to (byDay[epochDay]?.combinedTokens() ?: UsageDayTokens()) }
 }
+
+internal data class UsageHistoryGroup(val kind: TokenUsageGroupKind, val summary: TokenUsageGroupSummary)
+
+/** A session ID and a task-run ID can be identical. The source list owns the lookup key. */
+internal fun TokenUsageAnalyticsSnapshot.historyGroups(): List<UsageHistoryGroup> = buildList {
+    sessions.forEach { add(UsageHistoryGroup(TokenUsageGroupKind.SESSION, it)) }
+    tasks.forEach { add(UsageHistoryGroup(TokenUsageGroupKind.TASK, it)) }
+}.sortedByDescending { it.summary.lastUsedAt }
 
 internal fun formatEpochDay(epochDay: Long): String =
     LocalDate.ofEpochDay(epochDay).format(DateTimeFormatter.ofPattern("MM/dd"))

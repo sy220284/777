@@ -23,6 +23,12 @@ import kotlinx.serialization.json.JsonObject
 /** Upper bound for bounded, chronological Work/tool projection windows (not UI transcript pages). */
 internal const val LOCAL_SESSION_PROJECTION_WINDOW_MAX = 4_096
 
+internal const val SESSION_REPLAY_PAGE_SIZE = 128
+
+internal data class LocalSessionReplayHead(val through: Long, val instance: String?) {
+    init { check(through in -1L until Long.MAX_VALUE) { "会话事件水位无效，已停止恢复" } }
+}
+
 /** Android-facing event adapter; durable storage lives in the native core module. */
 class LocalSessionEventLog(
     private val file: File,
@@ -148,6 +154,55 @@ class LocalSessionEventLog(
         }
     }
 
+    internal fun replayHead(): LocalSessionReplayHead {
+        check(!isClosed) { "会话日志已经关闭，已停止恢复" }
+        return sqlite?.replayHead(sqliteId)
+            ?: LocalSessionReplayHead(latestSequence(), "$historyInstanceIdentity:$resetGeneration")
+    }
+
+    internal fun requireCurrentReplay(head: LocalSessionReplayHead) {
+        check(head == replayHead()) { "恢复期间会话历史已变更，请重新打开会话；原记录已保留" }
+    }
+
+    /**
+     * Consume ordered, bounded pages within this callback. The same head is shared across
+     * projections. A null type filter selects visible transcript candidates; file archives
+     * conservatively present all rows to the transcript reducer.
+     */
+    internal fun <T> withReplayPages(
+        head: LocalSessionReplayHead,
+        after: Long,
+        types: Set<String>?,
+        consume: (Sequence<List<Event>>) -> T,
+    ): T {
+        check(after in -1L..head.through) { "会话恢复游标越界，已停止恢复" }
+        require(types == null || types.size in 1..32)
+        if (after == head.through) return consume(emptySequence())
+        var previous = after
+        fun checked(page: List<Event>): List<Event> {
+            for (event in page) {
+                check(event.sequence > previous && event.sequence <= head.through) {
+                    "会话事件顺序异常，已停止恢复"
+                }
+                previous = event.sequence
+            }
+            return page
+        }
+        if (sqlite == null) return withEvents(strict = true) { rows ->
+            consume(rows.takeWhile { it.sequence <= head.through }
+                .filter { it.sequence > after && (types == null || it.type in types) }
+                .chunked(SESSION_REPLAY_PAGE_SIZE).map(::checked))
+        }
+        return consume(sequence {
+            while (previous < head.through) {
+                val page = sqlite.replayPage(sqliteId, previous, head.through, types)
+                if (page.isEmpty()) break
+                yield(checked(page.map { it.toLocalEvent() }))
+                if (page.size < SESSION_REPLAY_PAGE_SIZE) break
+            }
+        })
+    }
+
     fun eventsOfTypesAfter(
         sequenceExclusive: Long, types: Set<String>,
     ): List<Event> {
@@ -163,14 +218,6 @@ class LocalSessionEventLog(
         if (sqlite != null) sqlite.forEachOfTypesAfter(sqliteId, sequenceExclusive, types) { visitor(it.toLocalEvent()) }
         else fileLog().forEachAfter(sequenceExclusive) { if (it.type in types) visitor(it.toLocalEvent()) }
     }
-
-    /**
-     * Native SQL skips events without a visible transcript or rewrite semantics.
-     * File-based tests retain the conservative full replay contract.
-     */
-    internal fun visibleTranscriptEventsAfter(sequenceExclusive: Long): List<Event> =
-        (if (sqlite != null) sqlite.visibleEventsAfter(sqliteId, sequenceExclusive)
-        else fileLog().snapshotAfter(sequenceExclusive)).map { it.toLocalEvent() }
 
     fun snapshotAfter(sequenceExclusive: Long): List<Event> = if (sqlite != null) buildList {
         sqlite.forEachAfter(sqliteId, sequenceExclusive) { add(it.toLocalEvent()) }
@@ -239,7 +286,9 @@ class LocalSessionEventLog(
      * The sequence must not escape the block. Early return, failure and full traversal all close
      * every snapshot and decompressor; suspended sequence builders cannot own these resources.
      */
-    fun <T> withEvents(block: (Sequence<Event>) -> T): T {
+    fun <T> withEvents(block: (Sequence<Event>) -> T): T = withEvents(strict = false, block)
+
+    private fun <T> withEvents(strict: Boolean, block: (Sequence<Event>) -> T): T {
         if (sqlite != null) return sqlite.withEvents(sqliteId) { events ->
             block(events.map { it.toLocalEvent() })
         }
@@ -261,6 +310,7 @@ class LocalSessionEventLog(
                         }.onFailure { error ->
                             if (error is com.labteto.dshmobile.harness.session.UnsupportedSessionEventSchemaVersion)
                                 throw error
+                            check(!strict) { "会话事件无法读取，已停止恢复并保留原记录" }
                             malformedRows += 1
                             if (malformedRows <= MAX_DECODE_FAILURE_SAMPLES) {
                                 // Event bodies may contain private prompts and credentials: never export parser snippets.

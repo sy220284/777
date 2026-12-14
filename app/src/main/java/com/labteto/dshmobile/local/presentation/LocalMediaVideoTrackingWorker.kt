@@ -30,6 +30,7 @@ class LocalMediaVideoTrackingWorker(context: Context, parameters: WorkerParamete
     @EntryPoint
     @InstallIn(SingletonComponent::class)
     interface WorkerEntryPoint {
+        fun runtimeKernel(): com.labteto.dshmobile.local.runtime.LocalRuntimeKernel
         fun sessionStorageRuntime(): LocalSessionStorageRuntime
         fun mediaCreationRuntime(): LocalMediaCreationRuntime
     }
@@ -42,6 +43,7 @@ class LocalMediaVideoTrackingWorker(context: Context, parameters: WorkerParamete
                     applicationContext, WorkerEntryPoint::class.java,
                 )
                 // Combined archive restore must precede the first Media database read.
+                if (!entry.runtimeKernel().awaitStorageReady()) return@withContext false
                 entry.sessionStorageRuntime()
                 entry.mediaCreationRuntime().trackAcceptedVideo(taskId)
             }

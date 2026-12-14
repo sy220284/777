@@ -7,6 +7,8 @@ import com.shenyan.designsystem.foundation.SyMetric
 
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,7 +48,6 @@ import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.automation.AutomationScheduleType
 import com.labteto.dshmobile.automation.AutomationStatus
 import com.labteto.dshmobile.automation.AutomationTask
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SySegment
@@ -89,27 +91,8 @@ fun TasksScreen(
     viewModel: TasksViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val harnessState by viewModel.harnessState.collectAsStateWithLifecycle()
-    val resolvedMode = initialMode ?: if (harnessState.usageMode == LocalUsageMode.CHAT) {
-        AutomationMode.CHAT
-    } else {
-        AutomationMode.WORK
-    }
-    if (resolvedMode == AutomationMode.CHAT) {
-        ChatAutomationScreen(
-            state = state,
-            harnessState = harnessState,
-            viewModel = viewModel,
-            onClose = onClose,
-            onOpenSession = onOpenSession,
-            handleRootSystemBack = handleRootSystemBack,
-            initialSelectedTaskId = initialSelectedTaskId,
-            entryRequest = entryRequest,
-        )
-        return
-    }
-
     WorkTasksScreen(
+        initialMode = initialMode,
         state = state,
         viewModel = viewModel,
         onClose = onClose,
@@ -123,6 +106,7 @@ fun TasksScreen(
 
 @Composable
 private fun WorkTasksScreen(
+    initialMode: AutomationMode?,
     state: TasksUiState,
     viewModel: TasksViewModel,
     onClose: () -> Unit,
@@ -133,7 +117,16 @@ private fun WorkTasksScreen(
     entryRequest: Int,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val visibleTasks = state.tasks.filter { it.mode == AutomationMode.WORK }
+    val (archived, visibleTasks) = remember(state.tasks) { state.tasks.partition { it.isReadOnlyArchive } }
+    var showArchive by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(
+        initialMode != null && initialMode != AutomationMode.WORK, entryRequest,
+    )
+    var exportTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val requestedId = exportTaskId
+        exportTaskId = null
+        if (uri != null && requestedId != null) viewModel.exportArchive(requestedId, uri)
+    }
     var listFilter by rememberSaveable { mutableStateOf(WorkTaskListFilter.ALL) }
     val filteredTasks = visibleTasks.filter { workTaskMatchesFilter(it.status, listFilter) }
     val chatCreatePrompt = stringResource(R.string.tasks_create_chat_prompt)
@@ -141,12 +134,19 @@ private fun WorkTasksScreen(
     val createInvalidMessage = stringResource(R.string.tasks_create_invalid)
     var showCreate by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryRequest)
     var selectedTaskId by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(initialSelectedTaskId, entryRequest)
-    val selectedTask = visibleTasks.firstOrNull { it.id == selectedTaskId }
-    LaunchedEffect(visibleTasks, selectedTaskId) {
-        if (selectedTaskId != null && selectedTask == null) selectedTaskId = null
+    // Drawer search may arrive before the first snapshot. Never erase a pending deep link
+    // during loading or silently translate an old target into a live conversation.
+    val selectedTask = state.tasks.firstOrNull { it.id == selectedTaskId }
+    LaunchedEffect(state.loading, state.listLoadFailed, selectedTask, selectedTaskId, archived.isEmpty()) {
+        if (!state.loading && !state.listLoadFailed) {
+            if (selectedTaskId != null && selectedTask == null) selectedTaskId = null
+            if (archived.isEmpty()) showArchive = false
+            else if (selectedTask != null) showArchive = selectedTask.isReadOnlyArchive
+        }
     }
     var createMenuOpen by rememberSaveable { mutableStateOf(false) }
     val editingTaskIdState = rememberSaveable { mutableStateOf<String?>(null) }
+    val editingGenerationState = rememberSaveable { mutableStateOf<Long?>(null) }
     val promptState = rememberSaveable { mutableStateOf("") }
     val cadenceState = rememberSaveable { mutableStateOf(AutomationCadence.ONCE) }
     val firstRunAtState = rememberSaveable {
@@ -157,6 +157,7 @@ private fun WorkTasksScreen(
     val createErrorState = rememberSaveable { mutableStateOf<String?>(null) }
     val editorState = TaskEditorStateRefs(
         editingTaskId = editingTaskIdState,
+        editingGeneration = editingGenerationState,
         prompt = promptState,
         cadence = cadenceState,
         firstRunAt = firstRunAtState,
@@ -167,6 +168,7 @@ private fun WorkTasksScreen(
     fun resetEditor() {
         showCreate = false
         editingTaskIdState.value = null
+        editingGenerationState.value = null
         promptState.value = ""
         cadenceState.value = AutomationCadence.ONCE
         firstRunAtState.value = System.currentTimeMillis() + 60L * 60_000L
@@ -179,7 +181,9 @@ private fun WorkTasksScreen(
         showCreate = true
     }
     fun startEdit(task: AutomationTask) {
+        if (task.isReadOnlyArchive) return
         editingTaskIdState.value = task.id
+        editingGenerationState.value = task.scheduleGeneration
         promptState.value = task.prompt
         cadenceState.value = cadenceForTask(task)
         firstRunAtState.value = maxOf(
@@ -191,13 +195,23 @@ private fun WorkTasksScreen(
         createErrorState.value = null
         showCreate = true
     }
-    val navigateBack = { if (showCreate) resetEditor() else if (selectedTaskId != null) selectedTaskId = null else onClose() }
-    BackHandler(enabled = showCreate || selectedTaskId != null || handleRootSystemBack) { navigateBack() }
+    val navigateBack = {
+        when {
+            showCreate -> resetEditor()
+            selectedTaskId != null -> selectedTaskId = null
+            showArchive -> showArchive = false
+            else -> onClose()
+        }
+    }
+    BackHandler(enabled = showCreate || selectedTaskId != null || showArchive || handleRootSystemBack) { navigateBack() }
 
     val toast = rememberSyToast()
+    val archiveExportFailure = stringResource(R.string.tasks_archive_export_failed)
     val noticeMessage = state.notice?.let { notice ->
         stringResource(
             when (notice) {
+                TasksNotice.EXPORTED -> R.string.tasks_archive_exported
+                TasksNotice.EXPORT_FAILED -> R.string.tasks_archive_export_failed
                 TasksNotice.CANCELLED -> R.string.tasks_cancelled
                 TasksNotice.MISSING -> R.string.tasks_missing
                 TasksNotice.RUN_STARTED -> R.string.tasks_run_started
@@ -228,14 +242,15 @@ private fun WorkTasksScreen(
                         title = stringResource(
                             if (showCreate) {
                                 if (editingTaskIdState.value != null) R.string.tasks_edit else R.string.tasks_new
-                            } else if (selectedTask != null) R.string.tasks_details else R.string.tasks_title,
+                            } else if (selectedTask != null) R.string.tasks_details
+                            else if (showArchive) R.string.tasks_archive_title else R.string.tasks_title,
                         ),
                         onBack = navigateBack,
                         backContentDescription = stringResource(R.string.common_back),
                         largeTitle = false,
-                        backIcon = if (showCreate || selectedTask != null) FeatherIcons.ChevronLeft else FeatherIcons.X,
+                        backIcon = if (showCreate || selectedTask != null || showArchive) FeatherIcons.ChevronLeft else FeatherIcons.X,
                     )
-                    if (!showCreate && selectedTask == null) {
+                    if (!showCreate && selectedTask == null && !showArchive) {
                         Box(Modifier.align(Alignment.CenterEnd)) {
                             SyIconButton(
                                 icon = FeatherIcons.Plus,
@@ -272,6 +287,13 @@ private fun WorkTasksScreen(
                     TaskManagementFeedback(
                         state, onRefresh = { viewModel.refresh() }, showNotice = false, showLoading = false,
                     )
+                    if (!showCreate && selectedTask == null && !showArchive && archived.isNotEmpty()) {
+                        SyButton(
+                            text = stringResource(R.string.tasks_archive_title) + " · " + archived.size,
+                            onClick = { showArchive = true },
+                            variant = SyButtonVariant.Outline,
+                        )
+                    }
                     when {
                         state.loading && state.tasks.isEmpty() && !showCreate -> {
                             Text(stringResource(R.string.common_loading), style = SyType.small13)
@@ -285,6 +307,27 @@ private fun WorkTasksScreen(
                             saving = state.savingEditor,
                             onReset = ::resetEditor,
                         )
+                        selectedTask?.isReadOnlyArchive == true -> ArchivedTaskDetails(
+                            task = selectedTask,
+                            enabled = exportTaskId == null && selectedTask.id !in state.busyIds,
+                            onExport = {
+                                exportTaskId = selectedTask.id
+                                try {
+                                    export.launch("task-history-${selectedTask.createdAt}.json")
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    exportTaskId = null
+                                    toast.second(archiveExportFailure)
+                                }
+                            },
+                        )
+                        showArchive && selectedTask == null -> LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                        ) {
+                            items(archived, key = AutomationTask::id) { task ->
+                                TaskSummaryRow(task = task, onClick = { selectedTaskId = task.id })
+                            }
+                        }
                         visibleTasks.isEmpty() -> SyPullRefresh(
                             refreshing = state.loading, onRefresh = { viewModel.refresh() },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -302,13 +345,13 @@ private fun WorkTasksScreen(
                             TaskCard(
                                 task = selectedTask,
                                 enabled = selectedTask.id !in state.busyIds,
-                                onCancel = { viewModel.cancel(selectedTask.id) },
-                                onPause = { viewModel.pause(selectedTask.id) },
-                                onResume = { viewModel.resume(selectedTask.id) },
-                                onRunNow = { viewModel.runNow(selectedTask.id) },
+                                onCancel = { viewModel.cancel(selectedTask) },
+                                onPause = { viewModel.pause(selectedTask) },
+                                onResume = { viewModel.resume(selectedTask) },
+                                onRunNow = { viewModel.runNow(selectedTask) },
                                 onEdit = { startEdit(selectedTask) },
                                 onOpenSession = onOpenSession,
-                                onApproveBlocked = { viewModel.approveBlocked(selectedTask.id) },
+                                onApproveBlocked = { viewModel.approveBlocked(selectedTask) },
                             )
                         }
                         else -> Column(
@@ -440,7 +483,7 @@ private fun cadenceForTask(task: AutomationTask): AutomationCadence = when (task
         7L * 24L * 60L -> AutomationCadence.WEEKLY
         else -> AutomationCadence.CUSTOM
     }
-    AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW -> AutomationCadence.CUSTOM
+    AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW -> error("历史任务不可编辑")
 }
 
 private fun customHoursForTask(task: AutomationTask): String =

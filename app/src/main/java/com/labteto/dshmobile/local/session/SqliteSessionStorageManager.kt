@@ -62,6 +62,7 @@ internal class SqliteSessionStorageManager(
             rawSegmentCount = 0,
             compressedSegmentCount = 0,
             pendingRestore = File(pendingRoot, "READY").isFile,
+            restorePauseReason = LOCAL_CONFLICT.takeIf { File(pendingRoot, PAUSED).isFile },
         )
     }
 
@@ -169,8 +170,7 @@ internal class SqliteSessionStorageManager(
     @Synchronized
     fun stageLegacyRestore(archive: InputStream): Int {
         require(!pendingRoot.exists()) { "存在尚未生效的恢复，请先处理" }
-        check(snapshots.readSummaries().isEmpty() &&
-            restorableEmptyEditor(events.readableDatabase)) {
+        check(isEmptyDatabase(snapshotFile) && isEmptyDatabase(eventFile, allowLocalProgress = true)) {
             "旧版会话 ZIP 只能导入空的 SQLite 会话库，不能覆盖本机资料"
         }
         val key = UUID.randomUUID().toString().replace("-", "")
@@ -241,10 +241,6 @@ internal class SqliteSessionStorageManager(
     @Synchronized
     fun stageRestore(archive: InputStream): Int {
         require(!pendingRoot.exists()) { "已有待恢复数据，请重启应用处理" }
-        // Existing sessions are preserved by an additive, durable merge at the next
-        // process-start boundary. The old empty-target restore contract remains intact.
-        val merging = snapshots.readSummaries().isNotEmpty() ||
-            !restorableEmptyEditor(events.readableDatabase)
         val staging = File(context.filesDir, "local-harness/.sqlite-restore-${UUID.randomUUID()}")
         check(staging.mkdirs()) { "无法建立 SQLite 恢复隔离目录" }
         try {
@@ -306,31 +302,40 @@ internal class SqliteSessionStorageManager(
                 "旧 SQLite 备份不含图片原文件；请导出完整媒体备份"
             }
             val completeStudio = validateArchiveScope(staging, names)
+            val mediaDatabase = context.getDatabasePath("local_media_v1.db")
+            val reserved = if (completeStudio) emptySet() else reservedStudioSessions(mediaDatabase)
+            val baseline = destinationRevision(completeStudio, reserved)
+            validateSessionPair(staging, names)
+            val merging = !isEmptyDatabase(snapshotFile) || !isEmptyDatabase(eventFile)
             // Media Studio can hold valuable paid records even when the Session
             // editor is empty. Its presence also requires an additive merge.
-            val mediaDatabase = context.getDatabasePath("local_media_v1.db")
             val mediaOccupied = if (completeStudio && mediaDatabase.exists()) {
                 SQLiteDatabase.openDatabase(mediaDatabase.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                     db.rawQuery("SELECT 1 FROM media LIMIT 1", null).use { it.moveToFirst() }
                 }
             } else false
-            val willMerge = merging || mediaOccupied
+            val mergeExisting = merging || mediaOccupied
             if (completeStudio) {
                 requireNotNull(studioReceiver) { "完整备份缺少媒体工作室数据库与文件清单" }
                     .validateStaged()
-                if (!willMerge) LocalMediaStudioBackupInstaller(context, studioJson).validateDestination(
+                validateStudioTables(staging)
+                if (!mergeExisting) LocalMediaStudioBackupInstaller(context, studioJson).validateDestination(
                     File(staging, STUDIO_STAGE_DIR),
                 )
             } else {
                 require(studioReceiver == null) { "会话备份范围声明不包含媒体工作室，但归档含媒体数据" }
             }
-            mediaBackup.validateStaged(staging, names)
-            mediaBackup.validateDestination(staging)
-            validateTables(File(staging, SNAPSHOT_ENTRY), "session_snapshots")
-            validateTables(File(staging, EVENT_ENTRY), "session_events")
-            validateSnapshotEventCursors(
-                File(staging, SNAPSHOT_ENTRY), File(staging, EVENT_ENTRY),
-            )
+            val remapSessions = if (mergeExisting || reserved.isNotEmpty()) {
+                SqliteCrossDeviceMerge(context, studioJson).checkAliases(
+                    File(staging, SNAPSHOT_ENTRY), File(staging, EVENT_ENTRY),
+                    File(staging, "$STUDIO_STAGE_DIR/media-studio.sqlite").takeIf { completeStudio },
+                    snapshotFile, eventFile, mediaDatabase.takeIf { completeStudio }, reserved,
+                )
+            } else false
+            val willMerge = mergeExisting || remapSessions
+            // Only after all read-only checks pass. A merge imports portable rows only;
+            // an empty-device install must also leave device migration progress behind.
+            if (!willMerge) SqliteRestorePreflight.clearForeignReceipts(File(staging, EVENT_ENTRY))
             val sessions = countRows(File(staging, SNAPSHOT_ENTRY), "session_snapshots")
             // READY must never outlive the archive bytes it authorizes. Flush the verified
             // tree before exposing the plan; a later status/count read is not its commit.
@@ -339,6 +344,7 @@ internal class SqliteSessionStorageManager(
                 else DurableFileCommit.syncFile(file)
             }
             val version = if (completeStudio) "sqlite-v3-studio" else "sqlite-v2-media"
+            DurableFileCommit.replace(File(staging, ADMISSION), baseline.toByteArray())
             DurableFileCommit.replace(File(staging, "READY"),
                 (if (willMerge) "$version-merge" else version).toByteArray())
             check(staging.renameTo(pendingRoot)) { "SQLite 备份无法提交恢复计划" }
@@ -349,29 +355,101 @@ internal class SqliteSessionStorageManager(
         }
     }
 
-    /**
-     * Called before Session adapters open SQLite connections, on the NEXT process
-     * launch. A partial install is idempotently replayed from unchanged staged copies.
-     */
+    /** A pre-install destination change is recoverable, unlike an interrupted file swap. */
+    private class DestinationChanged : IllegalArgumentException(LOCAL_CONFLICT)
+
+    /** Compare durable logical identities, not SQLite/WAL bytes. A checkpoint or VACUUM alone
+     * must never invalidate admission. Do not copy event bodies, prompts or attachment bytes. */
+    private fun destinationRevision(includeStudio: Boolean, reserved: Set<String>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun field(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            digest.update((bytes.size.toString() + ":").toByteArray(Charsets.UTF_8))
+            digest.update(bytes)
+        }
+        fun scan(file: File, table: String, columns: String, key: String, optional: Boolean = false) {
+            field(table)
+            if (!file.exists()) return
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                if (optional && table !in SqliteRestorePreflight.tables(db)) return@use
+                db.rawQuery("SELECT $columns FROM $table ORDER BY $key", null).use { rows ->
+                    val indices = rows.columnNames.indices
+                    while (rows.moveToNext()) indices.forEach { field(rows.getString(it)) }
+                }
+            }
+        }
+        scan(snapshotFile, "session_snapshots", "id,revision,updated_at", "id")
+        scan(eventFile, "session_event_cursors", "session_id,instance,next_sequence", "session_id")
+        scan(eventFile, "local_asset_locations", "relative_path,asset_id,byte_size", "relative_path", optional = true)
+        if (includeStudio) {
+            scan(context.getDatabasePath("local_media_v1.db"), "media", "id,timestamp,pending,deleted", "id")
+        } else if (reserved.isNotEmpty()) {
+            // The ordered owner set, not Studio content updates, can change a Session alias.
+            field("studio-session-owners")
+            reserved.forEach(::field)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    private fun verifiedRestoreVersion(): String {
+        val ready = File(pendingRoot, "READY")
+        check(ready.isFile && ready.length() in 1L..64L) { "SQLite 恢复计划标记缺失或无效" }
+        val version = ready.readText()
+        check(version in setOf("sqlite-v2-media", "sqlite-v3-studio",
+            "sqlite-v2-media-merge", "sqlite-v3-studio-merge")) { "未知的 SQLite 恢复版本" }
+        return version
+    }
+
+    /** Never offer cancellation if an older build might have installed one half of the pair. */
+    private fun installationMayHaveStarted(version: String): Boolean {
+        if (listOf("INSTALLING", "$STUDIO_STAGE_DIR/INSTALLING", ".merge-plan/PREPARED").any {
+                Files.exists(File(pendingRoot, it).toPath(), LinkOption.NOFOLLOW_LINKS)
+            }) return true
+        if (version.endsWith("-merge")) return false
+        val originals = listOf(
+            File(pendingRoot, SNAPSHOT_ENTRY) to snapshotFile,
+            File(pendingRoot, EVENT_ENTRY) to eventFile,
+        )
+        return originals.any { (staged, installed) ->
+            installed.isFile && staged.isFile && sameBytes(staged, installed) && !isEmptyDatabase(installed)
+        }
+    }
+
+    /** Startup only handles a *known* destination conflict. Unknown markers, malformed inputs or
+     * post-install failures must not result in publication of a half-installed database pair. */
+    @Synchronized
+    fun resolvePendingRestoreAtStartup() {
+        try {
+            applyPendingRestore()
+        } catch (conflict: DestinationChanged) {
+            pauseBeforeInstallation()
+        } catch (conflict: RestoreIdentityConflict) {
+            // Older builds admitted repeated archives. Keep the original files available
+            // and allow cancellation, but never publish a partially installed pair.
+            pauseBeforeInstallation()
+        }
+    }
+
+    private fun pauseBeforeInstallation() {
+        check(!installationMayHaveStarted(verifiedRestoreVersion())) { "恢复已进入安装阶段，不能暂停" }
+        val paused = File(pendingRoot, PAUSED)
+        if (!paused.exists()) DurableFileCommit.replace(paused, PAUSE_MARKER.toByteArray())
+    }
+
     /** Cancel only a staged, not-yet-started restore. Once installation begins
      * its original ZIP and verified files must remain for safe idempotent replay.
      */
     @Synchronized
     fun cancelPendingRestore(): Boolean {
-        val ready = File(pendingRoot, "READY")
-        if (!ready.isFile) return false
-        check(!File(pendingRoot, "INSTALLING").exists()) {
+        if (!pendingRoot.exists()) return false
+        check(!installationMayHaveStarted(verifiedRestoreVersion())) {
             "恢复安装已经开始，必须继续完成；不能撤销部分安装的数据"
         }
-        val originals = listOf(
-            File(pendingRoot, SNAPSHOT_ENTRY) to snapshotFile,
-            File(pendingRoot, EVENT_ENTRY) to eventFile,
-        )
-        check(originals.none { (staged, installed) ->
-            staged.isFile && installed.isFile && sameBytes(staged, installed)
-        }) { "已有恢复数据写入，请重启继续完成，不能直接取消" }
-        check(pendingRoot.deleteRecursively()) { "无法清除未启动的恢复计划" }
-        DurableFileCommit.syncDirectory(requireNotNull(pendingRoot.parentFile))
+        // Commit cancellation atomically. A crash during cleanup can never re-arm this plan.
+        check(!committedRoot.exists()) { "上一次恢复尚未完成清理" }
+        Files.move(pendingRoot.toPath(), committedRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        DurableFileCommit.syncDirectory(requireNotNull(committedRoot.parentFile))
+        cleanupCommittedRestore()
         return true
     }
 
@@ -381,14 +459,59 @@ internal class SqliteSessionStorageManager(
         // The atomic directory rename is the durable commit boundary; this cleanup
         // never replays a completed install or requires its already-deleted manifest.
         cleanupCommittedRestore()
-        val ready = File(pendingRoot, "READY")
-        if (!ready.isFile) return 0
-        val restoreVersion = ready.readText()
-        check(restoreVersion in setOf("sqlite-v2-media", "sqlite-v3-studio",
-            "sqlite-v2-media-merge", "sqlite-v3-studio-merge")) {
-            "未知的 SQLite 恢复版本"
-        }
+        if (!pendingRoot.exists()) return 0
+        val restoreVersion = verifiedRestoreVersion()
         val completeStudio = restoreVersion.startsWith("sqlite-v3-studio")
+        val paused = File(pendingRoot, PAUSED)
+        if (paused.exists()) {
+            check(paused.isFile && paused.length() == PAUSE_MARKER.length.toLong() &&
+                paused.readText() == PAUSE_MARKER && !installationMayHaveStarted(restoreVersion)) {
+                "恢复状态无法确认，已保留原始计划"
+            }
+            throw DestinationChanged()
+        }
+        val admission = File(pendingRoot, ADMISSION)
+        if (!installationMayHaveStarted(restoreVersion)) {
+            val reserved = if (completeStudio) emptySet() else {
+                reservedStudioSessions(context.getDatabasePath("local_media_v1.db"))
+            }
+            if (admission.exists()) {
+                check(admission.isFile && admission.length() == 64L) { "恢复计划缺少有效的本机版本" }
+                val baseline = admission.readText()
+                check(baseline.matches(Regex("[a-f0-9]{64}"))) { "恢复计划的本机版本无效" }
+                if (baseline != destinationRevision(completeStudio, reserved)) throw DestinationChanged()
+            } else if (reserved.isNotEmpty() && !restoreVersion.endsWith("-merge")) {
+                // A legacy direct-install plan cannot prove that it reserved these owners.
+                throw DestinationChanged()
+            }
+        }
+        // Re-read both the staged files and the live catalogs before any WAL checkpoint,
+        // attachment installation or merge. Either could have changed since admission.
+        val mediaNames = buildSet {
+            add(SNAPSHOT_ENTRY)
+            add(EVENT_ENTRY)
+            add(SqliteSessionMediaArchive.MANIFEST_ENTRY)
+            if (File(pendingRoot, SCOPE_ENTRY).isFile) add(SCOPE_ENTRY)
+            File(pendingRoot, SqliteSessionMediaArchive.STAGED_MEDIA_DIR)
+                .listFiles().orEmpty().forEach { add(SqliteSessionMediaArchive.MEDIA_PREFIX + it.name) }
+        }
+        check(validateArchiveScope(pendingRoot, mediaNames) == completeStudio) {
+            "SQLite 恢复计划与完整备份范围不一致"
+        }
+        if (completeStudio) {
+            LocalMediaStudioBackupSnapshot(context, studioJson).validate(
+                File(pendingRoot, STUDIO_STAGE_DIR),
+            )
+            validateStudioTables(pendingRoot)
+            if (!restoreVersion.endsWith("-merge") && !installationMayHaveStarted(restoreVersion)) {
+                LocalMediaStudioBackupInstaller(context, studioJson).validateDestination(
+                    File(pendingRoot, STUDIO_STAGE_DIR),
+                )
+            }
+        }
+        validateDatabase(File(pendingRoot, SNAPSHOT_ENTRY))
+        validateDatabase(File(pendingRoot, EVENT_ENTRY))
+        validateSessionPair(pendingRoot, mediaNames)
         if (restoreVersion.endsWith("-merge")) {
             // All original files stay untouched until an immutable merged pair is
             // prepared. Interrupted installs replay from the same verified images.
@@ -407,37 +530,25 @@ internal class SqliteSessionStorageManager(
             File(pendingRoot, SNAPSHOT_ENTRY) to snapshotFile,
             File(pendingRoot, EVENT_ENTRY) to eventFile,
         )
+        // Older, already staged ZIPs may still contain foreign process migration rows.
+        // Do not edit bytes belonging to a partially installed transaction.
+        if (!File(pendingRoot, "INSTALLING").exists()) {
+            val eventImage = File(pendingRoot, EVENT_ENTRY)
+            SqliteRestorePreflight.clearForeignReceipts(eventImage)
+            DurableFileCommit.syncFile(eventImage)
+        }
         sources.forEach { (src, dst) ->
-            validateDatabase(src)
-            // Never replace a live/user-owned database. Already installed bytes
-            // are safe only when identical to the staged, verified source.
-            if (dst.exists()) {
-                // A killed process can leave a valid EMPTY WAL database with sidecars.
-                // Let SQLite recover/checkpoint it; never discard a WAL before reading it.
-                settleStoppedWal(dst)
-                if (!sameBytes(src, dst)) {
-                    require(isEmptyDatabase(dst)) { "已有 SQLite 会话数据，恢复拒绝覆盖" }
-                }
+            if (dst.exists() && !sameBytes(src, dst) && !isEmptyDatabase(dst)) {
+                if (!installationMayHaveStarted(restoreVersion)) throw DestinationChanged()
+                error("已有 SQLite 会话数据，恢复拒绝覆盖")
             }
         }
-        val mediaNames = buildSet {
-            add(SNAPSHOT_ENTRY)
-            add(EVENT_ENTRY)
-            add(SqliteSessionMediaArchive.MANIFEST_ENTRY)
-            if (File(pendingRoot, SCOPE_ENTRY).isFile) add(SCOPE_ENTRY)
-            File(pendingRoot, SqliteSessionMediaArchive.STAGED_MEDIA_DIR)
-                .listFiles().orEmpty().forEach { add(SqliteSessionMediaArchive.MEDIA_PREFIX + it.name) }
+        sources.forEach { (src, dst) ->
+            if (dst.exists()) {
+                settleStoppedWal(dst)
+                require(sameBytes(src, dst) || isEmptyDatabase(dst)) { "已有 SQLite 会话数据，恢复拒绝覆盖" }
+            }
         }
-        check(validateArchiveScope(pendingRoot, mediaNames) == completeStudio) {
-            "SQLite 恢复计划与完整备份范围不一致"
-        }
-        if (completeStudio) {
-            LocalMediaStudioBackupSnapshot(context, studioJson).validate(
-                File(pendingRoot, STUDIO_STAGE_DIR),
-            )
-        }
-        mediaBackup.validateStaged(pendingRoot, mediaNames)
-        mediaBackup.validateDestination(pendingRoot)
         // Durable fence: never allow UI cancellation after any installed media/DB bytes.
         val installing = File(pendingRoot, "INSTALLING")
         DurableFileCommit.replace(installing, byteArrayOf(1))
@@ -534,13 +645,22 @@ internal class SqliteSessionStorageManager(
         }
     }
 
-    private fun validateTables(file: File, table: String) {
-        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                arrayOf(table),
-            ).use { rows -> require(rows.moveToFirst()) { "SQLite 备份缺少必要数据表 $table" } }
-        }
+    private fun validateSessionPair(root: File, names: Set<String>) {
+        val snapshot = File(root, SNAPSHOT_ENTRY)
+        val log = File(root, EVENT_ENTRY)
+        mediaBackup.validateStaged(root, names)
+        mediaBackup.validateDestination(root)
+        SqliteRestorePreflight.validate(snapshot, snapshotFile, SqliteRestorePreflight.snapshots)
+        SqliteRestorePreflight.validate(log, eventFile, SqliteRestorePreflight.events)
+        validateSnapshotEventCursors(snapshot, log)
+    }
+
+    private fun validateStudioTables(root: File) {
+        SqliteRestorePreflight.validate(
+            File(root, "$STUDIO_STAGE_DIR/media-studio.sqlite"),
+            context.getDatabasePath("local_media_v1.db"),
+            SqliteRestorePreflight.studio,
+        )
     }
 
     private fun countRows(file: File, table: String): Int =
@@ -597,7 +717,7 @@ internal class SqliteSessionStorageManager(
         ).use { !it.moveToFirst() }
     }
 
-    private fun isEmptyDatabase(file: File): Boolean {
+    private fun isEmptyDatabase(file: File, allowLocalProgress: Boolean = false): Boolean {
         if (!file.exists()) return true
         // Only a recognized, genuinely empty session database may be replaced.
         // An arbitrary SQLite file with other tables must never count as empty.
@@ -612,12 +732,11 @@ internal class SqliteSessionStorageManager(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
                     arrayOf(requiredTable),
                 ).use { exists ->
-                    if (!exists.moveToFirst()) false else {
-                        db.rawQuery("SELECT 1 FROM $requiredTable LIMIT 1", null).use { rows ->
-                            !rows.moveToFirst() ||
-                                (requiredTable == "session_events" && restorableEmptyEditor(db))
-                        }
-                    }
+                    if (!exists.moveToFirst()) false
+                    else if (requiredTable == "session_events") {
+                        restorableEmptyEditor(db) && (allowLocalProgress ||
+                            (!hasRegisteredAssets(db) && !SqliteRestorePreflight.ownsMigrationState(db)))
+                    } else db.rawQuery("SELECT 1 FROM $requiredTable LIMIT 1", null).use { !it.moveToFirst() }
                 }
             }
         }.getOrDefault(false)
@@ -652,6 +771,10 @@ internal class SqliteSessionStorageManager(
     }
 
     private companion object {
+        const val ADMISSION = "DESTINATION"
+        const val PAUSED = "PAUSED"
+        const val PAUSE_MARKER = "destination-changed-v1"
+        const val LOCAL_CONFLICT = "本机记录已变化或与备份的编号冲突，恢复已暂停。请取消本次恢复并核对已有记录。"
         const val SCOPE_ENTRY = "backup.scope.json"
         const val MAX_SCOPE_BYTES = 1024L
         const val STUDIO_STAGE_DIR = "media-studio-stage"

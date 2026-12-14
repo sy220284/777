@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -20,9 +22,8 @@ import com.labteto.dshmobile.uicontract.UiMessageSearchReceipt
 import com.labteto.dshmobile.uicontract.UiMessageSnapshot
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.tools.LocalTaskCapabilityState
-import com.labteto.dshmobile.local.tools.LocalTaskCapabilityReadiness
-import com.labteto.dshmobile.local.tools.LocalTaskCapabilityKind
+import com.labteto.dshmobile.local.session.ArchivedPage
+import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import org.junit.Assert.assertEquals
@@ -33,6 +34,32 @@ import org.junit.Test
 class LocalSessionEntryRegressionTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun archivedGroupDisplaysOldSpeakersButCannotSendOrResume() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        var created = 0
+        compose.setContent {
+            DshTheme {
+                ArchivedSessionSheet(
+                    sessionId = "old-group", title = "存档",
+                    read = { id, _, _ ->
+                        check(id == "old-group")
+                        ArchivedPage(listOf(LocalHarnessMessage(
+                            id = "m", role = "assistant", content = "过去的记录", createdAt = 1L,
+                            speakerName = "小雪",
+                        )), null)
+                    },
+                    onDismiss = {}, onNewSession = { created++ },
+                )
+            }
+        }
+        compose.onNodeWithText("小雪").assertExists()
+        compose.onNodeWithText("过去的记录").assertExists()
+        compose.onNodeWithText("继续整理").assertDoesNotExist()
+        compose.onNodeWithTag("composer-execute-once").assertDoesNotExist()
+        compose.onNodeWithContentDescription(ctx.getString(R.string.chat_composer_send)).assertDoesNotExist()
+        compose.onNodeWithText(ctx.getString(R.string.local_archived_session_new)).performClick()
+        compose.runOnIdle { assertEquals(1, created) }
+    }
     @Test fun renamePinAndDeleteConfirmationRemainUsable() {
         var renamed = 0
         var pinned = 0
@@ -123,34 +150,6 @@ class LocalSessionEntryRegressionTest {
         compose.runOnIdle { assertEquals(1, searched) }
     }
 
-
-    @Test fun workHandoffOpensTheMissingCapabilityWithoutSubmittingTheDraft() {
-        var selected: LocalTaskCapabilityKind? = null
-        var continued = 0
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val github = LocalTaskCapabilityKind.GITHUB
-        val draft = "整理仓库本周的讨论"
-        compose.setContent {
-            DshTheme {
-                LocalWorkCapabilitySheet(
-                    switching = false, failed = false, enabled = true,
-                    onContinue = { continued++ }, onDismiss = {},
-                    prompt = draft,
-                    capabilities = listOf(LocalTaskCapabilityReadiness(
-                        github, LocalTaskCapabilityState.CONNECTION_REQUIRED,
-                    )),
-                    onConfigureCapabilities = { selected = it },
-                )
-            }
-        }
-        compose.onNodeWithText(draft).assertExists()
-        compose.onNodeWithText(context.getString(R.string.work_capability_configure_item, "GitHub"))
-            .performScrollTo().performClick()
-        compose.runOnIdle {
-            assertEquals(github, selected)
-            assertEquals(0, continued)
-        }
-    }
 
     @Test fun modelConfigurationEntryClosesPickerThenOpensSettings() {
         var closed = 0

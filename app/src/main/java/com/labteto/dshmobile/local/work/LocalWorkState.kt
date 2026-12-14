@@ -3,6 +3,8 @@ package com.labteto.dshmobile.local.work
 import com.labteto.dshmobile.local.interaction.LocalApproval
 import com.labteto.dshmobile.local.interaction.LocalQuestion
 import com.labteto.dshmobile.local.jobs.LocalJobInfo
+import com.labteto.dshmobile.local.session.LocalHarnessMessage
+import com.labteto.dshmobile.local.session.LocalMessageBlock
 
 /** Standalone child is rendered alongside Team members from the existing Job ledger. */
 data class LocalAgentChildUiState(
@@ -142,7 +144,33 @@ data class LocalWorkState(
     val pendingApproval: LocalApproval? = null,
     val pendingQuestion: LocalQuestion? = null,
     val deviceApprovalLease: Boolean = false,
+    val failedRequest: LocalFailedWorkRequest? = null,
 )
+
+/** Live, reference-identified receipt: copied UI frames share it; a new issuance never does,
+ * even if every transcript field is identical. It permits editing, not automatic replay. */
+class LocalFailedWorkRequest internal constructor(
+    val sessionId: String,
+    val source: LocalHarnessMessage,
+    val terminal: LocalHarnessMessage,
+)
+
+internal fun LocalWorkRunState.withTerminalRequestFailure(
+    sourceMessageId: String?,
+    visibleInput: String,
+    terminal: LocalHarnessMessage,
+): LocalWorkRunState {
+    // Only a committed foreground failure, not an inferred document source or a continuation.
+    // A text-only editor cannot faithfully restore mixed or attachment-only input.
+    val source = messages.singleOrNull { it.id == sourceMessageId }?.takeIf {
+        it.id.isNotBlank() && it.role == "user" && it.content.isNotBlank() && it.content == visibleInput &&
+            (it.blocks.isEmpty() || it.blocks.singleOrNull() == LocalMessageBlock.Text(it.content))
+    }
+    val receipt = if (source != null && terminal.role == "system" && terminal == messages.lastOrNull()) {
+        LocalFailedWorkRequest(sessionId, source, terminal)
+    } else null
+    return copy(error = terminal.content, work = work.copy(failedRequest = receipt))
+}
 
 /** Bounded display projection of durable team events; never an execution owner. */
 @kotlinx.serialization.Serializable

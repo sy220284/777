@@ -8,6 +8,7 @@ data class LocalSessionStorageStatus(
     val rawSegmentCount: Int,
     val compressedSegmentCount: Int,
     val pendingRestore: Boolean = false,
+    val restorePauseReason: String? = null,
 ) {
     val overBudget: Boolean get() = totalBytes >= budgetBytes
     val lowFreeSpace: Boolean get() = freeBytes < LOW_FREE_SPACE_BYTES

@@ -33,7 +33,7 @@ internal fun workRuntimeContextParts(
         .containsMatchIn(task)
     val stable = buildString {
         appendLine("【当前运行时事实】")
-        appendLine("- 产品：777 本机 Harness · 工作模式")
+        appendLine("- 产品：777 本机 Harness · 工具任务")
         appendLine("- 工作区：$workspacePath")
         appendLine("- 当前路由模型：$routedModel")
         profile?.provider?.takeIf(String::isNotBlank)?.let { appendLine("- 模型提供方：$it") }

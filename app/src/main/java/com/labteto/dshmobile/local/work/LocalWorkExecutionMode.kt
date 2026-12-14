@@ -6,7 +6,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-internal const val LOCAL_WORK_EXECUTION_MODE_KEY = "777_execution_mode"
+internal const val LOCAL_WORK_EXECUTION_MODE_KEY = com.labteto.dshmobile.local.agent.LOCAL_FOREGROUND_ACTION_KEY
 
 /** Durable mode is metadata; only the latest user turn contributes request-scoped guidance. */
 internal fun withLocalWorkExecutionMode(history: List<JsonObject>): List<JsonObject> {

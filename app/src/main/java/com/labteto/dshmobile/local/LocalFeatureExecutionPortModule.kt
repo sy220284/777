@@ -1,13 +1,5 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.automation.LocalAutomationChatUserActivityAdapter
-import com.labteto.dshmobile.local.chat.LocalChatAutomationExecutionAdapter
-import com.labteto.dshmobile.local.chat.LocalChatAutomationExecutionPort
-import com.labteto.dshmobile.local.chat.LocalChatExecutionCoordinator
-import com.labteto.dshmobile.local.chat.LocalChatExecutionPort
-import com.labteto.dshmobile.local.chat.LocalChatTurnPort
-import com.labteto.dshmobile.local.chat.LocalChatTurnStarter
-import com.labteto.dshmobile.local.chat.LocalChatUserActivityPort
 import com.labteto.dshmobile.local.runtime.LocalDiagnosticsPort
 import com.labteto.dshmobile.local.runtime.LocalDiagnosticsRuntime
 import com.labteto.dshmobile.local.runtime.LocalRuntimeBootstrapPort
@@ -39,18 +31,12 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 internal object LocalFeatureExecutionPortModule {
-    /** Both ports are views of one existing conversation composition; no duplicate executor. */
-    @Provides
-    @Singleton
-    fun provideChatUiPort(composition: LocalConversationUiPortComposition):
-        com.labteto.dshmobile.uicontract.ChatUiPort = composition.chat
-
     @Provides
     @Singleton
     fun provideWorkConversationUiPort(composition: LocalConversationUiPortComposition):
         com.labteto.dshmobile.uicontract.WorkConversationUiPort = composition.work
 
-    /** Queue snapshot and mutation are the same owner adapter used by Chat and Work. */
+    /** Queue snapshots and mutations share the foreground execution owner. */
     @Provides
     @Singleton
     fun provideQueuedUserUiPort(composition: LocalConversationUiPortComposition):
@@ -61,25 +47,16 @@ internal object LocalFeatureExecutionPortModule {
         com.labteto.dshmobile.uicontract.PersonaPortraitUiPort = owner
     @Provides
     @Singleton
-    fun providePersonaGallerySaveUiPort(runtime: com.labteto.dshmobile.local.chat.LocalChatRuntime):
-        com.labteto.dshmobile.uicontract.PersonaGallerySaveUiPort = runtime
-    @Provides
-    @Singleton
-    fun providePersonaGalleryDeletionUiPort(runtime: com.labteto.dshmobile.local.chat.LocalChatRuntime):
+    fun providePersonaGalleryDeletionUiPort(runtime: com.labteto.dshmobile.local.chat.LocalPersonaArchiveOwner):
         com.labteto.dshmobile.uicontract.PersonaGalleryDeletionUiPort = runtime
     @Provides
     @Singleton
-    fun providePersonaStoryUiPort(runtime: com.labteto.dshmobile.local.chat.LocalChatRuntime):
+    fun providePersonaStoryUiPort(runtime: com.labteto.dshmobile.local.chat.LocalPersonaArchiveOwner):
         com.labteto.dshmobile.uicontract.PersonaStoryUiPort = runtime
     @Provides
     @Singleton
     fun providePersonaTransferUiPort(owner: com.labteto.dshmobile.local.chat.LocalPersonaTransferOwner):
         com.labteto.dshmobile.uicontract.PersonaTransferUiPort = owner
-    @Provides
-    @Singleton
-    fun providePersonaSelectionUiPort(runtime: com.labteto.dshmobile.local.chat.LocalChatRuntime):
-        com.labteto.dshmobile.uicontract.PersonaSelectionUiPort = runtime
-
     @Provides
     @Singleton
     fun providePersonaGalleryUiPort(store: com.labteto.dshmobile.local.chat.ChatPersonaGalleryStore):
@@ -94,18 +71,6 @@ internal object LocalFeatureExecutionPortModule {
     fun provideLocalRuntimeBootstrapPort(
         composition: LocalRuntimeBootstrapComposition,
     ): LocalRuntimeBootstrapPort = composition
-
-    @Provides
-    @Singleton
-    fun provideLocalChatUserActivityPort(
-        adapter: LocalAutomationChatUserActivityAdapter,
-    ): LocalChatUserActivityPort = adapter
-
-    @Provides
-    @Singleton
-    fun provideLocalChatAutomationExecutionPort(
-        adapter: LocalChatAutomationExecutionAdapter,
-    ): LocalChatAutomationExecutionPort = adapter
 
     @Provides
     @Singleton
@@ -139,17 +104,6 @@ internal object LocalFeatureExecutionPortModule {
     @Singleton
     fun provideLocalWorkTurnPort(composition: LocalWorkComposition): LocalWorkTurnPort =
         composition.turnStarter
-
-    @Provides
-    @Singleton
-    fun provideLocalChatExecutionPort(
-        coordinator: LocalChatExecutionCoordinator,
-    ): LocalChatExecutionPort = coordinator
-
-    @Provides
-    @Singleton
-    fun provideLocalChatTurnPort(starter: LocalChatTurnStarter): LocalChatTurnPort =
-        starter
 
     @Provides
     @Singleton

@@ -74,10 +74,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.chat.LocalChatBranchInfo
-import com.labteto.dshmobile.local.presentation.extractLocalCharacterThought
 import com.labteto.dshmobile.local.presentation.editableChatUserText
-import com.labteto.dshmobile.local.presentation.groupMessageVisibleContent
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.session.LocalMessageBlock
@@ -147,23 +144,16 @@ internal fun localJobStatusLabel(status: String): String = when (status) {
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 internal fun LocalMessageRow(
     message: LocalHarnessMessage,
-    chatMode: Boolean,
     workspacePath: String = "",
-    groupMode: Boolean,
     canEdit: Boolean,
     canRegenerate: Boolean,
-    canSelectVariant: Boolean,
-    branchInfo: LocalChatBranchInfo?,
     onEdit: (LocalHarnessMessage) -> Unit,
-    onSelectVariant: suspend (String, Int) -> Boolean,
     onRegenerate: (String) -> Boolean,
     streaming: Boolean = false,
-    isLatestAssistant: Boolean = false,
     skillDisplayNames: Map<String, String> = emptyMap(),
     onLocateSourceMemory: ((LocalHarnessMessage) -> Unit)? = null,
     onCreateMedia: ((LocalHarnessMessage, LocalMediaKind) -> Unit)? = null,
     onEditGeneratedImage: ((LocalHarnessMessage) -> Unit)? = null,
-    onConvertToWork: ((LocalHarnessMessage) -> Unit)? = null,
     onCreateDocument: ((LocalHarnessMessage) -> Unit)? = null,
     onFeedback: ((String) -> Unit)? = null,
     onMessageLongClick: (() -> Unit)? = null,
@@ -177,9 +167,6 @@ internal fun LocalMessageRow(
     }
     val copiedMessage = stringResource(R.string.chat_copy_success)
     val regenerateFailedMessage = stringResource(R.string.local_regenerate_reply_failed)
-    val variantSelectionFailedMessage = stringResource(R.string.local_select_variant_failed)
-    val variantScope = rememberCoroutineScope()
-    var selectingVariant by remember(message.id) { mutableStateOf(false) }
     var copied by remember(message.id, message.content) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -187,22 +174,6 @@ internal fun LocalMessageRow(
             copied = false
         }
     }
-    val selectVariantWithFeedback: (String, Int) -> Unit = { id, index ->
-        if (!selectingVariant) {
-            selectingVariant = true
-            variantScope.launch {
-                try {
-                    val selected = onSelectVariant(id, index)
-                    if (!selected) {
-                        showFeedback(variantSelectionFailedMessage)
-                    }
-                } finally {
-                    selectingVariant = false
-                }
-            }
-        }
-    }
-
     val pressAnchor = remember(message.id) { ContextMenuPressAnchor() }
     var menuAnchor by remember(message.id) { mutableStateOf<IntOffset?>(null) }
     when (message.role) {
@@ -228,7 +199,7 @@ internal fun LocalMessageRow(
                         LocalUserMessageContent(
                             message = message,
                             workspacePath = workspacePath,
-                            showSkillNames = !chatMode,
+                            showSkillNames = true,
                             skillDisplayNames = skillDisplayNames,
                         )
                     }
@@ -249,16 +220,6 @@ internal fun LocalMessageRow(
                                     ),
                                 )
                             }
-                            // Design 01 → 02: a chosen USER message opens the real Work
-                            // capability/handoff sheet. The sheet handles confirmation,
-                            // permissions and session linking; a chat menu never runs tools.
-                            if (chatMode && copyText.isNotBlank()) onConvertToWork?.let { convert ->
-                                add(SyMenuItem(
-                                    text = stringResource(R.string.sy_v6_convert_to_work),
-                                    icon = SyEntryIcons.Tasks,
-                                    onClick = { convert(message.copy(content = copyText)) },
-                                ))
-                            }
                             if (canEdit) {
                                 add(
                                     SyMenuItem(
@@ -268,7 +229,7 @@ internal fun LocalMessageRow(
                                     ),
                                 )
                             }
-                            if (chatMode && onLocateSourceMemory != null) {
+                            if (onLocateSourceMemory != null) {
                                 add(
                                     SyMenuItem(
                                         text = stringResource(R.string.chat_locate_message_memory),
@@ -277,10 +238,10 @@ internal fun LocalMessageRow(
                                     ),
                                 )
                             }
-                            if (chatMode && copyText.isNotBlank()) onCreateMedia?.let { create ->
+                            if (copyText.isNotBlank()) onCreateMedia?.let { create ->
                                 addAll(fluidMessageMediaItems(message.copy(content = copyText), create))
                             }
-                            if (chatMode && !streaming && editableGeneratedImage(message.visibleBlocks()) != null) {
+                            if (!streaming && editableGeneratedImage(message.visibleBlocks()) != null) {
                                 onEditGeneratedImage?.let { edit ->
                                     add(SyMenuItem(
                                         text = stringResource(R.string.media_chat_edit_generated_image),
@@ -292,23 +253,10 @@ internal fun LocalMessageRow(
                         },
                     )
                 }
-                if (chatMode) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        MessageVariantControls(
-                            messageId = message.id,
-                            branchInfo = branchInfo,
-                            enabled = canSelectVariant && !selectingVariant,
-                            onSelectVariant = selectVariantWithFeedback,
-                        )
-                    }
-                }
             }
         }
 
-        "system" -> if (!chatMode) Text(
+        "system" -> Text(
             text = message.content,
             style = SyType.workBody.withReadingWeight(),
             color = if (message.content.startsWith("执行失败：")) colors.dangerInk else colors.textSecondary,
@@ -320,21 +268,18 @@ internal fun LocalMessageRow(
 
         else -> {
             var actionsOpen by remember(message.id) { mutableStateOf(false) }
-            var actionsExpanded by remember(message.id) { mutableStateOf(false) }
-            val readingLayer = chatMode
-            val visibleContent = if (groupMode) groupMessageVisibleContent(message) else message.content
-            val copyableContent = if (chatMode) extractLocalCharacterThought(visibleContent, streaming).second else visibleContent
+            val copyableContent = message.content
             // Primary actions live on the toolbar; the overflow contains only secondary actions.
             // Long-press and the overflow button open this SAME set of actions.
             val secondaryActions = buildList {
-                if (!chatMode && !streaming) onCreateDocument?.let { create ->
+                if (!streaming) onCreateDocument?.let { create ->
                     add(SyMenuItem(
                         text = "为此回复生成交互文档",
                         icon = FeatherIcons.FileText,
                         onClick = { create(message) },
                     ))
                 }
-                if (chatMode && !streaming && editableGeneratedImage(message.visibleBlocks()) != null) {
+                if (!streaming && editableGeneratedImage(message.visibleBlocks()) != null) {
                     onEditGeneratedImage?.let { edit ->
                         add(SyMenuItem(
                             text = stringResource(R.string.media_chat_edit_generated_image),
@@ -348,81 +293,35 @@ internal fun LocalMessageRow(
                     addAll(fluidMessageMediaItems(message.copy(content = copyableContent), create).drop(1))
                 }
             }
-            val readingModifier = if (readingLayer) {
-                // Full-width text restores the continuous reading rhythm in character chat.
-                Modifier.fillMaxWidth().padding(vertical = SyMetric.gapMd)
-            } else {
-                Modifier.fillMaxWidth()
-            }
+            val readingModifier = Modifier.fillMaxWidth()
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Column(
                     pressAnchor.observe(readingModifier).testTag("messageActionSurface:${message.id}").combinedClickable(
-                        onClick = { actionsExpanded = !actionsExpanded },
+                    onClick = { actionsOpen = false },
                         onLongClick = onMessageLongClick ?: if (secondaryActions.isNotEmpty()) {
                             {
                                 pulse()
                                 menuAnchor = pressAnchor.point
-                                actionsExpanded = true
                                 actionsOpen = true
                             }
                         } else null,
                     ),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
                 ) {
-                if (groupMode) {
-                    message.speakerName?.takeIf(String::isNotBlank)?.let { speaker ->
-                        Text(
-                            speaker,
-                            style = SyType.small13Strong.withReadingWeight().copy(fontFamily = SyType.contentFont),
-                            color = colors.personaInk,
-                        )
-                    }
-                }
                 LocalAssistantMessageContent(
                     message = message,
                     streaming = streaming,
                     workspacePath = workspacePath,
-                    groupMode = groupMode,
-                    chatMode = chatMode,
                 )
                 }
-                // Selectable Markdown can consume taps inside its text area. Keep a small,
-                // explicit 48dp action control for older replies so tools remain reachable
-                // without interfering with text selection or embedded links.
-                if (chatMode && !isLatestAssistant && !streaming) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        Box(modifier = Modifier.testTag("messageActionToggle:${message.id}")) {
-                            CompactMessageAction(
-                                icon = FeatherIcons.ChevronDown,
-                                iconRotation = if (actionsExpanded) 180f else 0f,
-                                contentDescription = if (actionsExpanded) "收起回复操作" else "展开回复操作",
-                                onClick = { actionsExpanded = !actionsExpanded },
-                            )
-                        }
-                    }
-                }
-                if (!chatMode || (isLatestAssistant && !streaming) || actionsExpanded) FlowRow(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().testTag("messageActionToolbar:${message.id}"),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (chatMode) {
-                        // 分支切换作为一个整体换行，窄屏不拆散左右箭头与页码。
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            MessageVariantControls(
-                                messageId = message.id,
-                                branchInfo = branchInfo,
-                                enabled = canSelectVariant && !selectingVariant,
-                                onSelectVariant = selectVariantWithFeedback,
-                            )
-                        }
-                    }
                     if (copyableContent.isNotBlank()) {
                         CompactMessageAction(
                             icon = if (copied) FeatherIcons.Check else FeatherIcons.MessageCopy,
@@ -446,7 +345,7 @@ internal fun LocalMessageRow(
                         },
                     )
                     // 创作是独立的明确入口；正文长按继续保留原生选词能力。
-                    onCreateMedia?.takeIf { (!chatMode || actionsExpanded) && !streaming && copyableContent.isNotBlank() }?.let { create ->
+                    onCreateMedia?.takeIf { !streaming && copyableContent.isNotBlank() }?.let { create ->
                         SyButton(
                             text = stringResource(R.string.fluid_message_create),
                             icon = FeatherIcons.Sparkles,
@@ -457,7 +356,7 @@ internal fun LocalMessageRow(
                         )
                     }
                     // Shared anchored menu for both long press and the visible overflow.
-                    if (secondaryActions.isNotEmpty() && (!chatMode || actionsExpanded)) {
+                    if (secondaryActions.isNotEmpty()) {
                         Box {
                             CompactMessageAction(
                                 icon = FeatherIcons.MoreVertical,
@@ -565,33 +464,16 @@ private fun LocalAssistantMessageContent(
     message: LocalHarnessMessage,
     streaming: Boolean,
     workspacePath: String,
-    groupMode: Boolean,
-    chatMode: Boolean,
 ) {
-    var firstText = true
     localVisibleAssistantBlocks(message).forEach { block ->
         when (block) {
             is LocalMessageBlock.Text -> {
-                val text = if (groupMode && firstText) {
-                    groupMessageVisibleContent(message)
-                } else {
-                    block.text
-                }
-                firstText = false
-                val (innerThought, body) = if (chatMode) extractLocalCharacterThought(text, streaming) else null to text
-                if (innerThought != null) {
-                    Text(
-                        text = stringResource(R.string.local_character_inner_thought) + " · " + innerThought,
-                        style = SyType.small13.withReadingWeight().copy(fontFamily = SyType.contentFont),
-                        color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
-                    )
-                }
+                val body = block.text
                 if (body.isNotBlank()) {
                     SelectionContainer {
                         MarkdownText(
                             body,
-                            bodyStyle = if (chatMode) SyType.chatBody else SyType.workBody,
-                            preserveSoftLineBreaks = chatMode,
+                        bodyStyle = SyType.workBody,
                             streaming = streaming,
                         )
                     }
@@ -709,7 +591,7 @@ private fun LocalTranscriptUnknown(block: LocalMessageBlock.Unknown) {
 }
 
 @Composable
-private fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: String) {
+internal fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: String) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val context = LocalContext.current
     val localFile = remember(workspacePath, file.relativePath) {
@@ -766,34 +648,6 @@ private fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: Str
             }
         }
     }
-}
-
-@Composable
-private fun MessageVariantControls(
-    messageId: String,
-    branchInfo: LocalChatBranchInfo?,
-    enabled: Boolean,
-    onSelectVariant: (String, Int) -> Unit,
-) {
-    val info = branchInfo ?: return
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    CompactMessageAction(
-        icon = FeatherIcons.ArrowLeft,
-        contentDescription = stringResource(R.string.local_previous_variant),
-        onClick = { onSelectVariant(messageId, info.index - 1) },
-        enabled = enabled && info.hasPrevious,
-    )
-    Text(
-        text = stringResource(R.string.local_variant_position, info.index + 1, info.count),
-        style = SyType.caption11.withReadingWeight(),
-        color = colors.textTertiary,
-    )
-    CompactMessageAction(
-        icon = FeatherIcons.ChevronRight,
-        contentDescription = stringResource(R.string.local_next_variant),
-        onClick = { onSelectVariant(messageId, info.index + 1) },
-        enabled = enabled && info.hasNext,
-    )
 }
 
 @Composable

@@ -1,6 +1,8 @@
 # Agent 工具执行与故障恢复指南
 
-本文对应当前 Android Harness 的工具调用契约。所有模型和智能体优先通过**工具自己的描述、参数与真实执行回执**确定下一步；本页提供用户、开发者和调试工具可共同复查的示例。实际权限、审批、状态与验证由工具执行器判断。
+普通回复不调用工具。以下示例适用于明确发起且本轮已开放工具的任务。先看工具描述、真实参数和回执；发现工具不等于已连接、已授权或调用成功。
+
+[本轮动作](../app/src/main/java/com/labteto/dshmobile/local/agent/LocalForegroundAction.kt)决定工具使用资格，[工具表](../app/src/main/java/com/labteto/dshmobile/local/tools/LocalToolSchemaProjection.kt)决定模型能看到的入口。参数、只读范围、审批和系统权限仍由实际执行链检查。
 
 ## 1. 工具编排：直接引用真实返回正文
 
@@ -20,7 +22,7 @@
 }
 ```
 
-`check` 和 `next` 仅为演示步骤；调用时替换成当前工具表中存在的真实工具及其参数。
+`check` 和 `next` 是演示用名称；调用时替换为已注册工具和真实参数。`approved` 只是演示如何判断前一步的业务结果，不是审批回执，不能代替授权。
 
 - 返回 JSON 对象：按实际字段写 `path`，支持 `approved`、`$.file.path`、`items[0].name`；`equals` 保持真实 JSON 类型（布尔值、数值、字符串）。
 - 返回普通文本（如 `ready`）：省略 `path`，直接以 `{"step":1,"equals":"ready"}` 比较整个结果。

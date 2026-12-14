@@ -13,6 +13,117 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutomationExecutionSafetyTest {
+    @Test fun liveManualAndApprovalCannotLeakIntoEditedOrPausedGenerations() {
+        val dir = Files.createTempDirectory("automation-owner-edit").toFile()
+        try {
+            val file = dir.resolve("tasks.json")
+            val store = AutomationStore(file, json)
+            val source = store.upsert(AutomationTask(
+                id = "a", prompt = "task", createdAt = 1L, nextRunAt = 10L,
+                workSessionId = "s", scheduleGeneration = 4L,
+            )).admitted
+            for (occupied in listOf(
+                source.copy(activeManualRunId = "queued"),
+                source.copy(activeManualRunId = "active", activeManualStartedAt = 2L, activeExecutionId = "x"),
+                source.copy(pendingApproval = AutomationPendingApproval("x", 4L, "s", 1L, true, "review")),
+                source.copy(status = AutomationStatus.BLOCKED),
+                source.copy(status = AutomationStatus.RUNNING, activeExecutionId = "x"),
+            )) {
+                store.update("a") { occupied }
+                assertNull(store.updateSchedule("a", 4L) { it.copy(prompt = "new") })
+                assertNull(store.updateSchedule("a", 4L) { it.copy(status = AutomationStatus.PAUSED) })
+                assertEquals(occupied, AutomationStore(file, json).get("a"))
+            }
+            store.update("a") { source }
+            assertEquals(source, store.updateSchedule("a", 4L) { it })
+            val paused = requireNotNull(store.updateSchedule("a", 4L) { it.copy(status = AutomationStatus.PAUSED) })
+            assertEquals(5L, paused.scheduleGeneration)
+            val resumed = requireNotNull(store.updateSchedule("a", 5L, AutomationStatus.PAUSED) {
+                it.copy(status = AutomationStatus.SCHEDULED)
+            })
+            assertEquals(6L, resumed.scheduleGeneration)
+            assertNull(store.updateSchedule("a", 5L, AutomationStatus.PAUSED) { error("stale resume") })
+            assertNull(store.updateSchedule("a", 4L) { error("stale edit") })
+            assertNull(store.claimAndSubmitManualRun("a", 4L, "old") { error("stale run") })
+            assertFalse(store.removeIfGeneration("a", 5L))
+            assertEquals(resumed, AutomationStore(file, json).get("a"))
+        } finally { dir.deleteRecursively() }
+    }
+
+
+    @Test fun finalizedFailureReleasesOnlyTheReviewedBlockAndPreservesTheOriginalSchedule() {
+        val grant = AutomationPendingApproval("execution", 7L, "s", 17L, true, "review")
+        val running = AutomationTask(
+            id = "t", prompt = "work", createdAt = 1L, nextRunAt = 42L,
+            recurringMinutes = 30L, scheduleGeneration = 7L, workSessionId = "s",
+            activeManualRunId = "work-a", activeManualStartedAt = 2L, activeExecutionId = "execution",
+            pendingApproval = grant,
+        )
+        fun end(task: AutomationTask, seq: Long? = 17L, session: String = "s") =
+            task.failedRunSnapshot(true, session, seq, AutomationStatus.FAILED, 12L)
+        assertEquals(grant, end(running, null).pendingApproval)
+        assertEquals(grant, end(running, 16L).pendingApproval)
+        assertEquals(grant, end(running, session = "other").reviewableApproval)
+        assertEquals("s", end(running, session = "other").workSessionId)
+        assertEquals("new", end(running.copy(pendingApproval = null), session = "new").workSessionId)
+        assertEquals(grant, end(running.copy(activeExecutionId = "other")).pendingApproval)
+        val manual = end(running)
+        assertNull(manual.pendingApproval)
+        assertNull(manual.activeManualRunId)
+        assertNull(manual.activeExecutionId)
+        assertEquals(42L, manual.nextRunAt)
+        assertEquals(AutomationStatus.SCHEDULED, manual.status)
+        val blocked = running.copy(status = AutomationStatus.BLOCKED, pendingApproval = grant.copy(manual = false))
+        assertEquals(AutomationStatus.BLOCKED, end(blocked, null).status)
+        assertEquals(AutomationStatus.FAILED, end(blocked.copy(recurringMinutes = null)).status)
+        val periodic = end(blocked)
+        assertEquals(AutomationStatus.SCHEDULED, periodic.status)
+        assertNull(periodic.pendingApproval)
+        assertTrue(periodic.nextRunAt > 42L)
+    }
+
+    @Test fun manualApprovalRetainsItsOriginalPlanAcrossRestartAndRejectsStaleReceipt() {
+        val dir = Files.createTempDirectory("automation-review").toFile()
+        try {
+            val file = dir.resolve("tasks.json")
+            val store = AutomationStore(file, json)
+            val source = store.upsert(AutomationTask(
+                id = "t", prompt = "work", createdAt = 1L, nextRunAt = 42L,
+                recurringMinutes = 30L, scheduleGeneration = 7L, workSessionId = "s",
+            )).admitted
+            val claimed = source.copy(activeManualRunId = "worker", activeManualStartedAt = 1L,
+                activeExecutionId = "execution")
+            val pending = requireNotNull(claimed.approvalAfterBlock(true, "s", 17L, "review"))
+            assertTrue(pending.manual)
+            assertFalse(requireNotNull(claimed.approvalAfterBlock(false, "s", 17L, "review")).manual)
+            assertNull(claimed.approvalAfterBlock(true, "s", null, "non-approval"))
+            store.update("t") { it.copy(pendingApproval = pending) }
+            val reopened = AutomationStore(file, json)
+            val task = requireNotNull(reopened.get("t"))
+            assertEquals(pending, task.reviewableApproval)
+            assertEquals(AutomationStatus.SCHEDULED, task.status)
+            assertEquals(42L, task.nextRunAt)
+            assertNull(task.copy(scheduleGeneration = 8L).reviewableApproval)
+            assertNull(task.copy(workSessionId = "other").reviewableApproval)
+            assertNull(reopened.claimAndSubmitManualRun("t", 7L, "ordinary") { error("no replay") })
+            assertNull(reopened.claimAndSubmitManualRun("t", 7L, "stale", pending.copy(blockedSequence = 16L)) {
+                error("stale approval")
+            })
+            assertEquals("queued", reopened.claimAndSubmitManualRun("t", 7L, "approved", pending) { "queued" })
+            assertEquals(42L, reopened.get("t")?.nextRunAt)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun sameGenerationAndClockStillRequireTheCapturedExecution() {
+        val task = AutomationTask(
+            id = "task", prompt = "same", createdAt = 1L, nextRunAt = 2L, scheduleGeneration = 3L,
+            status = AutomationStatus.RUNNING, lastRunAt = 5L, activeExecutionId = "new",
+        )
+        assertFalse(ownsAutomationSettlement(task, 3L, 5L, false, executionId = "old"))
+        assertFalse(ownsAutomationSettlement(task, 3L, 5L, false))
+        assertTrue(ownsAutomationSettlement(task, 3L, 5L, false, executionId = "new"))
+    }
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     @Test
@@ -278,90 +389,5 @@ class AutomationExecutionSafetyTest {
         } finally {
             dir.deleteRecursively()
         }
-    }
-
-    @Test
-    fun interactionPolicyUpdatePreservesScheduleAndWaitingState() {
-        val original = AutomationTask(
-            id = "policy-chat",
-            prompt = "继续互动",
-            createdAt = 1L,
-            nextRunAt = 9_999L,
-            recurringMinutes = 120L,
-            scheduleType = AutomationScheduleType.INTERVAL,
-            scheduleGeneration = 7L,
-            mode = AutomationMode.CHAT,
-            targetSessionId = "session-a",
-            status = AutomationStatus.WAITING_USER,
-            quietHoursEnabled = false,
-            proactiveMinGapMinutes = 360L,
-            proactiveMaxUnanswered = 3,
-            notify = true,
-        )
-
-        val updated = original.withChatInteractionPolicy(
-            quietHoursEnabled = true,
-            quietStartHour = 23,
-            quietStartMinute = 30,
-            quietEndHour = 8,
-            quietEndMinute = 15,
-            proactiveMinGapMinutes = 720L,
-            proactiveMaxUnanswered = 2,
-            notify = false,
-        )
-
-        assertEquals(9_999L, updated.nextRunAt)
-        assertEquals(7L, updated.scheduleGeneration)
-        assertEquals(AutomationStatus.WAITING_USER, updated.status)
-        assertEquals(AutomationScheduleType.INTERVAL, updated.scheduleType)
-        assertEquals(120L, updated.recurringMinutes)
-        assertEquals(true, updated.quietHoursEnabled)
-        assertEquals(23, updated.quietStartHour)
-        assertEquals(30, updated.quietStartMinute)
-        assertEquals(8, updated.quietEndHour)
-        assertEquals(15, updated.quietEndMinute)
-        assertEquals(720L, updated.proactiveMinGapMinutes)
-        assertEquals(2, updated.proactiveMaxUnanswered)
-        assertEquals(false, updated.notify)
-    }
-
-    @Test
-    fun userActivityRescheduleUsesActivityTimeInsteadOfOldWaitingSnapshot() {
-        val task = AutomationTask(
-            id = "chat-a",
-            prompt = "继续互动",
-            createdAt = 1L,
-            nextRunAt = 2L,
-            recurringMinutes = 60L,
-            scheduleType = AutomationScheduleType.INTERVAL,
-            mode = AutomationMode.CHAT,
-            targetSessionId = "session-a",
-            status = AutomationStatus.WAITING_USER,
-        )
-        val userMessageAt = 10_000L
-
-        assertEquals(
-            3_610_000L,
-            nextAutomationRunAfterUserActivity(task, userMessageAt),
-        )
-    }
-    @Test
-    fun intervalAfterReplyStartsFromActualActivity() {
-        val task = AutomationTask(
-            id = "anchored-chat", prompt = "继续互动", createdAt = 1L, nextRunAt = 2L,
-            recurringMinutes = 60L, scheduleType = AutomationScheduleType.INTERVAL,
-            mode = AutomationMode.CHAT, targetSessionId = "session-a", status = AutomationStatus.WAITING_USER,
-        )
-        assertEquals(10_800_100L, nextAutomationRunAfterUserActivity(task, 7_200_100L))
-    }
-
-    @Test
-    fun silenceScheduleRestartsItsDelayFromActualUserActivity() {
-        val task = AutomationTask(
-            id = "silence-chat", prompt = "继续互动", createdAt = 1L, nextRunAt = 2L,
-            silenceMinutes = 60L, scheduleType = AutomationScheduleType.SILENCE,
-            mode = AutomationMode.CHAT, targetSessionId = "session-a", status = AutomationStatus.WAITING_USER,
-        )
-        assertEquals(3_610_000L, nextAutomationRunAfterUserActivity(task, 10_000L))
     }
 }

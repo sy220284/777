@@ -1,23 +1,60 @@
 package com.labteto.dshmobile.local
 
-import java.util.concurrent.atomic.AtomicReference
-import com.labteto.dshmobile.local.session.LocalSessionDomainModeCommand
+import kotlinx.coroutines.CompletableDeferred
 
-/** Latest tap wins across the mode tabs and conversation history. */
-internal sealed interface LocalSessionNavigationRequest {
-    data class Mode(val value: LocalUsageMode) : LocalSessionNavigationRequest
-    data class Session(val id: String) : LocalSessionNavigationRequest
-    data class ChatDomain(val command: LocalSessionDomainModeCommand) : LocalSessionNavigationRequest
+/** A preview tracks one tap. Equal session IDs must never stand in for one another. */
+internal data class LocalSessionNavigationRequest(
+    val id: String,
+    val settled: CompletableDeferred<Unit>? = null,
+) {
+    fun settlePreview() { settled?.complete(Unit) }
 }
 
-internal class LocalSessionNavigationInbox {
-    private val latest = AtomicReference<LocalSessionNavigationRequest?>(null)
-    fun offer(request: LocalSessionNavigationRequest) { latest.set(request) }
-    fun take(): LocalSessionNavigationRequest? = latest.getAndSet(null)
-    /** Non-consuming hint: a new tap supersedes an in-flight, not-yet-activated target. */
-    fun hasPending(): Boolean = latest.get() != null
-    fun clear() { latest.set(null) }
+/** One requested destination, retained through restore. Never perform IO or callbacks under lock. */
+internal class LocalSessionNavigationInbox(private val foregroundLock: Any) {
+    private var latest: LocalSessionNavigationRequest? = null
+    private var pending = false
+
+    fun offer(request: LocalSessionNavigationRequest) {
+        val discarded = synchronized(foregroundLock) {
+            val prior = latest.takeIf { pending }
+            latest = request
+            pending = true
+            prior
+        }
+        discarded?.settlePreview()
+    }
+
+    fun take(): LocalSessionNavigationRequest? = synchronized(foregroundLock) {
+        if (!pending) return@synchronized null
+        pending = false
+        latest
+    }
+
+    // Offer and the final foreground rebind must have the same linearization point.
+    // Session IDs are not tickets: a second tap on B also invalidates the earlier B.
+    fun isCurrent(request: LocalSessionNavigationRequest): Boolean =
+        synchronized(foregroundLock) { latest === request && !pending }
+
+    fun hasPending(): Boolean = synchronized(foregroundLock) { pending }
+
+    fun clear() {
+        val discarded = synchronized(foregroundLock) {
+            val prior = latest
+            latest = null
+            pending = false
+            prior
+        }
+        discarded?.settlePreview()
+    }
+
     fun offerIfEmpty(request: LocalSessionNavigationRequest) {
-        latest.compareAndSet(null, request)
+        synchronized(foregroundLock) {
+            if (!pending && latest === request) {
+                pending = true
+                return
+            }
+        }
+        request.settlePreview()
     }
 }

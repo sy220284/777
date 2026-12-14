@@ -4,10 +4,6 @@ import kotlinx.coroutines.flow.Flow
 
 const val UI_CONTRACT_VERSION = 1
 
-/** Conversation kind is part of an owner-issued identity: Chat and Work never share queue authority. */
-@kotlinx.serialization.Serializable
-enum class UiConversationMode { CHAT, WORK }
-
 /** Opaque owner-issued activation identity; UI cannot derive execution authority from this value. */
 @kotlinx.serialization.Serializable
 data class UiSessionIdentity(
@@ -16,7 +12,6 @@ data class UiSessionIdentity(
     val contextGeneration: Long,
     val profileId: String?,
     val projectId: String?,
-    val mode: UiConversationMode = UiConversationMode.CHAT,
 ) {
     init { require(sessionId.isNotBlank() && activationId.isNotBlank()) }
 }
@@ -92,36 +87,6 @@ data class UiMessageSnapshot(val id: String, val role: UiMessageRole, val text: 
     val tool: UiMessageToolState? = null,
     val blocks: List<UiMessageContentBlock> = emptyList())
 
-/** Chat-owned read-only group facts; there is no implicit group administration command. */
-data class UiChatGroupSummary(val memberNames: List<String>)
-
-data class ChatSceneSnapshot(
-    val identity: UiSessionIdentity?,
-    val status: UiSceneStatus,
-    val phase: UiExecutionPhase,
-    val messages: List<UiMessageSnapshot>,
-    val queuedInputCount: Int,
-    val send: UiActionAvailability,
-    val error: String?,
-    val group: UiChatGroupSummary? = null,
-    val livePreview: UiStreamingReplyPreview? = null,
-)
-
-sealed interface ChatUiCommand {
-    data class SendMessage(val identity: UiSessionIdentity, val text: String, val attachments: List<com.labteto.dshmobile.local.attachment.LocalImportedAttachment>) : ChatUiCommand
-    data class SelectVariant(val identity: UiSessionIdentity, val messageId: String, val targetIndex: Int) : ChatUiCommand
-    data class EditUserMessage(val identity: UiSessionIdentity, val messageId: String, val replacement: String) : ChatUiCommand
-    data class RegenerateReply(val identity: UiSessionIdentity, val messageId: String) : ChatUiCommand
-    data class Stop(val identity: UiSessionIdentity) : ChatUiCommand
-    data class SendText(val identity: UiSessionIdentity, val text: String) : ChatUiCommand
-}
-
-interface ChatUiPort {
-    val snapshots: Flow<ChatSceneSnapshot>
-    fun snapshot(): ChatSceneSnapshot
-    fun submit(command: ChatUiCommand): UiCommandReceipt
-}
-
 /** An approval is an existing owner-issued waiter, never a model-created permission. */
 enum class UiApprovalImpact { LOW, MEDIUM, HIGH, CRITICAL }
 data class UiApprovalSnapshot(
@@ -151,7 +116,13 @@ data class WorkConversationSceneSnapshot(
 sealed interface WorkConversationUiCommand {
     /** Null is an explicit cancellation answer, not an empty affirmative response. */
     data class AnswerQuestion(val identity: UiSessionIdentity, val pendingId: String, val answer: String?) : WorkConversationUiCommand
-    data class SendMessage(val identity: UiSessionIdentity, val text: String, val attachments: List<com.labteto.dshmobile.local.attachment.LocalImportedAttachment>) : WorkConversationUiCommand
+    data class SendMessage(
+        val identity: UiSessionIdentity,
+        val text: String,
+        val attachments: List<com.labteto.dshmobile.local.attachment.LocalImportedAttachment>,
+        /** Explicit per-message action from the composer. No text, session or preference can opt in. */
+        val explicitTask: Boolean = false,
+    ) : WorkConversationUiCommand
     data class EditUserMessage(val identity: UiSessionIdentity, val messageId: String, val replacement: String) : WorkConversationUiCommand
     data class RegenerateReply(val identity: UiSessionIdentity, val messageId: String) : WorkConversationUiCommand
     data class SendWithTeam(val identity: UiSessionIdentity, val text: String, val attachments: List<com.labteto.dshmobile.local.attachment.LocalImportedAttachment>) : WorkConversationUiCommand
@@ -165,23 +136,29 @@ sealed interface WorkConversationUiCommand {
 }
 
 /** One active session's user-queued input, never an internal continuation or tool payload. */
-data class UiQueuedUserInput(val id: String, val preview: String)
+data class UiQueuedUserInput(val id: String, val preview: String, val editRevision: String)
 data class UiQueuedUserSnapshot(
     val identity: UiSessionIdentity?,
     val inputs: List<UiQueuedUserInput>,
 )
 
 /** Queue operations have owner identity checks and durable admission; UI receives only receipts. */
-/** Queue commands are admitted by the existing Chat/Work owner under its session lock. */
+/** Queue commands are admitted by the existing conversation owner under its session lock. */
 sealed interface UiQueuedUserCommand {
-    data class Edit(val identity: UiSessionIdentity, val messageId: String, val text: String) : UiQueuedUserCommand
+    /** Capture identity and revision when the editor opens, not when the draft is submitted. */
+    data class Edit(
+        val identity: UiSessionIdentity,
+        val messageId: String,
+        val expectedRevision: String,
+        val text: String,
+    ) : UiQueuedUserCommand
     data class Remove(val identity: UiSessionIdentity, val messageId: String) : UiQueuedUserCommand
     data class Reorder(val identity: UiSessionIdentity, val orderedIds: List<String>) : UiQueuedUserCommand
 }
 
 interface UiQueuedUserPort {
     fun snapshot(): UiQueuedUserSnapshot
-    fun edit(identity: UiSessionIdentity, messageId: String, replacement: String): UiCommandReceipt
+    fun edit(command: UiQueuedUserCommand.Edit): UiCommandReceipt
     fun remove(identity: UiSessionIdentity, messageId: String): UiCommandReceipt
     fun reorder(identity: UiSessionIdentity, orderedIds: List<String>): UiCommandReceipt
 }

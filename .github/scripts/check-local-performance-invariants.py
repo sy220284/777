@@ -33,7 +33,6 @@ TOOL_EXECUTION_COORDINATOR = ROOT / "app/src/main/java/com/labteto/dshmobile/loc
 AGENT_RUN_COORDINATOR = ROOT / "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalAgentRunCoordinator.kt"
 SESSION_RUNTIME_REGISTRY = ROOT / "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalSessionRuntimeRegistry.kt"
 AUTOMATION_RUNTIME = ROOT / "app/src/main/java/com/labteto/dshmobile/local/automation/LocalAutomationRuntime.kt"
-CHAT_AUTOMATION_PORT = ROOT / "app/src/main/java/com/labteto/dshmobile/local/chat/LocalChatAutomationExecutionPort.kt"
 WORK_AUTOMATION_PORT = ROOT / "app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkAutomationExecutionPort.kt"
 AUTOMATION_WORKER = ROOT / "app/src/main/java/com/labteto/dshmobile/automation/HarnessAutomationWorker.kt"
 EXECUTION_STATUS = ROOT / "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalExecutionStatus.kt"
@@ -235,7 +234,6 @@ tool_execution_coordinator = strip_comments(read(TOOL_EXECUTION_COORDINATOR))
 agent_run_coordinator = strip_comments(read(AGENT_RUN_COORDINATOR))
 session_runtime_registry = strip_comments(read(SESSION_RUNTIME_REGISTRY))
 automation_runtime = strip_comments(read(AUTOMATION_RUNTIME))
-chat_automation_port = strip_comments(read(CHAT_AUTOMATION_PORT))
 work_automation_port = strip_comments(read(WORK_AUTOMATION_PORT))
 automation_worker = strip_comments(read(AUTOMATION_WORKER))
 execution_status = strip_comments(read(EXECUTION_STATUS))
@@ -259,24 +257,10 @@ for relative in (
 foreground_sources = merge_sources(chat_sources, work_sources, root_execution_sources)
 recovery_sources = merge_sources(work_sources, session_sources, runtime_sources, root_execution_sources)
 
-# Historical Chat data may still be decoded at compatibility/persistence boundaries. Active
-# execution must use the current Chat context projection during a live turn.
-active_chat_context_sources = {
-    path: source
-    for path, source in merge_sources(chat_sources, root_execution_sources).items()
-    if path.endswith((
-        "LocalChatDirectTurnExecutor.kt",
-        "LocalChatContextRefreshCoordinator.kt",
-        "LocalGroupChatTurnExecutor.kt",
-        "LocalChatTurnCoordinator.kt",
-        "LocalChatReplyCoordinator.kt",
-    ))
-}
-active_chat_context_sources.update({
-    path: source
-    for path, source in automation_sources.items()
-    if path.endswith("LocalAutomationChatCoordinator.kt")
-})
+# Historical codecs may still parse old records, never inside live execution.
+active_execution_sources = merge_sources(work_sources, root_execution_sources, automation_sources)
+work_execution = strip_comments(read(ROOT / "app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkAgentTurnExecutor.kt"))
+model_runtime = strip_comments(read(ROOT / "app/src/main/java/com/labteto/dshmobile/local/model/LocalAgentModelRequestRuntime.kt"))
 
 hot_sources = merge_sources(
     foreground_sources,
@@ -468,17 +452,42 @@ for required_resource_contract in (
         violations.append(
             "LocalRuntimeStateStore lost shared resource ownership: " + required_resource_contract
         )
-if "runtimeStateStore.withModelRequestResource(block)" not in automation_runtime:
-    violations.append(
-        "Automation model requests must acquire MODEL_REQUEST through shared Runtime ownership"
-    )
+if "scheduler.withResource(HarnessResourceKind.MODEL_REQUEST" not in model_runtime:
+    violations.append("Shared model execution must own the MODEL_REQUEST lease")
+
+if not (0 <= automation_worker.find("preflightTask.isReadOnlyArchive")
+        < automation_worker.find("task.isReadOnlyArchive")
+        < automation_worker.find("runtime.prepareWorkSession(")
+        < automation_worker.find("runtime.runWork(")):
+    violations.append("Archived automation must be rejected before session preparation and execution")
+
+for path, source in work_sources.items():
+    if path.endswith(("LocalWorkAutomationSession.kt", "LocalWorkAutomationExecutionCoordinator.kt")):
+        if ".isArchivedRecord()" not in source:
+            violations.append(f"{path} must reject both CHAT and historical GROUP identities")
+
+for expected in (
+    "val action = binding.activeAction",
+    "val runPolicy = action.policy",
+    "val canExecute = runPolicy.allowToolExecution",
+    "withTools = canExecute",
+    "allowMutation = runPolicy.allowToolExecution",
+    "if (canExecute) workModelHistoryRuntime.claimTaskSteering(binding, action)",
+    "check(canExecute || reply.toolCalls.isEmpty())",
+    "if (!canExecute) return@AgentToolExecutor ",
+    "if (!canExecute) return@AgentToolBatchExecutor ",
+):
+    if expected not in work_execution:
+        violations.append("Per-turn execution contract lost: " + expected)
+for forbidden in ("allowMutation = true", "withTools = true", ".drainCommitted(", "localAgentRunPolicy("):
+    if forbidden in work_execution:
+        violations.append("Per-turn execution bypass: " + forbidden)
 
 for terminal_status in ("DELIVERED", "SKIPPED", "BLOCKED", "CANCELLED", "FAILED"):
     if terminal_status not in execution_status:
         violations.append("shared execution status lost terminal state: " + terminal_status)
 
 for port_name, source in (
-    ("Chat Automation execution Port", chat_automation_port),
     ("Work Automation execution Port", work_automation_port),
 ):
     if "val status:" not in source:
@@ -608,7 +617,7 @@ for forbidden_fallback in (
         )
 
 # Compatibility Chat-context decoding stays outside active/proactive execution paths.
-for path, source in active_chat_context_sources.items():
+for path, source in active_execution_sources.items():
     if "withLegacyFallback" in source:
         violations.append(
             f"{path} uses compatibility Chat context fallback inside active execution"
@@ -667,7 +676,7 @@ if "--self-test" in sys.argv:
     assert not frozen_model_route_contract(model_stage_ok.replace("surface = fixed", "surface = mutableSurface"))
     model_external_ok = """suspend fun complete(profile: Profile?): Reply {
         val frozen = freezeLocalModelRequestConfiguration(
-            selection = LocalModelRequestSelection(sessionId, id, model, baseUrl, usageMode),
+            selection = LocalModelRequestSelection(sessionId, id, model, baseUrl),
             profile = profile,
         )
         val fixed = frozen.surface

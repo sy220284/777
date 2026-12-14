@@ -66,5 +66,37 @@ class CiSelectChecksTest(unittest.TestCase):
             tool.select_checks([])
 
 
+    def test_presentation_and_contract_each_own_ui_and_market(self):
+        for path in ("local/presentation/LocalSettingsRuntime.kt", "uicontract/SettingsUiPort.kt"):
+            with self.subTest(path=path):
+                self.assertEqual(tool.select_checks(["app/src/main/java/com/labteto/dshmobile/" + path]),
+                                 {"ui": True, "market": True, "migration": False})
+
+    def test_storage_ownership_beyond_session_package_and_mixed_paths(self):
+        for path in ("DshApplication.kt", "local/runtime/LocalRuntimeKernel.kt",
+                     "local/runtime/LocalHarnessStartup.kt", "local/LocalSessionDeletionComposition.kt",
+                     "local/model/LocalMediaStudioBackupSnapshot.kt", "local/model/LocalMediaDatabase.kt",
+                     "local/attachment/SqliteLocalAssetCatalog.kt"):
+            with self.subTest(path=path):
+                result = tool.select_checks(["app/src/main/java/com/labteto/dshmobile/" + path,
+                                             "app/src/main/java/com/labteto/dshmobile/uicontract/Port.kt"])
+                self.assertTrue(all(result.values()))
+
+    def test_runtime_tools_and_version_witnesses_activate_device_tests(self):
+        for path in ("tools/runtime/prepare-termux-git.sh", "tools/runtime/prepare-termux-python.sh",
+                     "app/src/androidTest/java/com/labteto/dshmobile/local/BundledRuntimeVersionAssertions.kt"):
+            self.assertTrue(tool.select_checks([path])["ui"])
+
+    def test_renames_preserve_source_owner_and_destination(self):
+        from unittest.mock import patch
+        with patch.dict(tool.os.environ, {"GITHUB_EVENT_NAME": "pull_request",
+                                         "CI_BASE_SHA": "a"*40, "CI_HEAD_SHA": "b"*40}):
+            raw = (b"app/src/main/java/com/labteto/dshmobile/local/session/Old.kt\0"
+                   b"app/src/main/java/com/labteto/dshmobile/uicontract/New.kt\0")
+            with patch.object(tool.subprocess, "check_output", return_value=raw) as diff:
+                self.assertTrue(all(tool.select_checks(tool.changed_files()).values()))
+                self.assertIn("--no-renames", diff.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,12 +30,12 @@ class LocalInteractionCoordinatorTest {
             this.approval = approval
             if (failApprovalPublish) throw IllegalStateException("UI projection failed")
         }
-        override fun clearPendingApproval(callId: String) { if (approval?.callId == callId) approval = null }
+        override fun clearPendingApproval(requestId: String) { if (approval?.requestId == requestId) approval = null }
         override fun setPendingQuestion(question: LocalQuestion?) {
             this.question = question
             if (failQuestionPublish) throw IllegalStateException("UI projection failed")
         }
-        override fun clearPendingQuestion(callId: String) { if (question?.callId == callId) question = null }
+        override fun clearPendingQuestion(requestId: String) { if (question?.requestId == requestId) question = null }
         override fun clearPendingInteractions() { approval = null; question = null }
         override fun deviceApprovalLeaseEnabled(): Boolean = deviceLease
         override fun setDeviceApprovalLease(enabled: Boolean) { deviceLease = enabled }
@@ -93,6 +93,20 @@ class LocalInteractionCoordinatorTest {
         assertTrue(coordinator.answerApprovalFromUi(
             requireNotNull(coordinator.pendingApprovalForUi()?.requestId), true))
         assertTrue(replacement.await())
+    }
+
+    @Test fun lateQuestionCleanupDoesNotClearAnotherWaiterWithTheSameCallId() = runTest {
+        val state = TestState()
+        val coordinator = LocalInteractionCoordinator(state)
+        val pending = LocalQuestion("reused", "第一问")
+        val first = async { coordinator.awaitQuestion(pending) }
+        runCurrent()
+        val issued = requireNotNull(state.question?.requestId)
+        assertTrue(coordinator.answerQuestionFromUi(issued, "first"))
+        val replacement = pending.copy(question = "下一问", requestId = "separate-waiter")
+        state.question = replacement
+        assertEquals("first", first.await())
+        assertEquals(replacement, state.question)
     }
 
     @Test fun reusedQuestionCallIdDoesNotReuseUiAnswerAuthority() = runTest {
@@ -153,8 +167,9 @@ class LocalInteractionCoordinatorTest {
         runCurrent()
 
         assertEquals("approval-1", state.approval?.callId)
-        assertFalse(coordinator.answerApproval("stale-id", true))
-        assertTrue(coordinator.answerApproval("approval-1", true))
+        assertFalse(coordinator.answerApprovalFromUi("stale-id", true))
+        assertFalse(coordinator.answerApprovalFromUi("approval-1", true))
+        assertTrue(coordinator.answerApprovalFromUi(requireNotNull(state.approval?.requestId), true))
         assertTrue(result.await())
         assertNull(state.approval)
     }
@@ -180,12 +195,12 @@ class LocalInteractionCoordinatorTest {
         assertEquals("first", state.approval?.callId)
         assertNull(state.question)
 
-        assertTrue(coordinator.answerApproval("first", true))
+        assertTrue(coordinator.answerApprovalFromUi(requireNotNull(state.approval?.requestId), true))
         assertTrue(approval.await())
         runCurrent()
 
         assertEquals("second", state.question?.callId)
-        assertTrue(coordinator.answerQuestion("second", "继续"))
+        assertTrue(coordinator.answerQuestionFromUi(requireNotNull(state.question?.requestId), "继续"))
         assertEquals("继续", question.await())
         assertNull(state.question)
     }
@@ -231,7 +246,7 @@ class LocalInteractionCoordinatorTest {
         }
         runCurrent()
 
-        assertTrue(coordinator.cancelQuestion("question-1"))
+        assertTrue(coordinator.answerQuestionFromUi(requireNotNull(state.question?.requestId), null))
         assertEquals(LOCAL_QUESTION_CANCELLED_RESPONSE, question.await())
         assertNull(state.question)
     }
@@ -252,6 +267,7 @@ class LocalInteractionCoordinatorTest {
             )
         }
         runCurrent()
+        val priorId = requireNotNull(state.approval?.requestId)
         coordinator.cancelAll()
         assertFalse(old.await())
 
@@ -269,8 +285,8 @@ class LocalInteractionCoordinatorTest {
         runCurrent()
 
         assertEquals("replacement", state.approval?.callId)
-        assertFalse(coordinator.answerApproval("old", true))
-        assertTrue(coordinator.answerApproval("replacement", true))
+        assertFalse(coordinator.answerApprovalFromUi(priorId, true))
+        assertTrue(coordinator.answerApprovalFromUi(requireNotNull(state.approval?.requestId), true))
         assertTrue(replacement.await())
         assertNull(state.approval)
     }

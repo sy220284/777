@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.claimTaskSteering
 import com.labteto.dshmobile.local.agent.modelMessageForAgentInput
 import com.labteto.dshmobile.harness.session.ModelHistoryCheckpointCodec
 import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
@@ -92,30 +94,31 @@ internal class LocalWorkModelHistoryRuntime @Inject constructor(
         persist(binding)
     }
 
-    internal suspend fun drainPendingInputs(binding: LocalWorkRunBinding) {
+    internal suspend fun claimTaskSteering(binding: LocalWorkRunBinding, action: LocalForegroundAction) {
         val pending = binding.runHandle.pendingInputs
-        val queued = pending.drainCommitted { inputs ->
-            binding.eventLog.append(
-                LOCAL_AGENT_INBOX_EVENT_TYPE,
-                encodeLocalAgentInboxEvent(
-                    action = "claimed",
-                    pending = emptyList(),
-                    affected = inputs,
-                    modelMessages = inputs.map { input -> modelMessageForAgentInput(input) },
-                ),
-            )
-        }
-        if (queued.isEmpty()) return
-
         val history = binding.runHandle.modelHistory
-        queued.forEach { input ->
+        var claimed = false
+        while (true) {
+            val input = pending.claimTaskSteering(action) { next, remaining ->
+                binding.eventLog.append(
+                    LOCAL_AGENT_INBOX_EVENT_TYPE,
+                    encodeLocalAgentInboxEvent(
+                        action = "claimed",
+                        pending = remaining,
+                        affected = listOf(next),
+                        modelMessages = listOf(modelMessageForAgentInput(next)),
+                    ),
+                )
+            } ?: break
+            claimed = true
             history.append(modelMessageForAgentInput(input))
-            if (input.kind == com.labteto.dshmobile.harness.agent.QueuedAgentInputKind.USER) workMemory.captureAutoMemoryDirective(
+            if (input.memoryInput.isNotBlank()) workMemory.captureAutoMemoryDirective(
                 text = input.memoryInput,
                 sourceMessageId = input.id,
                 binding = binding,
             )
         }
+        if (!claimed) return
         binding.state.update { current ->
             current.copy(
                 kernel = current.kernel.copy(queuedInputCount = pending.size()),

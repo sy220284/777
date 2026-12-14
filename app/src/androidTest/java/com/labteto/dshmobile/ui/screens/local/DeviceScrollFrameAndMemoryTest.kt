@@ -80,9 +80,9 @@ class DeviceScrollFrameAndMemoryTest {
                         items(rows, key = { it.id }) { row ->
                             if (chat) {
                                 LocalMessageRow(
-                                    message = row, chatMode = true, groupMode = false,
-                                    canEdit = false, canRegenerate = false, canSelectVariant = false,
-                                    branchInfo = null, onEdit = {}, onSelectVariant = { _, _ -> false },
+                                    message = row,
+                                    canEdit = false, canRegenerate = false,
+                                    onEdit = {},
                                     onRegenerate = { false },
                                 )
                             } else {

@@ -13,6 +13,10 @@ import com.labteto.dshmobile.local.work.LocalAgentTeamMemberUiState
 import com.labteto.dshmobile.local.work.LocalAgentTeamTaskUiState
 import com.labteto.dshmobile.local.work.LocalAgentTeamUiState
 import com.labteto.dshmobile.local.work.LocalAgentChildUiState
+import com.labteto.dshmobile.uicontract.UiCommandReceipt
+import com.labteto.dshmobile.uicontract.UiCommandRejection
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
+import com.labteto.dshmobile.uicontract.UiWorkTeamResult
 import com.labteto.dshmobile.uicontract.UiWorkAgentOperation
 import com.labteto.dshmobile.ui.theme.DshTheme
 import org.junit.Assert.assertEquals
@@ -21,6 +25,8 @@ import org.junit.Test
 
 class LocalAgentTeamUiRegressionTest {
     @get:Rule val compose = createComposeRule()
+    private val identity = UiSessionIdentity("session", "activation", 0, null, null)
+    private fun output(text: String) = UiWorkTeamResult(UiCommandReceipt.Accepted, text)
 
     @Test
     fun standaloneChildUsesTheExistingCollaborationSheetAndUnifiedCommand() {
@@ -28,10 +34,11 @@ class LocalAgentTeamUiRegressionTest {
         compose.setContent {
             DshTheme {
                 LocalAgentTeamSheet(
+                    identity = identity,
                     team = LocalAgentTeamUiState(standaloneAgents = listOf(
                         LocalAgentChildUiState("child-1", "检索助手", "running", true, canMessage = true),
                     )),
-                    onMemberOutput = { "" },
+                    onMemberOutput = { output("") },
                     onSendMemberMessage = { _, _ -> LocalWorkUiActionResult(true, "已发送") },
                     onStopMember = { LocalWorkUiActionResult(true, "已停止") },
                     onStopAll = { LocalWorkUiActionResult(true, "已停止") },
@@ -67,7 +74,8 @@ class LocalAgentTeamUiRegressionTest {
         compose.setContent {
             DshTheme {
                 LocalAgentTeamSheet(
-                    team = team.value, onMemberOutput = { "" },
+                    identity = identity,
+                    team = team.value, onMemberOutput = { output("") },
                     onSendMemberMessage = { _, _ -> LocalWorkUiActionResult(true, "已投递") },
                     onStopMember = { LocalWorkUiActionResult(true, "已停止") },
                     onStopAll = { LocalWorkUiActionResult(true, "已停止") },
@@ -120,8 +128,9 @@ class LocalAgentTeamUiRegressionTest {
         compose.setContent {
             DshTheme {
                 LocalAgentTeamSheet(
+                    identity = identity,
                     team = LocalAgentTeamUiState(members = listOf(member())),
-                    onMemberOutput = { "" },
+                    onMemberOutput = { output("") },
                     onSendMemberMessage = { _, _ -> LocalWorkUiActionResult(true, "已发送") },
                     onStopMember = { LocalWorkUiActionResult(true, "已停止") },
                     onStopAll = { LocalWorkUiActionResult(true, "已停止") },
@@ -169,7 +178,7 @@ class LocalAgentTeamUiRegressionTest {
             team = LocalAgentTeamUiState(members = listOf(member())),
             readOutput = {
                 if (attempts.incrementAndGet() == 1) error("private-path")
-                "恢复后的输出"
+                output("恢复后的输出")
             },
         )
         compose.onNodeWithText("核验助手", substring = false).performScrollTo().performClick()
@@ -181,6 +190,32 @@ class LocalAgentTeamUiRegressionTest {
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("恢复后的输出").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test
+    fun completedMemberRetriesTypedFailuresWithoutShowingAnErrorAsOutput() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        setSheet(
+            team = LocalAgentTeamUiState(members = listOf(member())),
+            readOutput = { key ->
+                assertEquals(TeamOutputKey(identity, "member", "job"), key)
+                when (attempts.incrementAndGet()) {
+                    1 -> UiWorkTeamResult(UiCommandReceipt.Failed("unavailable"), "not-output")
+                    2 -> UiWorkTeamResult(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), "not-output")
+                    else -> output("重试成功")
+                }
+            },
+        )
+        compose.onNodeWithText("核验助手").performScrollTo().performClick()
+        repeat(2) { index ->
+            compose.waitUntil(5_000) {
+                attempts.get() >= index + 1 && compose.onAllNodesWithText("重试").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("not-output").assertDoesNotExist()
+            compose.onNodeWithText("重试").performScrollTo().performClick()
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("重试成功").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("重试").assertDoesNotExist()
     }
 
     @Test
@@ -212,11 +247,12 @@ class LocalAgentTeamUiRegressionTest {
         team: LocalAgentTeamUiState,
         output: String = "",
         onLeadFollowup: (String) -> Unit = {},
-        readOutput: (String) -> String = { output },
+        readOutput: TeamOutputReader = { output(output) },
     ) {
         compose.setContent {
             DshTheme {
                 LocalAgentTeamSheet(
+                    identity = identity,
                     team = team, onMemberOutput = readOutput,
                     onSendMemberMessage = { _, _ -> LocalWorkUiActionResult(true, "已投递") },
                     onStopMember = { LocalWorkUiActionResult(true, "已停止") },

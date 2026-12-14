@@ -37,4 +37,15 @@ class SettingsSearchTest {
         assertEquals(settingsPageEntries.size, settingsPageEntries.map { it.destination }.distinct().size)
         assertEquals(settingsSearchEntries.size, settingsSearchEntries.map { it.id }.distinct().size)
     }
+    @Test fun removedPreferencesAreNotSearchableAndRealDestinationsStillResolve() {
+        fun matching(query: String) = searchSettingsEntries(query, settingsSearchEntries) { "" }
+            .map { it.destination }.toSet()
+        assertTrue(matching("亲密互动").isEmpty())
+        assertTrue(matching("文风").isEmpty())
+        assertTrue(matching("intimacy").isEmpty())
+        assertEquals(setOf(SettingsDestination.SESSION_STORAGE), matching("备份"))
+        assertEquals(setOf(SettingsDestination.MODELS), matching("API Key"))
+        assertEquals(setOf(SettingsDestination.PERMISSIONS), matching("设备授权"))
+        assertEquals(setOf(SettingsDestination.MODEL_PERFORMANCE), matching("温度"))
+    }
 }

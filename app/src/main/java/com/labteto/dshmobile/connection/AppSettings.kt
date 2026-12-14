@@ -14,7 +14,6 @@ data class AppSettings(
     val notifyJobResults: Boolean = true,
     val notifyJobFailures: Boolean = true,
     val notifyNeedsAction: Boolean = true,
-    val notifyChatMessages: Boolean = true,
     /** Applies to non-urgent results/chat alerts only, never failures or approvals. */
     val notificationQuietHoursEnabled: Boolean = false,
     val notificationQuietStartMinute: Int = 23 * 60,

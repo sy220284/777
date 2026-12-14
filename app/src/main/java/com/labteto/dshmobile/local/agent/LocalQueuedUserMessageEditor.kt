@@ -8,6 +8,7 @@ import com.labteto.dshmobile.harness.agent.AgentInputQueue
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
+import com.labteto.dshmobile.local.model.replaceLocalUserModelMessageText
 import com.labteto.dshmobile.local.runtime.LOCAL_TRANSCRIPT_RUNTIME_WINDOW_MESSAGES
 import com.labteto.dshmobile.local.send.prepareLocalSend
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
@@ -18,7 +19,9 @@ import com.labteto.dshmobile.local.session.LocalTranscriptRuntimeIndex
 import com.labteto.dshmobile.local.session.buildLocalTranscriptRuntimeIndex
 import com.labteto.dshmobile.local.session.encodeQueuedUserTranscriptDelta
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Queue and visible timeline are committed in one EventLog record while queue CAS owns admission. */
 
@@ -40,11 +43,10 @@ internal class LocalQueuedUserMessageEditor(
     private val eventLog: LocalSessionEventLog,
     private val queue: AgentInputQueue,
 ) {
-    fun edit(messageId: String, newText: String): LocalQueuedUserTimelineUpdate? {
+    fun edit(queued: QueuedAgentInput, newText: String): LocalQueuedUserTimelineUpdate? {
+        val messageId = queued.id
         require(messageId.isNotBlank()) { "排队消息编号不能为空" }
-        val queued = queue.snapshot().firstOrNull {
-            it.id == messageId && it.kind == QueuedAgentInputKind.USER
-        } ?: return null
+        if (queued.kind != QueuedAgentInputKind.USER || queue.snapshot().none { it === queued }) return null
         val beforeSequence = eventLog.latestSequence()
         val timeline = LocalSessionTranscriptPager(eventLog).all()
         val index = timeline.indexOfFirst { it.id == messageId && it.role == "user" }
@@ -71,12 +73,28 @@ internal class LocalQueuedUserMessageEditor(
         require(original.content != prepared.visibleContent || queued.content != prepared.content) {
             "排队消息内容未发生变化"
         }
+        // A text edit cannot change how this exact input was admitted. Keep its private action,
+        // other envelope metadata and any original rich attachment references. Do not parse
+        // replacement text as a new steering directive or infer permissions from the session.
+        val envelope = queued.modelMessage
+        require(envelope == null || envelope["role"] == JsonPrimitive("user")) {
+            "排队消息的原始身份无法核实，已停止改写"
+        }
+        val editedModelMessage = when {
+            envelope == null -> prepared.modelMessage
+            envelope["content"] is JsonArray -> replaceLocalUserModelMessageText(envelope, prepared.content)
+            else -> JsonObject(envelope + prepared.modelMessage)
+        }
         val revised = queued.copy(
             content = prepared.content,
             memoryInput = prepared.memoryInput,
-            modelMessage = prepared.modelMessage,
+            modelMessage = editedModelMessage,
         )
-        val replacement = original.copy(content = prepared.visibleContent, blocks = prepared.blocks)
+        val replacement = original.copy(
+            content = prepared.visibleContent,
+            blocks = prepared.blocks.filterIsInstance<LocalMessageBlock.Text>() +
+                original.blocks.filterNot { it is LocalMessageBlock.Text },
+        )
         val messages = timeline.toMutableList().apply { set(index, replacement) }
         val updatedIndex = buildLocalTranscriptRuntimeIndex(messages)
         var eventSequence: Long? = null

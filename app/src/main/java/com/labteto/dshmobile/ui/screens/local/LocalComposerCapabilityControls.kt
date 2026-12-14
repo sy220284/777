@@ -27,9 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.model.LocalModelProfile
-import com.labteto.dshmobile.local.model.LocalEffectiveModelContracts
 import com.labteto.dshmobile.local.presentation.LocalModelPerformanceControls
 import com.labteto.dshmobile.local.presentation.LocalReasoningControls
 import com.labteto.dshmobile.local.presentation.LocalReasoningUiMode
@@ -73,14 +71,13 @@ private fun reasoningModeLabel(mode: LocalReasoningUiMode, needsBasicReasoning: 
 @Composable
 internal fun LocalComposerCapabilityActions(
     profile: LocalModelProfile?,
-    usageMode: LocalUsageMode,
+    withTools: Boolean = false,
     reasoningMode: LocalReasoningUiMode,
     temperatureLevel: Int = 2,
     temperaturePosition: Int? = null,
     temperatureEnabled: Boolean = true,
     temperatureSaveFailed: Boolean = false,
     temperatureSaving: Boolean = false,
-    temperatureGroupChat: Boolean = false,
     onTemperatureLevelChange: (Int) -> Unit = {},
     running: Boolean,
     showLabels: Boolean,
@@ -90,8 +87,8 @@ internal fun LocalComposerCapabilityActions(
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val limits = LocalModelPerformanceControls.state.collectAsStateWithLifecycle().value
-    val modes = LocalReasoningControls.availableModes(profile, usageMode, limits.reasoningCeiling)
-    val basicReasoning = LocalReasoningControls.requiresBasicReasoning(profile, usageMode)
+    val modes = LocalReasoningControls.availableModes(profile, withTools, limits.reasoningCeiling)
+    val basicReasoning = LocalReasoningControls.requiresBasicReasoning(profile, withTools)
     Box {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SyComposerAction(
@@ -126,14 +123,13 @@ internal fun LocalComposerCapabilityActions(
                 LocalComposerCapabilityPanel(
                     panel = panel,
                     profile = profile,
-                    usageMode = usageMode,
+                    withTools = withTools,
                     reasoningMode = reasoningMode,
                     temperatureLevel = temperatureLevel,
                     temperaturePosition = temperaturePosition,
                     temperatureEnabled = temperatureEnabled,
                     temperatureSaveFailed = temperatureSaveFailed,
                     temperatureSaving = temperatureSaving,
-                    temperatureGroupChat = temperatureGroupChat,
                     onTemperatureLevelChange = onTemperatureLevelChange,
                     onReasoningModeChange = onReasoningModeChange,
                 )
@@ -146,7 +142,7 @@ internal fun LocalComposerCapabilityActions(
 internal fun LocalComposerCapabilityPanel(
     panel: String,
     profile: LocalModelProfile?,
-    usageMode: LocalUsageMode,
+    withTools: Boolean = false,
     reasoningMode: LocalReasoningUiMode,
     onReasoningModeChange: (LocalReasoningUiMode) -> Unit,
     temperatureLevel: Int = 2,
@@ -154,13 +150,12 @@ internal fun LocalComposerCapabilityPanel(
     temperatureEnabled: Boolean = true,
     temperatureSaveFailed: Boolean = false,
     temperatureSaving: Boolean = false,
-    temperatureGroupChat: Boolean = false,
     onTemperatureLevelChange: (Int) -> Unit = {},
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val limits = LocalModelPerformanceControls.state.collectAsStateWithLifecycle().value
-    val modes = LocalReasoningControls.availableModes(profile, usageMode, limits.reasoningCeiling)
-    val basicReasoning = LocalReasoningControls.requiresBasicReasoning(profile, usageMode)
+    val modes = LocalReasoningControls.availableModes(profile, withTools, limits.reasoningCeiling)
+    val basicReasoning = LocalReasoningControls.requiresBasicReasoning(profile, withTools)
     val effectiveMode = LocalReasoningControls.effectiveMode(reasoningMode, modes, basicReasoning)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
@@ -175,7 +170,7 @@ internal fun LocalComposerCapabilityPanel(
                 Text(stringResource(R.string.local_composer_reasoning_unsupported),
                     style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
             } else {
-                var chosen by remember(profile?.id, usageMode, reasoningMode, modes) {
+                var chosen by remember(profile?.id, withTools, reasoningMode, modes) {
                     mutableFloatStateOf(modes.indexOf(effectiveMode).toFloat())
                 }
                 val tick = rememberHapticTickFeedback(modes.indexOf(effectiveMode))
@@ -216,9 +211,10 @@ internal fun LocalComposerCapabilityPanel(
                 style = SyType.std14Strong.withReadingWeight(),
                 color = colors.text,
             )
-            val range = profile?.let {
-                LocalEffectiveModelContracts.forProfile(it).temperature
-            }
+            val sampling = localConversationTemperatureUi(
+                profile, fast = effectiveMode == LocalReasoningUiMode.FAST, withTools = withTools,
+            )
+            val range = sampling.range
             // Mirror LocalModelGateway: explicit LOW/DEEP/MAX never transmit temperature;
             // DeepSeek also needs thinking explicitly disabled for sampling to take effect.
             val thinkingBlocksSampling =
@@ -226,8 +222,7 @@ internal fun LocalComposerCapabilityPanel(
                     LocalReasoningUiMode.LOW,
                     LocalReasoningUiMode.DEEP,
                     LocalReasoningUiMode.MAX,
-                ) || (range?.requiresDisabledThinking == true &&
-                    effectiveMode != LocalReasoningUiMode.FAST)
+                ) || !sampling.tuningAvailable
             if (range == null) {
                 Text(
                     stringResource(R.string.local_composer_temperature_unavailable),
@@ -238,28 +233,23 @@ internal fun LocalComposerCapabilityPanel(
                 val maxTemperatureLevel = LocalModelPerformanceControls.temperatureStopLimit(range)
                 val selectedLevel = temperatureLevel.coerceIn(0, maxTemperatureLevel)
                 var temperatureSelection by remember(
-                    profile?.id, usageMode, selectedLevel, temperaturePosition, temperatureSaveFailed,
+                    profile?.id, withTools, selectedLevel, temperaturePosition, temperatureSaveFailed,
                 ) {
                     mutableFloatStateOf(selectedLevel.toFloat())
                 }
                 var temperatureInteracted by remember(
-                    profile?.id, usageMode, selectedLevel, temperaturePosition, temperatureSaveFailed,
+                    profile?.id, withTools, selectedLevel, temperaturePosition, temperatureSaveFailed,
                 ) { androidx.compose.runtime.mutableStateOf(false) }
                 val temperatureTick = rememberHapticTickFeedback(selectedLevel)
                 val temperatureText = stringResource(R.string.local_composer_temperature_title)
-                // A persona may have a fine 0..100 value between composer detents.
-                // Show that actual value until the user touches this five-stop slider.
-                // Display the precise persona position until this slider is touched. Keeping
-                // the local in-progress selection while saving/running avoids jumping back to
-                // the last persisted value before the save result arrives.
-                val sliderPosition = if (
-                    usageMode == LocalUsageMode.CHAT && !temperatureInteracted && temperaturePosition != null
-                ) temperaturePosition.coerceIn(0, 100) / 25f
-                else temperatureSelection
+                // Show a supplied fine position until the user selects a new detent.
+                val sliderPosition = if (!temperatureInteracted && temperaturePosition != null) {
+                    temperaturePosition.coerceIn(0, 100) / 25f
+                } else temperatureSelection
                 val boundedPosition = sliderPosition.coerceIn(0f, maxTemperatureLevel.toFloat())
                 val visiblePosition = (boundedPosition * 25).roundToInt().coerceIn(0, 100)
                 val temperatureSample = LocalModelPerformanceControls.visibleTemperature(range.at(visiblePosition))
-                val temperatureState = if (range.omitAtChatDefault && visiblePosition == 50) {
+                val temperatureState = if (range.omitAtChatDefault && visiblePosition == range.defaultPosition) {
                     stringResource(R.string.local_composer_temperature_provider_default, temperatureSample)
                 } else {
                     stringResource(R.string.local_composer_temperature_value, temperatureSample)
@@ -291,32 +281,23 @@ internal fun LocalComposerCapabilityPanel(
                     steps = (maxTemperatureLevel - 1).coerceAtLeast(0),
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(
-                        if (usageMode == LocalUsageMode.CHAT)
-                            R.string.local_composer_temperature_chat_low
-                        else R.string.local_composer_temperature_work_low,
-                    ), style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+                    Text(stringResource(R.string.local_composer_temperature_work_low),
+                        style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
                     Text(stringResource(R.string.local_composer_temperature_natural),
                         style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
-                    Text(stringResource(
-                        if (usageMode == LocalUsageMode.CHAT)
-                            R.string.local_composer_temperature_chat_high
-                        else R.string.local_composer_temperature_work_high,
-                    ), style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+                    Text(stringResource(R.string.local_composer_temperature_work_high),
+                        style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
                 }
-                if (temperatureSaveFailed && usageMode == LocalUsageMode.CHAT) {
+                if (temperatureSaveFailed) {
                     Text(stringResource(R.string.local_composer_temperature_save_failed),
                         style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
                 }
                 if (thinkingBlocksSampling) {
                     Text(stringResource(R.string.local_composer_temperature_thinking),
                         style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
-                } else if (!temperatureEnabled && usageMode == LocalUsageMode.CHAT) {
-                    val hint = when {
-                        temperatureGroupChat -> R.string.local_composer_temperature_group_hint
-                        temperatureSaving -> R.string.local_composer_temperature_saving
-                        else -> R.string.local_composer_temperature_busy
-                    }
+                } else if (!temperatureEnabled) {
+                    val hint = if (temperatureSaving) R.string.local_composer_temperature_saving
+                        else R.string.local_composer_temperature_busy
                     Text(stringResource(hint),
                         style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
                 }

@@ -57,33 +57,34 @@ internal fun projectLocalTranscriptRuntimeIndexTail(
         .filter { event -> event.sequence > sequenceExclusive }
         .sortedBy(LocalSessionEventLog.Event::sequence)
         .forEach { event ->
-            val delta = decodeQueuedUserTranscriptDelta(event)
-            if (delta != null) {
-                val encoded = event.data["transcript_index"]
-                    ?: error("持久消息变更缺少会话索引")
-                current = Json.decodeFromJsonElement(LocalTranscriptRuntimeIndex.serializer(), encoded)
-                return@forEach
-            }
-            val decoded = decodeTranscriptMessages(event.data) ?: return@forEach
-            if (event.type == "chat/active-transcript" || event.type == "work/active-transcript" ||
-                (event.type == LOCAL_AGENT_INBOX_EVENT_TYPE &&
-                    (event.data["action"] as? JsonPrimitive)?.contentOrNull == LOCAL_QUEUED_USER_TIMELINE_ACTION)
-            ) {
-                current = buildLocalTranscriptRuntimeIndex(decoded)
-                return@forEach
-            }
-            if (decoded.isEmpty()) return@forEach
-            val replaced = if (event.type == "assistant/message") {
-                (event.data["replaces"] as? JsonPrimitive)?.contentOrNull
+            if (decodeQueuedUserTranscriptDelta(event) != null) {
+                current = queuedTranscriptIndex(event)
             } else {
-                null
+                val decoded = decodeTranscriptMessages(event.data) ?: return@forEach
+                current = projectDecodedTranscriptIndex(current, event, decoded)
             }
-            if (replaced != null && current.totalMessageCount > 0L) {
-                current = current.copy(totalMessageCount = current.totalMessageCount - 1L)
-            }
-            current = appendLocalTranscriptRuntimeIndex(current, decoded)
         }
     return current
+}
+
+internal fun queuedTranscriptIndex(event: LocalSessionEventLog.Event): LocalTranscriptRuntimeIndex {
+    val encoded = event.data["transcript_index"] ?: error("持久消息变更缺少会话索引")
+    return Json.decodeFromJsonElement(LocalTranscriptRuntimeIndex.serializer(), encoded)
+}
+
+internal fun projectDecodedTranscriptIndex(
+    current: LocalTranscriptRuntimeIndex,
+    event: LocalSessionEventLog.Event,
+    decoded: List<LocalHarnessMessage>,
+): LocalTranscriptRuntimeIndex {
+    if (event.isActiveTranscriptBoundary()) return buildLocalTranscriptRuntimeIndex(decoded)
+    if (decoded.isEmpty()) return current
+    val replaced = event.type == "assistant/message" &&
+        (event.data["replaces"] as? JsonPrimitive)?.contentOrNull != null
+    val base = if (replaced && current.totalMessageCount > 0L) {
+        current.copy(totalMessageCount = current.totalMessageCount - 1L)
+    } else current
+    return appendLocalTranscriptRuntimeIndex(base, decoded)
 }
 
 internal fun appendLocalTranscriptRuntimeIndex(

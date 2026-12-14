@@ -270,7 +270,7 @@ internal fun queueWorkGoalProgressFollowUp(
         goalId = requireNotNull(goal).id,
         goalRevision = goal.revision,
     )
-    val input = resume.toQueueInput()
+    val input = resume.toQueueInput(binding.activeAction)
     val accepted = binding.runHandle.pendingInputs.offerIfEmpty(input) {
         binding.eventLog.append(
             LOCAL_AGENT_INBOX_EVENT_TYPE,

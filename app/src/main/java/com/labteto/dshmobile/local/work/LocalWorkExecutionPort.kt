@@ -11,6 +11,7 @@ internal data class LocalWorkExecutionRequest(
     val targetSessionId: String? = null,
     val timeoutMillis: Long = 5 * 60_000L,
     val recoverInterrupted: Boolean = false,
+    val automationTrigger: com.labteto.dshmobile.local.runtime.LocalAutomationTrigger? = null,
 )
 
 internal data class LocalWorkExecutionResult(
@@ -18,6 +19,7 @@ internal data class LocalWorkExecutionResult(
     val output: String,
     val status: LocalWorkExecutionStatus,
     val detail: String? = null,
+    val approvalBlockSequence: Long? = null,
 )
 
 /**
@@ -32,11 +34,26 @@ internal interface LocalWorkExecutionPort {
         attachments: List<LocalImportedAttachment> = emptyList(),
     ): LocalSendResult
 
+    /** Only a dedicated, explicit task action may request the tool-capable turn. */
+    fun sendTask(
+        text: String,
+        attachments: List<LocalImportedAttachment> = emptyList(),
+    ): LocalSendResult = LocalSendResult.rejected(com.labteto.dshmobile.local.send.LocalSendRejectReason.QUEUE_UNAVAILABLE)
+
     fun sendWithTeam(
         text: String,
         attachments: List<LocalImportedAttachment> = emptyList(),
     ): LocalSendResult = send(text, attachments)
 
+    /** Only an unconsumed queued user item is eligible. Never fall back to rewriting history. */
+    fun editQueuedUserInput(
+        messageId: String,
+        expectedRevision: String,
+        replacement: String,
+    ): com.labteto.dshmobile.local.session.LocalUserMessageEditResult =
+        com.labteto.dshmobile.local.session.LocalUserMessageEditResult.UNAVAILABLE
+
+    /** Explicit historical rewrite and resend, not an inbox operation. */
     fun editAndResendUserMessage(
         messageId: String,
         replacement: String,

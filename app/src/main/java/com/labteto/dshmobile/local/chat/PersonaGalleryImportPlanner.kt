@@ -46,12 +46,13 @@ internal object PersonaGalleryImportPlanner {
         }.singleOrNull()
         val entryId = matched?.id ?: "gallery-${UUID.randomUUID()}"
         val mergedEntry = if (matched != null) {
+            val revision = nextGalleryRevision(matched.updatedAt, now)
             matched.copy(
                 persona = mergePersonaProfiles(matched.persona, importedPersona)
-                    .copy(id = entryId, updatedAt = now),
+                    .copy(id = entryId, updatedAt = revision),
                 groupChatState = mergeChatState(matched.groupChatState, source.groupChatState),
                 stories = mergeGalleryStoryLists(matched.stories, importedStories),
-                updatedAt = now,
+                updatedAt = revision,
             )
         } else {
             PersonaGalleryEntry(

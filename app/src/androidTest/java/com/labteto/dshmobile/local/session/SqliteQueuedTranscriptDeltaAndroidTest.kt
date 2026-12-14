@@ -56,12 +56,11 @@ class SqliteQueuedTranscriptDeltaAndroidTest {
             SqliteSessionEventDatabase(context, Json, name).use { db ->
                 withLog(db) { log ->
                     assertEquals(listOf(replacement, initial.last()), LocalSessionTranscriptPager(log).all())
-                    assertEquals(listOf(replacement, initial.last()), projectSessionTranscriptTail(
-                        emptyList(), log.visibleTranscriptEventsAfter(-1L), -1L,
-                    ).messages)
-                    assertEquals(index, projectLocalTranscriptRuntimeIndexTail(
-                        LocalTranscriptRuntimeIndex(), log.visibleTranscriptEventsAfter(-1L), -1L,
-                    ))
+                    val replayed = log.replayTranscriptWindow(
+                        log.replayHead(), -1L, emptyList(), LocalTranscriptRuntimeIndex(), 40,
+                    )
+                    assertEquals(listOf(replacement, initial.last()), replayed.window)
+                    assertEquals(index, replayed.index)
                 }
             }
         } finally {

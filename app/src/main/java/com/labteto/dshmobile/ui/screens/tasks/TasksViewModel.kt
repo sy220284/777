@@ -5,13 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.automation.AutomationScheduleType
 import com.labteto.dshmobile.automation.AutomationTask
-import com.labteto.dshmobile.local.presentation.LocalHarnessTaskState
-import com.labteto.dshmobile.local.presentation.LocalTaskRuntime
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.uicontract.AutomationUiCommand
 import com.labteto.dshmobile.uicontract.AutomationUiPort
 import com.labteto.dshmobile.uicontract.AutomationUiReceipt
-import com.labteto.dshmobile.uicontract.UiAutomationInteractionPolicy
 import com.labteto.dshmobile.uicontract.UiAutomationSchedule
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -19,16 +16,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class TasksNotice { CANCELLED, MISSING, RUN_STARTED, RUN_FAILED, PAUSED, RESUMED, OPERATION_FAILED, OPERATION_REJECTED }
+enum class TasksNotice { CANCELLED, MISSING, RUN_STARTED, RUN_FAILED, PAUSED, RESUMED, OPERATION_FAILED, OPERATION_REJECTED, EXPORTED, EXPORT_FAILED }
 enum class TaskManagementAction(val success: TasksNotice) {
     DELETE(TasksNotice.CANCELLED),
     PAUSE(TasksNotice.PAUSED),
@@ -36,16 +31,11 @@ enum class TaskManagementAction(val success: TasksNotice) {
     RUN_NOW(TasksNotice.RUN_STARTED),
     APPROVE(TasksNotice.RUN_STARTED),
 }
-enum class PlannerUiError { SESSION_CHANGED, SAVE_FAILED, PLAN_FAILED }
 internal enum class AutomationCadence { ONCE, DAILY, WEEKLY, MONTHLY, CUSTOM }
 
 data class TasksUiState(
     val tasks: List<AutomationTask> = emptyList(),
     val notice: TasksNotice? = null,
-    val planning: Boolean = false,
-    val plannerError: PlannerUiError? = null,
-    val plannerFailureReason: String? = null,
-    val saveRevision: Long = 0L,
     val busyIds: Set<String> = emptySet(),
     val loading: Boolean = false,
     val listLoadFailed: Boolean = false,
@@ -59,18 +49,11 @@ data class TasksUiState(
 @HiltViewModel
 class TasksViewModel @Inject constructor(
     private val appServer: com.labteto.dshmobile.uicontract.AppServerUiPort,
-    localRuntime: LocalTaskRuntime,
 ) : ViewModel() {
     private val automation: AutomationUiPort get() = appServer.automation
-    val harnessState: StateFlow<LocalHarnessTaskState> = localRuntime.state.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = localRuntime.initialState,
-    )
     private val mutableState = MutableStateFlow(TasksUiState(loading = true))
     val state: StateFlow<TasksUiState> = mutableState.asStateFlow()
     private var observation: Job? = null
-    private val planner = AutomationPlannerUiController(viewModelScope, automation, mutableState)
 
     private var refreshingSnapshot = false
 
@@ -98,14 +81,25 @@ class TasksViewModel @Inject constructor(
         observeTasks()
     }
 
-    fun cancel(id: String) = manage(id, TaskManagementAction.DELETE) { AutomationUiCommand.Delete(id) }
-    fun pause(id: String) = manage(id, TaskManagementAction.PAUSE) { AutomationUiCommand.Pause(id) }
-    fun resume(id: String) = manage(id, TaskManagementAction.RESUME) { AutomationUiCommand.Resume(id) }
-    fun runNow(id: String) = manage(id, TaskManagementAction.RUN_NOW) { AutomationUiCommand.RunNow(id) }
-    fun approveBlocked(id: String) = manage(id, TaskManagementAction.APPROVE) {
-        val generation = mutableState.value.tasks.firstOrNull { it.id == id }
-            ?.scheduleGeneration ?: -1L
-        AutomationUiCommand.ApproveBlocked(id, generation)
+    fun cancel(task: AutomationTask) = manage(task.id, TaskManagementAction.DELETE) {
+        AutomationUiCommand.Delete(task.id, task.scheduleGeneration)
+    }
+    fun pause(task: AutomationTask) = manage(task.id, TaskManagementAction.PAUSE) {
+        AutomationUiCommand.Pause(task.id, task.scheduleGeneration)
+    }
+    fun resume(task: AutomationTask) = manage(task.id, TaskManagementAction.RESUME) {
+        AutomationUiCommand.Resume(task.id, task.scheduleGeneration)
+    }
+    fun runNow(task: AutomationTask) = manage(task.id, TaskManagementAction.RUN_NOW) {
+        AutomationUiCommand.RunNow(task.id, task.scheduleGeneration)
+    }
+    fun approveBlocked(task: AutomationTask) {
+        val review = task.reviewableApproval ?: return
+        manage(task.id, TaskManagementAction.APPROVE) {
+            AutomationUiCommand.ApproveBlocked(
+                task.id, task.scheduleGeneration, review.executionId, review.blockedSequence,
+            )
+        }
     }
 
     private fun manage(id: String, action: TaskManagementAction, command: () -> AutomationUiCommand) {
@@ -149,12 +143,27 @@ class TasksViewModel @Inject constructor(
         }
     }
 
-    fun submitChatPlan(input: String, editingTaskId: String? = null) =
-        planner.submitChatPlan(input, editingTaskId)
+    fun exportArchive(id: String, destination: android.net.Uri) {
+        if (id in mutableState.value.busyIds) return
+        mutableState.update { it.copy(busyIds = it.busyIds + id, notice = null) }
+        viewModelScope.launch {
+            try {
+                automation.exportArchive(id, destination)
+                mutableState.update { it.copy(notice = TasksNotice.EXPORTED) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.failure("TaskScheduling", "export_task_history", failure)
+                mutableState.update { it.copy(notice = TasksNotice.EXPORT_FAILED) }
+            } finally {
+                mutableState.update { it.copy(busyIds = it.busyIds - id) }
+            }
+        }
+    }
 
-    /** Work editor sends its complete schedule through the same Feature boundary as Chat. */
     fun saveManualWorkTask(
         editingId: String?,
+        expectedGeneration: Long?,
         prompt: String,
         firstRunAt: Long,
         recurringMinutes: Long?,
@@ -163,10 +172,8 @@ class TasksViewModel @Inject constructor(
         onComplete: (Boolean) -> Unit,
     ) {
         if (mutableState.value.savingEditor) return
-        val expectedGeneration = editingId?.let { id ->
-            mutableState.value.tasks.firstOrNull { it.id == id && it.mode == AutomationMode.WORK }
-                ?.scheduleGeneration
-        }
+        // A refreshed list can already contain a different schedule under this ID.
+        // Only the frame that opened the editor can identify the intended version.
         mutableState.update { it.copy(savingEditor = true, managementFailed = false, managementError = null, failedAction = null) }
         viewModelScope.launch {
             try {
@@ -181,8 +188,9 @@ class TasksViewModel @Inject constructor(
                             notify = notify,
                         )
                         when {
-                            editingId == null -> automation.submit(AutomationUiCommand.Create(null, schedule))
-                            expectedGeneration == null -> AutomationUiReceipt.Rejected(
+                            editingId == null && expectedGeneration == null ->
+                                automation.submit(AutomationUiCommand.Create(null, schedule))
+                            editingId.isNullOrBlank() || expectedGeneration == null -> AutomationUiReceipt.Rejected(
                                 com.labteto.dshmobile.uicontract.UiAutomationRejection.STALE_TASK)
                             else -> automation.submit(AutomationUiCommand.Update(
                                 editingId, expectedGeneration, schedule))
@@ -198,48 +206,6 @@ class TasksViewModel @Inject constructor(
                 onComplete(result.accepted)
             } finally {
                 mutableState.update { it.copy(savingEditor = false) }
-            }
-        }
-    }
-
-    fun saveChatPolicyAsync(
-        task: AutomationTask,
-        quietHoursEnabled: Boolean,
-        quietStartHour: Int,
-        quietStartMinute: Int,
-        quietEndHour: Int,
-        quietEndMinute: Int,
-        proactiveMinGapMinutes: Long,
-        proactiveMaxUnanswered: Int,
-        notify: Boolean,
-        onComplete: (Boolean) -> Unit,
-    ) {
-        if (task.id in mutableState.value.busyIds) return
-        mutableState.update { it.copy(busyIds = it.busyIds + task.id, managementFailed = false, managementError = null, failedAction = null) }
-        viewModelScope.launch {
-            try {
-                val result = runTaskManagementOperation(
-                    operation = {
-                        automation.submit(AutomationUiCommand.UpdatePolicy(
-                            task.id,
-                            task.scheduleGeneration,
-                            UiAutomationInteractionPolicy(
-                                quietHoursEnabled, quietStartHour, quietStartMinute,
-                                quietEndHour, quietEndMinute,
-                                proactiveMinGapMinutes, proactiveMaxUnanswered, notify,
-                            ),
-                        ))
-                    },
-                    readTasks = { automation.snapshot().tasks },
-                )
-                mutableState.update { it.copy(
-                    tasks = result.tasks ?: it.tasks,
-                    managementFailed = result.failed,
-                    managementError = result.failureMessage,
-                ) }
-                onComplete(result.accepted)
-            } finally {
-                mutableState.update { it.copy(busyIds = it.busyIds - task.id) }
             }
         }
     }

@@ -948,11 +948,10 @@ internal fun ToolsScreen(
     val approvalMode by settingsViewModel.approvalMode.collectAsStateWithLifecycle()
     val autoApprovalEnabled = approvalMode == LocalApprovalMode.AUTO
     val pulse = rememberHapticPulse()
-    var confirmAutoApproval by remember { mutableStateOf(false) }
+    val reviewApproval = com.labteto.dshmobile.ui.rememberApprovalPolicyPrompt(settingsViewModel.approvalPolicy)
     val toggleAutoApproval: (Boolean) -> Unit = { enabled ->
         pulse()
-        if (enabled) confirmAutoApproval = true
-        else settingsViewModel.configureApprovalMode(LocalApprovalMode.DEFAULT)
+        reviewApproval(if (enabled) LocalApprovalMode.AUTO else LocalApprovalMode.DEFAULT, null)
     }
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val toast = rememberSyToast()
@@ -1668,34 +1667,6 @@ internal fun ToolsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 icon = SyEntryIcons.Tools,
             )
-            }
-        }
-    }
-
-    if (confirmAutoApproval) {
-        SyDialog(
-            title = stringResource(R.string.cap_center_auto_approval_confirm_title),
-            onDismiss = { confirmAutoApproval = false },
-        ) {
-            Text(
-                stringResource(R.string.cap_center_auto_approval_confirm_body),
-                style = SyType.std14.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                SyButton(
-                    text = stringResource(R.string.common_cancel),
-                    onClick = { confirmAutoApproval = false },
-                    variant = SyButtonVariant.Ghost,
-                )
-                SyButton(
-                    text = stringResource(R.string.cap_center_auto_approval_confirm_action),
-                    onClick = {
-                        confirmAutoApproval = false
-                        settingsViewModel.configureApprovalMode(LocalApprovalMode.AUTO)
-                    },
-                    variant = SyButtonVariant.Danger,
-                )
             }
         }
     }

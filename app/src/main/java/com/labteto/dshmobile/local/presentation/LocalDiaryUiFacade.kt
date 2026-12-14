@@ -27,7 +27,7 @@ class LocalDiaryUiFacade @Inject constructor(
 
     override suspend fun entries(galleryId: String): List<UiDiaryEntry> =
         withContext(Dispatchers.IO) {
-            runtime.chat.diaryEntries(subject(galleryId))
+            runtime.archive.diaryEntries(subject(galleryId))
                 .map { record ->
                     UiDiaryEntry(
                         id = record.id, updatedAt = record.updatedAt,
@@ -54,7 +54,7 @@ class LocalDiaryUiFacade @Inject constructor(
                     unresolvedEcho = request.unresolvedEcho,
                     privateReflection = request.privateReflection,
                 )
-                if (runtime.chat.correctDiaryEntry(
+                if (runtime.archive.correctDiaryEntry(
                     subject(request.galleryId), request.id, request.expectedUpdatedAt, correction
                 )) UiDiaryReceipt.Applied else UiDiaryReceipt.Stale
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -65,7 +65,7 @@ class LocalDiaryUiFacade @Inject constructor(
         galleryId: String, id: String, expectedUpdatedAt: Long,
     ): UiDiaryReceipt = withContext(Dispatchers.IO) {
         try {
-            if (runtime.chat.deactivateDiaryEntry(subject(galleryId), id, expectedUpdatedAt))
+            if (runtime.archive.deactivateDiaryEntry(subject(galleryId), id, expectedUpdatedAt))
                 UiDiaryReceipt.Applied else UiDiaryReceipt.Stale
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { UiDiaryReceipt.Failed(failure.message) }

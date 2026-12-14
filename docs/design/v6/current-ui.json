@@ -1,50 +1,51 @@
 {
   "schema": "777.v6.current-ui/1",
-  "baselineCommit": "5fbfb372096abfd106b5aab4c545473f8a9e9cf1",
-  "asOf": "2026-11-18",
+  "baselineCommit": "124ab5ee7cbc685ab619fb15be0fba0f33e0ac68",
+  "asOf": "2026-12-13",
   "platform": "Android mobile",
-  "sourceOfTruth": "Android Compose main@5fbfb372；能力中心以 PR #950 候选分支为设计投影，设备验收待核",
+  "sourceOfTruth": "Android Compose @124ab5ee (PR #979 candidate); navigation and labels only, not release or native test evidence",
   "routes": [
     {
       "id": "HOME",
       "owner": "SHELL",
-      "label": "聊天／工作",
+      "label": "会话",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalConversationSurface.kt",
       "features": [
-        "CHAT",
         "WORK"
       ],
       "entries": [
-        "顶部菜单",
-        "新会话",
-        "输入框",
-        "加号",
-        "模型／能力",
-        "运行中停止／排队",
-        "审批／提问弹窗",
-        "工作会话菜单：工作记录与交付（历史分页、工具详情、目标步骤与成果版本关联）",
-        "输入区：当前模型与思考档位文字、按键盘可用空间调整"
+        "侧栏菜单与新建会话",
+        "普通发送（无工具）",
+        "执行任务（仅本条）",
+        "团队分派",
+        "拍照／图片／文件／多模态创作（按条件）",
+        "模型与思考档位",
+        "运行中停止／排队／立即调整",
+        "审批／提问",
+        "工作记录与交付",
+        "只读归档：查看、搜索、新建会话（不带入原内容）"
       ]
     },
     {
       "id": "PERSONA_GALLERY",
-      "owner": "CHAT",
-      "label": "人物图集",
+      "owner": "LIBRARY",
+      "label": "人设图集",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/PersonaGalleryOverviewV3.kt",
       "entries": [
-        "人物选择",
-        "人物详情／编辑",
-        "返回会话"
+        "添加／导入／预置",
+        "人物详情、资料管理和导出",
+        "故事信息管理／查看只读来源"
       ]
     },
     {
       "id": "DIARY",
-      "owner": "CHAT",
-      "label": "人物日记",
+      "owner": "LIBRARY",
+      "label": "人物手记",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/CharacterDiaryScreen.kt",
       "entries": [
-        "日记列表",
-        "内容查看"
+        "按人物与日期查阅",
+        "查看经历依据和来源",
+        "校正／停用"
       ]
     },
     {
@@ -62,7 +63,7 @@
     {
       "id": "TASKS",
       "owner": "AUTOMATION",
-      "label": "自动化任务",
+      "label": "定时任务",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/tasks/TasksScreen.kt",
       "entries": [
         "任务列表",
@@ -74,13 +75,13 @@
     {
       "id": "TOOLS",
       "owner": "TOOLS",
-      "label": "工具与技能",
+      "label": "能力中心",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/tools/ToolsScreen.kt",
       "entries": [
-        "能力中心：已添加／发现（默认已添加，发现页先列已安装）",
+        "已添加／发现（默认已添加；发现优先列可添加项目，已有项按需展开）",
         "本机插件、技能、MCP 与 GitHub 连接同页展示",
         "详情、安装、授权、升级与移除沿用原运行时",
-        "无类型分类、用途分类与目录搜索"
+        "按名称、说明与来源本地查找"
       ]
     },
     {
@@ -98,16 +99,15 @@
         "权限",
         "通知",
         "高级诊断",
-        "记忆管理：源数据搜索、类型计数与游标分页"
+        "记忆管理：源数据搜索、类型计数与游标分页",
+        "模型价格与消耗：API 价格、消耗计算、符合条件的 MiniMax 套餐额度"
       ]
     }
   ],
   "settingsDestinations": [
     "ROOT",
     "SEARCH",
-    "SESSION",
     "APPEARANCE",
-    "CHAT",
     "MODELS",
     "MODEL_PERFORMANCE",
     "ACCOUNT",
@@ -128,9 +128,7 @@
   ],
   "drawerActions": [
     "WORKSPACE",
-    "GROUP_CHAT",
     "PERSONA_GALLERY",
-    "PERSONA_GALLERY_CONTINUE",
     "DIARY",
     "TASKS",
     "TOOLS",
@@ -154,11 +152,18 @@
     "ACCOUNT_MODEL_COUNT_BADGE",
     "GALLERY_DIGIT_BADGE",
     "PLUS_SHEET_WHITE_BG",
-    "PLUS_NESTED_BIG_ICON_CARDS"
+    "PLUS_NESTED_BIG_ICON_CARDS",
+    "CHAT_WORK_MODE_SELECTOR",
+    "GROUP_CHAT_CREATE",
+    "CHAT_REPLY_SUGGESTIONS",
+    "GALLERY_START_CONVERSATION",
+    "SESSION_PERSONA_BINDING",
+    "CHAT_SETTINGS",
+    "USAGE_MODE_FILTER"
   ],
   "figma": {
-    "editableSync": "blocked",
-    "reason": "Starter MCP quota exceeded; no canvas write verified"
+    "editableSync": "unverified",
+    "reason": "No current design node or device evidence is bundled"
   },
   "iconInventory": {
     "sourceTotal": 26,
@@ -167,7 +172,7 @@
       "Projects",
       "RunCenter"
     ],
-    "policy": "Retain legacy Kotlin path declarations but exclude the two retired entry icons from active design packaging.",
+    "policy": "24 primary glyphs, not 24 destinations. Retain stable asset keys; supplementary glyphs counted separately.",
     "actionCount": 61,
     "fileThemeVariants": 20,
     "miscDrawableCount": 11,
@@ -181,7 +186,8 @@
     "auditScript": "docs/design/v6/audit-all-icons.py",
     "currentEntryCount": 24,
     "legacyRedrawnCount": 12,
-    "specialCasePolicy": "Notification butterfly, launcher, portrait, and transparent splash are separately validated identity/system assets"
+    "specialCasePolicy": "Notification butterfly, launcher, portrait, and transparent splash are separately validated identity/system assets",
+    "supplementalGlyphs": 3
   },
   "mergedUIFixes": [
     711,
@@ -196,7 +202,7 @@
   ],
   "designVersion": "V6.3",
   "deliveryVersion": "6.3.0",
-  "designStatus": "Merged Compose baseline; Android 16/17 visual and accessibility acceptance pending",
+  "designStatus": "Design projection; native acceptance required on the corresponding Android build.",
   "workingTreeUpgrade": {
     "date": "2026-10-15",
     "baseCommit": "45bb1f54c9fa5136368879d4e80ca2f48f130aff",
@@ -235,7 +241,15 @@
     "numericMetrics": "根据实际数值文字宽度切换单双列，保留完整数值",
     "priceComparison": "按实际字号与标题、数值测量列宽，比较表可横向查看，十进制价格保持单行"
   },
-  "reviewEvidence": {
+  "drawerActionsSource": "LocalFeatureDrawerEntry: registered navigation actions, not a list of buttons",
+  "visibleDrawerShortcuts": [
+    "WORKSPACE",
+    "TASKS",
+    "TOOLS",
+    "PERSONA_GALLERY",
+    "DIARY"
+  ],
+  "historicalReviewEvidence": {
     "lastNativeHead": "f3017b63ab396d6dd0d0554c1b30b68238846c0f",
     "platforms": [
       "Android 16 / API 36",
@@ -245,6 +259,6 @@
     "releaseVersion": "777.397",
     "releaseTourNodes": 13,
     "candidateTourNodes": 12,
-    "finalIncrementVerification": "按用户最新指令仅做源码与差异审阅，未重新编译、构建或设备复验"
+    "finalIncrementVerification": "Historical source review only; no Android result asserted for this source baseline."
   }
 }

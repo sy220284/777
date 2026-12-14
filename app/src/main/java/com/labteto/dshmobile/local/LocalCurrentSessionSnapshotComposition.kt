@@ -1,6 +1,5 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.chat.withChatSessionDomain
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.session.LocalCurrentSessionSnapshotProvider
 import com.labteto.dshmobile.local.session.LocalHarnessSession
@@ -20,17 +19,13 @@ internal class LocalCurrentSessionSnapshotComposition @Inject constructor(
         runtimeWindowMessages: Int,
     ): LocalHarnessSession? {
         val state = runtimeStateStore.state.value
-        if (state.sessionId != expectedSessionId) return null
+        if (state.sessionId != expectedSessionId || state.usageMode != LocalUsageMode.WORK) return null
         return LocalHarnessSession(
             id = expectedSessionId,
             title = state.transcriptIndex.firstUserTitle ?: "新会话",
             updatedAt = state.transcriptIndex.latestCreatedAt.takeIf { it > 0L }
                 ?: System.currentTimeMillis(),
             usageMode = state.usageMode,
-            personaId = state.chat.personaId,
-            galleryId = state.chat.galleryId,
-            galleryStoryId = state.chat.galleryStoryId,
-            gallerySaveSuppressedThrough = state.chat.gallerySaveSuppressedThrough,
             conversationMode = state.conversationMode,
             parentSessionId = state.parentSessionId,
             lineageId = state.lineageId,
@@ -43,6 +38,6 @@ internal class LocalCurrentSessionSnapshotComposition @Inject constructor(
             planMode = state.work.planMode,
             controlProjectedThroughSequence = boundary.controlProjectedThroughSequence,
             transcriptProjectedThroughSequence = boundary.transcriptProjectedThroughSequence,
-        ).withChatSessionDomain(state.chat).withWorkSessionDomain(state.work)
+        ).withWorkSessionDomain(state.work)
     }
 }

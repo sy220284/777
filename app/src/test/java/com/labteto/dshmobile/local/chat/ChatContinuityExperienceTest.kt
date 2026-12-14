@@ -3,8 +3,6 @@ package com.labteto.dshmobile.local.chat
 import com.labteto.dshmobile.local.model.estimateModelTokens
 import java.nio.file.Files
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -58,41 +56,6 @@ class ChatContinuityExperienceTest {
             assertTrue(memory.search("海边", setOf(com.labteto.dshmobile.local.memory.MemoryScope.LINEAGE),
                 null, "new-session").isEmpty())
         } finally { root.deleteRecursively() }
-    }
-
-    @Test fun ordinaryGroupReplyBalancesRotationWithGenuineFollowupsAndDirectAddress() {
-        val a = LocalGroupChatMember("a", "a", "阿青")
-        val b = LocalGroupChatMember("b", "b", "小岚")
-        assertEquals(listOf(a), groupChatResponders("后来呢？", listOf(b, a), "a"))
-        assertEquals(listOf(b), groupChatResponders("你怎么看今天天气", listOf(b, a), "a"))
-        assertEquals(listOf(b), groupChatResponders("@小岚 你怎么看？", listOf(a, b), "a"))
-        assertEquals(2, groupChatResponders("大家一起聊聊", listOf(a, b), "a").size)
-    }
-
-    @Test fun newGroupDoesNotInheritRecentStoryButExistingMemberKeepsGroupState() {
-        val root = Files.createTempDirectory("group-experience").toFile()
-        try {
-            val store = ChatPersonaStore(java.io.File(root, "personas.json"), json)
-            val card = PersonaGalleryEntry("a", PersonaProfile(name = "阿青"),
-                groupChatState = ChatCharacterState(mood = "旧群争执", updatedAt = 1),
-                stories = listOf(PersonaGalleryStory("old", chatState = ChatCharacterState(mood = "旧故事冷战", updatedAt = 2))))
-            val fresh = resolveLocalGroupChatMembers(listOf(card), emptyList(), store).single()
-            assertEquals("自然", fresh.chatState.mood)
-            val previous = fresh.copy(chatState = ChatCharacterState(mood = "这个群的期待"))
-            assertEquals("这个群的期待", resolveLocalGroupChatMembers(listOf(card), listOf(previous), store).single().chatState.mood)
-        } finally { root.deleteRecursively() }
-    }
-
-    @Test fun compressionRetainsActualPromiseAlongsideRequestAndLaterChange() {
-        fun message(role: String, text: String) = buildJsonObject { put("role", role); put("content", text) }
-        val history = listOf(message("system", "人设"), message("user", "明晚陪我去海边好吗？"),
-            message("assistant", "好，明晚八点我陪你去。"), message("user", "改成九点吧"),
-            message("assistant", "那就九点。")) + (1..14).flatMap {
-            listOf(message("user", "话题$it"), message("assistant", "回应$it"))
-        }
-        val compacted = boundedChatRequestHistory(history, recentMessages = 20, compactionBatch = 8).joinToString()
-        assertTrue(compacted.contains("明晚八点我陪你去"))
-        assertTrue(compacted.contains("那就九点"))
     }
 
     @Test fun eventOnlyMemoryDoesNotRequireInventedFeelings() {

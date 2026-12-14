@@ -1,14 +1,10 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.chat.LocalChatExecutionPort
-import com.labteto.dshmobile.local.chat.LocalChatExecutionRequest
-import com.labteto.dshmobile.local.chat.LocalChatExecutionResult
-import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.local.chat.LocalChatBranchNode
-import com.labteto.dshmobile.local.chat.LocalChatBranchState
-import com.labteto.dshmobile.local.chat.chatBranchInfo
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.interaction.LocalApproval
+import com.labteto.dshmobile.ui.screens.local.nativeApprovalButtons
+import com.labteto.dshmobile.ui.screens.local.submitNativeApproval
+import com.labteto.dshmobile.ui.screens.local.submitNativeQuestion
 import com.labteto.dshmobile.local.interaction.LocalInteractionCoordinator
 import com.labteto.dshmobile.local.interaction.LocalInteractionStatePort
 import com.labteto.dshmobile.local.interaction.LocalQuestion
@@ -23,7 +19,6 @@ import com.labteto.dshmobile.local.work.LocalWorkApprovalUiPort
 import com.labteto.dshmobile.local.work.LocalWorkExecutionPort
 import com.labteto.dshmobile.local.work.LocalWorkExecutionRequest
 import com.labteto.dshmobile.local.work.LocalWorkExecutionResult
-import com.labteto.dshmobile.uicontract.ChatUiCommand
 import com.labteto.dshmobile.uicontract.UiCommandReceipt
 import com.labteto.dshmobile.uicontract.UiCommandRejection
 import com.labteto.dshmobile.uicontract.UiSceneStatus
@@ -37,6 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 /** Boundary/admission tests. External model/tool execution and device interaction remain S2 evidence. */
@@ -55,53 +51,23 @@ class LocalConversationUiPortTest {
     }
 
 
-    private class ChatOwner : LocalChatExecutionPort {
-        val sent = mutableListOf<String>()
-        var result = LocalSendResult.Started
-        override fun send(text: String, attachments: List<LocalImportedAttachment>): LocalSendResult {
-            sent += text
-            return result
-        }
-        override fun editAndResendUserMessage(messageId: String, replacement: String): LocalChatUserEditResult {
-            val pos = queued.indexOfFirst { it.id == messageId }
-            if (pos < 0) return LocalChatUserEditResult.MESSAGE_MISSING
-            queued[pos] = queued[pos].copy(text = replacement)
-            return LocalChatUserEditResult.SENT
-        }
-        override fun selectMessageVariant(messageId: String, targetIndex: Int) = false
-        val queued = mutableListOf<com.labteto.dshmobile.local.agent.LocalQueuedUserPreview>()
-        val removedIds = mutableListOf<String>()
-        var latestOrder: List<String>? = null
-        override fun queuedUserInputs() = queued.toList()
-        override fun removeQueuedUserInput(messageId: String): Boolean {
-            removedIds += messageId
-            return queued.removeAll { it.id == messageId }
-        }
-        override fun reorderQueuedUserInputs(orderedIds: List<String>): Boolean {
-            latestOrder = orderedIds
-            if (orderedIds.toSet() != queued.map { it.id }.toSet() ||
-                orderedIds.size != queued.size) return false
-            val previous = queued.associateBy { it.id }
-            queued.clear()
-            queued += orderedIds.map(previous::getValue)
-            return true
-        }
-        override fun regenerateReply(messageId: String) = false
-        override fun retryFailedGroupReply(memberId: String) = false
-        override suspend fun execute(request: LocalChatExecutionRequest): LocalChatExecutionResult = error("unused")
-        override fun cancel(sessionId: String) = false
-        override suspend fun cancelAndJoin(sessionId: String) = false
-    }
     private class WorkOwner : LocalWorkExecutionPort {
         val sent = mutableListOf<String>()
         override fun send(text: String, attachments: List<LocalImportedAttachment>): LocalSendResult {
             sent += text
             return LocalSendResult.Queued
         }
-        override fun editAndResendUserMessage(messageId: String, replacement: String): LocalUserMessageEditResult {
-            val pos = queued.indexOfFirst { it.id == messageId }
+        val tasks = mutableListOf<String>()
+        override fun sendTask(text: String, attachments: List<LocalImportedAttachment>): LocalSendResult {
+            tasks += text
+            return LocalSendResult.Started
+        }
+        override fun editAndResendUserMessage(messageId: String, replacement: String): LocalUserMessageEditResult =
+            error("A queue edit must never enter the history owner")
+        override fun editQueuedUserInput(messageId: String, expectedRevision: String, replacement: String): LocalUserMessageEditResult {
+            val pos = queued.indexOfFirst { it.id == messageId && it.editRevision == expectedRevision }
             if (pos < 0) return LocalUserMessageEditResult.MESSAGE_MISSING
-            queued[pos] = queued[pos].copy(text = replacement)
+            queued[pos] = queued[pos].copy(text = replacement, editRevision = "next")
             return LocalUserMessageEditResult.SENT
         }
         val queued = mutableListOf<com.labteto.dshmobile.local.agent.LocalQueuedUserPreview>()
@@ -135,7 +101,6 @@ class LocalConversationUiPortTest {
 
     private class Fixture(mode: LocalUsageMode) {
         val store = LocalRuntimeStateStore()
-        val chat = ChatOwner()
         val work = WorkOwner()
         // Tests mutate the Runtime projection through its owner instead of exposing a
         // writable aggregate StateFlow from bootstrap to production Feature code.
@@ -144,7 +109,7 @@ class LocalConversationUiPortTest {
             store.initialize(LocalHarnessState(sessionId = "a", usageMode = mode,
                 loading = false, modelState = LocalModelState(configured = true)))
         }
-        val port = LocalConversationUiPortComposition(store, chat, work, object : LocalWorkApprovalUiPort {
+        val port = LocalConversationUiPortComposition(store, work, object : LocalWorkApprovalUiPort {
             override fun pendingQuestion(): LocalQuestion? = null
             override fun answerQuestion(pendingId: String, answer: String?) = false
             override fun pendingApproval(): LocalApproval? = null
@@ -153,17 +118,11 @@ class LocalConversationUiPortTest {
     }
 
     @Test fun progressiveTextIsVisibleOnlyToCurrentRunningSessionAndMode() {
-        val f = Fixture(LocalUsageMode.CHAT)
+        val f = Fixture(LocalUsageMode.WORK)
         f.state.value = f.state.value.copy(kernel = f.state.value.kernel.copy(running = true))
         val owner = f.store.streamingPreviewStore.newOwner("a", "reply-1", LocalUsageMode.CHAT)
         f.store.streamingPreviewStore.begin(owner)
         f.store.streamingPreviewStore.publishAssistant(owner, "正在整理第一部分")
-        assertEquals("正在整理第一部分", f.port.chat.snapshot().livePreview?.text)
-        assertEquals("reply-1", f.port.chat.snapshot().livePreview?.requestId)
-        assertNull(f.port.work.snapshot().livePreview)
-
-        // A mode switch must not reuse the previous request's transient text.
-        f.state.value = f.state.value.copy(usageMode = LocalUsageMode.WORK)
         assertNull(f.port.work.snapshot().livePreview)
         val work = f.store.streamingPreviewStore.newOwner("a", "work-2", LocalUsageMode.WORK)
         f.store.streamingPreviewStore.begin(work)
@@ -174,7 +133,7 @@ class LocalConversationUiPortTest {
     }
 
     @Test fun bootstrapSnapshotDoesNotQueryAnUninitializedWorkOwner() {
-        val port = LocalConversationUiPortComposition(LocalRuntimeStateStore(), ChatOwner(), WorkOwner(),
+        val port = LocalConversationUiPortComposition(LocalRuntimeStateStore(), WorkOwner(),
             object : LocalWorkApprovalUiPort {
                 override fun pendingQuestion(): LocalQuestion? = null
                 override fun answerQuestion(pendingId: String, answer: String?) = false
@@ -188,94 +147,75 @@ class LocalConversationUiPortTest {
         assertFalse(snapshot.send.available)
     }
 
-    @Test fun chatTextRoutesOnlyToChatAndPreservesOwnerQueueReceipt() {
-        val f = Fixture(LocalUsageMode.CHAT)
-        val identity = requireNotNull(f.port.chat.snapshot().identity)
-        assertEquals(UiCommandReceipt.Accepted, f.port.chat.submit(ChatUiCommand.SendText(identity, "first")))
-        f.chat.result = LocalSendResult.Queued
-        assertEquals(UiCommandReceipt.Queued, f.port.chat.submit(ChatUiCommand.SendText(identity, "next")))
-        assertEquals(listOf("first", "next"), f.chat.sent)
-        assertTrue(f.work.sent.isEmpty())
+    @Test fun evenCommandLookingTextDoesNotAuthorizeToolsOrChangeTheNextMessage() {
+        val f = Fixture(LocalUsageMode.WORK)
+        val identity = requireNotNull(f.port.work.snapshot().identity)
+        fun send(text: String, task: Boolean = false) = f.port.work.submit(
+            WorkConversationUiCommand.SendMessage(identity, text, emptyList(), explicitTask = task))
+        assertEquals(UiCommandReceipt.Queued, send("/steer read this"))
+        assertEquals(UiCommandReceipt.Accepted, send("inspect file", task = true))
+        assertEquals(UiCommandReceipt.Queued, send("thanks"))
+        assertEquals(listOf("/steer read this", "thanks"), f.work.sent)
+        assertEquals(listOf("inspect file"), f.work.tasks)
+    }
+
+    @Test fun archivedRecordsExposeNoLiveAuthorityOrQueue() {
+        val f = Fixture(LocalUsageMode.WORK)
+        val captured = requireNotNull(f.port.identitySnapshot())
+        f.state.value = f.state.value.copy(usageMode = LocalUsageMode.CHAT, error = "legacy")
+        assertNull(f.port.work.snapshot().identity)
+        assertNull(f.port.work.snapshot().error)
+        assertNull(f.port.queuedUsers.snapshot().identity)
         assertFalse(f.port.work.snapshot().send.available)
-    }
-
-    @Test fun groupFactsComeFromChatOwnerAndDisappearInWorkMode() {
-        val f = Fixture(LocalUsageMode.CHAT)
-        val group = f.state.value.chat.groupChat.copy(
-            mode = com.labteto.dshmobile.local.chat.LocalChatMode.GROUP,
-            members = listOf(
-                com.labteto.dshmobile.local.chat.LocalGroupChatMember("gallery-a", "persona-a", "小夏"),
-                com.labteto.dshmobile.local.chat.LocalGroupChatMember("gallery-b", "persona-b", "小秋"),
-            ),
-        )
-        f.state.value = f.state.value.copy(chat = f.state.value.chat.copy(groupChat = group))
-        assertEquals(listOf("小夏", "小秋"), f.port.chat.snapshot().group?.memberNames)
-        f.state.value = f.state.value.copy(usageMode = LocalUsageMode.WORK)
-        assertNull(f.port.chat.snapshot().group)
-    }
-
-    @Test fun inactiveModeDoesNotExposeActiveModeErrorOrLoading() {
-        for (mode in LocalUsageMode.entries) {
-            val f = Fixture(mode)
-            f.state.value = f.state.value.copy(error = "active mode failure", loading = true)
-            val chat = f.port.chat.snapshot()
-            val work = f.port.work.snapshot()
-            if (mode == LocalUsageMode.CHAT) {
-                assertEquals(UiSceneStatus.LOADING, chat.status)
-                assertEquals(UiSceneStatus.EMPTY, work.status)
-                assertEquals(null, work.error)
-                assertEquals(null, work.identity)
-            } else {
-                assertEquals(UiSceneStatus.LOADING, work.status)
-                assertEquals(UiSceneStatus.EMPTY, chat.status)
-                assertEquals(null, chat.error)
-                assertEquals(null, chat.identity)
-            }
+        listOf(
+            WorkConversationUiCommand.SendMessage(captured, "draft", emptyList(), true),
+            WorkConversationUiCommand.SendText(captured, "draft"),
+            WorkConversationUiCommand.SendWithTeam(captured, "draft", emptyList()),
+            WorkConversationUiCommand.Stop(captured),
+        ).forEach { command ->
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), f.port.work.submit(command))
         }
+        assertTrue(f.work.sent.isEmpty())
+        assertTrue(f.work.tasks.isEmpty())
     }
-
     @Test fun queueActionsRequireExactSessionIdentityAndDispatchToCurrentFeature() {
-        val fixture = Fixture(LocalUsageMode.CHAT)
-        fixture.chat.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("chat-1", "准备执行的消息")
-        fixture.chat.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("chat-2", "下一个消息")
-        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("work-1", "工作任务")
-        val chatIdentity = requireNotNull(fixture.port.queuedUsers.snapshot().identity)
-        assertEquals(listOf("chat-1", "chat-2"), fixture.port.queuedUsers.snapshot().inputs.map { it.id })
+        val fixture = Fixture(LocalUsageMode.WORK)
+        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("message-1", "准备执行的消息", "v1")
+        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("message-2", "下一个消息", "v2")
+        val snapshot = fixture.port.queuedUsers.snapshot()
+        val identity = requireNotNull(snapshot.identity)
+        val edit = com.labteto.dshmobile.uicontract.UiQueuedUserCommand.Edit(
+            identity, "message-1", snapshot.inputs.first().editRevision, "更新排队指令",
+        )
+        assertEquals(listOf("message-1", "message-2"), fixture.port.queuedUsers.snapshot().inputs.map { it.id })
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            fixture.port.queuedUsers.remove(chatIdentity.copy(activationId = "expired"), "chat-1"))
-        assertTrue(fixture.chat.removedIds.isEmpty())
+            fixture.port.queuedUsers.remove(identity.copy(activationId = "expired"), "message-1"))
+        assertTrue(fixture.work.removedIds.isEmpty())
 
         assertEquals(UiCommandReceipt.Accepted,
-            fixture.port.queuedUsers.reorder(chatIdentity, listOf("chat-2", "chat-1")))
+            fixture.port.queuedUsers.reorder(identity, listOf("message-2", "message-1")))
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            fixture.port.queuedUsers.edit(chatIdentity.copy(activationId = "expired"), "chat-1", "stale"))
+            fixture.port.queuedUsers.edit(edit.copy(identity = identity.copy(activationId = "expired"))))
         assertEquals(UiCommandReceipt.Accepted,
-            fixture.port.queuedUsers.edit(chatIdentity, "chat-1", "更新排队指令"))
+            fixture.port.queuedUsers.edit(edit))
+        assertEquals(UiCommandReceipt.NotAdmitted, fixture.port.queuedUsers.edit(edit.copy(text = "过期改写")))
         assertEquals("更新排队指令",
-            fixture.port.queuedUsers.snapshot().inputs.first { it.id == "chat-1" }.preview)
-        assertEquals(listOf("chat-2", "chat-1"), fixture.chat.latestOrder)
+            fixture.port.queuedUsers.snapshot().inputs.first { it.id == "message-1" }.preview)
+        assertEquals(listOf("message-2", "message-1"), fixture.work.latestOrder)
         assertEquals(UiCommandReceipt.Accepted,
-            fixture.port.queuedUsers.remove(chatIdentity, "chat-1"))
-        assertEquals(listOf("chat-2"), fixture.port.queuedUsers.snapshot().inputs.map { it.id })
+            fixture.port.queuedUsers.remove(identity, "message-1"))
+        assertEquals(listOf("message-2"), fixture.port.queuedUsers.snapshot().inputs.map { it.id })
 
-        fixture.state.value = fixture.state.value.copy(usageMode = LocalUsageMode.WORK)
-        val workIdentityAfterSwitch = requireNotNull(fixture.port.queuedUsers.snapshot().identity)
-        assertEquals(com.labteto.dshmobile.uicontract.UiConversationMode.CHAT, chatIdentity.mode)
-        assertEquals(com.labteto.dshmobile.uicontract.UiConversationMode.WORK, workIdentityAfterSwitch.mode)
-        assertTrue(chatIdentity != workIdentityAfterSwitch)
-        assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            fixture.port.queuedUsers.remove(chatIdentity, "work-1"))
-        val workIdentity = requireNotNull(fixture.port.queuedUsers.snapshot().identity)
-        assertEquals(listOf("work-1"), fixture.port.queuedUsers.snapshot().inputs.map { it.id })
-        assertEquals(UiCommandReceipt.Accepted,
-            fixture.port.queuedUsers.remove(workIdentity, "work-1"))
-        assertEquals(listOf("chat-1"), fixture.chat.removedIds)
-        assertEquals(listOf("work-1"), fixture.work.removedIds)
+        assertEquals(UiCommandReceipt.NotAdmitted,
+            fixture.port.queuedUsers.edit(edit.copy(expectedRevision = "next", text = "already consumed")))
+        assertEquals(listOf("message-1"), fixture.work.removedIds)
+        assertTrue(fixture.work.sent.isEmpty())
+        assertTrue(fixture.work.tasks.isEmpty())
     }
 
     @Test fun queueRequestsCannotMutateDuringSessionTransition() {
         val fixture = Fixture(LocalUsageMode.WORK)
-        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("pending", "queued")
+        fixture.work.queued += com.labteto.dshmobile.local.agent.LocalQueuedUserPreview("pending", "queued", "pending-1")
         val identity = requireNotNull(fixture.port.queuedUsers.snapshot().identity)
         assertTrue(fixture.store.beginSessionTransition())
         try {
@@ -290,13 +230,6 @@ class LocalConversationUiPortTest {
     }
 
     @Test fun staleTimelineAndStopCommandsCannotReachAnOwner() {
-        val f = Fixture(LocalUsageMode.CHAT)
-        val stale = requireNotNull(f.port.chat.snapshot().identity).copy(activationId = "obsolete")
-        listOf<ChatUiCommand>(ChatUiCommand.EditUserMessage(stale, "m", "changed"),
-            ChatUiCommand.RegenerateReply(stale, "m"), ChatUiCommand.SelectVariant(stale, "m", 0),
-            ChatUiCommand.Stop(stale)).forEach { command ->
-            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), f.port.chat.submit(command))
-        }
         val work = Fixture(LocalUsageMode.WORK)
         val staleWork = requireNotNull(work.port.work.snapshot().identity).copy(activationId = "obsolete")
         listOf<WorkConversationUiCommand>(WorkConversationUiCommand.EditUserMessage(staleWork, "m", "changed"),
@@ -304,45 +237,157 @@ class LocalConversationUiPortTest {
             .forEach { command -> assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), work.port.work.submit(command)) }
     }
 
-    @Test fun staleActivationTransitionAndModeCannotInvokeEitherOwner() {
-        val f = Fixture(LocalUsageMode.CHAT)
+    @Test fun renderedFrameCannotBeRetargetedAfterNavigationOrAProfileChange() {
+        val f = Fixture(LocalUsageMode.WORK)
+        val frame = f.state.value
+        val binding = requireNotNull(f.port.identityForFrame(frame))
+        f.state.value = frame.copy(projectId = "new-project")
+        assertNull(f.port.identityForFrame(frame))
+        assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
+            f.port.work.submit(WorkConversationUiCommand.Stop(binding)))
+        val sent = f.port.work.submit(WorkConversationUiCommand.SendMessage(binding, "held draft", emptyList()))
+        assertFalse(sent.toComposerSendResult().accepted)
+        assertTrue(f.work.sent.isEmpty())
+        val full = UiCommandReceipt.Rejected(UiCommandRejection.QUEUE_FULL, 3).toComposerSendResult()
+        assertEquals(3, full.rejectLimit)
+        assertFalse(full.accepted)
+        assertEquals(LocalSendResult.Queued, UiCommandReceipt.Queued.toComposerSendResult())
+        assertEquals(LocalSendResult.Started, UiCommandReceipt.Accepted.toComposerSendResult())
+    }
+
+    @Test fun staleActivationAndArchiveCannotInvokeOwner() {
+        val f = Fixture(LocalUsageMode.WORK)
         val old = requireNotNull(f.port.identitySnapshot())
         f.store.foregroundRunHandle.rebindSession("b")
         f.store.foregroundRunHandle.rebindSession("a")
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            f.port.chat.submit(ChatUiCommand.SendText(old, "stale")))
-        val current = requireNotNull(f.port.chat.snapshot().identity)
+            f.port.work.submit(WorkConversationUiCommand.SendText(old, "stale")))
+        val current = requireNotNull(f.port.work.snapshot().identity)
         assertTrue(f.store.beginSessionTransition())
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.SESSION_TRANSITION),
-            f.port.chat.submit(ChatUiCommand.SendText(current, "transition")))
+            f.port.work.submit(WorkConversationUiCommand.SendText(current, "transition")))
         assertEquals("a", f.store.sendFeedbackState.value.sessionId)
         assertEquals(com.labteto.dshmobile.local.send.LocalSendRejectReason.SESSION_TRANSITION,
             f.store.sendFeedbackState.value.rejectReason)
         f.store.endSessionTransition()
-        f.state.value = f.state.value.copy(usageMode = LocalUsageMode.WORK)
+        f.state.value = f.state.value.copy(usageMode = LocalUsageMode.CHAT)
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            f.port.chat.submit(ChatUiCommand.SendText(current, "wrong mode")))
-        assertTrue(f.chat.sent.isEmpty())
+            f.port.work.submit(WorkConversationUiCommand.SendText(current, "wrong mode")))
         assertTrue(f.work.sent.isEmpty())
     }
 
-    @Test fun profileProjectAndChatGenerationChangesInvalidateCapturedIntent() {
-        val f = Fixture(LocalUsageMode.CHAT)
-        val old = requireNotNull(f.port.chat.snapshot().identity)
+    @Test fun profileAndProjectChangesInvalidateCapturedIntent() {
+        val f = Fixture(LocalUsageMode.WORK)
+        val old = requireNotNull(f.port.work.snapshot().identity)
         f.state.value = f.state.value.copy(projectId = "other-project")
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            f.port.chat.submit(ChatUiCommand.SendText(old, "project")))
-        f.state.value = f.state.value.copy(projectId = null, chat = f.state.value.chat.copy(
-            chatContext = f.state.value.chat.chatContext.copy(generation = 1)))
-        assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            f.port.chat.submit(ChatUiCommand.SendText(old, "branch")))
-        f.state.value = f.state.value.copy(chat = f.state.value.chat.copy(
-            chatContext = f.state.value.chat.chatContext.copy(generation = 0)),
+            f.port.work.submit(WorkConversationUiCommand.SendText(old, "project")))
+        f.state.value = f.state.value.copy(projectId = null,
             modelState = f.state.value.modelState.copy(modelSelection = LocalModelSelectionState(
                 listOf(LocalModelProfile(id = "other-account", model = "model", baseUrl = "https://example.org/v1")), "other-account")))
         assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY),
-            f.port.chat.submit(ChatUiCommand.SendText(old, "account")))
-        assertTrue(f.chat.sent.isEmpty())
+            f.port.work.submit(WorkConversationUiCommand.SendText(old, "account")))
+        assertTrue(f.work.sent.isEmpty())
+    }
+
+    @Test fun nativeQuestionUsesTheRenderedWaiterForSubmitAndCancellation() = runTest {
+        val f = Fixture(LocalUsageMode.WORK)
+        val interaction = f.store.foregroundInteractions
+        val port = LocalConversationUiPortComposition(f.store, f.work, object : LocalWorkApprovalUiPort {
+            override fun pendingQuestion() = interaction.pendingQuestionForUi()
+            override fun answerQuestion(pendingId: String, answer: String?) =
+                interaction.answerQuestionFromUi(pendingId, answer)
+            override fun pendingApproval() = null
+            override fun answerApproval(pendingId: String, approved: Boolean) = error("not an approval")
+        })
+        fun render(): (String?) -> UiCommandReceipt {
+            val frame = f.store.state.value
+            val identity = port.identityForFrame(frame)
+            return { answer -> submitNativeQuestion(identity, frame.work.pendingQuestion, answer, port.work::submit) }
+        }
+        val question = LocalQuestion("shared-call", "继续吗？")
+        val expired = UiCommandReceipt.Rejected(UiCommandRejection.QUESTION_EXPIRED)
+        try {
+            val first = async { interaction.awaitQuestion(question) }
+            runCurrent()
+            val origin = render()
+            assertEquals(expired, submitNativeQuestion(port.work.snapshot().identity, question, "旧答复") {
+                error("a model call id is not a request id")
+            })
+            assertEquals(UiCommandReceipt.Accepted, origin("第一问"))
+            assertEquals("第一问", first.await())
+            val second = async { interaction.awaitQuestion(question.copy(question = "下一问")) }
+            runCurrent()
+            val late = render()
+            assertEquals(expired, origin(null))
+            assertEquals(expired, origin("第一问"))
+            assertFalse(second.isCompleted)
+            f.store.activateSession("b")
+            f.store.activateSession("a")
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), late(null))
+            assertFalse(second.isCompleted)
+            assertEquals(UiCommandReceipt.Accepted, render()(null))
+            assertEquals(com.labteto.dshmobile.local.interaction.LOCAL_QUESTION_CANCELLED_RESPONSE, second.await())
+        } finally {
+            interaction.cancelAll()
+        }
+    }
+
+    @Test fun nativeApprovalCallbacksUseRenderedIdentityAndOnlyTheIssuedRequest() = runTest {
+        val f = Fixture(LocalUsageMode.WORK)
+        val interaction = f.store.foregroundInteractions
+        val port = LocalConversationUiPortComposition(f.store, f.work, object : LocalWorkApprovalUiPort {
+            override fun pendingQuestion() = null
+            override fun answerQuestion(pendingId: String, answer: String?) = false
+            override fun pendingApproval() = interaction.pendingApprovalForUi()
+            override fun answerApproval(pendingId: String, approved: Boolean) =
+                interaction.answerApprovalFromUi(pendingId, approved)
+        })
+        val pending = LocalApproval("shared-call", "write_file", "write", "{}", "write")
+        var receipt: UiCommandReceipt? = null
+        var policyRequest: String? = null
+        var leaseRequest: String? = null
+        fun render() = f.store.state.value.let { frame ->
+            val binding = port.identityForFrame(frame)
+            nativeApprovalButtons(requireNotNull(frame.work.pendingApproval),
+                onApprove = { receipt = submitNativeApproval(binding, it, true, port.work::submit) },
+                onDeny = { receipt = submitNativeApproval(binding, it, false, port.work::submit) },
+                onAutoApprovePending = { policyRequest = it },
+                onApproveDeviceTurn = { leaseRequest = it },
+            )
+        }
+        try {
+            val first = async { interaction.awaitApproval(pending) }
+            runCurrent()
+            val original = render()
+            original.onAutoApprove()
+            original.onApproveDeviceTurn()
+            val ownerId = requireNotNull(interaction.pendingApprovalForUi()?.requestId)
+            original.onApprove()
+            assertEquals(UiCommandReceipt.Accepted, receipt)
+            assertEquals(ownerId, policyRequest)
+            assertEquals(ownerId, leaseRequest)
+            assertTrue(first.await())
+            val second = async { interaction.awaitApproval(pending) }
+            runCurrent()
+            original.onDeny()
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.APPROVAL_EXPIRED), receipt)
+            val late = render()
+            f.store.activateSession("b")
+            f.store.activateSession("a")
+            late.onApprove()
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), receipt)
+            assertNotNull(interaction.pendingApprovalForUi())
+            render().onDeny()
+            assertEquals(UiCommandReceipt.Accepted, receipt)
+            assertFalse(second.await())
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.APPROVAL_EXPIRED),
+                submitNativeApproval(port.work.snapshot().identity, "", true) { error("must not dispatch") })
+            assertEquals(UiCommandReceipt.Rejected(UiCommandRejection.APPROVAL_EXPIRED),
+                submitNativeApproval(null, "id", false) { error("must not dispatch") })
+        } finally {
+            interaction.cancelAll()
+        }
     }
 
     @Test fun onlyRealPendingApprovalWaiterCanBeResolvedAndDuplicateIsRejected() = runTest {
@@ -353,14 +398,16 @@ class LocalConversationUiPortTest {
             override fun setPendingApproval(approval: LocalApproval?) {
                 f.state.value = f.state.value.copy(work = f.state.value.work.copy(pendingApproval = approval))
             }
-            override fun clearPendingApproval(callId: String) { setPendingApproval(null) }
+            override fun clearPendingApproval(requestId: String) {
+                if (pendingApproval()?.requestId == requestId) setPendingApproval(null)
+            }
             override fun setPendingQuestion(question: LocalQuestion?) = Unit
-            override fun clearPendingQuestion(callId: String) = Unit
+            override fun clearPendingQuestion(requestId: String) = Unit
             override fun clearPendingInteractions() { setPendingApproval(null) }
             override fun deviceApprovalLeaseEnabled() = false
             override fun setDeviceApprovalLease(enabled: Boolean) = Unit
         })
-        val port = LocalConversationUiPortComposition(f.store, f.chat, f.work,
+        val port = LocalConversationUiPortComposition(f.store, f.work,
             object : LocalWorkApprovalUiPort {
                 override fun pendingQuestion() = interaction.pendingQuestionForUi()
                 override fun answerQuestion(pendingId: String, answer: String?) = interaction.answerQuestionFromUi(pendingId, answer)
@@ -392,28 +439,16 @@ class LocalConversationUiPortTest {
         assertEquals(UiCommandReceipt.Accepted,
             port.work.submit(WorkConversationUiCommand.AnswerApproval(identity, replacementId, false)))
         assertFalse(replacement.await())
-        assertTrue(f.chat.sent.isEmpty())
         assertTrue(f.work.sent.isEmpty())
     }
     @Test fun documentFactsMatchFullSnapshotWithoutReadingTranscript() {
-        val f = Fixture(LocalUsageMode.CHAT)
+        val f = Fixture(LocalUsageMode.WORK)
         val msgs = (0 until 1_000).map { idx ->
             LocalHarnessMessage("m$idx", if (idx % 2 == 0) "user" else "assistant",
                 "content $idx", createdAt = idx.toLong())
         }
         f.state.value = f.state.value.copy(messages = msgs,
             kernel = f.state.value.kernel.copy(running = true, queuedInputCount = 2))
-        val chat = f.port.chat.snapshot()
-        val facts = f.port.documentFactsSnapshot()
-        assertEquals(chat.identity, facts.identity)
-        assertEquals(chat.status, facts.status)
-        assertEquals(chat.phase, facts.phase)
-        assertEquals(chat.queuedInputCount, facts.queuedInputCount)
-        assertEquals(chat.error, facts.error)
-        assertFalse(facts.workMode)
-        assertNull(facts.approval)
-
-        f.state.value = f.state.value.copy(usageMode = LocalUsageMode.WORK)
         val work = f.port.work.snapshot()
         val workFacts = f.port.documentFactsSnapshot()
         assertTrue(workFacts.workMode)
@@ -425,64 +460,16 @@ class LocalConversationUiPortTest {
         assertEquals(work.error, workFacts.error)
     }
 
-    @Test fun projectedMessagesReuseOnlyStableCurrentSessionAndBranchInput() {
+    @Test fun projectedRowsOnlyReuseAnUnmodifiedListInTheSameSession() {
         val projection = LocalConversationMessageProjectionCache()
-        val user = LocalHarnessMessage("u", "user", "first", createdAt = 1)
-        val first = LocalHarnessMessage("a1", "assistant", "one", createdAt = 2)
-        val second = LocalHarnessMessage("a2", "assistant", "two", createdAt = 3)
-        val nodes = listOf(
-            LocalChatBranchNode(user, parentId = null),
-            LocalChatBranchNode(first, parentId = "u"),
-            LocalChatBranchNode(second, parentId = "u"),
-        )
-        val branches = LocalChatBranchState(nodes = nodes)
-        val source = listOf(user, first)
-        val state = LocalHarnessState(sessionId = "a", usageMode = LocalUsageMode.CHAT,
-            loading = false, messages = source,
-            chat = com.labteto.dshmobile.local.chat.LocalChatState(chatBranches = branches))
-        val result = projection.project(state)
-        assertEquals(2, result.size)
-        assertEquals(0, result.last().branch?.index)
-        assertEquals(2, result.last().branch?.count)
-        assertSame(result, projection.project(state.copy(
-            kernel = state.kernel.copy(running = true, queuedInputCount = 5),
-            error = "unrelated failure",
-        )))
-        // Same number of rows with a changed value must never reuse the old projection.
-        val edited = state.copy(messages = listOf(user, first.copy(content = "edited")))
-        val editResult = projection.project(edited)
-        assertNotSame(result, editResult)
-        assertEquals("edited", editResult.last().text)
-        val branched = state.copy(chat = state.chat.copy(
-            chatBranches = branches.copy(selectedChildByParent = mapOf("u" to "a2"))))
-        assertNotSame(editResult, projection.project(branched))
-        // Session switches must invalidate even when the input list instance is shared.
-        val otherSession = branched.copy(sessionId = "b")
-        val otherResult = projection.project(otherSession)
-        assertNotSame(otherResult, projection.project(branched))
-        val work = branched.copy(usageMode = LocalUsageMode.WORK)
-        val workResult = projection.project(work)
-        assertNull(workResult.last().branch)
-        assertNotSame(workResult, projection.project(branched))
+        val message = LocalHarnessMessage("u", "user", "first", createdAt = 1)
+        val state = LocalHarnessState(sessionId = "A", messages = listOf(message))
+        val first = projection.project(state)
+        assertSame(first, projection.project(state.copy(error = "unrelated")))
+        val edited = projection.project(state.copy(messages = listOf(message.copy(content = "edited"))))
+        assertNotSame(first, edited)
+        assertEquals("edited", edited.single().text)
+        assertNotSame(edited, projection.project(state.copy(sessionId = "B")))
+        assertNotSame(first, projection.project(state))
     }
-
-    @Test fun projectedBranchBadgesMatchLegacyForLongMixedHistory() {
-        val messages = (0 until 1_500).map { idx ->
-            LocalHarnessMessage("m$idx", if (idx % 2 == 0) "user" else "assistant",
-                "text $idx", createdAt = idx.toLong())
-        }
-        val nodes = messages.take(180).mapIndexed { idx, msg ->
-            LocalChatBranchNode(msg, parentId = "parent-${idx / 3}")
-        }
-        val branches = LocalChatBranchState(nodes = nodes)
-        val state = LocalHarnessState(sessionId = "s", usageMode = LocalUsageMode.CHAT,
-            messages = messages, chat = com.labteto.dshmobile.local.chat.LocalChatState(chatBranches = branches))
-        val projected = LocalConversationMessageProjectionCache().project(state)
-        messages.forEachIndexed { idx, message ->
-            val legacy = chatBranchInfo(branches, message.id)
-            assertEquals("legacy badge for ${message.id}", legacy?.index, projected[idx].branch?.index)
-            assertEquals("legacy count for ${message.id}", legacy?.count, projected[idx].branch?.count)
-        }
-    }
-
 }

@@ -81,7 +81,6 @@ class SettingsViewModel @Inject constructor(
             initialValue = localHarness.initialState,
         )
     val chatGptState: StateFlow<ChatGptUiState> = localHarness.chatGptState
-    val chatStyleGuardBuiltInPhrases: List<String> get() = localHarness.chatStyleGuardBuiltInPhrases
     val approvalMode: StateFlow<LocalApprovalMode> = localHarness.approvalMode
     val deepSeekPricing: StateFlow<DeepSeekPricingState> = settingsData.deepSeekPricing
     val searchUsage: StateFlow<LocalSearchUsageSnapshot> = settingsData.searchUsage
@@ -114,28 +113,10 @@ class SettingsViewModel @Inject constructor(
 
     fun executionPolicySummary(): UiExecutionPolicySnapshot = localHarness.executionPolicySummary()
 
-    fun configureApprovalMode(mode: LocalApprovalMode) = localHarness.configureApprovalMode(mode)
-
-    fun configureChatStyleGuard(enabled: Boolean) {
-        localHarness.configureChatStyleGuard(enabled)
-    }
-
-    fun configureChatIntimacyMode(enabled: Boolean): Boolean =
-        localHarness.configureChatIntimacyMode(enabled)
+    internal val approvalPolicy get() = localHarness.approvalPolicy
 
     fun configureImageInputMode(mode: com.labteto.dshmobile.local.model.LocalImageInputMode) {
         localHarness.configureImageInputMode(mode)
-    }
-
-    fun addChatStyleGuardPhrase(phrase: String): Boolean =
-        localHarness.addChatStyleGuardPhrase(phrase)
-
-    fun removeChatStyleGuardPhrase(phrase: String) {
-        localHarness.removeChatStyleGuardPhrase(phrase)
-    }
-
-    fun clearChatStyleGuardHits() {
-        localHarness.clearChatStyleGuardHits()
     }
 
     /**

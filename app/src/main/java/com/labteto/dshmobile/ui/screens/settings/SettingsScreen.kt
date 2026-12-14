@@ -77,7 +77,6 @@ import com.labteto.dshmobile.local.TokenUsageGroupDetail
 import com.labteto.dshmobile.local.TokenUsageRecord
 import com.labteto.dshmobile.local.interaction.LocalApprovalMode
 import com.labteto.dshmobile.local.session.LocalSessionStorageStatus
-import com.shenyan.designsystem.components.SyTextField
 import com.shenyan.designsystem.components.SyMaterialFrame
 import com.shenyan.designsystem.components.SyMaterialTier
 import com.labteto.dshmobile.ui.shenyan.SyButton
@@ -114,9 +113,7 @@ import kotlinx.coroutines.withContext
 enum class SettingsDestination {
     ROOT,
     SEARCH,
-    SESSION,
     APPEARANCE,
-    CHAT,
     MODELS,
     MODEL_PERFORMANCE,
     ACCOUNT,
@@ -188,6 +185,7 @@ fun SettingsScreen(
     val settings by viewModel.state.collectAsStateWithLifecycle()
     val localHarness by viewModel.localHarnessState.collectAsStateWithLifecycle()
     val approvalMode by viewModel.approvalMode.collectAsStateWithLifecycle()
+    val reviewApproval = com.labteto.dshmobile.ui.rememberApprovalPolicyPrompt(viewModel.approvalPolicy)
     val deepSeekPricing by viewModel.deepSeekPricing.collectAsStateWithLifecycle()
     val usageAnalytics by viewModel.usageAnalytics.collectAsStateWithLifecycle()
     val searchUsage by viewModel.searchUsage.collectAsStateWithLifecycle()
@@ -324,8 +322,6 @@ fun SettingsScreen(
     var showDiagnostic by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryRequest)
     var showEnvironment by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryRequest)
     var environmentInfo by remember { mutableStateOf<String?>(null) }
-    var customChatFilterDraft by rememberSaveable { mutableStateOf("") }
-    var showChatPreferenceDiagnostics by rememberSaveable { mutableStateOf(false) }
     var localSessionStorageStatus by viewModel.storageOperations.status
     val localSessionStorageBusy by viewModel.storageOperations.busy
     val storageNotice by viewModel.storageOperations.notice
@@ -458,154 +454,6 @@ fun SettingsScreen(
             withContext(Dispatchers.IO) { runCatching { viewModel.executionPolicySummary() } }
         } else null
     }
-
-    val chatPreferences: @Composable () -> Unit = {
-        val customFilters = localHarness.chatStyleGuardCustomPhrases
-        val personaFilters = localHarness.personaBannedPhrases
-            .map(String::trim)
-            .filter(String::isNotBlank)
-            .distinct()
-        val candidate = customChatFilterDraft.trim()
-        val canAddFilter =
-            candidate.isNotEmpty() &&
-                candidate.length <= MAX_CUSTOM_CHAT_FILTER_CHARS &&
-                candidate !in customFilters &&
-                customFilters.size < MAX_CUSTOM_CHAT_FILTERS
-
-        SettingsCard(stringResource(R.string.settings_page_chat)) {
-            ToggleRow(
-                stringResource(R.string.settings_chat_intimacy_mode),
-                localHarness.chatIntimacyModeEnabled,
-            ) {
-                if (!viewModel.configureChatIntimacyMode(!localHarness.chatIntimacyModeEnabled)) {
-                    android.widget.Toast.makeText(context, R.string.settings_chat_intimacy_save_failed,
-                        android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
-            Text(
-                stringResource(R.string.settings_chat_intimacy_mode_hint),
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-
-            ToggleRow(
-                stringResource(R.string.settings_chat_style_guard),
-                localHarness.chatStyleGuardEnabled,
-                            ) {
-                viewModel.configureChatStyleGuard(!localHarness.chatStyleGuardEnabled)
-            }
-
-            if (!localHarness.chatStyleGuardEnabled) {
-                Text(
-                    stringResource(R.string.settings_chat_filter_disabled_notice),
-                    style = SyType.small13.withReadingWeight(),
-                    color = colors.textSecondary,
-                )
-            }
-
-            Text(
-                stringResource(R.string.settings_chat_custom_filters_title, customFilters.size),
-                style = SyType.small13Strong.withReadingWeight(),
-                color = colors.text,
-            )
-            Text(
-                stringResource(
-                    R.string.settings_chat_filter_limits,
-                    MAX_CUSTOM_CHAT_FILTERS,
-                    MAX_CUSTOM_CHAT_FILTER_CHARS,
-                ),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.textTertiary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            ) {
-                SyTextField(
-                    value = customChatFilterDraft,
-                    onValueChange = {
-                        customChatFilterDraft = it
-                            .replace("\n", " ")
-                            .take(MAX_CUSTOM_CHAT_FILTER_CHARS)
-                    },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text(stringResource(R.string.settings_chat_custom_filter_hint)) },
-                    singleLine = true,
-                )
-                SyButton(
-                    text = stringResource(R.string.settings_chat_custom_filter_add),
-                    onClick = {
-                        if (viewModel.addChatStyleGuardPhrase(candidate)) {
-                            customChatFilterDraft = ""
-                        }
-                    },
-                    enabled = canAddFilter,
-                    size = SyButtonSize.Small,
-                )
-            }
-            customFilters.forEach { phrase ->
-                ChatFilterPhraseRow(
-                    phrase = phrase,
-                    removeLabel = stringResource(R.string.settings_chat_custom_filter_remove),
-                    onRemove = { viewModel.removeChatStyleGuardPhrase(phrase) },
-                )
-            }
-
-            Text(
-                stringResource(R.string.settings_chat_persona_filters_title, personaFilters.size),
-                style = SyType.small13Strong.withReadingWeight(),
-                color = colors.text,
-            )
-            if (personaFilters.isEmpty()) {
-                Text(
-                    stringResource(R.string.settings_chat_persona_filters_empty),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textTertiary,
-                )
-            } else {
-                personaFilters.forEach { phrase -> ChatFilterPhraseRow(phrase = phrase) }
-            }
-
-            if (localHarness.styleGuardHits.isNotEmpty()) {
-                SyButton(
-                    text = stringResource(
-                        if (showChatPreferenceDiagnostics) {
-                            R.string.settings_chat_guard_hits_hide
-                        } else {
-                            R.string.settings_chat_guard_hits_show
-                        },
-                        localHarness.styleGuardHits.size,
-                    ),
-                    onClick = {
-                        showChatPreferenceDiagnostics = !showChatPreferenceDiagnostics
-                    },
-                    variant = SyButtonVariant.Ghost,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (showChatPreferenceDiagnostics) {
-                    Text(
-                        stringResource(R.string.settings_chat_guard_hits_title),
-                        style = SyType.small13Strong.withReadingWeight(),
-                        color = colors.text,
-                    )
-                    localHarness.styleGuardHits.takeLast(8).asReversed().forEach { hit ->
-                        ChatFilterPhraseRow(phrase = hit)
-                    }
-                    SyButton(
-                        text = stringResource(R.string.settings_chat_guard_hits_clear),
-                        onClick = {
-                            viewModel.clearChatStyleGuardHits()
-                            showChatPreferenceDiagnostics = false
-                        },
-                        variant = SyButtonVariant.Ghost,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-    }
-    var showStorageChatPreferences by rememberSaveable { mutableStateOf(false) }
 
     val title = when (page) {
         SettingsDestination.ROOT -> stringResource(R.string.settings_title)
@@ -799,24 +647,6 @@ fun SettingsScreen(
                         )
                     }
 
-                    SettingsDestination.SESSION -> {
-                        AppSettingsSection {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.ChatStyle,
-                                title = stringResource(R.string.settings_chat_style_guard),
-                                reservedEntryHeight = 88.dp,
-                                value = stringResource(
-                                    if (localHarness.chatStyleGuardEnabled) {
-                                        R.string.common_enabled
-                                    } else {
-                                        R.string.common_disabled
-                                    },
-                                ),
-                                onClick = { openPage(SettingsDestination.CHAT) },
-                            )
-                        }
-                    }
-
                     SettingsDestination.APPEARANCE -> {
                         // Keep common appearance compact; advanced appearance expands in place.
                         SettingsSeamlessGroup(stringResource(R.string.settings_appearance)) {
@@ -895,8 +725,6 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    SettingsDestination.CHAT -> chatPreferences()
-
                     SettingsDestination.MODEL_PERFORMANCE -> ModelPerformanceSettingsPage()
 
                     SettingsDestination.ACCOUNT -> {
@@ -1077,7 +905,7 @@ fun SettingsScreen(
                                             .heightIn(min = SyMetric.touch)
                                             .clip(RoundedCornerShape(SyMetric.radiusControl))
                                             .selectable(selected = mode == approvalMode, role = Role.RadioButton,
-                                                onClick = { viewModel.configureApprovalMode(mode) })
+                                                onClick = { reviewApproval(mode, null) })
                                             .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
@@ -1123,11 +951,6 @@ fun SettingsScreen(
                                 settings.notifyNeedsAction,
                                 stringResource(R.string.settings_notification_needs_action_hint),
                             ) { viewModel.set { it.copy(notifyNeedsAction = !it.notifyNeedsAction) } }
-                            ToggleRow(
-                                stringResource(R.string.settings_notification_chat_messages),
-                                settings.notifyChatMessages,
-                                stringResource(R.string.settings_notification_chat_messages_hint),
-                            ) { viewModel.set { it.copy(notifyChatMessages = !it.notifyChatMessages) } }
                         }
                         SettingsCard(stringResource(R.string.settings_notification_quiet_title)) {
                             ToggleRow(
@@ -1231,14 +1054,6 @@ fun SettingsScreen(
                     }
 
                     SettingsDestination.SESSION_STORAGE -> {
-                        AppSettingsSection {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.ChatStyle,
-                                title = stringResource(R.string.settings_page_session),
-                                onClick = { showStorageChatPreferences = !showStorageChatPreferences },
-                            )
-                        }
-                        if (showStorageChatPreferences) chatPreferences()
                         LocalSessionStorageCard(
                             status = localSessionStorageStatus,
                             busy = localSessionStorageBusy,
@@ -1352,36 +1167,6 @@ fun SettingsScreen(
 
 }
 
-/** One settings group as a raised card, so groups read as blocks rather than a running list. */
-@Composable
-private fun ChatFilterPhraseRow(
-    phrase: String,
-    removeLabel: String? = null,
-    onRemove: (() -> Unit)? = null,
-) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        Text(
-            text = "• " + phrase,
-            style = SyType.caption11.withReadingWeight(),
-            color = colors.textSecondary,
-            modifier = Modifier.weight(1f),
-        )
-        if (removeLabel != null && onRemove != null) {
-            SyButton(
-                text = removeLabel,
-                onClick = onRemove,
-                variant = SyButtonVariant.Ghost,
-                size = SyButtonSize.Small,
-            )
-        }
-    }
-}
-
 /** The + menu's continuous scene is already behind this page.
  * These two visual settings pages use open sections, not nested L3 glass cards.
  * Other settings retain SettingsCard's existing material and behavior.
@@ -1442,6 +1227,3 @@ internal fun UpdateCheckSettingsRow(
         showChevron = false,
     )
 }
-
-private const val MAX_CUSTOM_CHAT_FILTERS = 50
-private const val MAX_CUSTOM_CHAT_FILTER_CHARS = 32

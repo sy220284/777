@@ -5,6 +5,8 @@ import com.labteto.dshmobile.harness.session.SessionProjectionRegistry
 import com.labteto.dshmobile.local.session.LocalSessionCoordinator
 import com.labteto.dshmobile.local.model.LocalMediaStore
 import com.labteto.dshmobile.local.session.SqliteSessionSnapshotStore
+import com.labteto.dshmobile.local.session.SqliteSessionEventDatabase
+import com.labteto.dshmobile.local.session.SqliteSessionConsistencyGate
 import com.labteto.dshmobile.local.session.LocalLegacySqliteMigration
 import com.labteto.dshmobile.local.session.LocalSessionRepository
 import com.labteto.dshmobile.local.session.LocalSessionDomainCodec
@@ -30,6 +32,52 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 /**
+ * Process startup boundary shared by Session, Files and Studio, including worker-first starts.
+ * The helpers are lazy: construction does not open SQLite. No event adapter or Studio owner
+ * can obtain this singleton until the staged pair is installed and legacy adoption completes.
+ * In particular this dependency must not take a Registry, FilesRuntime or foreground runtime.
+ */
+@Singleton
+internal class LocalSessionStorageStartup @Inject constructor(
+    @ApplicationContext context: Context,
+    val json: Json,
+    domainCodecs: Set<@JvmSuppressWildcards LocalSessionDomainCodec>,
+    private val studioProvider: javax.inject.Provider<LocalMediaStore>,
+) {
+    val sessionsRoot = File(context.filesDir, "local-harness/sessions").apply {
+        check(isDirectory || mkdirs()) { "无法创建会话目录" }
+    }
+    val orderedCodecs = domainCodecs.sortedBy(LocalSessionDomainCodec::id)
+    val snapshots = SqliteSessionSnapshotStore(context, json, domainCodecs = orderedCodecs)
+    val events = SqliteSessionEventDatabase(context, json)
+    val manager = SqliteSessionStorageManager(
+        context, snapshots, events, legacyDomainCodecs = orderedCodecs, studioJson = json,
+        stageStudioSnapshot = { target -> studioStore().stageMediaStudioBackup(target) },
+    )
+
+    init {
+        try {
+            SqliteSessionConsistencyGate.initializeStorage(
+                restore = manager::resolvePendingRestoreAtStartup,
+                migrate = {
+                    LocalLegacySqliteMigration(
+                        root = File(context.filesDir, "local-harness"),
+                        sessionsRoot = sessionsRoot, json = json, snapshots = snapshots, events = events,
+                    ).migrate()
+                },
+            )
+        } catch (failure: Exception) {
+            // Hilt may retry a failed construction. Never keep a helper on an old DB inode.
+            runCatching { events.close() }.onFailure(failure::addSuppressed)
+            runCatching { snapshots.close() }.onFailure(failure::addSuppressed)
+            throw IllegalStateException("会话恢复或迁移未完成，原记录已保留，无法启动不一致的会话库", failure)
+        }
+    }
+
+    fun studioStore(): LocalMediaStore = studioProvider.get()
+}
+
+/**
  * Shared owner of durable Session snapshot storage.
  *
  * EventLog remains the durable fact stream through [LocalSessionEventLogRegistry]. This runtime owns
@@ -38,17 +86,13 @@ import kotlinx.serialization.json.Json
  */
 @Singleton
 class LocalSessionStorageRuntime @Inject internal constructor(
-    @ApplicationContext context: Context,
-    json: Json,
+    startup: LocalSessionStorageStartup,
     private val runtimeStateStore: LocalRuntimeStateStore,
     internal val eventLogs: LocalSessionEventLogRegistry,
     internal val files: LocalSessionFilesRuntime,
-    domainCodecs: Set<@JvmSuppressWildcards LocalSessionDomainCodec>,
     private val currentSnapshotProvider: LocalCurrentSessionSnapshotProvider,
     private val pendingSessions: LocalPendingSessionRegistry,
-    private val studioProvider: javax.inject.Provider<LocalMediaStore>,
 ) {
-    private val sessionsRoot = File(context.filesDir, "local-harness/sessions").apply { mkdirs() }
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO +
             CoroutineExceptionHandler { _, throwable ->
@@ -59,56 +103,25 @@ class LocalSessionStorageRuntime @Inject internal constructor(
             },
     )
 
-    private val orderedCodecs = domainCodecs.sortedBy(LocalSessionDomainCodec::id)
+    private val orderedCodecs = startup.orderedCodecs
     private val repository: LocalSessionRepository
-    private val sqliteSnapshots = SqliteSessionSnapshotStore(context, json, domainCodecs = orderedCodecs)
-    private val storageManager = SqliteSessionStorageManager(
-        context, sqliteSnapshots, requireNotNull(eventLogs.sqliteDatabase),
-        legacyDomainCodecs = orderedCodecs,
-        studioJson = json,
-        stageStudioSnapshot = { target -> studioProvider.get().stageMediaStudioBackup(target) },
-    )
+    private val storageManager = startup.manager
     internal val coordinator: LocalSessionCoordinator
     internal val projectionRegistry = SessionProjectionRegistry()
     internal val agentRunCoordinator = LocalAgentRunCoordinator(eventLogFor = eventLogs::get)
 
     init {
-        // Apply staged imports before any repository or event reader opens the session directory.
-        try {
-            storageManager.applyPendingRestore()
-        } catch (failure: Exception) {
-            runtimeStateStore.projection.publishError(
-                "会话备份恢复未全部完成：${failure.message ?: "请检查本地存储"}")
-            // Never expose a possibly half-installed pair of SQLite databases.
-            throw IllegalStateException("SQLite 恢复未完成，禁止启动不一致会话", failure)
-        }
-        // Before any user Session is enumerated or opened, adopt released main's
-        // JSON snapshots and rotated/compressed JSONL EventLogs. Never present an
-        // empty SQLite editor while private historical files are still unimported.
-        try {
-            LocalLegacySqliteMigration(
-                root = File(context.filesDir, "local-harness"),
-                sessionsRoot = sessionsRoot,
-                json = json,
-                snapshots = sqliteSnapshots,
-                events = requireNotNull(eventLogs.sqliteDatabase),
-            ).migrate()
-        } catch (failure: Exception) {
-            runtimeStateStore.projection.publishError(
-                "旧会话迁移未完成，原历史仍保留：${failure.message ?: "请检查存储"}",
-            )
-            throw IllegalStateException("旧会话迁移未完成，禁止开启与历史分叉的新会话", failure)
-        }
+        check(eventLogs.sqliteDatabase === startup.events) { "事件日志未绑定本次启动的会话库" }
         repository = LocalSessionRepository(
-            root = sessionsRoot,
-            json = json,
+            root = startup.sessionsRoot,
+            json = startup.json,
             scope = scope,
             onWritten = ::publishSummaries,
             onError = { error ->
                 runtimeStateStore.projection.publishError(error.message ?: "会话写入失败")
             },
             domainCodecs = orderedCodecs,
-            snapshotStore = sqliteSnapshots,
+            snapshotStore = startup.snapshots,
         )
         coordinator = LocalSessionCoordinator(
             repository = repository,
@@ -120,7 +133,7 @@ class LocalSessionStorageRuntime @Inject internal constructor(
         // upgrade transaction. The existing consistency gate serializes this
         // with live writers; a failure leaves the durable retry marker intact.
         scope.launch {
-            if (requireNotNull(eventLogs.sqliteDatabase).needsRequestVacuum()) {
+            if (startup.events.needsRequestVacuum()) {
                 storageManager.compactAll()
             }
         }

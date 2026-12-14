@@ -169,23 +169,6 @@ class LocalToolsUiFacade @Inject internal constructor(
     override suspend fun githubEntries(repoFullName: String, directory: String) =
         gitHubBrowser.entries(repoFullName, directory)
 
-    /** Work handoff UI projection; capability hints do not grant execution permissions. */
-    internal fun workHandoffCapabilityReadiness(
-        task: String,
-        githubConfigured: Boolean?,
-        networkSearchEnabled: Boolean,
-        showModelStatus: Boolean = false,
-        modelConfigured: Boolean? = null,
-        mcpToolsAvailable: Boolean? = null,
-        pluginsInstalled: Boolean? = null,
-        accessibilityActive: Boolean? = null,
-        notificationAccessActive: Boolean? = null,
-    ) = LocalTaskCapabilityReadinessProjector.project(
-        task, githubConfigured, networkSearchEnabled,
-        showModelStatus, modelConfigured, mcpToolsAvailable, pluginsInstalled,
-        accessibilityActive, notificationAccessActive,
-        tools.requiredDeviceCapabilitiesForTask(task),
-    )
     override suspend fun configureGitHub(token: String) { tools.configureGitHub(token) }
     override suspend fun clearGitHub() = tools.clearGitHub()
     override fun capabilityCatalogue() = tools.capabilityCatalogue().map {
@@ -213,12 +196,6 @@ class LocalToolsUiFacade @Inject internal constructor(
     override fun activeToolHookIds() = tools.activeToolHookIds()
     override fun installedPluginIds() = tools.installedPluginIds()
     /** Registry presence is a configuration hint, not an execution grant. */
-    internal suspend fun handoffExternalReadiness(): Pair<Boolean, Boolean> {
-        val hasMcpTools = tools.servers().any { it.tools.isNotEmpty() }
-        val hasThirdPartyPlugin = tools.installedPluginIds().any { it != "android-local-builtins" }
-        return hasMcpTools to hasThirdPartyPlugin
-    }
-    /** Refresh the existing skill inventory when the real on-device skill files change. */
     override fun skillChanges(): kotlinx.coroutines.flow.Flow<Unit> = skillManager.changes()
     override suspend fun installedSkills() = withContext(Dispatchers.IO) {
         val connected = servers()

@@ -1,8 +1,5 @@
 package com.labteto.dshmobile.local.chat
 
-import com.labteto.dshmobile.local.LocalModelException
-import com.labteto.dshmobile.local.model.LocalModelAdmissionState
-import com.labteto.dshmobile.local.model.modelPostAdmissionFailure
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -266,30 +263,6 @@ class ChatInteractionPlannerTest {
             payload, previous, userMessage = "我们确认关系，在一起了", assistantMessage = "好",
         )!!
         assertEquals("COMMITTED", confirmed.state.dynamics.stage)
-    }
-
-    @Test
-    fun backgroundConsolidationRegeneratesOnlyRecoverableAdmittedStreamFailures() {
-        val interrupted = modelPostAdmissionFailure(
-            code = "MODEL_STREAM_INTERRUPTED_AFTER_ADMISSION",
-            detail = "模型流中断",
-        )
-        assertTrue(shouldRetryChatPostTurnRequest(interrupted))
-        assertTrue(shouldRetryChatPostTurnRequest(LocalModelException(
-            code = "MODEL_NETWORK", message = "请求体已发送，等待响应时断开",
-            retryable = false, admissionState = LocalModelAdmissionState.MAYBE_ADMITTED,
-            continuationEligible = true,
-        )))
-        assertTrue(shouldRetryChatPostTurnRequest(LocalModelException(
-            code = "MODEL_NETWORK", message = "连接前失败", retryable = true,
-        )))
-        assertEquals(false, shouldRetryChatPostTurnRequest(modelPostAdmissionFailure(
-            code = "MODEL_STREAM_PROTOCOL",
-            detail = "协议错误",
-        )))
-        assertEquals(false, shouldRetryChatPostTurnRequest(LocalModelException(
-            code = "MODEL_HTTP_401", message = "身份验证失败", retryable = false,
-        )))
     }
 
     @Test
@@ -1520,18 +1493,6 @@ class ChatInteractionPlannerTest {
         assertEquals("看到朋友和解", delta.event)
         assertEquals("放松", delta.feeling)
         assertEquals(0, delta.importance)
-    }
-
-    @Test
-    fun malformedObserverIdsNeverBreakOtherGroupEntries() {
-        fun id(value: String): String? = validGroupGalleryId(
-            Json.parseToJsonElement("""{"galleryId":$value}""").jsonObject,
-        )
-        assertEquals("role-a", id("\"role-a\""))
-        assertEquals(null, id("""{"id":"role-a"}"""))
-        assertEquals(null, id("""["role-a"]"""))
-        assertEquals(null, id("42"))
-        assertEquals(null, id("null"))
     }
 
     @Test

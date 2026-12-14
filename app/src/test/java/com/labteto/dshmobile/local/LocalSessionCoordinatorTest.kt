@@ -1,6 +1,7 @@
 package com.labteto.dshmobile.local
 
 import com.labteto.dshmobile.local.session.LocalSessionCoordinator
+import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.session.LocalSessionRepository
 
 import com.labteto.dshmobile.local.chat.ChatCharacterState
@@ -245,9 +246,13 @@ class LocalSessionCoordinatorTest {
         assertEquals(listOf("m2", "m3"), snapshot.transcriptWindow.map { it.id })
         assertEquals(3L, snapshot.transcriptIndex.totalMessageCount)
         assertEquals(123_456L, snapshot.updatedAt)
-        assertEquals("persona-test", snapshot.personaId)
-        assertEquals("gallery-test", snapshot.galleryId)
-        assertEquals("专注", snapshot.chatState.mood)
+        // Stale persona facts cannot bind the new thread or introduce a group payload.
+        assertEquals("default", snapshot.personaId)
+        assertEquals(null, snapshot.galleryId)
+        assertTrue(snapshot.chatStatePayload.isEmpty())
+        assertTrue(snapshot.chatContextPayload.isEmpty())
+        assertTrue(snapshot.groupChatPayload.isEmpty())
+        assertTrue(snapshot.replySuggestionsPayload.isEmpty())
         assertEquals(listOf("检查边界"), snapshot.plan)
         assertEquals(listOf(LocalTodoItem("补回归", "in_progress")), snapshot.todos)
         assertEquals(LocalGoal("完成架构迁移"), snapshot.goal)
@@ -257,7 +262,7 @@ class LocalSessionCoordinatorTest {
     }
 
     @Test
-    fun nestedDomainStateSurvivesDurableSessionRoundTrip() = runTest {
+    fun archivedNestedStateSurvivesColdReadWithoutEnteringALiveSnapshot() = runTest {
         val json = Json { ignoreUnknownKeys = true }
         val sessions = temporary.newFolder("domain-round-trip")
         val repository = LocalSessionRepository(sessions, json, backgroundScope, {}, {})
@@ -265,7 +270,7 @@ class LocalSessionCoordinatorTest {
             repository,
             { id -> LocalSessionEventLog(File(sessions, "$id.events.jsonl"), json) },
             2,
-            listOf(LocalChatSessionDomainCodec),
+            listOf(LocalWorkSessionDomainCodec),
         )
         val context = ChatContextState(scene = ChatSceneState(location = "庭院"), generation = 7L)
         val suggestions = listOf(ChatReplySuggestion("继续", "然后呢？"))
@@ -291,7 +296,7 @@ class LocalSessionCoordinatorTest {
         )
         val runtime = com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore()
         runtime.initialize(LocalHarnessState(sessionId = "round-trip", chat = chat, work = work))
-        val snapshot = requireNotNull(
+        val live = requireNotNull(
             LocalCurrentSessionSnapshotComposition(runtime).snapshot(
                 expectedSessionId = "round-trip",
                 boundary = LocalSessionSnapshotBoundary(
@@ -301,6 +306,14 @@ class LocalSessionCoordinatorTest {
                 runtimeWindowMessages = 2,
             ),
         )
+        assertTrue(live.groupChatPayload.isEmpty())
+        assertTrue(live.chatStatePayload.isEmpty())
+        assertEquals(null, live.galleryId)
+        assertEquals(work.plan, live.plan)
+        // Only the historical fixture combines a WORK tag with old group facts. A current
+        // writer must never recreate them. Read through the production Work-only codec set.
+        val snapshot = live.withChatSessionDomain(chat)
+        assertTrue(snapshot.isArchivedRecord())
         coordinator.writeNow(snapshot)
 
         // A fresh repository must decode disk, rather than returning the writer's cached snapshot.
@@ -309,7 +322,7 @@ class LocalSessionCoordinatorTest {
             coldRepository,
             { id -> LocalSessionEventLog(File(sessions, "$id.events.jsonl"), json) },
             2,
-            listOf(LocalChatSessionDomainCodec, LocalWorkSessionDomainCodec),
+            listOf(LocalWorkSessionDomainCodec),
         )
         val restored = requireNotNull(coldCoordinator.read("round-trip"))
         assertEquals(snapshot, restored)

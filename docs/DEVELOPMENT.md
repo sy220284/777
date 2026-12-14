@@ -4,13 +4,13 @@
 
 本地工具链执行一条硬规则：
 
-> **开发依赖只允许来自 GitHub Actions 生成的工具链 Artifact。**
+> **已有且符合要求的本机工具可以复用；需要补齐的项目开发依赖只使用 GitHub Actions 生成的工具链 Artifact。**
 
-这里的“只允许”约束的是依赖来源。本地不会通过 `apt`、Google Android 仓库、Gradle/Maven 在线解析、Node 官网等渠道补齐开发依赖。
+这一约束针对本地补齐依赖的来源。本地不会通过 `apt`、Google Android 仓库、Gradle/Maven 在线解析、Node 官网等渠道补齐开发依赖。
 
 项目源码统一使用 Kotlin；构建环境接受 JDK 27+，CI 与兜底 Artifact 固定使用 JDK 27（非 LTS）；项目编译目标固定为 JVM 21。Node 接受 24+，不锁 minor / patch。
 
-## 按需下载模型
+## 按需下载组件
 
 工具链不再提供一个必须整体下载的超大 build/full 包。
 
@@ -94,7 +94,7 @@ bash tools/dev/ai-toolchain.sh plan --profile full
 
 **Artifact 来源必须限定为默认分支 `main` 最新一次成功的“开发工具链”运行。** 不要按名称跨分支挑“最新 Artifact”，也不要使用 PR / 功能分支运行生成的同名产物；否则可能拿到与当前主线安装器不兼容的旧包。
 
-工具链相关文件合并到 `main` 后会自动刷新组件 Artifact；每月定时刷新仍作为保底。
+[开发工具链工作流](../.github/workflows/dev-toolchain.yml)按列出的工具与依赖路径刷新组件，另有定时刷新。单改本文不会触发重新打包，bootstrap 内的文档可能早于当前分支。
 
 把下载后的 Artifact 分别解压到同一个目录，例如：
 
@@ -140,7 +140,7 @@ bash tools/dev/install.sh install full \
 
 组件包由 `.github/workflows/dev-toolchain.yml` 在 GitHub Actions 联网环境中生成。
 
-允许联网获取原始依赖的地方只有 Artifact 生成阶段：
+就本地工具链的供应而言，原始依赖在 Actions 的 Artifact 生成阶段联网获取：
 
 ```text
 GitHub Actions
@@ -292,10 +292,13 @@ bootstrap
 → 下载 full 扩展组件
 → 安装 / 创建 Android 16、17 AVD
 → plan full 必须清零
-→ Gradle --offline assembleOptimized
+→ 与 build 档一样执行 Gradle --offline :app:assembleDebug
+→ 检查 Node、actionlint、模拟器版本和两个 AVD 是否已登记
 ```
 
-因此工作流全绿的前提包含：
+`assembleOptimized` 在 package 作业的依赖预热阶段执行。不要把它写成安装后离线复验，也不要把 AVD 已创建写成已启动或安装过 APK。
+
+工作流中上述检查覆盖：
 
 - Artifact 实际存在。
 - Artifact 能从 Actions 再下载。
@@ -307,12 +310,12 @@ bootstrap
 
 组件 Artifact 保留 30 天。工具链相关文件每次合并到 `main` 都会自动重新生成全部组件；默认分支每月 **1 日和 20 日**额外定时刷新，防止长期无变更时 Artifact 过期。
 
-最终放行规则以 [VALIDATION.md](VALIDATION.md) 及现行 GitHub Actions 工作流为准。
+按[验证说明](VALIDATION.md)区分本地构建、CI 实际选测、设备行为与发布条件。工具链作业本身不是合并或发布许可。
 
 ## CI 截图、录屏、会话测试与架构报告 Artifact 管理
 
 - Android UI 设备回归生成的截图和 MP4 录屏保存在 GitHub Actions Artifact；`app/build/` 等测试输出已由 `.gitignore` 排除，人物预置图片与应用图标是正式素材。
-- [自动清理工作流](../.github/workflows/prune-ci-ui-artifacts.yml)在聊天／工作、能力中心、会话存储设备实测及架构审计完成后执行。按证据系列只保留最新一份：Android 36 和 37.0 的 UI 产物分别保留、能力中心录像保留一份、`session-storage-v7-android-tests` 会话存储测试报告保留一份、`architecture3-full-callgraph` 架构审计报告保留一份；清理日志公开保留 ID、删除份数和释放字节数。
-- 清理工作流在首次并入 `main` 时立即触发一次，也允许手动触发；后续由设备测试完成事件自动触发，无需另设定时任务。当前媒体 Artifact 仍遵守最长 30 天的 GitHub Actions 保存期限。
+- [自动清理工作流](../.github/workflows/prune-ci-ui-artifacts.yml)响应统一能力契约、会话交互、能力中心、会话存储和架构审计等指定工作流的完成事件。按证据系列只保留最新一份：Android 36 和 37.0 的 UI 产物分别保留、能力中心录像保留一份、`session-storage-v7-android-tests` 会话存储测试报告保留一份、`architecture3-full-callgraph` 架构审计报告保留一份；清理日志公开保留 ID、删除份数和释放字节数。
+- 清理规则相关路径推到 `main`、上述工作流完成或手动触发均可能实际删除旧产物；PR 事件只测试规则。记录结果时注明提交、运行标识和产物摘要，不能把会轮换的“最新一份”当固定基线。当前媒体 Artifact 仍遵守最长 30 天的 GitHub Actions 保存期限。
 - [清理脚本](../tools/ci/prune_ui_artifacts.py)默认只预览，带 `--apply` 才删除。清理范围是截图／录屏与上述两个精确命名的报告；APK、工具链及其他未列入的 Artifact 继续保持原有生命周期。会话存储报告继续受原上传工作流的 7 天有效期限制，架构审计为 30 天。
 

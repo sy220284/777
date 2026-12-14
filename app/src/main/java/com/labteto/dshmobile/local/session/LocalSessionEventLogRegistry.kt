@@ -1,7 +1,6 @@
 package com.labteto.dshmobile.local.session
 
-import android.content.Context
-import dagger.hilt.android.qualifiers.ApplicationContext
+import com.labteto.dshmobile.local.runtime.LocalSessionStorageStartup
 import java.io.File
 import java.util.LinkedHashMap
 import javax.inject.Inject
@@ -30,10 +29,8 @@ class LocalSessionEventLogRegistry internal constructor(
     private val sqlite: SqliteSessionEventDatabase? = null,
 ) {
     @Inject
-    internal constructor(@ApplicationContext context: Context, json: Json) : this(
-        sessionsRoot = File(context.filesDir, "local-harness/sessions").apply { mkdirs() },
-        json = json,
-        sqlite = SqliteSessionEventDatabase(context, json),
+    internal constructor(startup: LocalSessionStorageStartup) : this(
+        sessionsRoot = startup.sessionsRoot, json = startup.json, sqlite = startup.events,
     )
 
     init {

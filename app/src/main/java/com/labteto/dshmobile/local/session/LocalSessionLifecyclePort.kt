@@ -1,6 +1,6 @@
 package com.labteto.dshmobile.local.session
 
-import com.labteto.dshmobile.local.LocalUsageMode
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * Session lifecycle entry owned by the Session capability.
@@ -11,20 +11,14 @@ import com.labteto.dshmobile.local.LocalUsageMode
 internal interface LocalSessionLifecyclePort {
     fun createSession(
         mode: LocalConversationMode,
-        usageMode: LocalUsageMode,
-        domainSpec: LocalSessionDomainCreateSpec? = null,
         handoffSummaryOverride: String? = null,
     ): Boolean
 
     fun currentHandoffSummary(): String
 
-    fun switchDomainMode(command: LocalSessionDomainModeCommand)
+    fun switchSession(sessionId: String, settled: CompletableDeferred<Unit>? = null): Boolean
 
-    fun switchUsageMode(mode: LocalUsageMode)
-
-    fun switchSession(sessionId: String): Boolean
-
+    suspend fun pendingDrafts(): List<LocalPendingDraft>
+    suspend fun discardDraft(draft: LocalPendingDraft): Boolean
     suspend fun deleteSessionIds(ids: Set<String>): Set<String>
-
-    suspend fun deleteSessions(ids: Set<String>): Int
 }

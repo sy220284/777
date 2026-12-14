@@ -1,13 +1,14 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import android.net.Uri
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.chat.ChatDiaryDelta
 import com.labteto.dshmobile.local.chat.ChatDiaryEntry
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.local.chat.PersonaAppendSuggestion
+import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaInspectionResult
+import com.labteto.dshmobile.uicontract.UiPersonaInspection
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.chat.PersonaTransferDocument
@@ -31,46 +32,31 @@ internal data class LocalShellFeatureUiActions(
     val streamingState: StateFlow<LocalHarnessStreamingState>,
     val queuedUserPort: com.labteto.dshmobile.uicontract.UiQueuedUserPort? = null,
     val selectModel: (String) -> Unit,
-    val send: (String, List<LocalImportedAttachment>) -> LocalSendResult,
-    val sendWithTeam: (String, List<LocalImportedAttachment>) -> LocalSendResult,
-    val teamMemberOutput: (String) -> String,
+    val send: (UiSessionIdentity?, String, List<LocalImportedAttachment>, Boolean) -> LocalSendResult,
+    val sendWithTeam: (UiSessionIdentity?, String, List<LocalImportedAttachment>) -> LocalSendResult,
+    val teamMemberOutput: TeamOutputReader,
     val sendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     val stopTeamMember: suspend (String) -> LocalWorkUiActionResult,
     val stopTeam: suspend () -> LocalWorkUiActionResult,
     val editAndResend: suspend (String, String) -> LocalChatUserEditResult,
-    val selectMessageVariant: suspend (String, Int) -> Boolean,
     val regenerate: (String) -> Boolean,
-    val retryFailedGroupReply: (String) -> Boolean,
-    val resumeGroupPending: () -> Boolean,
-    val recallEvidence: (String) -> List<com.labteto.dshmobile.local.chat.ChatRecallEvidence>,
-    val generateReplySuggestions: suspend () -> Boolean,
     val sampleSession: suspend (String, String) -> com.labteto.dshmobile.local.model.LocalConversationSampleResult,
     val searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     val loadOlderTranscript: suspend (String) -> Result<Int>,
-    val importAttachment: suspend (Uri) -> LocalImportedAttachment,
-    val stop: () -> Unit,
-    val exitGroupChat: () -> Unit,
+    val importAttachment: suspend (com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand) ->
+        com.labteto.dshmobile.uicontract.UiAttachmentReceipt,
+    val stop: (UiSessionIdentity?) -> Unit,
     val toggleSessionPinned: (String) -> Unit,
     val renameSession: (String, String) -> Boolean,
     val deleteSessions: suspend (Set<String>) -> Int,
-    val configureChatPersona: suspend (PersonaProfile) -> Result<Unit>,
-    val configureGroupMembers: (List<String>) -> Boolean,
-    val selectGalleryPersona: (String) -> Boolean,
-    val autoFillChatPersona: suspend (PersonaProfile, String) -> Result<PersonaProfile>,
-    val saveGroupAnnouncement: suspend (String) -> Result<Unit>,
-    val undoPersonaCorrection: (Long, String, String) -> Unit,
     val setPlanMode: (Boolean) -> Unit,
-    val approve: (String) -> Unit,
-    val deny: (String) -> Unit,
-    val enableAutoApproval: () -> Unit,
-    val useDefaultApproval: () -> Unit,
+    val answerApproval: (com.labteto.dshmobile.uicontract.WorkConversationUiCommand.AnswerApproval) ->
+        com.labteto.dshmobile.uicontract.UiCommandReceipt,
+    val approvalPolicy: com.labteto.dshmobile.uicontract.ApprovalPolicyUiPort,
     val setNetworkSearchEnabled: (Boolean) -> Unit,
-    val enableAutoApprovalForPending: (String) -> Unit,
-    val enableDeviceApprovalLease: (String) -> Unit,
     val disableDeviceApprovalLease: () -> Unit,
-    val disableAutoApproval: () -> Unit,
-    val answerQuestion: (String, String) -> Boolean,
-    val cancelQuestion: (String) -> Unit,
+    val answerQuestion: (com.labteto.dshmobile.uicontract.WorkConversationUiCommand.AnswerQuestion) ->
+        com.labteto.dshmobile.uicontract.UiCommandReceipt,
     val usageRevision: StateFlow<Long>? = null,
     val turnUsageSummaries: (String) -> Map<String, com.labteto.dshmobile.local.TokenUsageAggregate> = { emptyMap() },
     val turnUsage: (String, String) -> com.labteto.dshmobile.local.TokenUsageGroupDetail? = { _, _ -> null },
@@ -78,29 +64,24 @@ internal data class LocalShellFeatureUiActions(
 )
 
 /** Chat page actions only; no Feature contribution receives the aggregate ViewModel. */
-internal data class LocalChatFeatureUiActions(
+internal data class LocalLibraryFeatureUiActions(
     val personaPresets: List<PersonaPreset>,
     val diaryEntries: suspend (String) -> List<ChatDiaryEntry>,
     val correctDiaryEntry: suspend (String, String, Long, ChatDiaryDelta) -> Boolean,
     val deactivateDiaryEntry: suspend (String, String, Long) -> Boolean,
-    val hasUnsavedCurrentPersona: () -> Boolean,
-    val currentGalleryHasUnsavedChanges: () -> Boolean,
     val reloadGallery: suspend () -> Result<Unit>,
-    val saveCurrentToGallery: suspend (String, String?, String?, Boolean) -> Result<com.labteto.dshmobile.uicontract.UiPersonaGallerySaveReceipt.Saved>,
     val galleryHistory: suspend (String, String, String?) -> com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt,
     val editGalleryStoryDetails: suspend (String, String, String, String) -> Result<Unit>,
     val renameGalleryStory: suspend (String, String, String) -> Result<Unit>,
-    val inspectGalleryPersona: suspend (String, String?) -> Result<PersonaInspectionResult>,
-    val applyGallerySuggestions: suspend (String, List<PersonaAppendSuggestion>) -> Result<PersonaGalleryEntry>,
+    val inspectGalleryPersona: suspend (String, String?) -> Result<UiPersonaInspection>,
+    val applyGallerySuggestions: suspend (String, Long, List<UiPersonaSuggestion>) -> Result<Unit>,
     val deleteGalleryEntry: suspend (String) -> Result<Unit>,
     val deleteGalleryStory: suspend (String, String) -> Result<Unit>,
-    val deleteGalleryHistoryMessage: suspend (String, String, String) -> Result<Unit>,
     val exportGalleryPersona: suspend (String, PersonaTransferFormat) -> Result<PersonaTransferDocument>,
-    val importGalleryPersona: suspend (ByteArray, String?, String?) -> Result<PersonaGalleryEntry>,
-    val installPersonaPreset: suspend (String) -> Result<PersonaGalleryEntry>,
-    val setGalleryPortrait: suspend (String, Uri) -> Result<PersonaGalleryEntry>,
-    val removeGalleryPortrait: suspend (String) -> Result<PersonaGalleryEntry>,
-    val startFromGallery: (String, String?, Boolean) -> Boolean,
+    val importGalleryPersona: suspend (ByteArray, String?, String?) -> Result<String>,
+    val installPersonaPreset: suspend (String) -> Result<Unit>,
+    val setGalleryPortrait: suspend (String, Uri) -> Result<Unit>,
+    val removeGalleryPortrait: suspend (String) -> Result<Unit>,
 )
 
 internal data class LocalWorkUiActionResult(

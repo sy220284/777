@@ -60,7 +60,8 @@ import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
 import com.shenyan.designsystem.components.SySceneBackgroundSurface
 import com.shenyan.designsystem.components.SyMaterialSurface
-import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.session.LocalPendingDraft
+import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import kotlinx.coroutines.CancellationException
@@ -102,21 +103,11 @@ private fun DrawerAdaptiveIconButton(
     )
 }
 
-/** Narrow rail uses the same mode-dependent destination as the expanded drawer. */
-internal fun localCollapsedRailPrimaryEntry(mode: LocalUsageMode): LocalFeatureDrawerEntry =
-    if (mode == LocalUsageMode.CHAT) LocalFeatureDrawerEntry.PERSONA_GALLERY
-    else LocalFeatureDrawerEntry.WORKSPACE
-
-internal fun localCollapsedRailTaskTitle(mode: LocalUsageMode): Int =
-    if (mode == LocalUsageMode.CHAT) R.string.tasks_chat_title else R.string.tasks_title
-
 @Composable
-internal fun LocalModeDrawer(
+internal fun LocalSessionDrawer(
     currentSessionId: String,
     sessions: List<LocalSessionSummary>,
     gallery: List<PersonaGalleryEntry>,
-    usageMode: LocalUsageMode,
-    modeSwitchEnabled: Boolean,
     drawerOpen: Boolean,
     pinnedSessionIds: Set<String>,
     sessionTitleOverrides: Map<String, String>,
@@ -126,16 +117,12 @@ internal fun LocalModeDrawer(
     onDeleteSection: (String) -> Boolean,
     onMoveSection: (String, Int) -> Boolean,
     onAssignSessionSection: (Set<String>, String?) -> Boolean,
-    currentGalleryId: String?,
-    currentGalleryStoryId: String?,
-    currentPersonaName: String,
-    currentPersonaIdentity: String,
-    workModelLabel: String,
-    groupChatEnabled: Boolean,
     running: Boolean,
-    onUsageModeChange: (LocalUsageMode) -> Unit,
     onNewSession: () -> Unit,
     onSwitchSession: (String) -> Unit,
+    readDrafts: suspend () -> List<LocalPendingDraft>,
+    onOpenDraft: (LocalPendingDraft) -> Unit,
+    onDiscardDraft: suspend (LocalPendingDraft) -> Boolean,
     onDeleteSessions: suspend (Set<String>) -> Int,
     onRenameSession: (String, String) -> Boolean,
     onTogglePinSession: (String) -> Unit,
@@ -144,7 +131,6 @@ internal fun LocalModeDrawer(
     searchWorkspaceFiles: suspend (String, Int) -> com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage,
     onSearchTask: (AutomationTask) -> Unit,
     onSearchFile: (String) -> Unit,
-    onOpenGroupChat: () -> Unit,
     onOpenPersonaGallery: () -> Unit,
     onOpenPersonaSearchResult: (String) -> Unit,
     onOpenDiary: () -> Unit,
@@ -178,16 +164,11 @@ internal fun LocalModeDrawer(
             )
             DrawerAdaptiveIconButton(icon = SyEntryIcons.NewSession, contentDescription = stringResource(R.string.sy_v5_new_session),
                 onClick = onNewSession, tint = sy.text)
-            when (localCollapsedRailPrimaryEntry(usageMode)) {
-                LocalFeatureDrawerEntry.PERSONA_GALLERY ->
-                    DrawerAdaptiveIconButton(icon = SyEntryIcons.Persona, contentDescription = stringResource(R.string.persona_gallery_title),
-                        onClick = onOpenPersonaGallery, tint = sy.text)
-                LocalFeatureDrawerEntry.WORKSPACE ->
-                    DrawerAdaptiveIconButton(icon = SyEntryIcons.WorkspaceFiles, contentDescription = stringResource(R.string.chatlist_workspace_files),
-                        onClick = onWorkspaceFiles, tint = sy.text)
-                else -> error("Unexpected collapsed rail primary destination")
-            }
-            DrawerAdaptiveIconButton(icon = SyEntryIcons.Tasks, contentDescription = stringResource(localCollapsedRailTaskTitle(usageMode)),
+            DrawerAdaptiveIconButton(icon = SyEntryIcons.Persona, contentDescription = stringResource(R.string.persona_gallery_title),
+                onClick = onOpenPersonaGallery, tint = sy.text)
+            DrawerAdaptiveIconButton(icon = SyEntryIcons.WorkspaceFiles, contentDescription = stringResource(R.string.chatlist_workspace_files),
+                onClick = onWorkspaceFiles, tint = sy.text)
+            DrawerAdaptiveIconButton(icon = SyEntryIcons.Tasks, contentDescription = stringResource(R.string.tasks_title),
                 onClick = onTasks, tint = sy.text)
             DrawerAdaptiveIconButton(icon = SyEntryIcons.Settings, contentDescription = stringResource(R.string.sy_v5_settings),
                 onClick = onSettings, tint = sy.text)
@@ -195,12 +176,30 @@ internal fun LocalModeDrawer(
         }
         return
     }
-    var historyQuery by rememberSaveable(usageMode) { mutableStateOf("") }
-    var searchOpen by rememberSaveable(usageMode) { mutableStateOf(false) }
+    var historyQuery by rememberSaveable { mutableStateOf("") }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(globalSearchOpenRequest) {
         if (globalSearchOpenRequest > 0) searchOpen = true
     }
     var selectionOpen by remember { mutableStateOf(false) }
+    // Never save a private preview to a Bundle, or scan the draft store on every model delta.
+    var drafts by remember(drawerOpen, currentSessionId) { mutableStateOf(emptyList<LocalPendingDraft>()) }
+    var draftToDiscard by remember(drawerOpen, currentSessionId) { mutableStateOf<LocalPendingDraft?>(null) }
+    var draftError by remember { mutableStateOf(false) }
+    var draftBusy by remember { mutableStateOf(false) }
+    var draftReload by remember { mutableStateOf(0) }
+    LaunchedEffect(drawerOpen, currentSessionId, draftReload) {
+        if (drawerOpen) {
+            try {
+                drafts = readDrafts()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                drafts = emptyList()
+                draftError = true
+            }
+        }
+    }
     var renameTargetId by remember { mutableStateOf<String?>(null) }
     var createSectionDialog by remember { mutableStateOf(false) }
     var renameSectionId by remember { mutableStateOf<String?>(null) }
@@ -235,10 +234,6 @@ internal fun LocalModeDrawer(
             }
         }
     }
-    LaunchedEffect(usageMode) {
-        selectionOpen = false
-        selectedIds.clear()
-    }
     LaunchedEffect(sessions) {
         val availableIds = sessions.mapTo(hashSetOf()) { it.id }
         selectedIds.removeAll { it !in availableIds }
@@ -261,29 +256,20 @@ internal fun LocalModeDrawer(
         }
     }
 
-    val galleryById = remember(gallery) { gallery.associateBy { it.id } }
-    val currentGalleryEntry = remember(galleryById, currentGalleryId) {
-        currentGalleryId?.let { galleryById[it] }
-    }
-    val currentStoryTitle = remember(currentGalleryEntry, currentGalleryStoryId) {
-        currentGalleryStoryId?.let { id ->
-            currentGalleryEntry?.stories?.firstOrNull { it.id == id }?.title
-        }?.takeIf(String::isNotBlank)
-    }
-    val crossModeSearch = searchOpen && historyQuery.isNotBlank()
+    val globalSearch = searchOpen && historyQuery.isNotBlank()
     val fileQuery = historyQuery.trim()
-    var matchedFiles by remember(fileQuery, crossModeSearch, drawerOpen) {
+    var matchedFiles by remember(fileQuery, globalSearch, drawerOpen) {
         mutableStateOf(emptyList<LocalWorkspaceFile>())
     }
-    var nextFilePage by remember(fileQuery, crossModeSearch, drawerOpen) { mutableStateOf<Int?>(null) }
-    var filePageRequest by remember(fileQuery, crossModeSearch, drawerOpen) { mutableStateOf(0) }
-    var fileSearchLoading by remember(fileQuery, crossModeSearch, drawerOpen) {
-        mutableStateOf(crossModeSearch && drawerOpen)
+    var nextFilePage by remember(fileQuery, globalSearch, drawerOpen) { mutableStateOf<Int?>(null) }
+    var filePageRequest by remember(fileQuery, globalSearch, drawerOpen) { mutableStateOf(0) }
+    var fileSearchLoading by remember(fileQuery, globalSearch, drawerOpen) {
+        mutableStateOf(globalSearch && drawerOpen)
     }
-    var fileSearchFailed by remember(fileQuery, crossModeSearch, drawerOpen) { mutableStateOf(false) }
+    var fileSearchFailed by remember(fileQuery, globalSearch, drawerOpen) { mutableStateOf(false) }
     val fileQueryTooLong = fileQuery.length > 128
-    LaunchedEffect(fileQuery, crossModeSearch, drawerOpen, filePageRequest) {
-        if (!crossModeSearch || !drawerOpen || fileQueryTooLong) {
+    LaunchedEffect(fileQuery, globalSearch, drawerOpen, filePageRequest) {
+        if (!globalSearch || !drawerOpen || fileQueryTooLong) {
             fileSearchLoading = false
             return@LaunchedEffect
         }
@@ -305,27 +291,23 @@ internal fun LocalModeDrawer(
             fileSearchLoading = false
         }
     }
-    val matchedTasks = remember(searchTasks, historyQuery, crossModeSearch) {
-        if (crossModeSearch) localDrawerMatchingTasks(searchTasks, historyQuery) else emptyList()
+    val matchedTasks = remember(searchTasks, historyQuery, globalSearch) {
+        if (globalSearch) localDrawerMatchingTasks(searchTasks, historyQuery) else emptyList()
     }
     val sortedSessions = remember(sessions) {
         sessions.sortedByDescending(LocalSessionSummary::updatedAt)
     }
     val sessionSections = remember(
         sortedSessions,
-        usageMode,
         pinnedSessionIds,
         historyQuery,
         sessionTitleOverrides,
-        crossModeSearch,
     ) {
         localDrawerSessionSections(
             sessions = sortedSessions,
-            usageMode = usageMode,
             pinnedSessionIds = pinnedSessionIds,
             query = historyQuery,
             sessionTitleOverrides = sessionTitleOverrides,
-            includeOtherModes = crossModeSearch,
             preSortedByUpdatedAt = true,
         )
     }
@@ -338,22 +320,9 @@ internal fun LocalModeDrawer(
     }
     val visibleSectionGroups = groupedHistory.groups
     val ungroupedRecent = groupedHistory.ungrouped
-    val matchedPersonas = remember(gallery, historyQuery, crossModeSearch) {
-        if (crossModeSearch) localDrawerMatchingPersonas(gallery, historyQuery) else emptyList()
+    val matchedPersonas = remember(gallery, historyQuery, globalSearch) {
+        if (globalSearch) localDrawerMatchingPersonas(gallery, historyQuery) else emptyList()
     }
-    val hasVisibleSessions = remember(sessions, usageMode) {
-        sessions.any { !it.blank && it.usageMode == usageMode }
-    }
-    val currentSessionTitle = remember(
-        sessions,
-        currentSessionId,
-        sessionTitleOverrides,
-        usageMode,
-    ) {
-        val session = sessions.firstOrNull { it.id == currentSessionId && it.usageMode == usageMode }
-        session?.let { sessionTitleOverrides[it.id] ?: it.title }.orEmpty()
-    }
-
     ModalDrawerSheet(
         drawerShape = androidx.compose.ui.graphics.RectangleShape,
         drawerContainerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -420,11 +389,6 @@ internal fun LocalModeDrawer(
 
                 }
 
-                LocalUsageModePill(
-                    selected = usageMode,
-                    enabled = modeSwitchEnabled,
-                    onSelect = onUsageModeChange,
-                )
                 if (searchOpen) {
                     SyTextField(
                         value = historyQuery,
@@ -460,8 +424,6 @@ internal fun LocalModeDrawer(
                         verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
                     ) {
                         DrawerQuickActions(
-                            usageMode = usageMode,
-                            onOpenGroupChat = onOpenGroupChat,
                             onOpenPersonaGallery = onOpenPersonaGallery,
                             onOpenDiary = onOpenDiary,
                             onTasks = onTasks,
@@ -471,6 +433,18 @@ internal fun LocalModeDrawer(
                     }
                 }
 
+                if (!searchOpen && !selectionOpen && drafts.isNotEmpty()) {
+                    item(key = "drawer-draft-heading") {
+                        DrawerSectionTitle(stringResource(R.string.local_draft_heading), drafts.size)
+                    }
+                    itemsIndexed(drafts, key = { _, draft -> "draft:" + draft.sessionId }) { index, draft ->
+                        LocalPendingDraftRow(
+                            draft, index + 1,
+                            onOpen = { if (!draftBusy) onOpenDraft(draft) },
+                            onDiscard = { if (!draftBusy) draftToDiscard = draft },
+                        )
+                    }
+                }
                 if (matchedPersonas.isNotEmpty()) {
                     item(key = "drawer-persona-heading") {
                         DrawerSectionTitle(
@@ -499,7 +473,8 @@ internal fun LocalModeDrawer(
                         SyCategoryRow(
                             icon = SyEntryIcons.Tasks,
                             title = task.prompt,
-                            subtitle = task.actorName ?: task.id,
+                            subtitle = if (task.isReadOnlyArchive) stringResource(R.string.tasks_archive_read_only)
+                                else task.actorName ?: task.id,
                             onClick = { onSearchTask(task) },
                         )
                     }
@@ -517,7 +492,7 @@ internal fun LocalModeDrawer(
                         )
                     }
                 }
-                if (crossModeSearch && (fileSearchLoading || fileSearchFailed || fileQueryTooLong || nextFilePage != null)) {
+                if (globalSearch && (fileSearchLoading || fileSearchFailed || fileQueryTooLong || nextFilePage != null)) {
                     item(key = "drawer-file-search-status") {
                         when {
                             fileSearchLoading -> Text(stringResource(R.string.common_loading))
@@ -543,7 +518,7 @@ internal fun LocalModeDrawer(
                         LocalSessionDrawerRow(
                             session = session,
                             displayTitle = sessionTitleOverrides[session.id] ?: session.title,
-                            galleryEntry = session.galleryId?.let { galleryById[it] },
+                            archived = session.isArchivedRecord(),
                             current = session.id == currentSessionId,
                             pinned = true,
                             running = running && session.id == currentSessionId,
@@ -564,10 +539,6 @@ internal fun LocalModeDrawer(
                             onRename = { renameTargetId = session.id },
                             onTogglePinned = { onTogglePinSession(session.id) },
                             onDelete = { deleteCandidateIds = setOf(session.id) },
-                            searchModeLabel = if (crossModeSearch) stringResource(
-                                if (session.usageMode == LocalUsageMode.CHAT)
-                                    R.string.usage_mode_chat else R.string.usage_mode_work,
-                            ) else null,
                         )
                     }
                 }
@@ -659,7 +630,7 @@ internal fun LocalModeDrawer(
                         LocalSessionDrawerRow(
                             session = session,
                             displayTitle = sessionTitleOverrides[session.id] ?: session.title,
-                            galleryEntry = session.galleryId?.let { galleryById[it] },
+                            archived = session.isArchivedRecord(),
                             current = session.id == currentSessionId,
                             pinned = false,
                             running = running && session.id == currentSessionId,
@@ -695,7 +666,7 @@ internal fun LocalModeDrawer(
                         LocalSessionDrawerRow(
                             session = session,
                             displayTitle = sessionTitleOverrides[session.id] ?: session.title,
-                            galleryEntry = session.galleryId?.let { galleryById[it] },
+                            archived = session.isArchivedRecord(),
                             current = session.id == currentSessionId,
                             pinned = false,
                             running = running && session.id == currentSessionId,
@@ -716,15 +687,11 @@ internal fun LocalModeDrawer(
                             onRename = { renameTargetId = session.id },
                             onTogglePinned = { onTogglePinSession(session.id) },
                             onDelete = { deleteCandidateIds = setOf(session.id) },
-                            searchModeLabel = if (crossModeSearch) stringResource(
-                                if (session.usageMode == LocalUsageMode.CHAT)
-                                    R.string.usage_mode_chat else R.string.usage_mode_work,
-                            ) else null,
                         )
                     }
                 }
 
-                if (crossModeSearch && matchedPersonas.isEmpty() && matchedTasks.isEmpty() &&
+                if (globalSearch && matchedPersonas.isEmpty() && matchedTasks.isEmpty() &&
                     matchedFiles.isEmpty() && !fileSearchLoading && nextFilePage == null && !fileSearchFailed &&
                     sessionSections.pinned.isEmpty() && ungroupedRecent.isEmpty() &&
                     visibleSectionGroups.all { it.second.isEmpty() } &&
@@ -800,6 +767,42 @@ internal fun LocalModeDrawer(
                 }
             }
         }
+        }
+        draftToDiscard?.let { draft ->
+            ConfirmDialog(
+                title = stringResource(R.string.local_draft_discard),
+                body = stringResource(R.string.local_draft_discard_message),
+                confirmLabel = stringResource(R.string.local_draft_discard),
+                onDismiss = { draftToDiscard = null },
+                onConfirm = {
+                    draftToDiscard = null
+                    draftBusy = true
+                    deleteScope.launch {
+                        try {
+                            if (!onDiscardDraft(draft)) draftError = true
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            draftError = true
+                        } finally {
+                            draftBusy = false
+                            draftReload++
+                        }
+                    }
+                },
+            )
+        }
+        if (draftError) {
+            com.labteto.dshmobile.ui.shenyan.SyDialog(
+                title = stringResource(R.string.local_draft_error),
+                onDismiss = { draftError = false },
+            ) {
+                SyButton(
+                    text = stringResource(R.string.common_retry),
+                    onClick = { draftError = false; draftReload++ },
+                    variant = SyButtonVariant.Primary,
+                )
+            }
         }
         if (sectionError != null) {
             com.labteto.dshmobile.ui.shenyan.SyDialog(
@@ -939,4 +942,27 @@ internal fun LocalModeDrawer(
         }
 
     }
+}
+
+@Composable
+internal fun LocalPendingDraftRow(
+    draft: LocalPendingDraft,
+    position: Int,
+    onOpen: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val title = draft.preview.ifBlank { stringResource(R.string.local_draft_attachments, position) }
+    SyCategoryRow(
+        icon = FeatherIcons.Edit3,
+        title = title,
+        subtitle = if (draft.hasAttachments) stringResource(R.string.local_draft_files) else null,
+        onClick = onOpen,
+        trailing = {
+            SyIconButton(
+                icon = FeatherIcons.Trash2,
+                contentDescription = stringResource(R.string.local_draft_discard_label, title),
+                onClick = onDiscard,
+            )
+        },
+    )
 }

@@ -534,7 +534,7 @@ private fun historicalFileReference(file: JsonObject): JsonObject {
         put("type", "text")
         put(
             "text",
-            "[历史文件引用：$name；类型：$mediaType；工作区路径：$path。文件正文未重复注入，需要时重新附加或在工作模式读取。]",
+            "[历史文件引用：$name；类型：$mediaType；工作区路径：$path。文件正文未重复注入，需要时重新附加，或在获准的任务中读取。]",
         )
     }
 }

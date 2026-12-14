@@ -27,12 +27,14 @@ class LocalModelHistoryIndexedLoadingTest {
                 put("content", "After checkpoint")
             })
 
-            val indexed = loadModelHistoryReplayEvents(log, codec, emptyList())
+            val head = log.replayHead()
+            val indexed = log.withReplayPages(head, -1L, LOCAL_MODEL_HISTORY_REPLAY_TYPES) { it.flatten().toList() }
             assertEquals(
                 listOf("user/message", ModelHistoryCheckpointCodec.EVENT_TYPE, "assistant/message"),
                 indexed.map { it.type },
             )
-            val reconstructed = restoreLocalModelHistory(indexed, emptyList(), codec)
+            val reconstructed = restorePagedModelHistory(log, head, emptyList(), codec)
+            assertEquals(restoreLocalModelHistory(indexed, emptyList(), codec), reconstructed)
             assertEquals(listOf("user", "assistant"), reconstructed.messages.map {
                 it["role"].toString().trim('"')
             })
@@ -47,7 +49,7 @@ class LocalModelHistoryIndexedLoadingTest {
         try {
             val log = LocalSessionEventLog(File(dir, "events.jsonl"), Json)
             val codec = ModelHistoryCheckpointCodec()
-            val first = log.append(ModelHistoryCheckpointCodec.EVENT_TYPE, codec.encode(
+            log.append(ModelHistoryCheckpointCodec.EVENT_TYPE, codec.encode(
                 messages = emptyList(), reason = "valid", asOfSequence = -1L,
             ))
             log.append("user/message", buildJsonObject { put("content", "Retained") })
@@ -55,9 +57,10 @@ class LocalModelHistoryIndexedLoadingTest {
             log.append(ModelHistoryCheckpointCodec.EVENT_TYPE, codec.encode(
                 messages = emptyList(), reason = "future", asOfSequence = 100L,
             ))
-            val recovered = loadModelHistoryReplayEvents(log, codec, emptyList())
-            assertEquals(first.sequence, recovered.first().sequence)
-            assertTrue(recovered.any { it.type == "user/message" })
+            val recovered = restorePagedModelHistory(log, log.replayHead(), emptyList(), codec)
+            assertEquals(restoreLocalModelHistory(log.snapshot(), emptyList(), codec), recovered)
+            assertEquals("Retained", recovered.messages.single()["content"].toString().trim('"'))
+            assertTrue(recovered.checkpointRecommended)
         } finally {
             dir.deleteRecursively()
         }

@@ -29,7 +29,7 @@ internal class SqliteSessionMediaArchive(
         val dir = directory
         if (dir.exists()) {
             check(!Files.isSymbolicLink(dir.toPath()) &&
-                !Files.isSymbolicLink(dir.parentFile.toPath()) &&
+                !Files.isSymbolicLink(requireNotNull(dir.parentFile).toPath()) &&
                 dir.isDirectory) { "本地附件目录不是安全目录，已取消备份" }
         }
         val files = if (dir.exists()) requireNotNull(dir.listFiles()) {
@@ -149,29 +149,24 @@ internal class SqliteSessionMediaArchive(
         SQLiteDatabase.openDatabase(
             eventSnapshot.path, null, SQLiteDatabase.OPEN_READONLY,
         ).use { db ->
-            val table = db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' " +
-                    "AND name='local_asset_locations'", null,
-            ).use { it.moveToFirst() }
-            val source = if (table) "local_asset_locations" else "local_assets"
-            val present = db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                arrayOf(source),
-            ).use { it.moveToFirst() }
-            if (!present) return@use
-            db.rawQuery(
-                "SELECT relative_path,asset_id,byte_size FROM $source", null,
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val path = cursor.getString(0)
-                    val assetId = cursor.getString(1)
-                    val size = cursor.getLong(2)
-                    require(path.startsWith(".dsh/attachments/") &&
-                        SHA256.matches(assetId)) { "资源索引包含非法本地附件路径" }
-                    val filename = path.removePrefix(".dsh/attachments/")
-                    require(validFilename(filename) &&
-                        files[filename] == (size to assetId)) {
-                        "数据库登记的附件缺失、大小不符或校验码不符：$filename"
+            // A current archive can contain multiple locations for one object.
+            // The canonical row still owns real bytes and cannot hide behind a valid alias.
+            val present = SqliteRestorePreflight.tables(db)
+            for (source in listOf("local_assets", "local_asset_locations").filter(present::contains)) {
+                db.rawQuery(
+                    "SELECT relative_path,asset_id,byte_size FROM $source", null,
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val path = cursor.getString(0)
+                        val assetId = cursor.getString(1)
+                        val size = cursor.getLong(2)
+                        require(path.startsWith(".dsh/attachments/") &&
+                            SHA256.matches(assetId)) { "资源索引包含非法本地附件路径" }
+                        val filename = path.removePrefix(".dsh/attachments/")
+                        require(validFilename(filename) &&
+                            files[filename] == (size to assetId)) {
+                            "数据库登记的附件缺失、大小不符或校验码不符：$filename"
+                        }
                     }
                 }
             }

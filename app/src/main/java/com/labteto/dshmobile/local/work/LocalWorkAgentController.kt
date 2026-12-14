@@ -7,6 +7,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.labteto.dshmobile.local.uiBindingIdentity
+import com.labteto.dshmobile.uicontract.UiCommandReceipt
+import com.labteto.dshmobile.uicontract.UiCommandRejection
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
+import com.labteto.dshmobile.uicontract.UiWorkTeamResult
 
 
 /** Work-owned UI command policy; no composition callback is involved in command execution. */
@@ -41,16 +45,33 @@ internal class LocalWorkAgentController(
                 )
             } else emptyList()) else emptyList())
     }
-    override fun readOutput(identity: com.labteto.dshmobile.uicontract.UiSessionIdentity, memberId: String, expectedJobId: String): com.labteto.dshmobile.uicontract.UiWorkTeamResult = try {
-        synchronized(runtimeStateStore.foregroundRunHandle.lock) {
-            if (snapshot().identity != identity) com.labteto.dshmobile.uicontract.UiWorkTeamResult(
-                com.labteto.dshmobile.uicontract.UiCommandReceipt.Rejected(com.labteto.dshmobile.uicontract.UiCommandRejection.STALE_IDENTITY), "会话已改变")
-            else com.labteto.dshmobile.uicontract.UiWorkTeamResult(com.labteto.dshmobile.uicontract.UiCommandReceipt.Accepted,
-                agentControl.teamReadOutput(identity.sessionId, memberId, expectedJobId))
+
+    override fun readOutput(identity: UiSessionIdentity, memberId: String, expectedJobId: String): UiWorkTeamResult {
+        // A projected team may change independently of the durable output read. Validate the
+        // original tuple at admission and delivery, including an A -> B -> A activation.
+        fun current(): Boolean {
+            val frame = runtimeStateStore.state.value
+            return !frame.loading && !runtimeStateStore.sessionTransitioning && !frame.work.team.rebuilding &&
+                runtimeStateStore.uiBindingIdentity(frame) == identity &&
+                runtimeStateStore.currentSessionId == identity.sessionId &&
+                frame.work.team.members.any { it.id == memberId && it.jobId == expectedJobId }
         }
-    } catch (cancelled: CancellationException) { throw cancelled }
-    catch (failure: Exception) { com.labteto.dshmobile.uicontract.UiWorkTeamResult(
-        com.labteto.dshmobile.uicontract.UiCommandReceipt.Failed(failure.message ?: "助手输出不可读取"), failure.message ?: "助手输出不可读取") }
+        fun expired() = UiWorkTeamResult(
+            UiCommandReceipt.Rejected(UiCommandRejection.STALE_IDENTITY), "会话或助手已变化，请重新选择",
+        )
+        return synchronized(runtimeStateStore.foregroundRunHandle.lock) {
+            if (!current()) return@synchronized expired()
+            val result = try {
+                UiWorkTeamResult(UiCommandReceipt.Accepted,
+                    agentControl.teamReadOutput(identity.sessionId, memberId, expectedJobId))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                UiWorkTeamResult(UiCommandReceipt.Failed("助手输出暂时不可读取"), "助手输出暂时不可读取")
+            }
+            if (current()) result else expired()
+        }
+    }
 
     override suspend fun submit(command: com.labteto.dshmobile.uicontract.WorkTeamUiCommand): com.labteto.dshmobile.uicontract.UiWorkTeamResult = withContext(Dispatchers.IO) {
         try {

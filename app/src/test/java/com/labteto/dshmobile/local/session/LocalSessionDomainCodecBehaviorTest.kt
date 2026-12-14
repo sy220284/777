@@ -2,6 +2,7 @@ package com.labteto.dshmobile.local.session
 
 import com.labteto.dshmobile.local.LocalUsageMode
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,17 +46,24 @@ class LocalSessionDomainCodecBehaviorTest {
         val normalize = codec(
             id = "normalize",
             normalize = { it.copy(title = "normalized") },
-            project = { _, summary -> summary.copy(chatMode = "GROUP") },
+            project = { normalized, summary ->
+                assertEquals("normalized", normalized.title)
+                assertEquals("project-1", summary.projectId)
+                summary.copy(projectId = "${summary.projectId}-first")
+            },
         )
         val project = codec(
             id = "project",
-            project = { _, summary -> summary.copy(groupMemberCount = 3, personaId = "p") },
+            project = { normalized, summary ->
+                assertEquals("normalized", normalized.title)
+                summary.copy(projectId = "${summary.projectId}-second")
+            },
         )
         val session = LocalHarnessSession(
             id = "session-1",
             title = "old",
             updatedAt = 42L,
-            usageMode = LocalUsageMode.CHAT,
+            usageMode = LocalUsageMode.WORK,
             projectId = "project-1",
             lineageId = "",
             transcriptIndex = LocalTranscriptRuntimeIndex(
@@ -69,16 +77,59 @@ class LocalSessionDomainCodecBehaviorTest {
         assertEquals("session-1", summary.id)
         assertEquals("normalized", summary.title)
         assertEquals(42L, summary.updatedAt)
-        assertEquals(LocalUsageMode.CHAT, summary.usageMode)
+        assertEquals(LocalUsageMode.WORK, summary.usageMode)
         assertFalse(summary.blank)
-        assertEquals("project-1", summary.projectId)
+        assertFalse(summary.isArchivedRecord())
+        assertEquals("project-1-first-second", summary.projectId)
         assertEquals("session-1", summary.lineageId)
-        assertEquals("GROUP", summary.chatMode)
-        assertEquals(3, summary.groupMemberCount)
-        assertEquals("p", summary.personaId)
         assertEquals(73, requireNotNull(summary.summaryPreview).length)
         assertTrue(summary.summaryPreview!!.endsWith("…"))
         assertFalse(summary.summaryPreview!!.contains("  "))
+    }
+
+    @Test
+    fun archivedSummariesPreserveStoredFactsWithoutInvokingLiveCodecs() {
+        val liveOnly = object : LocalSessionDomainCodec {
+            override val id = "live-only"
+            override fun normalizeLoaded(session: LocalHarnessSession): LocalHarnessSession =
+                error("An archive cannot be normalized by a live codec")
+            override fun projectSummary(
+                session: LocalHarnessSession, summary: LocalSessionSummary,
+            ): LocalSessionSummary = error("An archive cannot be projected by a live codec")
+            override fun hasSessionWork(session: LocalHarnessSession): Boolean =
+                error("An archive cannot be classified as live work")
+        }
+        val archive = LocalHarnessSession(
+            id = "session-1", title = "old", updatedAt = 42L, usageMode = LocalUsageMode.CHAT,
+            projectId = "project-1", personaId = "p", galleryId = "gallery",
+        )
+        val group = LocalSessionDomainJson.parseToJsonElement(
+            """{"mode":"GROUP","members":[{"id":"a"},{"id":"b"},{"id":"c"}],"futureField":true}""",
+        ).jsonObject
+        val single = projectLocalSessionSummary(archive, listOf(liveOnly))
+        assertEquals(LocalUsageMode.CHAT, single.usageMode)
+        assertEquals("old", single.title)
+        assertNull(single.chatMode)
+        assertEquals(0, single.groupMemberCount)
+        assertTrue(single.isArchivedRecord())
+
+        // A legacy GROUP marker wins even if the outer document was tagged WORK.
+        for (mode in listOf(LocalUsageMode.CHAT, LocalUsageMode.WORK)) {
+            val stored = archive.copy(usageMode = mode, groupChatPayload = group)
+            val summary = projectLocalSessionSummary(stored, listOf(liveOnly))
+            assertTrue(summary.isArchivedRecord())
+            assertFalse(summary.blank)
+            assertEquals(mode, summary.usageMode)
+            assertEquals("old", summary.title)
+            assertEquals(42L, summary.updatedAt)
+            assertEquals("project-1", summary.projectId)
+            assertEquals("session-1", summary.lineageId)
+            assertEquals("GROUP", summary.chatMode)
+            assertEquals(3, summary.groupMemberCount)
+            assertEquals("p", summary.personaId)
+            assertEquals("gallery", summary.galleryId)
+            assertEquals(group, stored.groupChatPayload)
+        }
     }
 
     @Test

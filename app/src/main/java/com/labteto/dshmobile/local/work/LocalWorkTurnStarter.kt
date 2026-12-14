@@ -1,10 +1,10 @@
 package com.labteto.dshmobile.local.work
 
-import com.labteto.dshmobile.harness.agent.QueuedAgentInput
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
+import com.labteto.dshmobile.local.agent.foregroundAction
+import com.labteto.dshmobile.local.agent.foregroundActionOf
 import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.local.LocalUsageMode
-import com.labteto.dshmobile.local.session.LOCAL_AGENT_INBOX_EVENT_TYPE
-import com.labteto.dshmobile.local.agent.encodeLocalAgentInboxEvent
 import com.labteto.dshmobile.local.runtime.LocalAgentRunHandle
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeLease
@@ -103,10 +103,14 @@ internal class LocalWorkTurnStarter(
             memoryInput = memoryInput,
             sourceMessageId = transcriptMessage.id,
             sessionLease = sessionLease,
+            action = foregroundActionOf(durableMessage),
         )
     }
 
-    internal fun startNextResumed(sessionLease: LocalSessionRuntimeLease): Job? {
+    internal fun startNextResumed(
+        sessionLease: LocalSessionRuntimeLease,
+        admission: LocalWorkResumeAdmission,
+    ): Job? {
         val sessionId = requireWorkSession()
         check(sessionStorage.currentSnapshot(sessionId) != null) {
             "Work 排队续跑前台会话已切换"
@@ -115,32 +119,16 @@ internal class LocalWorkTurnStarter(
         // After a cold resume the pending inbox may predate an unanswered form.
         // It must not be consumed just because the run binding was restored.
         if (hasOutstandingWorkReplyForm(sessionStorage.eventLogs.get(sessionId))) return null
-        fun nextAdmissible(): QueuedAgentInput? {
-            while (true) {
-                var staleGoal = false
-                val polled = pending.pollCommitted { next, remaining ->
-                    staleGoal = shouldDiscardWorkGoalContinuation(
-                        next, remaining, runtimeStateStore.state.value.work,
-                        sessionStorage.eventLogs.get(sessionId),
-                    )
-                    val message = next.modelMessage ?: buildJsonObject {
-                put("role", "user")
-                put("content", next.content)
-            }
-            sessionStorage.eventLogs.get(sessionId).append(
-                LOCAL_AGENT_INBOX_EVENT_TYPE,
-                encodeLocalAgentInboxEvent(
-                    action = if (staleGoal) "goal-continuation-discarded-stale" else "resumed",
-                    pending = remaining,
-                    affected = listOf(next),
-                    modelMessages = if (staleGoal) emptyList() else listOf(message),
-                ),
+        val selected = runtimeStateStore.state.value
+        val admitted = try {
+            pending.claimNextWorkTurn(
+                sessionId, sessionStorage.eventLogs.get(sessionId), selected.work, selected.modelState, admission,
             )
-                } ?: return null
-                if (!staleGoal) return polled
-            }
-        }
-        val input = nextAdmissible() ?: return null
+        } catch (blocked: LocalResumeRouteUnavailable) {
+            runtimeStateStore.projection.publishError(requireNotNull(blocked.message))
+            return null
+        } ?: return null
+        val input = admitted.input
         val durableMessage = input.modelMessage ?: buildJsonObject {
             put("role", "user")
             put("content", input.content)
@@ -153,7 +141,7 @@ internal class LocalWorkTurnStarter(
                 "Work 排队续跑持久化时前台会话已切换"
             }
         }
-        return startBound(input.content, input.memoryInput, input.id, sessionLease, resumed = input)
+        return startBound(input.content, input.memoryInput, input.id, sessionLease, resumedTurn = admitted)
     }
 
     internal fun startExisting(
@@ -193,17 +181,29 @@ internal class LocalWorkTurnStarter(
         memoryInput: String,
         sourceMessageId: String,
         sessionLease: LocalSessionRuntimeLease,
-        resumed: QueuedAgentInput? = null,
+        resumedTurn: LocalAdmittedWorkTurn? = null,
+        action: LocalForegroundAction = resumedTurn?.input?.foregroundAction() ?: LocalForegroundAction.REPLY,
     ): Job {
+        val resumed = resumedTurn?.input
         val sessionId = requireWorkSession()
         val sessionBase = sessionStorage.currentSnapshot(sessionId)
             ?: error("Work 绑定创建时前台会话已切换")
         val foreground = runtimeStateStore.state.value
+        val admittedRoute = resumedTurn?.model ?: foreground.modelState
         val runHandle = runtimeStateStore.foregroundRunHandle
         val binding = LocalWorkRunBinding(
             sessionId = sessionId,
             initialState = foreground
-                .copy(kernel = foreground.kernel.copy(running = true), error = null)
+                .copy(
+                    modelState = admittedRoute,
+                    kernel = foreground.kernel.copy(
+                        running = true,
+                        contextBudgetChars = runtimeStateStore.contextBudgetCharsFor(
+                            admittedRoute, runtimeStateStore.resourceSnapshot(),
+                        ),
+                    ),
+                    error = null,
+                )
                 .toLocalWorkRunState(),
             sessionBase = sessionBase,
             runHandle = LocalAgentRunHandle(
@@ -214,6 +214,7 @@ internal class LocalWorkTurnStarter(
             ),
             eventLog = sessionStorage.eventLogs.get(sessionId),
         )
+        binding.activeAction = action
         // The recovered foreground inbox becomes this Work run's single executable inbox.
         runHandle.pendingInputs.transferTo(binding.runHandle.pendingInputs)
         // The cold inlet must carry the full typed continuation into the new binding.

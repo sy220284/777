@@ -18,7 +18,7 @@ class AutomationCommandScheduleTest {
         assertTrue(valid(AutomationScheduleType.INTERVAL, 15))
         assertFalse(valid(AutomationScheduleType.INTERVAL, Long.MAX_VALUE))
         assertFalse(valid(AutomationScheduleType.INTERVAL, 15, AutomationMode.CHAT))
-        assertTrue(valid(AutomationScheduleType.INTERVAL, 60, AutomationMode.CHAT))
+        assertFalse(valid(AutomationScheduleType.INTERVAL, 60, AutomationMode.CHAT))
     }
 
     @Test fun typedCadenceNeverSilentlyChangesScheduleType() {
@@ -34,16 +34,13 @@ class AutomationCommandScheduleTest {
             AutomationScheduleType.ONCE, 999, null, now))
     }
 
-    @Test fun specialChatOnlySchedulesRequireCompleteFields() {
-        assertFalse(validAutomationCommandSchedule(AutomationMode.WORK,
-            AutomationScheduleType.SILENCE, 0, null, now, silenceMinutes = 60))
-        assertTrue(validAutomationCommandSchedule(AutomationMode.CHAT,
-            AutomationScheduleType.SILENCE, 0, null, now, silenceMinutes = 60))
-        assertFalse(validAutomationCommandSchedule(AutomationMode.CHAT,
-            AutomationScheduleType.WINDOW, 0, null, now, windowStartMinuteOfDay = 100))
-        assertTrue(validAutomationCommandSchedule(AutomationMode.CHAT,
-            AutomationScheduleType.WINDOW, 0, null, now,
-            windowStartMinuteOfDay = 100, windowEndMinuteOfDay = 300))
+    @Test fun interactionSchedulesAreReadOnlyRegardlessOfMode() {
+        for (type in AutomationScheduleType.entries) {
+            assertFalse(valid(type, null, AutomationMode.CHAT))
+            assertFalse(valid(type, 1440, AutomationMode.CHAT))
+        }
+        assertFalse(valid(AutomationScheduleType.SILENCE, 60))
+        assertFalse(valid(AutomationScheduleType.WINDOW, 1440))
     }
 
     @Test fun concurrentTaskIdsAreIndependentOfClock() {

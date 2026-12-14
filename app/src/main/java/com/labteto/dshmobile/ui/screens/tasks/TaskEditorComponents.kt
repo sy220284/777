@@ -37,7 +37,6 @@ import com.shenyan.designsystem.components.SySwitchControl
 import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.automation.AutomationScheduleType
 import com.labteto.dshmobile.automation.validAutomationCommandSchedule
-import com.labteto.dshmobile.local.presentation.LocalAutomationPolicyProjection
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
@@ -49,6 +48,7 @@ import java.util.TimeZone
 
 internal data class TaskEditorStateRefs(
     val editingTaskId: MutableState<String?>,
+    val editingGeneration: MutableState<Long?>,
     val prompt: MutableState<String>,
     val cadence: MutableState<AutomationCadence>,
     val firstRunAt: MutableState<Long>,
@@ -244,12 +244,16 @@ internal fun ColumnScope.TaskEditorPane(
                                 System.currentTimeMillis())) {
                             createError = createInvalidMessage
                         } else {
+                            createError = null
                             viewModel.saveManualWorkTask(
-                                editingId = editingTaskId, prompt = prompt,
+                                editingId = editingTaskId,
+                                expectedGeneration = state.editingGeneration.value,
+                                prompt = prompt,
                                 firstRunAt = firstRunAt, recurringMinutes = recurringMinutes,
                                 scheduleType = scheduleType, notify = notify,
                             ) { ok ->
-                                if (ok) onReset() else createError = createInvalidMessage
+                                // Owner rejections (including stale edits) already have a precise banner.
+                                if (ok) onReset()
                             }
                         }
                     },

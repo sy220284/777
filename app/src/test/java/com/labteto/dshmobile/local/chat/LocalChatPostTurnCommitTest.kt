@@ -1,9 +1,5 @@
 package com.labteto.dshmobile.local.chat
 
-import com.labteto.dshmobile.local.toLocalChatProjectionState
-
-import com.labteto.dshmobile.local.LocalHarnessState
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LocalHarnessSession
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import java.io.File
@@ -22,9 +18,19 @@ class LocalChatPostTurnCommitTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun log() = LocalSessionEventLog(File(temporary.root, "events.jsonl"), json)
     private fun store() = ChatDiaryStore(File(temporary.root, "diary"), json)
-    private fun state() = LocalHarnessState(sessionId = "s", usageMode = LocalUsageMode.CHAT,
-        chat = LocalChatState(chatContext = ChatContextState(processedThroughSequence = 42L)))
-        .toLocalChatProjectionState()
+    // Recreate historical event payloads without constructing a live Chat controller.
+    private fun appendLegacyTurn(log: LocalSessionEventLog, diary: ChatDiaryWriteRequest? = null) =
+        log.append(LOCAL_CHAT_DOMAIN_STATE_EVENT_TYPE, buildJsonObject {
+            put("reason", "post-turn-updated")
+            put("state", buildJsonObject {
+                put("personaId", "archived")
+                put("chatContext", buildJsonObject { put("processedThroughSequence", 42L) })
+            })
+            if (diary != null) {
+                put("diary_projection", json.encodeToJsonElement(ChatDiaryWriteRequest.serializer(), diary))
+            }
+        })
+
     private fun diary() = ChatDiaryWriteRequest(
         subjectKey = "gallery:a", personaName = "阿青",
         delta = ChatDiaryDelta(event = "用户答应周末和我一起去海边看日落", feeling = "我很期待", importance = 5),
@@ -36,7 +42,7 @@ class LocalChatPostTurnCommitTest {
     @Test fun fullStateRecoversWithoutSnapshotOrBranchAlternatives() {
         val log = log()
         try {
-            appendChatPostTurnCommit(log, state(), null)
+            appendLegacyTurn(log)
             val recovered = projectChatSessionControls(LocalHarnessSession(id = "s"), log.pageAfter(-1, 100))
             assertEquals(42L, recovered.chatContext.processedThroughSequence)
         } finally { log.close() }
@@ -46,7 +52,7 @@ class LocalChatPostTurnCommitTest {
         val log = log()
         val store = store()
         try {
-            val event = appendChatPostTurnCommit(log, state(), diary())
+            val event = appendLegacyTurn(log, diary())
             store.record(diary().copy(projectionId = "s:${event.sequence}"))
             recoverChatPostTurnProjections(log, store)
             recoverChatPostTurnProjections(log, store)
@@ -60,7 +66,7 @@ class LocalChatPostTurnCommitTest {
         val log = log()
         val store = store()
         try {
-            appendChatPostTurnCommit(log, state(), diary())
+            appendLegacyTurn(log, diary())
             log.append("chat/active-transcript", buildJsonObject {
                 put("_dsh_timeline_rewrite_projection", buildJsonObject {
                     put("discardedMessageIds", JsonArray(listOf(JsonPrimitive("a"))))

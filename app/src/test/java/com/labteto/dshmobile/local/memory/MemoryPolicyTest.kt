@@ -240,7 +240,7 @@ class MemoryPolicyTest {
     }
 
     @Test
-    fun highlySimilarMemorySupersedesOlderRecord() {
+    fun highlySimilarRuleIsNotAnExplicitReplacement() {
         val old = memory("以后代码修改完成后必须复查")
         val candidate = MemoryCandidate(
             content = "以后代码修改完成后必须进行复查",
@@ -251,7 +251,7 @@ class MemoryPolicyTest {
 
         val replacement = conflicts.findReplacement(candidate, listOf(old))
 
-        assertSame(old, replacement)
+        assertNull(replacement)
     }
 
     @Test

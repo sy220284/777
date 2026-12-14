@@ -33,7 +33,7 @@ internal class LocalReasoningPreferences(private val preferences: SharedPreferen
 }
 
 /**
- * Work sampling is owned by the session. Chat reads its character's persisted expression axis.
+ * Sampling belongs to the conversation. Keep the existing preference namespace and detents.
  * Pending changes are buffered until Android preferences have been attached.
  */
 internal object LocalWorkTemperatureStore {
@@ -119,14 +119,10 @@ internal object LocalReasoningModeStore {
     fun isSupported(profile: LocalModelProfile?, withTools: Boolean = false): Boolean =
         profile?.let { LocalEffectiveModelContracts.forProfile(it, withTools).reasoning != null } ?: false
 
-    /**
-     * Chat starts in FAST when no preference exists. Explicit DEFAULT still restores provider
-     * behavior, and Work keeps its own provider-default starting point.
-     */
-    fun mode(sessionId: String, defaultChatFast: Boolean = false): LocalReasoningMode =
+    /** An unset conversation inherits the provider default. Explicit FAST remains a choice. */
+    fun mode(sessionId: String): LocalReasoningMode =
         if (sessionId.isBlank()) LocalReasoningMode.DEFAULT
-        else preferences?.modeOrNull(sessionId) ?: pending[sessionId]
-            ?: if (defaultChatFast) LocalReasoningMode.FAST else LocalReasoningMode.DEFAULT
+        else preferences?.modeOrNull(sessionId) ?: pending[sessionId] ?: LocalReasoningMode.DEFAULT
 
     fun setMode(sessionId: String, mode: LocalReasoningMode) {
         if (sessionId.isBlank()) return
@@ -143,10 +139,9 @@ internal object LocalReasoningModeStore {
         sessionId: String,
         profile: LocalModelProfile?,
         withTools: Boolean = false,
-        defaultChatFast: Boolean = false,
     ): String? =
         profile?.let { LocalEffectiveModelContracts.forProfile(it, withTools).reasoning }?.let { policy ->
-            val requested = when (mode(sessionId, defaultChatFast)) {
+            val requested = when (mode(sessionId)) {
                 LocalReasoningMode.DEFAULT -> null
                 LocalReasoningMode.DEEP -> policy.enabledEffort
                 LocalReasoningMode.LOW -> policy.lowEffort

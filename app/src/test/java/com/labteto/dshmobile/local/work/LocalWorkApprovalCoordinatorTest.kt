@@ -1,6 +1,10 @@
 package com.labteto.dshmobile.local.work
 
 import android.content.SharedPreferences
+import com.labteto.dshmobile.local.uiBindingIdentity
+import com.labteto.dshmobile.uicontract.UiApprovalOrigin
+import com.labteto.dshmobile.uicontract.UiApprovalScope
+import com.labteto.dshmobile.uicontract.UiApprovalChange
 import com.labteto.dshmobile.local.LocalHarnessState
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.interaction.LocalApproval
@@ -26,6 +30,8 @@ class LocalWorkApprovalCoordinatorTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private class Preferences {
+        var commitSucceeds = true
+        var committed = emptyMap<String, String?>()
         private val values = mutableMapOf<String, Boolean>()
         private val strings = mutableMapOf<String, String?>()
         private val editor = Proxy.newProxyInstance(
@@ -41,11 +47,12 @@ class LocalWorkApprovalCoordinatorTest {
                     strings.remove(key)
                     proxy
                 }
+                "commit" -> commitSucceeds.also { if (it) committed = strings.toMap() }
                 "apply" -> null
                 else -> error("Unexpected editor call: ${method.name}")
             }
         } as SharedPreferences.Editor
-        val store = LocalApprovalPreferences(Proxy.newProxyInstance(
+        val shared = Proxy.newProxyInstance(
             SharedPreferences::class.java.classLoader, arrayOf(SharedPreferences::class.java),
         ) { _, method, args ->
             when (method.name) {
@@ -58,11 +65,13 @@ class LocalWorkApprovalCoordinatorTest {
                 "edit" -> editor
                 else -> error("Unexpected preference call: ${method.name}")
             }
-        } as SharedPreferences).apply { setSafeAutoApprovalEnabled(false) }
+        } as SharedPreferences
+        val store = LocalApprovalPreferences(shared).apply { setSafeAutoApprovalEnabled(false) }
     }
 
     private inner class Fixture {
-        val preferences = Preferences().store
+        val storage = Preferences()
+        val preferences = storage.store
         val events = LocalSessionEventLogRegistry(temporary.newFolder(), Json)
         val runtime = LocalRuntimeStateStore()
         init {
@@ -71,6 +80,17 @@ class LocalWorkApprovalCoordinatorTest {
         val runtimeOwnerState = runtime.projection
         val runs = LocalWorkRunRegistry(runtime)
         val approvals = LocalWorkApprovalCoordinator(preferences, events, runtime, runs)
+        fun origin(binding: LocalWorkRunBinding? = null): UiApprovalOrigin {
+            binding?.let(runs::mirrorVisible)
+            return UiApprovalOrigin(
+                requireNotNull(runtime.uiBindingIdentity(runtime.state.value)),
+                requireNotNull(runtime.state.value.work.pendingApproval?.requestId),
+            )
+        }
+
+        fun confirm(mode: LocalApprovalMode, origin: UiApprovalOrigin? = null): UiApprovalChange =
+            approvals.confirm(requireNotNull(approvals.review(mode, origin)), UiApprovalScope.INCLUDE_LISTED)
+
         fun binding(id: String) = LocalWorkRunBinding(
             sessionId = id,
             initialState = LocalHarnessState(
@@ -86,6 +106,183 @@ class LocalWorkApprovalCoordinatorTest {
             ),
             eventLog = events.get(id),
         ).also(runs::attach)
+    }
+
+    @Test fun unsuccessfulCommitKeepsWaitersAndReadBackConservative() = runTest {
+        val f = Fixture()
+        val a = f.binding("a")
+        val b = f.binding("b")
+        val first = async { a.interactions.awaitApproval(approval("one")) }
+        val second = async { b.interactions.awaitApproval(approval("two")) }
+        runCurrent()
+        f.storage.commitSucceeds = false
+        try {
+            val result = runCatching { f.approvals.setApprovalModeFromUi(LocalApprovalMode.AUTO) }
+            assertTrue(result.isFailure)
+            assertEquals(LocalApprovalMode.MANUAL, f.preferences.currentMode())
+            assertEquals(LocalApprovalMode.MANUAL, LocalApprovalPreferences(f.storage.shared).currentMode())
+            assertEquals("manual", f.storage.committed["approval_mode"])
+            assertFalse(f.runtime.state.value.safeAutoApprovalEnabled)
+            assertFalse(a.state.value.safeAutoApprovalEnabled)
+            assertFalse(b.state.value.safeAutoApprovalEnabled)
+            assertFalse(first.isCompleted || second.isCompleted)
+            assertNull(a.eventLog.latest("approval/mode"))
+            f.storage.commitSucceeds = true
+            f.preferences.setApprovalMode(LocalApprovalMode.AUTO)
+            assertEquals("auto", f.storage.committed["approval_mode"])
+            assertEquals(LocalApprovalMode.AUTO, LocalApprovalPreferences(f.storage.shared).currentMode())
+        } finally {
+            a.interactions.cancelAll()
+            b.interactions.cancelAll()
+        }
+    }
+
+    @Test fun changingFuturePolicyLeavesBothExistingWaitersForIndividualDecisions() = runTest {
+        val f = Fixture()
+        val a = f.binding("a")
+        val b = f.binding("b")
+        val first = async { a.interactions.awaitApproval(approval("first")) }
+        val second = async { b.interactions.awaitApproval(approval("second")) }
+        runCurrent()
+        try {
+            f.approvals.setApprovalModeFromUi(LocalApprovalMode.AUTO)
+            assertEquals(LocalApprovalMode.AUTO, f.preferences.currentMode())
+            assertNotNull(a.interactions.pendingApprovalForUi())
+            assertNotNull(b.interactions.pendingApprovalForUi())
+            assertNotNull(f.events.get("b").latest("approval/mode"))
+        } finally {
+            a.interactions.cancelAll()
+            b.interactions.cancelAll()
+        }
+        assertFalse(first.await())
+        assertFalse(second.await())
+    }
+
+    @Test fun futureOnlyFromAnOpenRequestDoesNotGrantItOrOtherRuns() = runTest {
+        val f = Fixture()
+        val a = f.binding("a")
+        val b = f.binding("b")
+        val first = async { a.interactions.awaitApproval(approval("duplicate")) }
+        val second = async { b.interactions.awaitApproval(approval("duplicate")) }
+        runCurrent()
+        val request = f.origin(a)
+        val review = requireNotNull(f.approvals.review(LocalApprovalMode.AUTO, request))
+        assertEquals(2, review.pending.size)
+        assertEquals(2, review.eligibleCount)
+        assertEquals(UiApprovalChange.Applied(0), f.approvals.confirm(review, UiApprovalScope.FUTURE_ONLY))
+        assertEquals(UiApprovalChange.Expired, f.approvals.confirm(review, UiApprovalScope.INCLUDE_LISTED))
+        assertEquals(request.requestId, a.interactions.pendingApprovalForUi()?.requestId)
+        assertNotNull(b.interactions.pendingApprovalForUi())
+        a.interactions.cancelAll()
+        b.interactions.cancelAll()
+        assertFalse(first.await())
+        assertFalse(second.await())
+    }
+
+    @Test fun changedSetWithSameModelIdNeedsFreshConsentAndFailedSaveGrantsNothing() = runTest {
+        val f = Fixture()
+        val a = f.binding("a")
+        val b = f.binding("b")
+        val first = async { a.interactions.awaitApproval(approval("first")) }
+        val second = async { b.interactions.awaitApproval(approval("reuse")) }
+        runCurrent()
+        val review = requireNotNull(f.approvals.review(LocalApprovalMode.AUTO))
+        b.interactions.cancelAll()
+        assertFalse(second.await())
+        val replacement = async { b.interactions.awaitApproval(approval("reuse")) }
+        runCurrent()
+        assertEquals(UiApprovalChange.Expired, f.approvals.confirm(review, UiApprovalScope.INCLUDE_LISTED))
+        f.storage.commitSucceeds = false
+        assertEquals(UiApprovalChange.SaveFailed, f.confirm(LocalApprovalMode.AUTO, f.origin(a)))
+        assertFalse(f.preferences.isSafeAutoApprovalEnabled())
+        assertNotNull(a.interactions.pendingApprovalForUi())
+        assertNotNull(b.interactions.pendingApprovalForUi())
+        f.storage.commitSucceeds = true
+        assertEquals(UiApprovalChange.Applied(2), f.confirm(LocalApprovalMode.AUTO))
+        assertTrue(first.await())
+        assertTrue(replacement.await())
+    }
+
+    @Test fun reviewDistinguishesTargetsWithoutEchoingArgumentsOrSummaries() = runTest {
+        val f = Fixture()
+        val a = f.binding("a")
+        val b = f.binding("b")
+        fun example(path: String) = approval("same").copy(
+            arguments = """{"path":"/private/$path.txt","text":"do not display"}""",
+            summary = "do not display either",
+        )
+        val first = async { a.interactions.awaitApproval(example("orange")) }
+        val second = async { b.interactions.awaitApproval(example("yellow")) }
+        runCurrent()
+        val review = requireNotNull(f.approvals.review(LocalApprovalMode.DEFAULT))
+        assertEquals(2, review.pending.map { it.target }.distinct().size)
+        assertEquals(0, review.eligibleCount)
+        assertFalse(review.pending.toString().contains("private"))
+        assertFalse(review.pending.toString().contains("do not display"))
+        a.interactions.cancelAll()
+        b.interactions.cancelAll()
+        assertFalse(first.await())
+        assertFalse(second.await())
+    }
+
+    @Test fun dialogReviewExpiresWhenTheVisibleRequestNoLongerMatchesItsOwner() = runTest {
+        val f = Fixture()
+        val a = f.binding("a")
+        val waiting = async { a.interactions.awaitApproval(approval("dialog", true)) }
+        runCurrent()
+        val original = f.origin(a)
+        val review = requireNotNull(f.approvals.review(LocalApprovalMode.AUTO, original))
+        f.runtimeOwnerState.update { it.copy(work = it.work.copy(pendingApproval = null)) }
+        try {
+            assertFalse(f.approvals.grantDeviceTurn(original))
+            assertEquals(UiApprovalChange.Expired, f.approvals.confirm(review, UiApprovalScope.INCLUDE_LISTED))
+            assertFalse(f.preferences.isSafeAutoApprovalEnabled())
+            assertNotNull(a.interactions.pendingApprovalForUi())
+        } finally { a.interactions.cancelAll() }
+        assertFalse(waiting.await())
+    }
+
+    @Test fun defaultScopeOnlyApprovesTheListedLowImpactWaiter() = runTest {
+        val f = Fixture()
+        val a = f.binding("a")
+        val b = f.binding("b")
+        val first = async { a.interactions.awaitApproval(approval("a").copy(canAutoApproveSafely = true)) }
+        val second = async { b.interactions.awaitApproval(approval("b")) }
+        runCurrent()
+        val review = requireNotNull(f.approvals.review(LocalApprovalMode.DEFAULT))
+        assertEquals(1, review.eligibleCount)
+        assertEquals(UiApprovalChange.Applied(1), f.approvals.confirm(review, UiApprovalScope.INCLUDE_LISTED))
+        assertTrue(first.await())
+        assertNotNull(b.interactions.pendingApprovalForUi())
+        b.interactions.cancelAll()
+        assertFalse(second.await())
+    }
+
+    @Test fun oldForegroundCleanupCannotHideTheNewRunWithTheSameModelCall() = runTest {
+        val f = Fixture()
+        val old = f.runtime.foregroundInteractions
+        val first = async { old.awaitApproval(approval("reused")) }
+        runCurrent()
+        val oldId = requireNotNull(old.pendingApprovalForUi()?.requestId)
+        val binding = f.binding("a")
+        val next = async { binding.interactions.awaitApproval(approval("reused")) }
+        runCurrent()
+        val newId = requireNotNull(binding.interactions.pendingApprovalForUi()?.requestId)
+        assertNotEquals(oldId, newId)
+        try {
+            assertTrue(old.answerApprovalFromUi(oldId, false))
+            // The current binding can be mirrored while the answered waiter is still unwinding.
+            f.runs.mirrorVisible(binding)
+            assertEquals(newId, f.runtime.state.value.work.pendingApproval?.requestId)
+            runCurrent()
+            assertFalse(first.await())
+            assertEquals(newId, f.runtime.state.value.work.pendingApproval?.requestId)
+            assertTrue(binding.interactions.answerApprovalFromUi(newId, true))
+            assertTrue(next.await())
+        } finally {
+            old.cancelAll()
+            binding.interactions.cancelAll()
+        }
     }
 
     @Test fun preferenceFlowUpdatesExistingAndLateRunProjectionsWithoutCoordinatorFanOut() {
@@ -113,7 +310,7 @@ class LocalWorkApprovalCoordinatorTest {
             )
         }
         runCurrent()
-        f.approvals.useDefaultApproval()
+        f.confirm(LocalApprovalMode.DEFAULT)
         assertTrue(safe.await())
         assertEquals(LocalApprovalMode.DEFAULT, f.preferences.currentMode())
 
@@ -123,7 +320,7 @@ class LocalWorkApprovalCoordinatorTest {
             )
         }
         runCurrent()
-        f.approvals.useDefaultApproval()
+        assertEquals(UiApprovalChange.Expired, f.confirm(LocalApprovalMode.DEFAULT))
         assertFalse(risky.isCompleted)
         a.interactions.cancelAll()
         assertFalse(risky.await())
@@ -165,7 +362,7 @@ class LocalWorkApprovalCoordinatorTest {
         val second = async { b.interactions.awaitApproval(approval("second")) }
         runCurrent()
 
-        f.approvals.enableAutoApprovalForPending("first")
+        f.confirm(LocalApprovalMode.AUTO, f.origin(a))
 
         assertTrue(first.await())
         assertTrue(second.await())
@@ -175,7 +372,7 @@ class LocalWorkApprovalCoordinatorTest {
         assertTrue(f.runtime.state.value.safeAutoApprovalEnabled)
         assertNotNull(f.events.get("b").latest("approval/mode"))
 
-        f.approvals.disableAutoApproval()
+        f.approvals.setApprovalModeFromUi(LocalApprovalMode.MANUAL)
         assertFalse(f.preferences.isSafeAutoApprovalEnabled())
         assertFalse(a.state.value.safeAutoApprovalEnabled)
         assertFalse(b.state.value.safeAutoApprovalEnabled)
@@ -209,7 +406,7 @@ class LocalWorkApprovalCoordinatorTest {
         val third = async { c.interactions.awaitApproval(approval("third")) }
         runCurrent()
         try {
-            f.approvals.enableAutoApprovalForPending("first")
+            f.confirm(LocalApprovalMode.AUTO, f.origin(a))
             assertTrue(first.await())
             assertTrue(second.await())
             assertTrue(third.await())
@@ -224,16 +421,19 @@ class LocalWorkApprovalCoordinatorTest {
         val a = f.binding("a")
         val wait = async { a.interactions.awaitApproval(approval("current", device = true)) }
         runCurrent()
-        f.approvals.enableAutoApprovalForPending("old")
-        f.approvals.enableDeviceApprovalLease("old")
+        val request = f.origin(a)
+        val stale = request.copy(requestId = "current") // same model call, not a waiter ID
+        assertNull(f.approvals.review(LocalApprovalMode.AUTO, stale))
+        assertFalse(f.approvals.grantDeviceTurn(stale))
+        val review = requireNotNull(f.approvals.review(LocalApprovalMode.AUTO, request))
         assertFalse(f.preferences.isSafeAutoApprovalEnabled())
         assertFalse(a.state.value.work.deviceApprovalLease)
         assertFalse(wait.isCompleted)
 
-        assertTrue(a.interactions.answerApproval("current", false))
+        assertTrue(a.interactions.answerApprovalFromUi(request.requestId, false))
         // The UI projection may still show the request until the waiting coroutine resumes.
-        f.approvals.enableAutoApprovalForPending("current")
-        f.approvals.enableDeviceApprovalLease("current")
+        assertEquals(UiApprovalChange.Expired, f.approvals.confirm(review, UiApprovalScope.INCLUDE_LISTED))
+        assertFalse(f.approvals.grantDeviceTurn(request))
         assertFalse(f.preferences.isSafeAutoApprovalEnabled())
         assertFalse(a.state.value.work.deviceApprovalLease)
         assertFalse(wait.await())
@@ -245,7 +445,7 @@ class LocalWorkApprovalCoordinatorTest {
         val b = f.binding("b")
         val wait = async { a.interactions.awaitApproval(approval("device", device = true)) }
         runCurrent()
-        f.approvals.enableDeviceApprovalLease("device")
+        assertTrue(f.approvals.grantDeviceTurn(f.origin(a)))
         assertTrue(wait.await())
         assertTrue(a.state.value.work.deviceApprovalLease)
         assertFalse(b.state.value.work.deviceApprovalLease)
@@ -287,7 +487,7 @@ class LocalWorkApprovalCoordinatorTest {
         val a = f.binding("a")
         val wait = async { a.interactions.awaitApproval(approval("explicit")) }
         runCurrent()
-        f.approvals.enableDeviceApprovalLease("explicit")
+        assertFalse(f.approvals.grantDeviceTurn(f.origin(a)))
         assertFalse(a.state.value.work.deviceApprovalLease)
         assertFalse(wait.isCompleted)
         assertNotNull(a.eventLog.latest("approval/device-lease-rejected"))
@@ -299,12 +499,17 @@ class LocalWorkApprovalCoordinatorTest {
         val f = Fixture()
         val wait = async { f.runtime.foregroundInteractions.awaitApproval(approval("foreground", true)) }
         runCurrent()
+        val original = f.origin()
+        val review = requireNotNull(f.approvals.review(LocalApprovalMode.AUTO, original))
         f.runtime.activateSession("next")
-        f.approvals.enableDeviceApprovalLease("foreground")
+        assertFalse(f.approvals.grantDeviceTurn(original))
         assertFalse(f.runtime.state.value.work.deviceApprovalLease)
         assertFalse(wait.isCompleted)
         f.runtime.activateSession("a")
-        f.approvals.enableDeviceApprovalLease("foreground")
+        assertFalse(f.approvals.grantDeviceTurn(original))
+        assertEquals(UiApprovalChange.Expired, f.approvals.confirm(review, UiApprovalScope.FUTURE_ONLY))
+        assertFalse(f.preferences.isSafeAutoApprovalEnabled())
+        assertTrue(f.approvals.grantDeviceTurn(f.origin()))
         assertTrue(wait.await())
         assertTrue(f.runtime.state.value.work.deviceApprovalLease)
     }

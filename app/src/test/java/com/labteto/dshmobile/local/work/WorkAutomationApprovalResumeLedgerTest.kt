@@ -1,8 +1,20 @@
 package com.labteto.dshmobile.local.work
 
 import com.labteto.dshmobile.harness.agent.AgentToolResult
+import com.labteto.dshmobile.harness.tools.HarnessTool
+import com.labteto.dshmobile.harness.tools.HarnessToolExecutor
+import com.labteto.dshmobile.harness.tools.ToolAccess
+import com.labteto.dshmobile.harness.tools.ToolApprovalPolicy
+import com.labteto.dshmobile.harness.tools.ToolExposure
+import com.labteto.dshmobile.harness.tools.ToolMetadata
+import com.labteto.dshmobile.harness.tools.functionToolSchema
+import com.labteto.dshmobile.local.model.LocalToolCall
+import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeKind
+import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeRegistry
+import kotlinx.coroutines.withContext
 import com.labteto.dshmobile.harness.agent.AgentToolSideEffect
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
+import com.labteto.dshmobile.local.runtime.LocalAutomationTrigger
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -26,9 +38,12 @@ class WorkAutomationApprovalResumeLedgerTest {
             file.delete()
         }
     }
-    private fun blocked(log: LocalSessionEventLog, callId: String = "call-1") {
+    private fun blocked(log: LocalSessionEventLog, callId: String = "call-1", trigger: LocalAutomationTrigger? = null) {
         val args = buildJsonObject { put("path", "notes.txt"); put("content", "keep") }
+        val invocation = buildJsonObject { put("name", "write"); put("arguments", args) }
+        val root = LocalToolCall(callId, "tool_call", invocation, invocation.toString())
         log.append("automation/approval-step",buildJsonObject {
+            trigger?.let { put("automation_trigger", it.provenance) }
             put("call_id",callId)
             put("agent_id","sa-aut")
             put("step",1)
@@ -38,20 +53,70 @@ class WorkAutomationApprovalResumeLedgerTest {
                     put("tool_calls",buildJsonArray {
                         add(buildJsonObject {
                             put("id",callId)
-                            put("name","write")
-                            put("arguments",args)
+                            if (trigger == null) {
+                                put("name","write")
+                                put("arguments",args)
+                            } else {
+                                put("function", buildJsonObject {
+                                    put("name", root.name)
+                                    put("arguments", root.rawArguments)
+                                })
+                            }
                         })
                     })
                 })
             })
         })
+        if (trigger != null) {
+            val tool = HarnessTool("write", functionToolSchema("write", "test"), ToolAccess.WORKSPACE_WRITE,
+                ToolApprovalPolicy.ALWAYS, ToolExposure.OPTIONAL, ToolMetadata("test"),
+                executor = HarnessToolExecutor { _, _, _ -> error("not executed") })
+            log.append("approval/blocked", automationApprovalBlock(
+                root, LocalToolCall("$callId/target", tool.name, args, args.toString()), tool, "review", trigger,
+            ))
+            return
+        }
         log.append("approval/blocked",buildJsonObject {
+            put("mode","automation-noninteractive")
             put("call_id",callId)
             put("tool","write")
             put("arguments",args)
             put("summary","向 notes.txt 写入指定内容")
         })
     }
+    @Test fun sessionAloneCannotGrantAProvenanceBoundAction() = withLog { log, ledger ->
+        blocked(log, trigger = LocalAutomationTrigger("task", 5L, "original"))
+        assertFalse("会话不能替代本次执行身份", ledger.authorize("session"))
+    }
+    @Test fun onlyThisTriggerAndThisReviewMayContinueTheOriginalCall() = withLog { log, ledger ->
+        val execution = LocalAutomationTrigger("task", 5L, "original")
+        blocked(log, trigger = execution)
+        val seq = requireNotNull(ledger.blockedSequence("session", execution))
+        val review = execution.copy(approvalBlockSequence = seq)
+        assertFalse(ledger.authorize("session", review.copy(executionId = "other")))
+        assertFalse(ledger.authorize("session", review.copy(generation = 6L)))
+        assertFalse(ledger.authorize("session", review.copy(approvalBlockSequence = seq - 1L)))
+        assertTrue(ledger.authorize("session", review))
+        assertNull(ledger.authorized("session", review.copy(taskId = "other")))
+        val grant = requireNotNull(ledger.authorized("session", review))
+        var calls = 0
+        runBlocking {
+            assertTrue(runCatching { ledger.execute(grant) { error("no lease") } }.isFailure)
+            LocalSessionRuntimeRegistry.withOwner("session", LocalSessionRuntimeKind.AUTOMATION_WORK) {
+                withContext(review) {
+                    repeat(2) { ledger.execute(grant) { calls++; AgentToolResult("recorded") } }
+                }
+            }
+        }
+        assertEquals(1, calls)
+        assertFalse(ledger.completedAfterApproval("session", review, seq))
+        assertTrue(ledger.completedAfterApproval("session", review, log.latestSequence() + 1L))
+        assertFalse(ledger.completedAfterApproval("session", review.copy(executionId = "other"), log.latestSequence() + 1L))
+        blocked(log, trigger = execution)
+        assertFalse("旧确认不能授权下一次阻塞", ledger.authorize("session", review))
+        assertNull(ledger.authorized("session", review))
+    }
+
     @Test fun exactSingleCallGrantPreservesHistoryAndNeverRunsResultTwice() = withLog { log, ledger ->
         blocked(log)
         assertNull(ledger.authorized("session"))

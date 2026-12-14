@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.shenyan.designsystem.components.SyDateRangePickerDialog
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.TokenPromptBreakdown
 import com.labteto.dshmobile.local.TokenUsageAction
 import com.labteto.dshmobile.local.TokenUsageAggregate
@@ -52,8 +51,6 @@ import com.labteto.dshmobile.local.TokenUsageAnalyticsSnapshot
 import com.labteto.dshmobile.local.TokenUsageDailyBucket
 import com.labteto.dshmobile.local.TokenUsageGroupDetail
 import com.labteto.dshmobile.local.TokenUsageGroupKind
-import com.labteto.dshmobile.local.TokenUsageGroupSummary
-import com.labteto.dshmobile.local.TokenUsageModeAnalytics
 import com.labteto.dshmobile.local.TokenUsageRecord
 import com.labteto.dshmobile.local.model.DeepSeekUsageSnapshot
 import com.labteto.dshmobile.local.web.LocalSearchUsageSnapshot
@@ -114,28 +111,37 @@ internal fun UsageCalculationPage(
     val visibleAnalytics = selectedModel?.let { analytics.byModel[it] ?: TokenUsageAnalyticsSnapshot() } ?: analytics
     val visibleUsage = selectedModel?.let { visibleAnalytics.tracked.asUsageSnapshot() } ?: usage
     var modelMenuExpanded by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var modeIndex by rememberSaveable { mutableIntStateOf(0) }
+    var searchSelected by rememberSaveable { mutableStateOf(false) }
+    var searchRangeIndex by rememberSaveable { mutableIntStateOf(0) }
     var rangeIndex by rememberSaveable { mutableIntStateOf(0) }
     var customStart by rememberSaveable { mutableStateOf<Long?>(null) }
     var customEnd by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectingRange by rememberSaveable { mutableStateOf(false) }
-    var showAllGroups by rememberSaveable(modeIndex) {
-        androidx.compose.runtime.mutableStateOf(false)
-    }
+    var showAllGroups by rememberSaveable(selectedModel) { mutableStateOf(false) }
     var selectedEpochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
-    val mode = if (modeIndex == 0) LocalUsageMode.CHAT else LocalUsageMode.WORK
-    val modeAnalytics = if (mode == LocalUsageMode.CHAT) visibleAnalytics.chat else visibleAnalytics.work
+    SySegmentedTabs(
+        labels = listOf(stringResource(R.string.usage_tokens_tab), stringResource(R.string.usage_search_tab)),
+        selectedIndex = if (searchSelected) 1 else 0,
+        onSelect = { searchSelected = it == 1 },
+        modifier = Modifier.fillMaxWidth().testTag("usage-category-tabs"),
+    )
+    if (searchSelected) {
+        val index = searchRangeIndex.coerceIn(0, UsageRange.entries.lastIndex)
+        UsageSearchSection(searchUsage, UsageRange.entries[index].days, index) { searchRangeIndex = it }
+        return
+    }
+
     val range = UsageRange.entries[rangeIndex.coerceIn(0, UsageRange.entries.lastIndex)]
     val today = LocalDate.now().toEpochDay()
     val customRange = customStart?.let { start -> customEnd?.let { end -> start..end } }
     val presetStart = today - range.days + 1
     val startDay = customRange?.first ?: presetStart
     val endDay = customRange?.last ?: today
-    val days = remember(visibleAnalytics.days, mode, startDay, endDay) {
-        dailyWindow(visibleAnalytics.days, mode, startDay..endDay)
+    val days = remember(visibleAnalytics.days, startDay, endDay) {
+        dailyWindow(visibleAnalytics.days, startDay..endDay)
     }
     val todayTokens = visibleAnalytics.days.firstOrNull { it.epochDay == today }
-        ?.forMode(mode)?.totalTokens ?: 0L
+        ?.combinedTokens()?.totalTokens ?: 0L
     val selectedDay = days.firstOrNull { it.first == selectedEpochDay } ?: days.lastOrNull()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val allModelsLabel = stringResource(R.string.usage_model_all)
@@ -168,7 +174,11 @@ internal fun UsageCalculationPage(
             )
         }
     }
-    DeviceUsageHero(visibleUsage, showEstimatedCost = selectedModel == null || visibleUsage.estimatedCostCny > 0.0)
+    DeviceUsageHero(
+        visibleUsage,
+        showEstimatedCost = selectedModel == null || visibleUsage.estimatedCostCny > 0.0,
+        selectedModel = selectedModel != null,
+    )
     if (selectedModel != null && analytics.modelHistoryPartial) {
         Text(
             stringResource(R.string.usage_model_history_partial),
@@ -177,26 +187,9 @@ internal fun UsageCalculationPage(
         )
     }
 
-    SySegmentedTabs(
-        labels = listOf(
-            stringResource(R.string.usage_mode_chat),
-            stringResource(R.string.usage_mode_work),
-            stringResource(R.string.usage_mode_search),
-        ),
-        selectedIndex = modeIndex,
-        onSelect = { modeIndex = it },
-        modifier = Modifier.fillMaxWidth().testTag("usage-mode-tabs"),
-    )
-
-    if (modeIndex == 2) {
-        UsageSearchSection(searchUsage, range.days, rangeIndex) { rangeIndex = it }
-        return
-    }
-
-    SectionHeading(stringResource(R.string.usage_mode_detail))
     UsageMetricPair(
-        firstLabel = stringResource(R.string.usage_calculation_total_tokens),
-        firstValue = formatTokens(modeAnalytics.aggregate.totalTokens),
+        firstLabel = stringResource(R.string.usage_calculation_requests),
+        firstValue = formatNumber(visibleUsage.totalRequestCount),
         secondLabel = stringResource(R.string.usage_today),
         secondValue = formatTokens(todayTokens),
         testTag = "usagePrimaryMetric",
@@ -337,39 +330,21 @@ internal fun UsageCalculationPage(
         }
     }
 
-    UsageEfficiency(mode, modeAnalytics)
+    UsageEfficiency(visibleUsage, visibleAnalytics)
 
-    val groups = if (mode == LocalUsageMode.CHAT) visibleAnalytics.sessions else visibleAnalytics.tasks
-    SectionHeading(
-        if (mode == LocalUsageMode.CHAT) {
-            stringResource(R.string.usage_conversations)
-        } else {
-            stringResource(R.string.usage_tasks)
-        },
-    )
+    val groups = remember(visibleAnalytics.sessions, visibleAnalytics.tasks) { visibleAnalytics.historyGroups() }
+    SectionHeading(stringResource(R.string.usage_recent_activity))
     if (groups.isEmpty()) {
         EmptyUsageDetail()
     } else {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Column {
-                val visibleGroups = if (showAllGroups) groups else groups.take(12)
-                visibleGroups.forEachIndexed { index, group ->
-                    UsageGroupRow(
-                        group = group,
-                        onClick = {
-                            onOpenGroup(
-                                if (mode == LocalUsageMode.CHAT) {
-                                    TokenUsageGroupKind.SESSION
-                                } else {
-                                    TokenUsageGroupKind.TASK
-                                },
-                                group.key,
-                                group.title,
-                            )
-                        },
-                    )
-                    if (index != visibleGroups.lastIndex) UsageDivider()
-                }
+            val visibleGroups = if (showAllGroups) groups else groups.take(12)
+            visibleGroups.forEachIndexed { index, (kind, group) ->
+                UsageGroupRow(
+                    group = group,
+                    onClick = { onOpenGroup(kind, group.key, group.title) },
+                )
+                if (index != visibleGroups.lastIndex) UsageDivider()
             }
         }
         if (groups.size > 12) {

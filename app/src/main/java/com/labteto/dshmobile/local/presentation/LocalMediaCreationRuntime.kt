@@ -22,6 +22,7 @@ import com.labteto.dshmobile.local.model.LocalMediaProvider
 import com.labteto.dshmobile.local.model.LocalMediaRequestAdmission
 import com.labteto.dshmobile.local.model.LocalMediaResult
 import com.labteto.dshmobile.local.model.LocalMediaStore
+import com.labteto.dshmobile.local.runtime.LocalSessionStorageStartup
 import com.labteto.dshmobile.local.model.LocalMediaVideoTask
 import com.labteto.dshmobile.local.model.LocalMediaVideoPhase
 import com.labteto.dshmobile.local.model.LocalMediaVideoTransitions
@@ -59,11 +60,12 @@ import kotlinx.coroutines.sync.withLock
 class LocalMediaCreationRuntime @Inject internal constructor(
     private val miniMax: MiniMaxNativeMediaClient,
     private val api: LocalMediaApiClient,
-    private val store: LocalMediaStore,
+    startup: LocalSessionStorageStartup,
     private val credentialResolver: LocalModelCredentialResolver,
     private val modelGateway: com.labteto.dshmobile.local.model.LocalModelGateway,
     private val videoTracking: LocalMediaVideoTrackingScheduler,
 ) : MediaUiPort {
+    private val store = startup.studioStore()
     companion object { const val PAGE_SIZE = LocalMediaStore.PAGE_SIZE }
     override val pageSize: Int get() = PAGE_SIZE
     internal val mediaRoutes get() = store.mediaRoutes
@@ -413,25 +415,27 @@ class LocalMediaCreationRuntime @Inject internal constructor(
         val binding = LocalMediaCredentialBinding(offer.profile,
             credentialResolver.resolve(offer.profile.model, offer.profile.baseUrl, offer.profile))
         val signature = binding.signature
-        val job = withContext(Dispatchers.IO) {
-            store.beginCreation(offer, sessionId, prompt, sourceMessageId, revisionOf, signature)
+        return scope.admitMediaReceipt(
+            begin = { store.beginCreation(offer, sessionId, prompt, sourceMessageId, revisionOf, signature) },
+            failed = { job, failure -> store.creationFailure(job.id, failure) },
+        ) { job ->
+            val admission = LocalMediaRequestAdmission(
+                { store.requestStarted(job.id) },
+                { store.providerSucceeded(job.id) },
+            )
+            withContext(binding + admission) { execute(job.id) }
         }
-        scope.launch(binding + LocalMediaRequestAdmission({ store.requestStarted(job.id) }, { store.providerSucceeded(job.id) })) {
-            try { execute(job.id) }
-            catch (cancelled: CancellationException) { store.creationFailure(job.id, cancelled); throw cancelled }
-            catch (failure: Exception) { store.creationFailure(job.id, failure) }
-        }
-        return job
     }
     suspend fun createVideo(offer: LocalMediaOffer, prompt: String, sessionId: String? = null, sourceMessageId: String? = null, revisionOf: String? = null): LocalMediaVideoTask {
         validate(offer, LocalMediaKind.VIDEO); require(prompt.isNotBlank())
         val binding = LocalMediaCredentialBinding(offer.profile,
             credentialResolver.resolve(offer.profile.model, offer.profile.baseUrl, offer.profile))
-        val task = withContext(Dispatchers.IO) { store.beginVideo(offer, sessionId, prompt, sourceMessageId, revisionOf,
-            binding.signature) }
         var requestStarted = false
-        scope.launch(binding + LocalMediaRequestAdmission({ requestStarted = true }, {})) {
-            try {
+        return scope.admitMediaReceipt(
+            begin = { store.beginVideo(offer, sessionId, prompt, sourceMessageId, revisionOf, binding.signature) },
+            failed = { task, failure -> videoSubmissionFailure(task.id, failure, requestStarted) },
+        ) { task ->
+            withContext(binding + LocalMediaRequestAdmission({ requestStarted = true }, {})) {
                 val external = when (offer.provider) {
                     LocalMediaProvider.MINIMAX -> miniMax.startVideo(offer.profile, prompt)
                     LocalMediaProvider.QWEN -> api.startVideo(offer, prompt)
@@ -439,15 +443,9 @@ class LocalMediaCreationRuntime @Inject internal constructor(
                 }
                 store.updateVideo(task.id) { LocalMediaVideoTransitions.accepted(it, external, System.currentTimeMillis()) }
                 videoPollSignal.trySend(Unit)
-            } catch (cancelled: CancellationException) {
-                videoSubmissionFailure(task.id, cancelled, requestStarted); throw cancelled
-            } catch (failure: Exception) {
-                videoSubmissionFailure(task.id, failure, requestStarted)
-                return@launch
             }
             enqueueVideoTracking(task.id)
         }
-        return task
     }
     private fun videoSubmissionFailure(id: String, failure: Exception, requestStarted: Boolean) = store.updateVideo(id) {
         LocalMediaVideoTransitions.submissionFailed(it, failure, requestStarted, now = System.currentTimeMillis())

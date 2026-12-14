@@ -1,4 +1,4 @@
-"""Isolated fake-adb checks for video finalization and automatic rollover."""
+"""Isolated fake-adb checks for video and route evidence, without a device."""
 import hashlib
 import json
 import os
@@ -184,6 +184,443 @@ class VideoTest(unittest.TestCase):
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=35)
             self.assertEqual(result.returncode, 7, result.stderr)
             self.assertTrue((root / 'output' / 'extension-market' / 'part-001.mp4').exists())
+
+class PageEvidenceTest(unittest.TestCase):
+    """Synthetic UIAutomator outputs only: no ADB process or real APK is used."""
+    package = 'com.sy220284.dshmobile.debug'
+    screens = {
+        'home': ['打开侧栏', '新建会话', '对话操作', '团队'],
+        'sidebar': ['工作区文件', '定时任务', '设置', '能力中心', '人设图集', '人物手记'],
+        'workspace': ['返回', '工作区文件', '刷新', '搜索文件名或路径'],
+        'tasks-work': ['返回', '定时任务', '新建自动化'],
+        'tools': ['返回', '能力中心', '刷新能力状态', '发现'],
+        'settings-root': ['返回', '设置', '搜索设置', '模型与账户'],
+        'personas': ['返回', '人设图集', '添加人物'],
+        'diary': ['返回', '人物手记', '写给自己的一点心里话'],
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('page_audit', Path(__file__).with_name('native-page-audit.py'))
+        cls.audit = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.audit)
+
+    def frame(self, screen, package=None, extra=(), offset=0):
+        import xml.etree.ElementTree as ET
+        root = ET.Element('hierarchy')
+        app = ET.SubElement(root, 'node', package=package or self.package, bounds='[0,0][320,640]')
+        for i, text in enumerate(self.screens[screen] + list(extra)):
+            desc = text in ('打开侧栏', '新建会话', '对话操作', '返回', '刷新', '新建自动化', '搜索设置', '刷新能力状态')
+            top = 10 + 50*i + offset
+            ET.SubElement(app, 'node', {
+                'package': package or self.package, 'content-desc' if desc else 'text': text,
+                'bounds': f'[10,{top}][110,{top+40}]', 'enabled': 'true',
+            })
+        if screen == 'home':
+            ET.SubElement(app, 'node', {'class': 'android.widget.EditText', 'package': package or self.package,
+                                       'bounds': '[10,510][310,570]', 'enabled': 'true'})
+        return root
+
+    @staticmethod
+    def png():
+        import struct, zlib
+        def chunk(kind, data):
+            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+        return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', 320, 640, 8, 2, 0, 0, 0)) +
+                chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
+
+    def test_route_anchors_distinguish_each_screen_from_the_drawer_and_all_others(self):
+        for screen in self.screens:
+            with self.subTest(screen=screen):
+                self.assertEqual(self.audit.identify(self.frame(screen), self.package), screen)
+        for bad in (self.frame('sidebar', extra=['返回', '新建自动化']),
+                    self.frame('workspace', extra=['定时任务', '设置']),
+                    self.frame('diary', extra=['打开侧栏', '对话操作', '新建会话'])):
+            self.assertNotIn(self.audit.identify(bad, self.package), self.audit.PAGES)
+
+    def test_archive_or_shared_label_and_hidden_action_cannot_identify_destination(self):
+        for screen in self.screens:
+            tree = self.frame(screen)
+            tree[0][-1].set('visible-to-user', 'false')
+            if screen in ('home', 'tasks-work', 'personas', 'diary'):
+                self.assertNotEqual(self.audit.identify(tree, self.package), screen)
+        loading = self.frame('tasks-work')
+        loading[0][-1].set('enabled', 'false')
+        self.assertIsNone(self.audit.identify(loading, self.package))
+        with self.assertRaises(RuntimeError):
+            self.audit.identify(self.frame('tools', package='other.app'), self.package)
+
+    def run_capture(self, directory, frames, payload=None):
+        from unittest.mock import Mock
+        tour = self.audit.Tour(self.package, Path(directory))
+        tour.tree = Mock(side_effect=frames)
+        tour.adb = Mock(return_value=self.png() if payload is None else payload)
+        return tour.capture('tasks-work', 'tasks-work')
+
+    def test_screenshot_requires_same_target_before_and_after_pixels(self):
+        target = self.frame('tasks-work')
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_capture(tmp, [target, target, target])
+            self.assertTrue((Path(tmp)/'tasks-work.png').is_file())
+        for bad in (self.frame('workspace'), self.frame('sidebar'), self.frame('home'),
+                    self.frame('tasks-work', offset=12), self.frame('tasks-work', package='launcher')):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(RuntimeError):
+                    self.run_capture(tmp, [target, target, bad])
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(RuntimeError):
+                self.run_capture(tmp, [target]*3, self.png()[:-4])
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_wrong_page_never_records_even_after_timeout_and_back_never_relaunches(self):
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as tmp:
+            tour = self.audit.Tour(self.package, Path(tmp))
+            tour.adb = Mock()
+            tour.tree = Mock(return_value=self.frame('tools'))
+            with patch.object(self.audit.time, 'monotonic', side_effect=[0, 1, 2, 50]), \
+                    patch.object(self.audit.time, 'sleep'):
+                with self.assertRaises(RuntimeError):
+                    tour.capture('tasks-work', 'tasks-work')
+            tour.adb.assert_not_called()
+            tour.tree = Mock(return_value=self.frame('home', package='launcher'))
+            with self.assertRaises(RuntimeError):
+                tour.back_home()
+            tour.adb.assert_called_once_with('shell', '-n', 'input', 'keyevent', '4')
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_full_synthetic_tour_requires_six_returns_and_publishes_once(self):
+        from unittest.mock import patch
+        current = 'home'
+        routes = ('workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary')
+        def adb(*args):
+            nonlocal current
+            if 'tap' in args:
+                current = 'sidebar' if current == 'home' else routes[(int(args[-1])-30)//50]
+            elif 'keyevent' in args:
+                current = 'home'
+            elif 'screencap' in args:
+                return self.png()
+            elif 'force-stop' not in args:
+                self.fail(args)
+            return b''
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(self.audit.Tour, 'install', return_value={'package': self.package}), \
+                patch.object(self.audit.Tour, 'launch'), patch.object(self.audit.time, 'sleep'), \
+                patch.object(self.audit.Tour, 'tree', side_effect=lambda: self.frame(current)), \
+                patch.object(self.audit.Tour, 'adb', side_effect=adb):
+            out = Path(tmp)
+            apk = out/'fixture.apk'
+            apk.write_bytes(b'fixture')
+            self.audit.run(apk, self.package, out)
+            actual = json.loads((out/'coverage.json').read_text())
+            self.assertEqual(set(actual['captured']), set(routes) | {'home-initial', 'home-work', 'sidebar-work'})
+            for route in routes:
+                self.assertEqual(actual['routes'][route]['returned_to'], 'home')
+                self.assertEqual(actual['routes'][route]['observed'], route)
+                self.assertEqual((out/(route+'.png')).read_bytes(), self.png())
+
+    def test_package_and_installed_digest_must_be_the_tested_binary(self):
+        from unittest.mock import Mock
+        digest = 'a' * 64
+        path = '/data/app/~~abc/fixture/base.apk'
+        tour = self.audit.Tour(self.package, Path('.'))
+        tour.user = '0'
+        tour.adb = Mock(side_effect=[f'package:{path}\n'.encode(), f'{digest}  {path}\n'.encode()])
+        self.assertEqual(tour.installed_path(digest), path)
+        for answer in (b'', b'package:/other.apk\n', b'package:/data/app/a/base.apk\npackage:/data/app/b/base.apk\n'):
+            tour.adb = Mock(return_value=answer)
+            with self.assertRaises(RuntimeError):
+                tour.installed_path(digest)
+        tour.adb = Mock(side_effect=[f'package:{path}\n'.encode(), f'{"b"*64}  {path}\n'.encode()])
+        with self.assertRaises(RuntimeError):
+            tour.installed_path(digest)
+
+    def legacy_walk(self, first_mode, out, *, stuck=False, version='0.12.0-777.424',
+                    abis='arm64-v8a', lose_tools=False):
+        from unittest.mock import patch
+        from zipfile import ZipFile
+
+        package = self.audit.PACKAGES[0]
+        apk = out / 'formal.apk'
+        with ZipFile(apk, 'w') as archive:
+            for runtime in ('git', 'node', 'python'):
+                archive.writestr(f'assets/runtime/{runtime}/arm64-v8a/libraries.tsv', b'fixture')
+            archive.writestr('assets/runtime/git/x86_64/libraries.tsv.bak', b'not a manifest')
+        digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+        tag = 'v0.12.0-777.424'
+        sha = '15437765368eecfbdbee7d9e372a74195efff0e4'
+        mode, screen = first_mode, 'intro'
+        frames = {
+            'intro': ['我之前用过'],
+            'home-work': ['打开侧栏', '新建会话', '对话操作', '团队'],
+            'home-chat': ['打开侧栏', '新建会话', '对话操作', '未选择角色'],
+            'sidebar-work': ['聊天', '工作', '设置', '工作区文件', '定时任务', '能力中心'],
+            'sidebar-chat': ['聊天', '工作', '设置', '人设图集', '群聊', '人物手记', '定时互动'],
+            'tasks-chat': ['返回', '定时互动', '事件'],
+        }
+        targets = {'工作区文件': 'workspace', '定时任务': 'tasks-work', '设置': 'settings-root',
+                   '能力中心': 'tools', '人设图集': 'personas', '人物手记': 'diary', '定时互动': 'tasks-chat'}
+
+        def frame():
+            if screen == 'tools' and lose_tools:
+                return self.frame('tools', 'foreign.launcher', extra=['private foreign text'])
+            if screen == 'home':
+                with patch.dict(self.screens, {'home': frames['home-' + mode]}):
+                    return self.frame('home', package)
+            return self.frame('sidebar-' + mode if screen == 'sidebar' else screen, package)
+
+        def adb(*args):
+            nonlocal screen, mode
+            if 'tap' in args:
+                row = (int(args[-1]) - 30) // 50
+                if screen == 'intro':
+                    screen = 'home'
+                elif screen == 'home':
+                    screen = 'sidebar'
+                else:
+                    self.assertEqual(screen, 'sidebar')
+                    key = frames['sidebar-' + mode][row]
+                    if key in ('聊天', '工作'):
+                        if not stuck:
+                            mode = 'work' if key == '工作' else 'chat'
+                    else:
+                        screen = targets[key]
+            elif 'keyevent' in args:
+                # A compact drawer reopens when a drawer-origin feature closes.
+                screen = 'home' if screen == 'sidebar' else 'sidebar'
+            elif 'screencap' in args:
+                return self.png()
+            elif 'force-stop' not in args:
+                self.fail(args)
+            return b''
+
+        with patch.dict(self.screens, frames), \
+                patch.dict(self.audit.LEGACY_RELEASES, {tag: (sha, digest)}), \
+                patch.object(self.audit.Tour, 'install', return_value={'version': version, 'abis': abis}), \
+                patch.object(self.audit.Tour, 'launch'), patch.object(self.audit.Tour, 'adb', side_effect=adb), \
+                patch.object(self.audit.Tour, 'tree', side_effect=frame), patch.object(self.audit.time, 'sleep'), \
+                patch.object(self.audit.time, 'monotonic', side_effect=range(1000)):
+            return self.audit.run(apk, package, out, digest, baseline_tag=tag, baseline_commit=sha)
+
+    def test_legacy_release_walks_both_drawers_from_either_default(self):
+        for mode in ('work', 'chat'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                result = self.legacy_walk(mode, out)
+                self.assertEqual(result, json.loads((out/'coverage.json').read_text()))
+                self.assertEqual(result['baseline_tag'], 'v0.12.0-777.424')
+                self.assertEqual(result['contract'], 'published-dual-v1')
+                self.assertIn('first-launch-0', result['captured'])
+                for side in ('work', 'chat'):
+                    for name in ('home', 'sidebar'):
+                        self.assertEqual(result['routes'][name + '-' + side]['observed'], name)
+                for route in (*self.audit.PAGES, 'tasks-chat'):
+                    self.assertEqual(result['routes'][route]['observed'], route)
+                    self.assertEqual(result['routes'][route]['returned_to'], 'home')
+
+    def test_legacy_foreground_failure_keeps_target_and_reports_only_manifest_evidence(self):
+        for first_abi in ('x86_64', 'arm64-v8a'):
+            with self.subTest(first_abi=first_abi), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                abis = 'x86_64,arm64-v8a' if first_abi == 'x86_64' else 'arm64-v8a,x86_64'
+                with self.assertRaisesRegex(RuntimeError, 'Foreground window') as caught:
+                    self.legacy_walk('work', out, abis=abis, lose_tools=True)
+                receipt = json.loads((out/'failure.json').read_text())
+                self.assertEqual(receipt['target_route'], 'tools')
+                probe = receipt['runtime_manifests']
+                self.assertEqual(probe['device_choice'], first_abi)
+                self.assertEqual(probe['packaged'], {k: ['arm64-v8a'] for k in ('git', 'node', 'python')})
+                self.assertEqual(probe['missing'], [
+                    f'assets/runtime/{k}/x86_64/libraries.tsv' for k in ('git', 'node', 'python')
+                ] if first_abi == 'x86_64' else [])
+                self.assertIn('tools', ' '.join(caught.exception.__notes__))
+                self.assertNotIn('private foreign text', json.dumps(receipt))
+                self.assertFalse((out/'coverage.json').exists())
+                self.assertFalse(list(out.glob('*.png')))
+
+    def test_release_rejects_mixed_drawers_and_candidate_cannot_use_legacy_home(self):
+        from unittest.mock import patch
+        package = self.audit.PACKAGES[0]
+        tour = self.audit.LegacyReleaseTour(package, Path('.'))
+        with patch.dict(self.screens, {
+            'wrong': ['聊天', '工作', '设置', '人设图集', '群聊', '人物手记', '定时互动', '工作区文件'],
+            'home': ['打开侧栏', '新建会话', '对话操作', '未选择角色'],
+            'partial': ['返回', '定时互动'],
+        }):
+            self.assertIsNone(tour.route(self.frame('wrong', package)))
+            self.assertIsNone(tour.route(self.frame('partial', package)))
+            self.assertEqual(tour.route(self.frame('home', package)), 'home')
+            self.assertIsNone(self.audit.identify(self.frame('home'), self.package))
+            tour.mode = 'work'
+            self.assertIsNone(tour.route(self.frame('home', package)))
+            with self.assertRaises(RuntimeError):
+                tour.route(self.frame('home', 'launcher'))
+
+    def test_no_success_if_old_tab_does_not_change_or_installed_version_differs(self):
+        for kwargs in ({'stuck': True}, {'version': '0.12.0-777.423'}):
+            with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                (out/'coverage.json').write_text('stale')
+                with self.assertRaises(RuntimeError):
+                    self.legacy_walk('chat', out, **kwargs)
+                self.assertTrue((out/'failure.json').is_file())
+                self.assertFalse((out/'coverage.json').exists())
+                self.assertFalse(list(out.glob('*.png')))
+
+    def test_release_contract_never_degrades_candidate_or_accepts_unreviewed_identity(self):
+        from unittest.mock import patch
+        main = '15437765368eecfbdbee7d9e372a74195efff0e4'
+        tag = 'v0.12.0-777.424'
+        package, debug = self.audit.PACKAGES
+        self.assertEqual(self.audit.LEGACY_RELEASES[tag][0], main)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.Tour, 'install') as install:
+            out = Path(tmp)
+            apk = out/'synthetic.apk'
+            apk.write_bytes(b'synthetic')
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            for pkg, label, commit in ((package, tag, main), (package, None, None)):
+                with self.assertRaises(RuntimeError):
+                    self.audit.run(apk, pkg, out, digest, baseline_tag=label, baseline_commit=commit)
+            with patch.dict(self.audit.LEGACY_RELEASES, {tag: (main, digest)}):
+                for pkg, label, commit in ((debug, tag, main), (package, tag, 'f'*40),
+                                           (package, 'v0.12.0-777.999', main)):
+                    with self.assertRaises(RuntimeError):
+                        self.audit.run(apk, pkg, out, digest, baseline_tag=label, baseline_commit=commit)
+            install.assert_not_called()
+            self.assertFalse((out/'coverage.json').exists())
+
+    def optimized_fixture(self, out, *, badging='', serial='emulator-5554', abi='x86_64',
+                          wrong_session=False, active_after_stop=False, changed=False, digest=None, build_tree='a'*40):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from itertools import count
+        import xml.etree.ElementTree as ET
+        apk = out/'app-optimized.apk'
+        apk.write_bytes(b'not a real APK')
+        sha = hashlib.sha256(apk.read_bytes()).hexdigest()
+        state = SimpleNamespace(screen='home', title='QA777B', starts=0, stops=0)
+        path = '/data/app/~~abc/fixture/base.apk'
+        commands = self.fixture_commands = []
+        def shell(argv, **kwargs):
+            commands.append(argv)
+            rc = 0
+            if argv[0] == 'git':
+                body = 'a'*40
+            elif argv[0] == 'aapt2':
+                body = f"package: name='{self.package}' versionCode='1'\nnative-code: 'x86_64'\n" + badging
+            else:
+                self.assertEqual(argv[:3], ['adb', '-s', 'emulator-5554'])
+                cmd = argv[3:]
+                if cmd[0] == 'install':
+                    body = 'Success'
+                elif 'getprop' in cmd:
+                    body = '36' if cmd[-1].endswith('sdk') else 'x86_64'
+                elif 'dumpsys' in cmd:
+                    body = 'versionName=mock\nprimaryCpuAbi=x86_64'
+                elif 'path' in cmd:
+                    body = 'package:' + path
+                elif 'sha256sum' in cmd:
+                    body = ('0'*64 if changed and state.starts else sha) + '  ' + path
+                elif 'resolve-activity' in cmd:
+                    body = self.package + '/.MainActivity'
+                elif 'get-current-user' in cmd:
+                    body = '0'
+                elif 'grant' in cmd or 'dump' in cmd or 'rm' in cmd:
+                    body = ''
+                elif 'force-stop' in cmd:
+                    state.stops += 1
+                    body = ''
+                elif 'pidof' in cmd:
+                    body, rc = ('345', 0) if active_after_stop else ('', 1)
+                elif 'start' in cmd:
+                    state.starts += 1
+                    if state.starts == 2 and wrong_session:
+                        state.title = 'QA777A'
+                    body = 'Status: ok'
+                elif 'cat' in cmd:
+                    root = self.frame(state.screen)
+                    if state.screen == 'home':
+                        ET.SubElement(root[0], 'node', package=self.package, text=state.title, bounds='[120,8][220,46]')
+                        # The other title in transcript text is not a valid header match.
+                        ET.SubElement(root[0], 'node', package=self.package, text='QA777B', bounds='[20,350][215,380]')
+                    elif state.screen == 'sidebar':
+                        for title, top in [('QA777A', 330), ('QA777B', 410)]:
+                            ET.SubElement(root[0], 'node', package=self.package, text=title,
+                                          clickable='true', bounds=f'[10,{top}][200,{top+60}]')
+                    body = ET.tostring(root)
+                elif 'screencap' in cmd:
+                    body = self.png()
+                elif 'tap' in cmd:
+                    y = int(cmd[-1])
+                    if state.screen == 'home':
+                        state.screen = 'sidebar'
+                    elif y == 30:
+                        state.screen = 'workspace'
+                    else:
+                        state.title = {360: 'QA777A', 440: 'QA777B'}[y]
+                        state.screen = 'home'
+                    body = ''
+                elif 'keyevent' in cmd:
+                    state.screen = 'home'
+                    body = ''
+                else:
+                    self.fail(cmd)
+            value = body if kwargs.get('text') or isinstance(body, bytes) else body.encode()
+            return subprocess.CompletedProcess(argv, rc, value, '' if kwargs.get('text') else b'')
+        with patch.object(self.audit.subprocess, 'run', side_effect=shell), \
+                patch.object(self.audit.time, 'monotonic', side_effect=count()), \
+                patch.object(self.audit.time, 'sleep'):
+            result = self.audit.run(apk, self.package, out, digest or sha, optimized_abi=abi,
+                                    serial=serial, build_tree=build_tree)
+        return result, state, commands
+
+    def test_optimized_artifact_preflight_rejects_wrong_build_before_install(self):
+        for invalid in (dict(digest='0'*64), dict(serial=''), dict(build_tree='b'*40), dict(abi='arm64-v8a'),
+                        dict(badging='application-debuggable')):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(RuntimeError):
+                    self.optimized_fixture(out, **invalid)
+                self.assertFalse(any('install' in c for c in self.fixture_commands))
+                self.assertFalse((out/'coverage.json').exists())
+
+    def test_optimized_switch_reopen_and_same_binary_are_all_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, state, commands = self.optimized_fixture(Path(tmp))
+            self.assertEqual((state.starts, state.stops), (2, 2))
+            self.assertEqual(result['routes']['optimized-reopened']['session'], 'QA777B')
+            self.assertEqual(result['routes']['optimized-session-a']['session'], 'QA777A')
+            self.assertEqual(result['routes']['optimized-session-b']['session'], 'QA777B')
+            self.assertEqual(result['routes']['workspace']['returned_to'], 'home')
+            self.assertEqual(sum('install' in cmd for cmd in commands), 1)
+            self.assertGreaterEqual(sum('sha256sum' in cmd for cmd in commands), 2)
+            self.assertEqual(result['abi'], 'x86_64')
+        for bad in (dict(wrong_session=True), dict(active_after_stop=True), dict(changed=True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(RuntimeError):
+                    self.optimized_fixture(out, **bad)
+                self.assertFalse((out/'coverage.json').exists())
+                self.assertTrue((out/'failure.json').exists())
+
+    def test_failed_return_invalidates_previous_complete_coverage(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            apk = out / 'test.apk'
+            apk.write_bytes(b'fixture')
+            (out/'coverage.json').write_text('{"captured":["stale"]}')
+            with patch.object(self.audit.Tour, 'install', return_value={}), \
+                    patch.object(self.audit.Tour, 'walk', side_effect=RuntimeError('wrong page')):
+                with self.assertRaisesRegex(RuntimeError, 'wrong page'):
+                    self.audit.run(apk, self.package, out)
+            self.assertFalse((out/'coverage.json').exists())
+            self.assertFalse(list(out.glob('*.png')))
+            self.assertTrue((out/'failure.json').exists())
+
 
 if __name__=='__main__':
     unittest.main()

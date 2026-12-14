@@ -84,10 +84,10 @@ class LocalSessionFilesRuntime @Inject internal constructor(
             try { downloadsPublisher.ensureDirectory() }
             catch (failure: Exception) { AppLog.failure("DownloadsPublisher", "initialize_folder", failure) }
         }
-        // One-off, resumable backfill on process initialization, not a periodic task.
-        // Production uploads still use the same catalog and Session mutation gate.
+        // The injected registry already owns the post-restore database. Capture that
+        // same instance before launching work, even when Files is the first consumer.
+        val db = requireNotNull(eventLogs.sqliteDatabase) { "会话恢复尚未完成，无法开始附件回填" }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
-            val db = eventLogs.sqliteDatabase ?: return@launch
             try {
                 val catalog = SqliteLocalAssetCatalog(db)
                 val mediaDir = File(workspace.path, ".dsh/attachments")
@@ -144,8 +144,6 @@ class LocalSessionFilesRuntime @Inject internal constructor(
         workspaceFileAt = workspace::workspaceFileAt,
         previewWorkspaceFile = workspace::preview,
         eventLogFor = eventLogs::get,
-        currentSessionId = { runtimeStateStore.currentSessionId },
-        currentEventLog = { eventLogs.get(runtimeStateStore.currentSessionId) },
     )
 
     internal suspend fun importAttachment(uri: Uri): LocalImportedAttachment =
@@ -331,31 +329,6 @@ class LocalSessionFilesRuntime @Inject internal constructor(
         }
         return locations
     }
-
-    override suspend fun saveWorkHandoffDocument(sourceSessionId: String, document: String): String =
-        withContext(Dispatchers.IO) {
-            require(sourceSessionId.isNotBlank() && document.isNotBlank()) { "交接原文为空" }
-            val parsed = kotlinx.serialization.json.Json.decodeFromString(
-                WorkHandoffDocument.serializer(), document,
-            )
-            require(parsed.version == 1 && parsed.sourceSessionId == sourceSessionId &&
-                parsed.messages.isNotEmpty() && parsed.messages.all {
-                    it.messageId.isNotBlank() && it.role in setOf("user", "assistant")
-                }) { "交接原文与来源会话不匹配" }
-            val checksum = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(document.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            val path = "工作交接/所选消息全文-$checksum.json"
-            val expected = "sha256:$checksum"
-            val existing = workspace.fileVersion(path)
-            if (existing.revision == "absent") {
-                val saved = workspace.writeIfVersion(path, "absent", document)
-                check(saved.revision == expected) { "交接原文保存后校验失败" }
-            } else {
-                check(existing.revision == expected) { "交接原文文件已被更改，请重新保存" }
-            }
-            path
-        }
 
     override suspend fun exportWorkspaceArchive(directory: String, destination: android.net.Uri): Int =
         withContext(Dispatchers.IO) {

@@ -1,176 +1,572 @@
 #!/usr/bin/env python3
-"""Install a real APK, traverse its real phone navigation, retain native pixels and XML."""
-import argparse,hashlib,json,re,subprocess,time,xml.etree.ElementTree as ET
+"""Capture native pixels only for observed, stable routes of the selected application."""
+import argparse
+import hashlib
+import json
 from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+import time
+import uuid
+import xml.etree.ElementTree as ET
+import zlib
+from zipfile import ZipFile
 
-P=argparse.ArgumentParser()
-P.add_argument('--apk',required=True);P.add_argument('--package',required=True)
-P.add_argument('--output',required=True);P.add_argument('--expected-sha256')
-a=P.parse_args();out=Path(a.output);out.mkdir(parents=True,exist_ok=True)
-apk=Path(a.apk);digest=hashlib.sha256(apk.read_bytes()).hexdigest()
-if a.expected_sha256 and digest!=a.expected_sha256:raise SystemExit('APK SHA256 mismatch')
-strings={e.attrib['name']:''.join(e.itertext()) for e in ET.parse('app/src/main/res/values/strings.xml').getroot() if e.tag=='string'}
-visited=[]
-def adb(*args,timeout=60):
- p=subprocess.run(['adb',*args],capture_output=True,timeout=timeout)
- if p.returncode:raise RuntimeError(f'adb {args}: {p.stdout.decode(errors="replace")}\n{p.stderr.decode(errors="replace")}')
- return p.stdout
+ROOT = Path(__file__).resolve().parents[2]
+STRINGS = {
+    e.attrib['name']: ''.join(e.itertext())
+    for path in (ROOT / 'app/src/main/res/values').glob('*.xml')
+    for e in ET.parse(path).getroot() if e.tag == 'string'
+}
+PACKAGES = ('com.sy220284.dshmobile', 'com.sy220284.dshmobile.debug')
+# First key: sidebar entry. Remaining keys: actual title and page-specific controls.
+PAGES = {
+    'workspace': ('chatlist_workspace_files', 'app_project_title', 'local_files_refresh', 'fluid_files_search'),
+    'tasks-work': ('tasks_title', 'tasks_title', 'tasks_new'),
+    'tools': ('tools_title', 'tools_title', 'tools_refresh', 'extension_discover'),
+    'settings-root': ('settings_title', 'settings_title', 'settings_search_title', 'settings_page_models'),
+    'personas': ('persona_gallery_title', 'persona_gallery_title', 'persona_gallery_add'),
+    'diary': ('chat_diary_title', 'chat_diary_title', 'chat_diary_subtitle'),
+}
+DRAWER = ('chatlist_workspace_files', 'tasks_title', 'settings_title')
+HOME = ('app_open_navigation', 'local_session_actions', 'local_team_mode_short')
+DESCRIPTIONS = {'app_open_navigation', 'local_session_actions', 'common_back', 'local_files_refresh',
+                'tasks_new', 'tools_refresh', 'settings_search_title'}
 
-def tree():
- # UIAutomator may return an empty or transiently incomplete dump while the
- # application is attaching its first window. Require a real hierarchy.
- last_error=None
- for attempt in range(10):
-  try:
-   adb('shell','-n','uiautomator','dump','/sdcard/ui-audit.xml')
-   xml=adb('exec-out','cat','/sdcard/ui-audit.xml')
-   root=ET.fromstring(xml)
-   if root.tag!='hierarchy':raise RuntimeError('Unexpected UI hierarchy root: '+root.tag)
-   return root
-  except (ET.ParseError,RuntimeError) as failure:
-   last_error=failure
-   time.sleep(.4)
- raise RuntimeError(f'UIAutomator did not produce a valid hierarchy after 10 reads: {last_error}')
 
-def candidates(t,label):
- found={}
- for n in t.iter('node'):
-  if label not in (n.get('text'),n.get('content-desc')):continue
-  nums=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
-  if len(nums)==4 and nums[2]>nums[0] and nums[3]>nums[1]:found[tuple(nums)]=n
- return list(found)
+# The three published tags below share two independent drawers, not the current
+# unified shell. Pin the reviewed source and APK together: a re-tagged build or
+# an unknown version must not silently inherit either version's UI assumptions.
+LEGACY_RELEASES = {
+    'v0.12.0-777.422': ('b8e10e74d110f12c9c1ca70141325f7240b2527f',
+                        '8c7fca1a83ca12704718602882e171c804da852debf21877e6c960a37545bff3'),
+    'v0.12.0-777.423': ('4fa377a2890164c687b3319c78e2d17c5cb32a8e',
+                        'c94b8ed642e1606ca300b3fb286f48e37317db35572956549f75e81d57fb47e3'),
+    'v0.12.0-777.424': ('15437765368eecfbdbee7d9e372a74195efff0e4',
+                        '9fbf392a26fafbbb52559cf75c00e0b0d84bcf554c58148a8f3f546bbd5c6f49'),
+}
+# Frozen release resource values. Never read retired labels from the candidate.
+LEGACY_STRINGS = {
+    'common_back': '返回', 'shenyan_onboarding_skip': '我之前用过',
+    'app_open_navigation': '打开侧栏', 'chatlist_new_session': '新建会话',
+    'local_session_actions': '对话操作', 'local_team_mode_short': '团队',
+    'local_chat_no_persona': '未选择角色', 'local_chat_composer_no_persona_hint': '发送消息…',
+    'local_usage_chat': '聊天', 'local_usage_work': '工作', 'local_group_chat_title': '群聊',
+    'chatlist_workspace_files': '工作区文件', 'app_project_title': '工作区文件',
+    'local_files_refresh': '刷新', 'fluid_files_search': '搜索文件名或路径',
+    'tasks_title': '定时任务', 'tasks_new': '新建自动化',
+    'tools_title': '能力中心', 'tools_refresh': '刷新能力状态', 'extension_discover': '发现',
+    'settings_title': '设置', 'settings_search_title': '搜索设置', 'settings_page_models': '模型与账户',
+    'persona_gallery_title': '人设图集', 'persona_gallery_add': '添加人物',
+    'chat_diary_title': '人物手记', 'chat_diary_subtitle': '写给自己的一点心里话',
+    'tasks_chat_title': '定时互动', 'tasks_chat_events': '事件',
+}
+LEGACY_GROUPS = {
+    'work': ('workspace', 'tasks-work', 'tools', 'settings-root'),
+    'chat': ('personas', 'diary', 'tasks-chat'),
+}
+# Only these anchors are shared with the current interface. New candidate
+# destinations do not implicitly become requirements of a historical release.
+LEGACY_PAGES = {
+    **{name: PAGES[name] for name in ('workspace', 'tasks-work', 'tools', 'settings-root', 'personas', 'diary')},
+    'tasks-chat': ('tasks_chat_title', 'tasks_chat_title', 'tasks_chat_events'),
+}
 
-def tap(label):
- deadline=time.monotonic()+15
- swipes=0
- while time.monotonic()<deadline:
-  t=tree();matches=candidates(t,label)
-  if len(matches)==1:
-   x1,y1,x2,y2=matches[0];adb('shell','-n','input','tap',str((x1+x2)//2),str((y1+y2)//2));return
-  if len(matches)>1:raise RuntimeError(f'Ambiguous navigation label: {label}')
-  scrollers=[n for n in t.iter('node') if n.get('scrollable')=='true']
-  if scrollers and swipes<6:
-   bounds=max((list(map(int,re.findall(r'\d+',n.get('bounds','')))) for n in scrollers),key=lambda b:(b[2]-b[0])*(b[3]-b[1]))
-   x1,y1,x2,y2=bounds;x=(x1+x2)//2
-   adb('shell','-n','input','swipe',str(x),str(y2-24),str(x),str(y1+24),'350')
-   swipes+=1
-  else:
-   time.sleep(.35)
- raise RuntimeError(f'Navigation target missing after waiting for UI: {label}')
 
-def snapshot(name):
- t=tree();ET.ElementTree(t).write(out/(name+'.xml'),encoding='utf-8')
- (out/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
- visited.append(name);print('Captured',name,flush=True)
- (out/'coverage.json').write_text(json.dumps({'apk_sha256':digest,'package':a.package,'captured':visited},ensure_ascii=False,indent=2))
+def bounds(node):
+    match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+    if not match or node.get('visible-to-user') == 'false':
+        return None
+    x1, y1, x2, y2 = map(int, match.groups())
+    if x2 > x1 and y2 > y1:
+        return x1, y1, x2, y2
 
-def drawer_visible(t):
- return all(candidates(t,strings[key]) for key in ['local_usage_chat','local_usage_work','settings_title'])
 
-def drawer():
- # A successful input tap is asynchronous; verify the drawer is visible
- # before attempting to interact with its destinations.
- deadline=time.monotonic()+15
- opened=False
- while time.monotonic()<deadline:
-  t=tree()
-  if drawer_visible(t):return
-  if candidates(t,strings['app_open_navigation']) and not opened:
-   tap(strings['app_open_navigation'])
-   opened=True
-  time.sleep(.3)
- raise RuntimeError('Sidebar did not open after tapping the navigation control')
+def visible(tree, package):
+    roots = tree.findall('node')
+    if tree.tag != 'hierarchy' or not roots or any(node.get('package') != package for node in roots):
+        raise RuntimeError('Foreground window is not owned by the requested package')
+    nodes = [n for n in tree.iter('node') if bounds(n)]
+    if any(n.get('package') not in (None, '', package) for n in nodes):
+        raise RuntimeError('Foreign window visible over the application')
+    return [n for n in nodes if n.get('package') == package]
 
-def home():
- def is_conversation(t):
-  return not drawer_visible(t) and bool(candidates(t,strings['app_open_navigation']))
- t=tree()
- if is_conversation(t):return
- # A sidebar destination can be a top-level Android screen. Prefer in-app
- # navigation; Back may intentionally finish the activity and show the launcher.
- for _ in range(4):
-  if drawer_visible(t):
-   # The currently selected Work item may leave the drawer expanded.
-   # Android Back dismisses the drawer before navigating away.
-   adb('shell','-n','input','keyevent','4')
-  elif candidates(t,strings['app_open_navigation']):
-   drawer()
-   tap(strings['local_usage_work'])
-  else:
-   adb('shell','-n','input','keyevent','4')
-  deadline=time.monotonic()+4
-  while time.monotonic()<deadline:
-   t=tree()
-   if is_conversation(t):return
-   if not any(n.get('package')==a.package for n in t.iter('node')):
-    # A root-level Back may finish the app. Record the actual transition,
-    # then launch the same verified APK to continue the page-coverage audit.
-    print('Back returned to Android launcher; reopen verified application',flush=True)
-    adb('shell','-n','am','start','-W','--user',user,'-n',component,
-     '-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER')
-    ready_until=time.monotonic()+20
-    while time.monotonic()<ready_until:
-     t=tree()
-     if is_conversation(t):return
-     time.sleep(.35)
-    break
-   time.sleep(.25)
- # Keep the native hierarchy when returning to conversation genuinely fails.
- ET.ElementTree(t).write(out/'home-return-failure.xml',encoding='utf-8')
- visible=[n.get('text') or n.get('content-desc') for n in t.iter('node')
-  if n.get('text') or n.get('content-desc')]
- raise RuntimeError('Could not return to conversation via app navigation or relaunch; visible controls: '+repr(visible[:35]))
 
-def page(resource,name):
- drawer();tap(strings[resource]);snapshot(name);home()
+def candidates(nodes, key, strings=STRINGS):
+    fields = ('content-desc',) if key in DESCRIPTIONS else ('text', 'content-desc')
+    return {bounds(n) for n in nodes if n.get('enabled') != 'false'
+            and any(n.get(field) == strings[key] for field in fields)}
 
-adb('install','--no-streaming','-r',str(apk),timeout=180)
-package=adb('shell','-n','dumpsys','package',a.package).decode()
-if 'versionName=' not in package:raise RuntimeError('Installed package version could not be verified')
-metadata={'apk_sha256':digest,'package':a.package,'version':re.search(r'versionName=(\S+)',package).group(1),
- 'api':adb('shell','-n','getprop','ro.build.version.sdk').decode().strip(),
- 'abis':adb('shell','-n','getprop','ro.product.cpu.abilist').decode().strip()}
-(out/'installed.json').write_text(json.dumps(metadata,indent=2))
-adb('shell','-n','pm','grant',a.package,'android.permission.POST_NOTIFICATIONS')
-# Launch as PackageManager.getLaunchIntentForPackage does: resolve the launcher
-# without MATCH_DEFAULT_ONLY, then use an explicit component with its matching action/category.
-user=adb('shell','-n','am','get-current-user').decode().strip()
-(out/'package-state.txt').write_text(package)
-resolved=adb('shell','-n','cmd','package','resolve-activity','--brief','--query-flags','0',
- '--user',user,'-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-p',a.package).decode().strip()
-(out/'launcher-resolution.txt').write_text(resolved)
-component=resolved.splitlines()[-1]
-if not component.startswith(a.package+'/'):raise RuntimeError('Installed launcher could not be resolved: '+resolved)
-adb('shell','-n','am','start','-W','--user',user,'-n',component,
- '-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER')
-# The release build can transition from its first-launch card while the screenshot
-# is being captured. Re-read the action after snapshotting and only tap if it still
-# exists. The conversation shell is the success condition, never the old button.
-end=time.monotonic()+60
-onboarding_shots=0
-while time.monotonic()<end:
- t=tree()
- if candidates(t,strings['app_open_navigation']):break
- matches=candidates(t,strings['shenyan_onboarding_skip'])
- if matches:
-  snapshot('first-launch-'+str(onboarding_shots))
-  onboarding_shots+=1
-  t=tree()
-  matches=candidates(t,strings['shenyan_onboarding_skip'])
-  if len(matches)>1:raise RuntimeError('Ambiguous first-launch action')
-  if len(matches)==1:
-   x1,y1,x2,y2=matches[0]
-   adb('shell','-n','input','tap',str((x1+x2)//2),str((y1+y2)//2))
-  time.sleep(.3)
-  continue
- time.sleep(.5)
-else:
- raise RuntimeError('Conversation shell did not become ready after first-launch navigation')
-snapshot('home-initial');drawer();tap(strings['local_usage_work']);home();snapshot('home-work')
-drawer();snapshot('sidebar-work');home()
-page('chatlist_workspace_files','workspace');page('tasks_title','tasks-work');page('tools_title','tools');page('settings_title','settings-root')
-drawer();tap(strings['local_usage_chat']);home();snapshot('home-chat')
-drawer();snapshot('sidebar-chat');home()
-page('persona_gallery_title','personas');page('chat_diary_title','diary');page('tasks_chat_title','tasks-chat')
-adb('shell','-n','am','force-stop',a.package)
-print(json.dumps({'installed':metadata,'pages':visited},ensure_ascii=False),flush=True)
+
+def identify(tree, package):
+    nodes = visible(tree, package)
+    def has(key):
+        return bool(candidates(nodes, key))
+    if has('shenyan_onboarding_skip'):
+        return 'intro' if not has('app_open_navigation') else None
+    # A sheet still sliding out can show a page heading *and* adjacent drawer entries.
+    if sum(has(spec[0]) for spec in PAGES.values()) >= 2:
+        return 'sidebar' if all(map(has, DRAWER)) and not has('common_back') else None
+    if has('app_open_navigation'):
+        editor = any(n.get('class') == 'android.widget.EditText' and n.get('enabled') == 'true'
+                     for n in nodes)
+        return 'home' if editor and all(map(has, HOME)) and not has('common_back') else None
+    if not has('common_back'):
+        return None
+    matches = [page for page, spec in PAGES.items() if all(map(has, spec[1:]))]
+    return matches[0] if len(matches) == 1 else None
+
+
+def contour(tree, package):
+    keys = ('class', 'resource-id', 'text', 'content-desc', 'bounds', 'selected', 'enabled', 'checked')
+    return tuple(tuple(n.get(k) for k in keys) for n in visible(tree, package))
+
+
+def verify_png(data):
+    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise RuntimeError('Missing native PNG')
+    offset = 8
+    has_pixels = False
+    while offset + 12 <= len(data):
+        size, kind = struct.unpack_from('>I4s', data, offset)
+        end = offset + 8 + size
+        if end + 4 > len(data) or zlib.crc32(data[offset+4:end]) != struct.unpack_from('>I', data, end)[0]:
+            break
+        if offset == 8 and (kind != b'IHDR' or size != 13 or not all(struct.unpack_from('>II', data, 16))):
+            break
+        if kind == b'IDAT' and size:
+            has_pixels = True
+        offset = end + 4
+        if kind == b'IEND' and size == 0 and has_pixels and offset == len(data):
+            return
+    raise RuntimeError('Incomplete or damaged native PNG')
+
+
+class Tour:
+    strings = STRINGS
+
+    def route(self, tree):
+        return identify(tree, self.package)
+
+    def __init__(self, package, out):
+        self.package = package
+        self.out = out
+        self.visited = {}
+        self.last = None
+        self.adb_prefix = ['adb']
+
+    def adb(self, *args, timeout=60):
+        result = subprocess.run([*self.adb_prefix, *args], capture_output=True, timeout=timeout)
+        if result.returncode:
+            raise RuntimeError(f'adb {args}: {result.stdout!r} {result.stderr!r}')
+        return result.stdout
+
+    def tree(self):
+        # A failed dump must never read a previous successful page.
+        path = f'/sdcard/ui-audit-{uuid.uuid4().hex}.xml'
+        for attempt in range(10):
+            try:
+                self.adb('shell', '-n', 'uiautomator', 'dump', path)
+                tree = ET.fromstring(self.adb('exec-out', 'cat', path))
+                if tree.tag != 'hierarchy' or not tree.findall('node'):
+                    raise RuntimeError('Empty Android hierarchy')
+                break
+            except (ET.ParseError, RuntimeError):
+                if attempt == 9:
+                    raise
+                time.sleep(.4)
+            finally:
+                self.adb('shell', '-n', 'rm', '-f', path)
+        visible(tree, self.package)  # Reject launcher/system/foreign roots. Do not relaunch.
+        self.last = tree
+        return tree
+
+    def wait(self, *routes, timeout=20, accept=None):
+        deadline = time.monotonic() + timeout
+        previous = None
+        while time.monotonic() < deadline:
+            tree = self.tree()
+            route = self.route(tree)
+            ready = route in routes and (accept is None or accept(tree))
+            current = (route, contour(tree, self.package)) if ready else None
+            if current is not None and previous == current:
+                return tree
+            previous = current
+            time.sleep(.25)
+        raise RuntimeError(f'No stable application route: {routes}')
+
+    def capture(self, name, route, accept=None):
+        tree = self.wait(route, accept=accept)
+        pixels = self.adb('exec-out', 'screencap', '-p')
+        verify_png(pixels)
+        after = self.tree()
+        if self.route(after) != route or contour(after, self.package) != contour(tree, self.package):
+            raise RuntimeError(f'Route changed while capturing {name}')
+        ET.ElementTree(after).write(self.out / (name + '.xml'), encoding='utf-8')
+        (self.out / (name + '.png')).write_bytes(pixels)
+        self.visited[name] = {'observed': route, 'png_sha256': hashlib.sha256(pixels).hexdigest()}
+        return after
+
+    def tap(self, tree, key, route):
+        for swipe in range(7):
+            if self.route(tree) != route:
+                raise RuntimeError(f'Lost source route for {key}')
+            nodes = visible(tree, self.package)
+            matches = candidates(nodes, key, self.strings)
+            if len(matches) == 1:
+                x1, y1, x2, y2 = matches.pop()
+                self.adb('shell', '-n', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+                return
+            if matches:
+                raise RuntimeError(f'Ambiguous navigation control: {key}')
+            scrollers = [bounds(n) for n in nodes if n.get('scrollable') == 'true']
+            if route != 'sidebar' or not scrollers or swipe == 6:
+                break
+            x1, y1, x2, y2 = max(scrollers, key=lambda b: (b[2]-b[0])*(b[3]-b[1]))
+            x = str((x1+x2)//2)
+            self.adb('shell', '-n', 'input', 'swipe', x, str(y2-24), x, str(y1+24), '350')
+            tree = self.wait('sidebar')
+        raise RuntimeError(f'Missing navigation control: {key}')
+
+    def back_home(self, *, from_page=False):
+        self.adb('shell', '-n', 'input', 'keyevent', '4')
+        if from_page:
+            # localFeatureBack reopens the drawer on compact layouts. Only a
+            # positively identified, stable drawer permits the second Back.
+            tree = self.wait('home', 'sidebar')
+            if self.route(tree) == 'home':
+                return tree
+            self.adb('shell', '-n', 'input', 'keyevent', '4')
+        return self.wait('home')
+
+    def launch(self):
+        self.adb('shell', '-n', 'am', 'start', '-W', '--user', self.user, '-n', self.component,
+                 '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER')
+
+    def installed_path(self, digest):
+        output = self.adb('shell', '-n', 'pm', 'path', '--user', self.user, self.package).decode().strip()
+        match = re.fullmatch(r'package:(/data/app/[\w.~+=/-]+/base\.apk)', output)
+        if not match:
+            raise RuntimeError('Expected one installed base APK')
+        path = match.group(1)
+        measured = self.adb('shell', '-n', 'sha256sum', path).decode().split()
+        if measured != [digest, path]:
+            raise RuntimeError('Installed APK differs from the supplied artifact')
+        return path
+
+    def install(self, apk, digest):
+        self.adb('install', '--no-streaming', '-r', str(apk), timeout=180)
+        package = self.adb('shell', '-n', 'dumpsys', 'package', self.package).decode()
+        version = re.search(r'versionName=(\S+)', package)
+        if not version:
+            raise RuntimeError('Installed package version could not be verified')
+        self.user = self.adb('shell', '-n', 'am', 'get-current-user').decode().strip()
+        path = self.installed_path(digest)
+        self.adb('shell', '-n', 'pm', 'grant', self.package, 'android.permission.POST_NOTIFICATIONS')
+        resolved = self.adb('shell', '-n', 'cmd', 'package', 'resolve-activity', '--brief', '--query-flags',
+                            '0', '--user', self.user, '-a', 'android.intent.action.MAIN',
+                            '-c', 'android.intent.category.LAUNCHER', '-p', self.package).decode().strip()
+        (self.out/'package-state.txt').write_text(package)
+        (self.out/'launcher-resolution.txt').write_text(resolved)
+        self.component = resolved.splitlines()[-1] if resolved else ''
+        if not self.component.startswith(self.package + '/'):
+            raise RuntimeError('Wrong launcher: ' + resolved)
+        return {'package': self.package, 'version': version.group(1), 'installed_path': path,
+                'api': self.adb('shell', '-n', 'getprop', 'ro.build.version.sdk').decode().strip(),
+                'abis': self.adb('shell', '-n', 'getprop', 'ro.product.cpu.abilist').decode().strip()}
+
+    def start(self):
+        self.launch()
+        tree = self.wait('intro', 'home', timeout=60)
+        if self.route(tree) == 'intro':
+            self.capture('first-launch-0', 'intro')
+            # Re-read the button rather than tapping coordinates from the screenshot.
+            current = self.tree()
+            if self.route(current) == 'intro':
+                self.tap(current, 'shenyan_onboarding_skip', 'intro')
+        return self.capture('home-initial', 'home')
+
+    def visit(self, home, route, entry):
+        self.tap(home, 'app_open_navigation', 'home')
+        self.tap(self.wait('sidebar'), entry, 'sidebar')
+        self.capture(route, route)
+        home = self.back_home(from_page=True)
+        self.visited[route]['returned_to'] = 'home'
+        return home
+
+    def walk(self):
+        home = self.start()
+        self.tap(home, 'app_open_navigation', 'home')
+        self.capture('sidebar-work', 'sidebar')
+        self.back_home()
+        home = self.capture('home-work', 'home')
+        for route, (entry, *_) in PAGES.items():
+            home = self.visit(home, route, entry)
+        self.adb('shell', '-n', 'am', 'force-stop', self.package)
+        expected = {'home-initial': 'home', 'sidebar-work': 'sidebar', 'home-work': 'home',
+                    **{route: route for route in PAGES}}
+        if any(self.visited.get(name, {}).get('observed') != route for name, route in expected.items()):
+            raise RuntimeError('Incomplete native tour')
+
+
+class LegacyReleaseTour(Tour):
+    """Only for verified, fresh dual-mode releases. Never used by Debug or optimized."""
+    strings = LEGACY_STRINGS
+    mode = None
+    target_route = None
+
+    def install(self, apk, digest):
+        installed = super().install(apk, digest)
+        # The reviewed releases use the first supported device ABI, not the first one
+        # packaged. Inspect only known manifest paths. This never substitutes for a tour.
+        supported = ('arm64-v8a', 'x86_64')
+        choice = next((abi for abi in installed['abis'].split(',') if abi in supported), None)
+        with ZipFile(apk) as archive:
+            names = set(archive.namelist())
+        packaged = {
+            runtime: [abi for abi in supported if f'assets/runtime/{runtime}/{abi}/libraries.tsv' in names]
+            for runtime in ('git', 'node', 'python')
+        }
+        installed['runtime_manifests'] = {
+            'device_choice': choice, 'packaged': packaged,
+            'missing': [f'assets/runtime/{runtime}/{choice}/libraries.tsv'
+                        for runtime, abis in packaged.items() if choice and choice not in abis],
+        }
+        return installed
+
+    def route(self, tree):
+        nodes = visible(tree, self.package)
+
+        def has(key):
+            return bool(candidates(nodes, key, self.strings))
+
+        if has('shenyan_onboarding_skip'):
+            return 'intro' if not has('app_open_navigation') else None
+        tabs = ('local_usage_work', 'local_usage_chat')
+        if any(map(has, tabs)) or sum(has(spec[0]) for spec in LEGACY_PAGES.values()) >= 2:
+            if has('common_back') or not all(map(has, (*tabs, 'settings_title'))):
+                return None
+            work = [has(key) for key in ('chatlist_workspace_files', 'tasks_title', 'tools_title')]
+            chat = [has(key) for key in ('persona_gallery_title', 'local_group_chat_title',
+                                          'chat_diary_title', 'tasks_chat_title')]
+            if all(work) and not any(chat) and self.mode in (None, 'work'):
+                return 'sidebar'
+            if all(chat) and not any(work) and self.mode in (None, 'chat'):
+                return 'sidebar'
+            return None
+        if has('app_open_navigation'):
+            if (has('common_back') or not has('local_session_actions') or not has('chatlist_new_session')
+                    or not any(n.get('class') == 'android.widget.EditText' and n.get('enabled') == 'true'
+                               for n in nodes)):
+                return None
+            work = has('local_team_mode_short')
+            # On a fresh release install the Chat header is unbound. Compose may
+            # merge its name and secondary text into separate lines.
+            chat = has('local_chat_composer_no_persona_hint') or any(
+                n.get('text', '').splitlines()[:1] == [self.strings['local_chat_no_persona']]
+                for n in nodes if n.get('enabled') != 'false')
+            if work == chat or self.mode not in (None, 'work' if work else 'chat'):
+                return None
+            return 'home'
+        if not has('common_back'):
+            return None
+        matches = [page for page, spec in LEGACY_PAGES.items() if all(map(has, spec[1:]))]
+        return matches[0] if len(matches) == 1 else None
+
+    def walk(self):
+        home = self.start()
+        for mode, routes in LEGACY_GROUPS.items():
+            self.tap(home, 'app_open_navigation', 'home')
+            drawer = self.wait('sidebar')
+            if not candidates(visible(drawer, self.package), LEGACY_PAGES[routes[0]][0], self.strings):
+                self.tap(drawer, 'local_usage_' + mode, 'sidebar')
+            self.mode = mode
+            self.capture('sidebar-' + mode, 'sidebar')
+            self.back_home()
+            home = self.capture('home-' + mode, 'home')
+            for route in routes:
+                self.target_route = route
+                home = self.visit(home, route, LEGACY_PAGES[route][0])
+                self.target_route = None
+                self.visited[route]['drawer'] = mode
+        self.adb('shell', '-n', 'am', 'force-stop', self.package)
+        if any(self.visited.get(route, {}).get('returned_to') != 'home' for route in LEGACY_PAGES):
+            raise RuntimeError('Incomplete dual-mode release tour')
+
+
+class OptimizedTour(Tour):
+    """An explicitly selected, isolated fixture device with QA777A and QA777B already seeded.
+
+    Build :app:assembleOptimized for the chosen ABI, record its tree and digest in the
+    build job, and pass those values here. Never clear app data or send a model request.
+    """
+    def __init__(self, package, out, abi, serial, build_tree, aapt2):
+        super().__init__(package, out)
+        self.abi, self.build_tree, self.aapt2 = abi, build_tree, aapt2
+        self.adb_prefix = ['adb', '-s', serial]
+
+    def install(self, apk, digest):
+        if (self.package != PACKAGES[1] or not (self.adb_prefix[-1] or '').strip()
+                or self.abi not in ('arm64-v8a', 'x86_64')
+                or not re.fullmatch('[a-f0-9]{40}', self.build_tree or '')):
+            raise RuntimeError('Provide the optimized package, target serial, ABI and build tree')
+        tree = subprocess.run(['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True,
+                              capture_output=True, timeout=20, check=True).stdout.strip()
+        if tree != self.build_tree:
+            raise RuntimeError('Checked-out tree differs from the candidate build tree')
+        # Optimized shares the debug package name. Check the artifact, not just its label.
+        info = subprocess.run([self.aapt2, 'dump', 'badging', str(apk)], check=True,
+                              text=True, capture_output=True, timeout=60).stdout
+        package = re.search(r"^package: name='([^']+)'", info, re.MULTILINE)
+        native = re.search(r'^native-code:(.*)$', info, re.MULTILINE)
+        if (not package or package.group(1) != self.package or 'application-debuggable' in info
+                or not native or self.abi not in re.findall(r"'([^']+)'", native.group(1))):
+            raise RuntimeError('Expected a non-debuggable optimized APK for the requested package and ABI')
+        abis = self.adb('shell', '-n', 'getprop', 'ro.product.cpu.abilist').decode().strip().split(',')
+        api = self.adb('shell', '-n', 'getprop', 'ro.build.version.sdk').decode().strip()
+        if self.abi not in abis or api not in ('36', '37'):
+            raise RuntimeError('Expected Android 16/17 with matching device ABI')
+        installed = super().install(apk, digest)
+        state = (self.out/'package-state.txt').read_text()
+        if not re.search(r'\bprimaryCpuAbi=' + re.escape(self.abi) + r'\s*$', state, re.MULTILINE):
+            raise RuntimeError('Installed primary ABI does not match the requested test')
+        self.digest, self.path = digest, installed['installed_path']
+        return {**installed, 'abi': self.abi, 'build_tree': self.build_tree,
+                'variant': 'optimized', 'fixtures': ['QA777A', 'QA777B']}
+
+    def stop(self):
+        self.adb('shell', '-n', 'am', 'force-stop', self.package)
+        probe = subprocess.run([*self.adb_prefix, 'shell', '-n', 'pidof', self.package],
+                               capture_output=True, timeout=20)
+        if probe.returncode != 1 or probe.stdout.strip() or probe.stderr.strip():
+            raise RuntimeError('Application process did not stop cleanly')
+
+    @staticmethod
+    def title(node, label):
+        # Compose can merge the heading with a status on a separate line.
+        return node.get('text', '').splitlines()[:1] == [label]
+
+    def has_header(self, home, label):
+        nodes = visible(home, self.package)
+        nav = candidates(nodes, 'app_open_navigation')
+        if len(nav) != 1:
+            return False
+        _, top, _, bottom = nav.pop()
+        titles = [node for node in nodes if self.title(node, label)
+                  and bounds(node)[1] < bottom and bounds(node)[3] > top]
+        return len(titles) == 1
+
+    def session_frame(self, name, label):
+        home = self.capture(name, 'home', accept=lambda tree: self.has_header(tree, label))
+        self.visited[name]['session'] = label
+        return home
+
+    def switch(self, home, label, name):
+        self.tap(home, 'app_open_navigation', 'home')
+        drawer = self.wait('sidebar')
+        rows = [node for node in visible(drawer, self.package)
+                if node.get('clickable') == 'true' and node.get('enabled') != 'false'
+                and any(self.title(child, label) for child in node.iter('node'))]
+        if len(rows) != 1:
+            raise RuntimeError('Expected one visible synthetic session row: ' + label)
+        x1, y1, x2, y2 = bounds(rows[0])
+        self.adb('shell', '-n', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+        return self.session_frame(name, label)
+
+    def walk(self):
+        self.stop()
+        home = self.switch(self.start(), 'QA777A', 'optimized-session-a')
+        home = self.switch(home, 'QA777B', 'optimized-session-b')
+        self.tap(home, 'app_open_navigation', 'home')
+        self.tap(self.wait('sidebar'), 'chatlist_workspace_files', 'sidebar')
+        self.capture('workspace', 'workspace')
+        if not self.has_header(self.back_home(from_page=True), 'QA777B'):
+            raise RuntimeError('Did not return to QA777B')
+        self.visited['workspace']['returned_to'] = 'home'
+        self.stop()
+        self.launch()
+        self.wait('home', timeout=60)
+        self.session_frame('optimized-reopened', 'QA777B')
+        if self.installed_path(self.digest) != self.path:
+            raise RuntimeError('Installed artifact changed during optimized acceptance')
+
+
+def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
+        build_tree=None, aapt2='aapt2', baseline_tag=None, baseline_commit=None):
+    out.mkdir(parents=True, exist_ok=True)
+    for marker in ('coverage.json', 'failure.json', 'failure.xml'):
+        (out/marker).unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as scratch:
+        release = package == PACKAGES[0]
+        if release:
+            tour = LegacyReleaseTour(package, Path(scratch))
+        elif optimized_abi is not None:
+            tour = OptimizedTour(package, Path(scratch), optimized_abi, serial, build_tree, aapt2)
+        else:
+            tour = Tour(package, Path(scratch))
+        receipt_info = {'run_id': uuid.uuid4().hex, 'package': package}
+        try:
+            if release:
+                receipt_info.update(baseline_tag=baseline_tag, baseline_commit=baseline_commit)
+                if (optimized_abi is not None or not expected or not baseline_tag
+                        or LEGACY_RELEASES.get(baseline_tag) != (baseline_commit, expected)):
+                    raise RuntimeError('Unreviewed release tag, source or digest; no baseline contract')
+                receipt_info['contract'] = 'published-dual-v1'
+            elif baseline_tag is not None or baseline_commit is not None:
+                raise RuntimeError('A candidate cannot select a release contract')
+            else:
+                receipt_info['contract'] = 'optimized-restart-v1' if optimized_abi else 'candidate-unified-v1'
+            if optimized_abi is not None and not expected:
+                raise RuntimeError('Optimized acceptance requires a build SHA-256')
+            if optimized_abi is None and (serial or build_tree):
+                raise RuntimeError('Explicit device selection requires --optimized-abi')
+            with apk.open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if package not in PACKAGES or (expected is not None and digest != expected):
+                raise RuntimeError('Unexpected package or APK SHA256')
+            receipt_info['apk_sha256'] = digest
+            installed = {**tour.install(apk, digest), **receipt_info}
+            receipt_info.update(installed)
+            if release and installed['version'] != baseline_tag.removeprefix('v'):
+                raise RuntimeError('Installed versionName differs from the reviewed release tag')
+            (tour.out/'installed.json').write_text(json.dumps(installed, indent=2))
+            tour.walk()
+            evidence = {**installed, 'captured': list(tour.visited), 'routes': tour.visited}
+            for path in tour.out.iterdir():
+                path.replace(out/path.name)
+            # Publish a success manifest last, after all routes and their returns passed.
+            receipt = tour.out/'coverage.json'
+            receipt.write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
+            receipt.replace(out/receipt.name)
+            return evidence
+        except Exception as exc:
+            if release and tour.target_route is not None:
+                receipt_info['target_route'] = tour.target_route
+                exc.add_note(f"Published page visit: target={tour.target_route}; "
+                             f"runtime_manifests={receipt_info['runtime_manifests']}")
+            if tour.last is not None:
+                ET.ElementTree(tour.last).write(out/'failure.xml', encoding='utf-8')
+            (out/'failure.json').write_text(json.dumps({**receipt_info, 'error': str(exc)}, ensure_ascii=False))
+            raise
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--apk', type=Path, required=True)
+    parser.add_argument('--package', choices=PACKAGES, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--expected-sha256')
+    parser.add_argument('--baseline-tag', help='Exact published release tag, never for candidates')
+    parser.add_argument('--baseline-commit', help='GitHub release target SHA for this published APK')
+    parser.add_argument('--optimized-abi', choices=('x86_64', 'arm64-v8a'),
+                        help='Run optimized cold start, switch QA777A to QA777B, visit workspace and restart')
+    parser.add_argument('--serial', help='Authorized isolated test device with the two fixture sessions')
+    parser.add_argument('--build-tree', help='Git tree recorded alongside --expected-sha256 by the build job')
+    parser.add_argument('--aapt2', default='aapt2')
+    args = parser.parse_args()
+    print(json.dumps(run(args.apk, args.package, args.output, args.expected_sha256,
+                         optimized_abi=args.optimized_abi, serial=args.serial, build_tree=args.build_tree,
+                         aapt2=args.aapt2, baseline_tag=args.baseline_tag,
+                         baseline_commit=args.baseline_commit), ensure_ascii=False))

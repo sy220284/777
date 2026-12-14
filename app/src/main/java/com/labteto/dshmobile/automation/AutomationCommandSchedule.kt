@@ -9,14 +9,9 @@ internal fun validAutomationCommandSchedule(
     firstRunAt: Long,
     recurringMinutes: Long?,
     now: Long,
-    silenceMinutes: Long? = null,
-    windowStartMinuteOfDay: Int? = null,
-    windowEndMinuteOfDay: Int? = null,
 ): Boolean {
-    if (type !in setOf(AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW) &&
-        firstRunAt <= now) return false
-    val minimum = if (mode == AutomationMode.CHAT) 60L else 15L
-    fun recurring(value: Long?): Boolean = value != null && value >= minimum &&
+    if (mode != AutomationMode.WORK || firstRunAt <= now) return false
+    fun recurring(value: Long?): Boolean = value != null && value >= 15L &&
         runCatching { checkedAutomationMinutesToMillis(value, "任务周期", allowZero = false) }.isSuccess
     return when (type) {
         AutomationScheduleType.ONCE -> recurringMinutes == null
@@ -24,14 +19,7 @@ internal fun validAutomationCommandSchedule(
         AutomationScheduleType.DAILY -> recurringMinutes == 24L * 60L
         AutomationScheduleType.WEEKLY -> recurringMinutes == 7L * 24L * 60L
         AutomationScheduleType.MONTHLY -> recurringMinutes == 30L * 24L * 60L
-        AutomationScheduleType.SILENCE -> mode == AutomationMode.CHAT &&
-            silenceMinutes != null && silenceMinutes >= 60L &&
-            runCatching { checkedAutomationMinutesToMillis(silenceMinutes, "沉默触发", allowZero = false) }.isSuccess
-        AutomationScheduleType.WINDOW -> mode == AutomationMode.CHAT &&
-            windowStartMinuteOfDay != null && windowEndMinuteOfDay != null &&
-            windowStartMinuteOfDay in 0 until 24 * 60 &&
-            windowEndMinuteOfDay in 0 until 24 * 60 &&
-            windowStartMinuteOfDay != windowEndMinuteOfDay
+        AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW -> false
     }
 }
 

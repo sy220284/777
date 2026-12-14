@@ -14,7 +14,6 @@ import com.labteto.dshmobile.local.context.LocalRequestContextAssessmentInput
 import com.labteto.dshmobile.local.context.LocalRequestContextPolicy
 import com.labteto.dshmobile.local.context.LocalRequestContextPolicyInput
 import com.labteto.dshmobile.local.context.LocalRequestContextProjection
-import com.labteto.dshmobile.local.context.historySummaryMode
 import com.labteto.dshmobile.local.context.projectLocalRequestContext
 import com.labteto.dshmobile.local.model.DeepSeekChatRequestPolicy
 import com.labteto.dshmobile.local.model.LocalAgentModelRequestRuntime
@@ -37,7 +36,6 @@ import com.labteto.dshmobile.local.model.LocalPromptPressureMeter
 import com.labteto.dshmobile.local.model.LocalRequestReconstruction
 import com.labteto.dshmobile.local.model.reconstructLocalModelRequest
 import com.labteto.dshmobile.local.model.LocalStreamPreview
-import com.labteto.dshmobile.local.session.LocalChatStreamCheckpointWriter
 import com.labteto.dshmobile.local.model.modelFailureKind
 import com.labteto.dshmobile.local.model.modelTransportFailureKind
 import com.labteto.dshmobile.local.model.redactModelImages
@@ -46,10 +44,10 @@ import com.labteto.dshmobile.local.model.LOCAL_NATIVE_TOOL_IMAGE_GENERATION
 import com.labteto.dshmobile.local.model.buildLocalRequestEvidence
 import com.labteto.dshmobile.local.model.resolveLocalNativeToolNames
 import com.labteto.dshmobile.local.model.stableJsonSha256
-import com.labteto.dshmobile.local.runtime.CHAT_POST_TURN_MODEL_STEP
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionStorageRuntime
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
+import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.observability.sanitizeDiagnosticText
 import java.security.MessageDigest
@@ -65,6 +63,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+
+/** Reject an archived selection before opening the request log or resolving a model. */
+internal fun requireActiveModelRequest(snapshot: LocalHarnessState) {
+    check(snapshot.usageMode == LocalUsageMode.WORK &&
+        snapshot.sessions.none { it.id == snapshot.sessionId && it.isArchivedRecord() }) {
+        "归档记录只可读取，不能发起模型请求"
+    }
+}
 
 /** Keep local history/policy failures separate from provider/network errors in exported diagnostics. */
 internal fun localModelRequestErrorOrigin(
@@ -133,6 +139,7 @@ internal class LocalModelRequestCoordinator @Inject constructor(
         step: Int,
         options: LocalModelRequestOptions = LocalModelRequestOptions(),
     ): LocalModelReply {
+        requireActiveModelRequest(snapshot)
         val toolsOverride = options.toolsOverride
         val publishPreviewEnabled = options.publishPreviewEnabled
         val maxAttemptsOverride = options.maxAttemptsOverride
@@ -154,7 +161,6 @@ internal class LocalModelRequestCoordinator @Inject constructor(
                 activeProfileId = snapshot.modelState.modelSelection.activeProfileId,
                 model = snapshot.modelState.model,
                 baseUrl = snapshot.modelState.baseUrl,
-                usageMode = snapshot.usageMode,
             ),
             profile = profile,
             tools = tools,
@@ -170,13 +176,8 @@ internal class LocalModelRequestCoordinator @Inject constructor(
         val routeFingerprint = runSurface.routeFingerprint
         val cacheAccountRoute = modelGateway.runtimeAccountRouteKey(frozenProfile, routeFingerprint)
         val cachePolicy = runSurface.promptCachePolicy
-        // Foreground Chat and background state consolidation have distinct prompt series.
-        // This changes diagnostics only; actual provider caching and message content stay untouched.
-        val cacheDiagnosticSurface = when {
-            snapshot.usageMode == LocalUsageMode.CHAT && step >= CHAT_POST_TURN_MODEL_STEP -> "chat_auxiliary_$step"
-            snapshot.usageMode == LocalUsageMode.CHAT -> "chat_foreground"
-            else -> "work"
-        }
+        // Keep the same provider-cache comparison namespace for every active turn.
+        val cacheDiagnosticSurface = "work"
         val cacheComparisonResponseId = if (runtimeCapabilities.promptCacheDiagnostics) {
             promptCacheBaselines.get(snapshot.sessionId, cacheAccountRoute, cacheDiagnosticSurface)
         } else {
@@ -257,9 +258,7 @@ internal class LocalModelRequestCoordinator @Inject constructor(
             if (softProjectionScale == 1.0) raw
             else pressureStore.forSoftProjection(routeFingerprint, raw)
         }
-        val contextAssessment = if (
-            contextPolicy != null && snapshot.usageMode == LocalUsageMode.WORK
-        ) {
+        val contextAssessment = if (contextPolicy != null) {
             contextPolicy.assess(
                 LocalRequestContextAssessmentInput(
                     current = softAssessmentPressure(pressure),
@@ -276,7 +275,7 @@ internal class LocalModelRequestCoordinator @Inject constructor(
             sessionId = snapshot.sessionId,
             pressure = pressure,
             contextAssessment = contextAssessment,
-                        usageMode = snapshot.usageMode,
+            usageMode = snapshot.usageMode,
             sourcePressure = baselinePressure,
         )
         val contextWindow = pressureStore.window(snapshot.sessionId)
@@ -658,7 +657,7 @@ internal class LocalModelRequestCoordinator @Inject constructor(
                 if (!allowContextOverflowRecovery || !contextWindowExceeded(error)) {
                     null
                 } else {
-                    val summaryMode = snapshot.usageMode.historySummaryMode()
+                    val summaryMode = LocalHistorySummaryMode.WORK
                     val compacted = historyCompactor.compactForOverflow(
                         history = activeMessages,
                         summaryMode = summaryMode,
@@ -674,7 +673,7 @@ internal class LocalModelRequestCoordinator @Inject constructor(
                         if (persistOverflowHistory) {
                             if (overflowPersister != null) {
                                 overflowPersister(snapshot, summaryMode)
-                            } else if (!snapshot.chat.groupChat.enabled) {
+                            } else {
                                 foregroundCompaction.persistOverflowCompaction(snapshot.sessionId, summaryMode)
                             }
                         }
@@ -758,7 +757,7 @@ internal class LocalModelRequestCoordinator @Inject constructor(
                             model = runSurface.model,
                             baseUrl = runSurface.baseUrl,
                             reasoningEffort = reasoningEffort,
-                            work = snapshot.usageMode == LocalUsageMode.WORK,
+                            work = true,
                             estimatedInputTokens = activePressure.estimatedInputTokens,
                             contextWindowTokens = pressure.modelContextWindowTokens,
                         )
@@ -831,16 +830,6 @@ internal class LocalModelRequestCoordinator @Inject constructor(
                                 ?.let { streamingPreviewStore.publishAssistant(it, preview) }
                         },
                     )
-                    // Checkpoint only the same filtered Chat text sent to the visible preview.
-                    // Chunking avoids repeatedly fsync-ing a growing 65 KiB snapshot.
-                    val durableChatPreview = if (snapshot.usageMode == LocalUsageMode.CHAT &&
-                        step == 1 && publishPreviewEnabled) LocalChatStreamCheckpointWriter(
-                        log = log,
-                        requestUid = requestUid,
-                        onFailure = { failure ->
-                            AppLog.warn("LocalModelRequest", "chat_stream_checkpoint_failed", failure)
-                        },
-                    ) else null
                     // Every protocol already emits normalized content/reasoning deltas.
                     // Publish both through the same request-owned, bounded preview pipeline.
                     val reasoningPreview = LocalStreamPreview(
@@ -880,7 +869,6 @@ internal class LocalModelRequestCoordinator @Inject constructor(
                                     val visible = delta.content
                                     attemptEvidence.observe(delta)
                                     val visibleDelta = previewDeltaTransform?.invoke(visible) ?: visible
-                                    durableChatPreview?.append(visibleDelta)
                                     streamPreview.append(visibleDelta)
                                     reasoningPreview.append(delta.reasoning)
                                 },
@@ -939,8 +927,6 @@ internal class LocalModelRequestCoordinator @Inject constructor(
                                 }
                             })
                             throw error
-                        } finally {
-                            durableChatPreview?.flush()
                         }
                             streamPreview.flush()
                             reasoningPreview.flush()

@@ -1,14 +1,8 @@
 package com.labteto.dshmobile.ui.screens.tasks
 
-import androidx.compose.foundation.shape.RoundedCornerShape
-
 import com.shenyan.designsystem.foundation.SyMetric
 
-
-import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,40 +12,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.automation.AutomationRunReceipt
 import com.labteto.dshmobile.automation.AutomationScheduleType
 import com.labteto.dshmobile.automation.AutomationStatus
 import com.labteto.dshmobile.automation.AutomationTask
-import com.labteto.dshmobile.local.presentation.LocalTaskRuntime
-import com.labteto.dshmobile.local.presentation.LocalHarnessTaskState
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.shenyan.designsystem.components.SyIconButton
 import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
@@ -66,18 +45,8 @@ import com.shenyan.designsystem.components.SyMaterialTier
 import com.shenyan.designsystem.components.SySwipeActionRow
 import com.labteto.dshmobile.ui.shenyan.SyStatus
 import com.labteto.dshmobile.ui.shenyan.SyStatusPill
-import com.labteto.dshmobile.ui.components.EmptyHero
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
-import com.labteto.dshmobile.ui.theme.rootSurface
-import dagger.hilt.android.lifecycle.HiltViewModel
-import java.util.Calendar
-import javax.inject.Inject
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
 
 @Composable
 private fun TaskCardSurface(
@@ -115,56 +84,15 @@ internal fun TaskCard(
     onApproveBlocked: () -> Unit = {},
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    var confirmDelete by remember(task.id) { mutableStateOf(false) }
-    var confirmApproval by remember(task.id) { mutableStateOf(false) }
-    var actionsOpen by remember(task.id) { mutableStateOf(false) }
-    val chatCharacterFallback = stringResource(R.string.tasks_chat_character_fallback)
+    if (task.isReadOnlyArchive) return // The read-only detail has no actions or session links.
+    var confirmDelete by remember(task.id, task.scheduleGeneration) { mutableStateOf(false) }
+    val review = task.reviewableApproval
+    var confirmApproval by remember(task.id, task.scheduleGeneration, review) { mutableStateOf(false) }
+    var actionsOpen by remember(task.id, task.scheduleGeneration) { mutableStateOf(false) }
     val backgroundTaskLabel = stringResource(R.string.tasks_background_task)
-    val scheduleLabel = when (task.scheduleType) {
-        AutomationScheduleType.SILENCE -> {
-            val minutes = task.silenceMinutes ?: requireNotNull(task.recurringMinutes) {
-                "Normalized silence task requires a duration"
-            }
-            stringResource(R.string.tasks_schedule_silence_value, minutes / 60L)
-        }
-        AutomationScheduleType.DAILY -> stringResource(R.string.tasks_schedule_daily)
-        AutomationScheduleType.WINDOW -> stringResource(
-            R.string.tasks_schedule_window_value,
-            formatMinuteOfDay(task.windowStartMinuteOfDay ?: 20 * 60),
-            formatMinuteOfDay(task.windowEndMinuteOfDay ?: 22 * 60),
-        )
-        AutomationScheduleType.WEEKLY -> stringResource(R.string.tasks_schedule_weekly)
-        AutomationScheduleType.MONTHLY -> stringResource(R.string.tasks_schedule_monthly)
-        AutomationScheduleType.INTERVAL -> {
-            val minutes = task.recurringMinutes ?: 0L
-            if (minutes % 60L == 0L) {
-                stringResource(R.string.tasks_every_hours, minutes / 60L)
-            } else {
-                stringResource(R.string.tasks_every_minutes, minutes)
-            }
-        }
-        AutomationScheduleType.ONCE -> stringResource(R.string.tasks_once)
-        AutomationScheduleType.LEGACY -> when (task.recurringMinutes) {
-            null -> stringResource(R.string.tasks_once)
-            24L * 60L -> stringResource(R.string.tasks_schedule_daily)
-            7L * 24L * 60L -> stringResource(R.string.tasks_schedule_weekly)
-            else -> {
-                val minutes = task.recurringMinutes ?: 0L
-                if (minutes % 60L == 0L) {
-                    stringResource(R.string.tasks_every_hours, minutes / 60L)
-                } else {
-                    stringResource(R.string.tasks_every_minutes, minutes)
-                }
-            }
-        }
-    }
-    val title = if (task.mode == AutomationMode.CHAT) {
-        val actor = task.actorName?.takeIf(String::isNotBlank) ?: chatCharacterFallback
-        "$actor · ${task.prompt.lineSequence().firstOrNull()?.trim()?.take(42).orEmpty()}"
-    } else {
-        task.prompt.lineSequence().firstOrNull()?.trim()?.take(56).orEmpty()
-            .ifBlank { backgroundTaskLabel }
-    }
+    val scheduleLabel = taskScheduleLabel(task)
+    val title = task.prompt.lineSequence().firstOrNull()?.trim()?.take(56).orEmpty()
+        .ifBlank { backgroundTaskLabel }
     val timing = taskTiming(task)
 
     val cardContent: @Composable () -> Unit = {
@@ -196,10 +124,11 @@ internal fun TaskCard(
                 SyPopupMenu(
                     expanded = actionsOpen,
                     onDismiss = { actionsOpen = false },
-                    items = listOf(
+                    items = listOfNotNull(
                         SyMenuItem(stringResource(R.string.tasks_edit), FeatherIcons.Edit3, onClick = onEdit),
-                        SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = onRunNow),
-                        SyMenuItem(
+                        if (review != null || task.status == AutomationStatus.BLOCKED) null else
+                            SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = onRunNow),
+                        if (review != null || task.status == AutomationStatus.BLOCKED) null else SyMenuItem(
                             stringResource(if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume else R.string.tasks_pause),
                             FeatherIcons.Clock,
                             onClick = if (task.status == AutomationStatus.PAUSED) onResume else onPause,
@@ -220,15 +149,6 @@ internal fun TaskCard(
                 label = taskStatusLabel(task.status),
             )
             SyPill(text = scheduleLabel)
-            if (task.mode == AutomationMode.CHAT && task.quietHoursEnabled) {
-                SyPill(
-                    text = stringResource(
-                        R.string.tasks_chat_quiet_hours_value,
-                        formatMinuteOfDay(task.quietStartHour * 60 + task.quietStartMinute),
-                        formatMinuteOfDay(task.quietEndHour * 60 + task.quietEndMinute),
-                    ),
-                )
-            }
         }
 
         if (task.failureStreak > 0 && task.recurringMinutes != null) {
@@ -294,9 +214,7 @@ internal fun TaskCard(
             }
         }
 
-        if (task.mode == AutomationMode.WORK &&
-            task.status == AutomationStatus.BLOCKED &&
-            task.lastError?.startsWith("后台任务需要人工审批：") == true) {
+        if (review != null && task.activeManualRunId == null) {
             SyButton(
                 text = stringResource(R.string.tasks_approve_resume),
                 onClick = { confirmApproval = true },
@@ -306,34 +224,12 @@ internal fun TaskCard(
             )
         }
 
-        if (task.mode == AutomationMode.CHAT) {
+        task.workSessionId?.takeIf(String::isNotBlank)?.let { sessionId ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                SyButton(
-                    text = stringResource(R.string.tasks_try_now),
-                    onClick = onRunNow,
-                    enabled = enabled,
-                    size = SyButtonSize.Small,
-                    variant = SyButtonVariant.Ghost,
-                )
-                SyButton(
-                    text = stringResource(R.string.tasks_edit),
-                    onClick = onEdit,
-                    enabled = enabled,
-                    size = SyButtonSize.Small,
-                    variant = SyButtonVariant.Ghost,
-                )
-            }
-        }
-
-        (task.targetSessionId ?: task.workSessionId)?.takeIf(String::isNotBlank)?.let { sessionId ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                if (task.recurringMinutes != null && task.status != AutomationStatus.BLOCKED) {
+                if (task.recurringMinutes != null && task.status != AutomationStatus.BLOCKED && review == null) {
                     SyButton(
                         text = stringResource(
                             if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume
@@ -362,13 +258,13 @@ internal fun TaskCard(
         ) { cardContent() }
     } else cardContent()
 
-    if (confirmApproval) {
+    if (confirmApproval && review != null && task.activeManualRunId == null) {
         SyDialog(
             title = stringResource(R.string.tasks_approve_resume_title),
             onDismiss = { confirmApproval = false },
         ) {
             Text(
-                task.lastError.orEmpty().take(500),
+                review.detail.take(500),
                 style = SyType.std14.withReadingWeight(),
                 color = colors.textSecondary,
             )
@@ -396,10 +292,7 @@ internal fun TaskCard(
             onDismiss = { confirmDelete = false },
         ) {
             Text(
-                stringResource(
-                    if (task.mode == AutomationMode.CHAT) R.string.tasks_chat_delete_confirm_body
-                    else R.string.tasks_delete_confirm_body,
-                ),
+                stringResource(R.string.tasks_delete_confirm_body),
                 style = SyType.std14.withReadingWeight(),
                 color = colors.textSecondary,
             )
@@ -487,9 +380,10 @@ internal fun TaskSummaryRow(task: AutomationTask, onClick: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
             androidx.compose.material3.Icon(
-                if (task.mode == AutomationMode.CHAT) FeatherIcons.MessageCircle else FeatherIcons.Clock,
+                FeatherIcons.Clock,
                 contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-            SyStatusPill(state = taskStatus(task.status), label = taskStatusLabel(task.status))
+            if (task.isReadOnlyArchive) SyPill(text = stringResource(R.string.tasks_archive_read_only))
+            else SyStatusPill(state = taskStatus(task.status), label = taskStatusLabel(task.status))
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -498,10 +392,93 @@ internal fun TaskSummaryRow(task: AutomationTask, onClick: () -> Unit) {
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
                 Text(task.prompt.lineSequence().firstOrNull().orEmpty(), style = SyType.std14Strong.withReadingWeight(), color = colors.text, maxLines = 2)
-                Text(taskTiming(task),
+                Text(if (task.isReadOnlyArchive) taskDateTime(task.createdAt) else taskTiming(task),
                     style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
             }
             androidx.compose.material3.Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
+        }
+    }
+}
+
+@Composable
+private fun taskScheduleLabel(task: AutomationTask): String =
+    when (task.scheduleType) {
+        AutomationScheduleType.SILENCE -> (task.silenceMinutes ?: task.recurringMinutes)?.let { minutes ->
+            stringResource(R.string.tasks_schedule_silence) + " · " + stringResource(R.string.time_minutes, minutes)
+        } ?: stringResource(R.string.tasks_schedule_silence)
+        AutomationScheduleType.WINDOW -> {
+            val start = task.windowStartMinuteOfDay
+            val end = task.windowEndMinuteOfDay
+            if (start != null && end != null) stringResource(
+                R.string.tasks_schedule_window_value, formatMinuteOfDay(start), formatMinuteOfDay(end),
+            ) else stringResource(R.string.tasks_schedule_window)
+        }
+        AutomationScheduleType.DAILY -> stringResource(R.string.tasks_schedule_daily)
+        AutomationScheduleType.WEEKLY -> stringResource(R.string.tasks_schedule_weekly)
+        AutomationScheduleType.MONTHLY -> stringResource(R.string.tasks_schedule_monthly)
+        AutomationScheduleType.INTERVAL -> {
+            val minutes = task.recurringMinutes
+            if (minutes == null) stringResource(R.string.tasks_schedule_custom)
+            else if (minutes % 60L == 0L) {
+                stringResource(R.string.tasks_every_hours, minutes / 60L)
+            } else {
+                stringResource(R.string.tasks_every_minutes, minutes)
+            }
+        }
+        AutomationScheduleType.ONCE -> stringResource(R.string.tasks_once)
+        AutomationScheduleType.LEGACY -> when (task.recurringMinutes) {
+            null -> stringResource(R.string.tasks_once)
+            24L * 60L -> stringResource(R.string.tasks_schedule_daily)
+            7L * 24L * 60L -> stringResource(R.string.tasks_schedule_weekly)
+            else -> {
+                val minutes = task.recurringMinutes
+                if (minutes % 60L == 0L) {
+                    stringResource(R.string.tasks_every_hours, minutes / 60L)
+                } else {
+                    stringResource(R.string.tasks_every_minutes, minutes)
+                }
+            }
+        }
+    }
+
+/** No edit/delete swipe, resume, approval or session navigation for archived definitions. */
+@Composable
+internal fun ColumnScope.ArchivedTaskDetails(
+    task: AutomationTask, enabled: Boolean, onExport: () -> Unit,
+) {
+    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
+    ) {
+        item {
+            SyPill(text = stringResource(R.string.tasks_archive_read_only))
+            Text(listOfNotNull(task.actorName, taskScheduleLabel(task), taskDateTime(task.createdAt)).joinToString(" · "),
+                style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+        }
+        item {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(task.prompt, style = SyType.std14.withReadingWeight(), color = colors.text)
+            }
+        }
+        item {
+            SyButton(text = stringResource(R.string.tasks_archive_export), enabled = enabled, onClick = onExport,
+                variant = SyButtonVariant.Outline)
+        }
+        task.lastResult?.takeIf(String::isNotBlank)?.let { result ->
+            item { Text(stringResource(R.string.tasks_last_result, result), color = colors.textSecondary) }
+        }
+        task.lastError?.takeIf(String::isNotBlank)?.let { error ->
+            item { Text(stringResource(R.string.tasks_last_status, error), color = colors.textSecondary) }
+        }
+        if (task.runReceipts.isNotEmpty()) {
+            item { Text(stringResource(R.string.tasks_run_history, task.runReceipts.size),
+                style = SyType.std14Strong.withReadingWeight(), color = colors.text) }
+            items(task.runReceipts.asReversed()) { receipt ->
+                Text(stringResource(R.string.tasks_run_history_item,
+                    taskDateTime(receipt.finishedAt), receiptStatusLabel(receipt)),
+                    style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+            }
         }
     }
 }

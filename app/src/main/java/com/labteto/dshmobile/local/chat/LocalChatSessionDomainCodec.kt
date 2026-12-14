@@ -5,11 +5,6 @@ import com.labteto.dshmobile.local.session.LocalSessionDomainCodec
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.local.session.decodeLocalSessionDomain
 import com.labteto.dshmobile.local.session.encodeLocalSessionDomain
-import dagger.Module
-import dagger.Provides
-import dagger.hilt.InstallIn
-import dagger.hilt.components.SingletonComponent
-import dagger.multibindings.IntoSet
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
@@ -111,14 +106,4 @@ internal object LocalChatSessionDomainCodec : LocalSessionDomainCodec {
             galleryId = session.galleryId,
         )
     }
-}
-
-/** Composition contribution only; Shared Runtime sees the Session contract, never Chat internals. */
-@Module
-@InstallIn(SingletonComponent::class)
-internal object LocalChatSessionDomainCodecModule {
-    @Provides
-    @IntoSet
-    fun provideLocalChatSessionDomainCodec(): LocalSessionDomainCodec =
-        LocalChatSessionDomainCodec
 }

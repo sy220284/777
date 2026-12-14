@@ -3,7 +3,7 @@ package com.labteto.dshmobile.notify
 import com.labteto.dshmobile.connection.AppSettings
 
 /** Only notification DELIVERY is silenced: tasks and proactive chat execution never change. */
-enum class LocalNotificationKind { RESULT, FAILURE, NEEDS_ACTION, CHAT_MESSAGE }
+enum class LocalNotificationKind { RESULT, FAILURE, NEEDS_ACTION }
 
 internal fun inNotificationQuietHours(nowMinute: Int, startMinute: Int, endMinute: Int): Boolean {
     if (startMinute == endMinute) return false
@@ -22,7 +22,6 @@ internal fun shouldDeliverLocalNotification(
         LocalNotificationKind.RESULT -> settings.notifyJobResults
         LocalNotificationKind.FAILURE -> settings.notifyJobFailures
         LocalNotificationKind.NEEDS_ACTION -> settings.notifyNeedsAction
-        LocalNotificationKind.CHAT_MESSAGE -> settings.notifyChatMessages
     }
     if (!allowed) return false
     // Urgent events bypass optional quiet hours, but their independent switches still apply.

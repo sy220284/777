@@ -26,7 +26,7 @@ internal fun LocalConversationComposerExpandedRow(
     expansion: Transition<Boolean>,
     menuControl: @Composable () -> Unit,
     modelControl: @Composable () -> Unit,
-    replySuggestionsControl: @Composable () -> Unit,
+    taskControl: @Composable () -> Unit,
     planControl: @Composable () -> Unit,
     capabilityControls: @Composable (showLabels: Boolean) -> Unit,
     primaryAction: @Composable () -> Unit,
@@ -57,7 +57,7 @@ internal fun LocalConversationComposerExpandedRow(
                 Box(Modifier.weight(1f)) { modelControl() }
                 capabilityControls(false)
                 planControl()
-                replySuggestionsControl()
+                taskControl()
                 primaryAction()
             }
         }

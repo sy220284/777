@@ -119,6 +119,21 @@ data class TokenUsageDailyBucket(
     val work: TokenUsageAggregate = TokenUsageAggregate(),
     val other: TokenUsageAggregate = TokenUsageAggregate(),
 ) {
+    /** Historical ledger labels remain readable but are not separate execution modes. */
+    internal fun combined(): TokenUsageAggregate = listOf(chat, work, other).fold(TokenUsageAggregate()) { sum, entry ->
+        TokenUsageAggregate(
+            inputTokens = saturatingUsageAdd(sum.inputTokens, entry.inputTokens),
+            cacheHitTokens = saturatingUsageAdd(sum.cacheHitTokens, entry.cacheHitTokens),
+            cacheMissTokens = saturatingUsageAdd(sum.cacheMissTokens, entry.cacheMissTokens),
+            cacheWriteTokens = saturatingUsageAdd(sum.cacheWriteTokens, entry.cacheWriteTokens),
+            outputTokens = saturatingUsageAdd(sum.outputTokens, entry.outputTokens),
+            reasoningTokens = saturatingUsageAdd(sum.reasoningTokens, entry.reasoningTokens),
+            requestCount = saturatingUsageAdd(sum.requestCount, entry.requestCount),
+            unreportedRequestCount = saturatingUsageAdd(sum.unreportedRequestCount, entry.unreportedRequestCount),
+            estimatedCostCny = sum.estimatedCostCny + entry.estimatedCostCny,
+        )
+    }
+
     fun forMode(mode: LocalUsageMode): TokenUsageAggregate = when (mode) {
         LocalUsageMode.CHAT -> chat
         LocalUsageMode.WORK -> work

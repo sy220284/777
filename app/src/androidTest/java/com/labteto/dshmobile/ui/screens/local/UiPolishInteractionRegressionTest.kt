@@ -22,45 +22,6 @@ import org.junit.Test
 class UiPolishInteractionRegressionTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun emptyGroupChatOffersDirectPersonaCreation() {
-        var createRequests = 0
-        compose.setContent {
-            DshTheme {
-                GroupChatMemberPickerSheet(
-                    entries = emptyList(),
-                    currentIds = emptyList(),
-                    enabled = true,
-                    onSave = { false },
-                    onCreatePersona = { createRequests++ },
-                    onDismiss = {},
-                )
-            }
-        }
-        compose.onNodeWithTag("group-chat-create-persona")
-            .assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(1, createRequests) }
-    }
-
-    @Test fun oneAvailablePersonaStillOffersCreationOfSecondMember() {
-        var createRequests = 0
-        compose.setContent {
-            DshTheme {
-                GroupChatMemberPickerSheet(
-                    entries = listOf(PersonaGalleryEntry(
-                        "first", PersonaProfile(id = "first", name = "第一位人物"))),
-                    currentIds = emptyList(),
-                    enabled = true,
-                    onSave = { false },
-                    onCreatePersona = { createRequests++ },
-                    onDismiss = {},
-                )
-            }
-        }
-        compose.onNodeWithTag("group-chat-create-persona")
-            .assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(1, createRequests) }
-    }
-
     @Test fun fileSelectionAndMoreOperationsRemainReachable() {
         var selectRequests = 0
         var projectsRequests = 0

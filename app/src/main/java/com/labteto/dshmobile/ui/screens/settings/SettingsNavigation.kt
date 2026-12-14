@@ -20,7 +20,6 @@ internal val SettingsDestination.menuLevel: Int
         SettingsDestination.MINIMAX_QUOTA,
         SettingsDestination.MEMORY_SETTINGS,
         SettingsDestination.MEMORY_MANAGEMENT,
-        SettingsDestination.DIAGNOSTICS,
-        SettingsDestination.CHAT -> 3
+        SettingsDestination.DIAGNOSTICS -> 3
         else -> 2
     }

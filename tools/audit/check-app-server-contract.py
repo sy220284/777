@@ -28,14 +28,16 @@ execution = read(coordination)
 composition = read(tools_root)
 tools_ui = read(tool_ui)
 
-features = ("SHELL", "CHAT", "WORK", "AUTOMATION", "TOOLS", "SETTINGS")
-commands = ("Chat", "Work", "Session", "Agent", "Automation", "Tools", "Settings", "Queue", "Media", "Memory")
-endpoints = ("chat", "work", "session", "agents", "automation", "tools", "settings", "workRead",
+features = ("SHELL", "LIBRARY", "WORK", "AUTOMATION", "TOOLS", "SETTINGS")
+commands = ("Work", "Session", "Agent", "Automation", "Tools", "Settings", "Queue", "Media", "Memory")
+endpoints = ("work", "session", "agents", "automation", "tools", "settings", "workRead",
              "files", "attachments", "queuedUsers", "media", "usage", "memory", "pricing")
 assert all(re.search(r"\b" + name + r"\b", catalog) for name in features)
 assert all(re.search(r"\b" + name + r"\b", api) for name in features)
 assert "LocalFeatureCatalog.modules.map" in implementation, "App Server must use the one FeatureCatalog"
 assert "UI_CONTRACT_VERSION" in implementation
+for obsolete in ("ChatUiPort", "UiAppServerCommand.Chat", "ChatSceneSnapshot", "ChatUiCommand"):
+    assert obsolete not in api and obsolete not in implementation, "Retired execution endpoint: " + obsolete
 for name in commands:
     assert "data class " + name + "(val command:" in api, f"Request absent: {name}"
     assert "data class " + name + "(val receipt:" in api, f"Reply absent: {name}"
@@ -112,7 +114,7 @@ assert len(names) == len(set(names)), "Duplicate UI contract interface declarati
 unused_ports = [entry for entry in ui_contracts
                 if entry["name"].endswith("UiPort") and entry["consumer_count"] == 0]
 assert not unused_ports, "Unconnected public UI ports: " + ", ".join(row["name"] for row in unused_ports)
-assert all(name in names for name in ("AppServerUiPort", "ChatUiPort", "WorkConversationUiPort",
+assert all(name in names for name in ("AppServerUiPort", "WorkConversationUiPort",
     "SessionUiPort", "AutomationUiPort", "ToolsManagementUiPort", "SettingsUiPort", "WorkAgentUiPort",
     "FilesUiPort", "AttachmentUiPort", "UiQueuedUserPort", "MediaUiPort", "UsageUiPort",
     "MemoryUiPort", "PricingUiPort"))

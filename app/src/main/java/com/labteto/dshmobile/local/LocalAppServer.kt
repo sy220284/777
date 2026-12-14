@@ -3,7 +3,6 @@ package com.labteto.dshmobile.local
 import com.labteto.dshmobile.local.feature.LocalFeatureCatalog
 import com.labteto.dshmobile.uicontract.AppServerUiPort
 import com.labteto.dshmobile.uicontract.AutomationUiPort
-import com.labteto.dshmobile.uicontract.ChatUiPort
 import com.labteto.dshmobile.uicontract.SessionUiPort
 import com.labteto.dshmobile.uicontract.SettingsUiPort
 import com.labteto.dshmobile.uicontract.SettingsUiCommand
@@ -57,7 +56,6 @@ internal fun localAppServerManifest() = UiAppServerManifest(
 /** Android-local app-server: one discoverable API to existing Feature Ports, not a new daemon. */
 @Singleton
 internal class LocalAppServer @Inject constructor(
-    private val chatOwner: Provider<ChatUiPort>,
     private val workOwner: Provider<WorkConversationUiPort>,
     private val sessionOwner: Provider<SessionUiPort>,
     private val agentOwner: Provider<WorkAgentUiPort>,
@@ -73,7 +71,6 @@ internal class LocalAppServer @Inject constructor(
     private val memoryOwner: Provider<MemoryUiPort>,
     private val pricingOwner: Provider<PricingUiPort>,
 ) : AppServerUiPort {
-    override val chat: ChatUiPort get() = chatOwner.get()
     override val work: WorkConversationUiPort get() = workOwner.get()
     override val session: SessionUiPort get() = sessionOwner.get()
     override val agents: WorkAgentUiPort get() = agentOwner.get()
@@ -92,7 +89,6 @@ internal class LocalAppServer @Inject constructor(
     override fun manifest(): UiAppServerManifest = localAppServerManifest()
 
     override fun read(query: UiAppServerRead): UiAppServerState = when (query) {
-        UiAppServerRead.Chat -> UiAppServerState.Chat(chat.snapshot())
         UiAppServerRead.Work -> UiAppServerState.Work(work.snapshot())
         UiAppServerRead.Sessions -> UiAppServerState.Sessions(session.snapshot())
         UiAppServerRead.Agents -> UiAppServerState.Agents(agents.snapshot())
@@ -116,8 +112,6 @@ internal class LocalAppServer @Inject constructor(
         val selected: List<Flow<UiAppServerNotice>> = buildList {
             if (UiAppServerFeature.SHELL in features)
                 add(session.snapshots.map { UiAppServerNotice(UiAppServerFeature.SHELL, it.identity) })
-            if (UiAppServerFeature.CHAT in features)
-                add(chat.snapshots.map { UiAppServerNotice(UiAppServerFeature.CHAT, it.identity) })
             if (UiAppServerFeature.WORK in features) {
                 add(work.snapshots.map { UiAppServerNotice(UiAppServerFeature.WORK, it.identity) })
                 add(agents.snapshots.map { UiAppServerNotice(UiAppServerFeature.WORK, it.identity) })
@@ -142,7 +136,6 @@ internal class LocalAppServer @Inject constructor(
     }
 
     override suspend fun submit(command: UiAppServerCommand): UiAppServerReply = when (command) {
-        is UiAppServerCommand.Chat -> UiAppServerReply.Chat(chat.submit(command.command))
         is UiAppServerCommand.Work -> UiAppServerReply.Work(work.submit(command.command))
         is UiAppServerCommand.Session -> UiAppServerReply.Session(session.submit(command.command))
         is UiAppServerCommand.Agent -> UiAppServerReply.Agent(agents.submit(command.command))
@@ -151,7 +144,7 @@ internal class LocalAppServer @Inject constructor(
         is UiAppServerCommand.Media -> UiAppServerReply.Media(media.submit(command.command))
         is UiAppServerCommand.Memory -> UiAppServerReply.Memory(memory.submit(command.command))
         is UiAppServerCommand.Queue -> UiAppServerReply.Queue(when (val action = command.command) {
-            is UiQueuedUserCommand.Edit -> queuedUsers.edit(action.identity, action.messageId, action.text)
+            is UiQueuedUserCommand.Edit -> queuedUsers.edit(action)
             is UiQueuedUserCommand.Remove -> queuedUsers.remove(action.identity, action.messageId)
             is UiQueuedUserCommand.Reorder -> queuedUsers.reorder(action.identity, action.orderedIds)
         })

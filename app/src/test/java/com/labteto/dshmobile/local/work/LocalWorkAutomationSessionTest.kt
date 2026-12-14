@@ -11,6 +11,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalWorkAutomationSessionTest {
+    @Test fun localStartupTimeoutIsSettleableButCallerCancellationStillPropagates() = runTest {
+        val timeout = runCatching { awaitWorkAutomationReady { true } }.exceptionOrNull()
+        assertTrue("任务准备超时必须走普通失败回执，不得当作调用者取消：$timeout", timeout is IllegalStateException &&
+            timeout !is kotlinx.coroutines.CancellationException)
+        val cancelled = runCatching {
+            kotlinx.coroutines.withTimeout(100L) { awaitWorkAutomationReady { true } }
+        }.exceptionOrNull()
+        assertTrue(cancelled is kotlinx.coroutines.TimeoutCancellationException)
+        var loading = true
+        awaitWorkAutomationReady { loading.also { loading = false } }
+        assertFalse(loading)
+    }
+
     @Test fun newIdentityIsReadableAfterColdReopenBeforeExecutionStarts() = runTest {
         val root = kotlin.io.path.createTempDirectory("automation-identity-").toFile()
         try {
@@ -28,6 +41,22 @@ class LocalWorkAutomationSessionTest {
                 hasEvents = { true }, recoverInterrupted = true) }
             assertTrue("已有执行事实不能换会话重发", result.isFailure)
             assertTrue(repository.summaries().isEmpty())
+        } finally { root.deleteRecursively() }
+    }
+    @Test fun groupPayloadAlwaysOverridesAConflictingWorkTagEvenWithNoRoster() = runTest {
+        val root = kotlin.io.path.createTempDirectory("automation-archive-").toFile()
+        try {
+            val repository = LocalSessionRepository(root, Json, backgroundScope, {}, {})
+            val payload = kotlinx.serialization.json.buildJsonObject {
+                put("mode", kotlinx.serialization.json.JsonPrimitive("GROUP"))
+            }
+            val mixed = LocalHarnessSession(id = "mixed", usageMode = LocalUsageMode.WORK, groupChatPayload = payload)
+            repository.writeNow(mixed)
+            val result = runCatching { resolveLocalWorkAutomationSession(mixed.id, "测试", coordinator(repository),
+                hasEvents = { error("a classified snapshot must not be replayed") }) }
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(payload, coordinator(repository).read(mixed.id)?.groupChatPayload)
+            assertEquals(listOf(mixed.id), repository.summaries().map { it.id })
         } finally { root.deleteRecursively() }
     }
     @Test fun existingChatSessionCannotBeReplacedByAWorkSession() = runTest {

@@ -3,21 +3,17 @@ package com.labteto.dshmobile.uicontract
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.session.LocalSessionSummary
+import com.labteto.dshmobile.local.session.LocalPendingDraft
 import kotlinx.coroutines.flow.Flow
-
-data class UiPendingSession(val sessionId: String, val usageMode: LocalUsageMode)
 
 /** Durable history and private unfinished-editor identities are independent collections. */
 data class UiSessionsSnapshot(val identity: UiSessionIdentity?, val usageMode: LocalUsageMode,
-    val loading: Boolean, val sessions: List<LocalSessionSummary>, val error: String?,
-    val pendingSessions: List<UiPendingSession> = emptyList())
+    val loading: Boolean, val sessions: List<LocalSessionSummary>, val error: String?)
 sealed interface SessionUiCommand {
     /** Navigation has an explicit target and does not retarget a domain mutation. */
     data class Open(val sessionId: String) : SessionUiCommand
-    /** A drawer-mode switch need not request conversation navigation. */
-    data class SelectMode(val mode: LocalUsageMode, val openConversation: Boolean = true) : SessionUiCommand
     data class Create(val identity: UiSessionIdentity?, val mode: LocalConversationMode,
-        val usageMode: LocalUsageMode, val handoffSummary: String? = null,
+        val handoffSummary: String? = null,
         val handoffAttachments: List<com.labteto.dshmobile.local.attachment.LocalImportedAttachment> = emptyList()) : SessionUiCommand
 }
 sealed interface UiSessionDeletionReceipt {
@@ -30,5 +26,7 @@ interface SessionUiPort {
     fun snapshot(): UiSessionsSnapshot
     fun submit(command: SessionUiCommand): UiCommandReceipt
     fun handoffSummary(identity: UiSessionIdentity): String?
+    suspend fun pendingDrafts(): List<LocalPendingDraft>
+    suspend fun discardDraft(draft: LocalPendingDraft): Boolean
     suspend fun delete(sessionIds: Set<String>): UiSessionDeletionReceipt
 }

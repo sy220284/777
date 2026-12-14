@@ -37,8 +37,8 @@ Application Shell / Feature Host
 │                    Feature Composition                     │
 │                  LocalFeatureCatalog                       │
 │                                                            │
-│   ChatFeature   WorkFeature   AutomationFeature            │
-│   ToolsFeature  SettingsFeature  FutureFeature...           │
+│   Shell         Library       Work                         │
+│   Automation    Tools         Settings                     │
 └───────────────┬───────────────┬───────────────┬────────────┘
                 │               │               │
                 ▼               ▼               ▼
@@ -117,33 +117,20 @@ Feature 不得：
 - 通过全局 Service Locator 获取任意内部对象；
 - 把 UI 页面本身当成业务所有权。
 
-### 4.1 ChatFeature
+### 4.1 资料库与旧会话归档
 
-目标聚合：
+[功能目录](../app/src/main/java/com/labteto/dshmobile/local/feature/LocalFeatureCatalog.kt)中的 `LIBRARY` 管理人物图集和日记路由。画像、图库、故事及资料转移仍经各自接口提供。包名或历史类型名中的 `Chat` 不能作为另设一套会话入口、发送器或恢复器的依据。
 
-```text
-ChatFeature
-├─ Persona
-├─ Gallery
-├─ GroupChat
-├─ Diary
-├─ CharacterMemory
-├─ CharacterLife
-├─ BehaviorTuning
-├─ ReplySuggestion
-├─ ChatSend
-├─ ChatRecovery
-└─ ChatQuality
-```
+[归档策略](../app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionArchivePolicy.kt)将旧 `CHAT` 或含 `GROUP` 标记的记录判作只读，即使另一字段为 `WORK`。保留原始数据、摘要与只读搜索展示，不激活、不续跑，也不按成员数量猜测会话类型。
 
-人物、图集、日记、关系、生活状态和群聊属于 Chat 领域。其他 Feature 只能通过 Chat 暴露的能力契约使用这些行为。
-
-长期记忆正文修正/停用与来源失效待办在 Memory 的同一持久提交中写入；Chat 的 `LocalChatMemoryProjectionPort` 在设置保存后、启动及日记召回前幂等处理派生日记失效，再按记录版本确认待办。清理中断保留待办，后续恢复；召回时若仍无法完成清理，本轮保留精确事实但不使用未完成清理的日记，并显示错误。仅元数据编辑不新增来源失效，压缩和合并不能丢弃未确认待办。Memory 不解释 Chat 日记语义。
+长期记忆的来源失效待办由 Memory 维护，已有 `LocalChatMemoryProjectionPort` 负责派生日记的失效与待办恢复。这个接口处理资料一致性，不发送消息。
 
 用户修正或停用替代日记时，前驱的历史状态与操作一起持久化；替代记录被清理或人物转移后，旧约定仍仅供明确历史查询使用。用户直接修正前驱可将其重新确认为当前内容，普通时间线回滚仍沿原有来源恢复规则执行。
 
 
-### 4.2 WorkFeature
+### 4.2 统一会话与任务（WorkFeature）
+
+[会话指令](../app/src/main/java/com/labteto/dshmobile/local/LocalConversationUiPortComposition.kt)只有一条前台运行链。普通发送使用 `send`；用户显式发起工具任务时调用 `sendTask`，团队另有明确指令。[本轮动作](../app/src/main/java/com/labteto/dshmobile/local/agent/LocalForegroundAction.kt)只决定是否具备使用工具的前提，不能从文本、前一轮权限或历史标签推断授权。
 
 目标聚合：
 
@@ -172,15 +159,13 @@ Work 的计划、Todo、目标、审批、问答和运行中心属于同一业�
 AutomationFeature
 ├─ TaskCatalog
 ├─ Scheduler
-├─ Planner
-├─ ChatAutomation
 ├─ WorkAutomation
 ├─ Webhook
 ├─ Settlement
 └─ Recovery
 ```
 
-Automation 不允许进入 Chat / Work 内部实现。需要执行聊天或工作时，依赖明确 Port，例如 `ChatExecutionPort`、`WorkExecutionPort`。
+自动化通过 [LocalWorkAutomationExecutionPort](../app/src/main/java/com/labteto/dshmobile/local/work/LocalWorkAutomationExecutionPort.kt) 准备会话并执行任务，不直接调用内部实现。[旧任务](../app/src/main/java/com/labteto/dshmobile/automation/AutomationValues.kt)若带旧目标、人物、静默/时段触发器或互动状态，按只读记录处理，不重绑新会话。
 
 ### 4.4 ToolsFeature / SettingsFeature
 
@@ -208,7 +193,7 @@ SettingsFeature 负责设置体验和配置入口；真实配置事实仍归对�
 LocalFeatureCatalog
 ├─ Shell
 │  └─ Home
-├─ Chat
+├─ Library
 │  ├─ PersonaGallery
 │  └─ Diary
 ├─ Work
@@ -247,7 +232,7 @@ Shared Capability 是多个 Feature 可以安全复用的纯能力边界。
 - 项目目录不可读取时，绑定项目的执行入口必须拒绝执行，不能把缺失规则解释为空规则。技能规则读取与通用文件预览分页分离，按独立字节预算完整读取或明确拒绝；目录元数据读取隔离单个损坏技能。
 - 恢复时的所有权裁决。
 
-Chat、Work、Automation 都可以依赖 Session Capability，但不得各自建立第二套 Session 所有权。
+Work、Automation 都可以依赖 Session Capability，但不得各自建立第二套 Session 所有权。
  
 会话历史以 Session EventLog / 原生 Session pager 为唯一持久事实来源；`TranscriptHistoryPager` 统一前台所需对话数量、有界分页、去重和会话切换检查。原生 V6 与 `UiMessageHistoryPort` 分别承担富媒体消息渲染和独立 UI 的字段投影，复用同一分页算法，保留原生消息中的图片、附件和工具执行字段；后续 UI 消息契约扩展须先证明这些字段完整无损，再退出原生展示适配。
 
@@ -271,7 +256,7 @@ Chat、Work、Automation 都可以依赖 Session Capability，但不得各自建
 - Agent run identity；
 - 主 / 子代理运行契约；
 - 子代理启动规格统一声明稳定 `instructions` 与本轮 `task`，并声明 mutation / continuation / history / virtual screen / depth / tool filter / output schema；稳定身份指令随持久子代理恢复元数据保存，运行和恢复前执行同一套能力校验；
-- 共享 Prompt 分层编排只负责稳定/动态层的确定性顺序、预算与缓存指纹，不解释 Chat / Work / Project 等 Feature 的业务语义；Prompt 也不作为权限、安全或副作用边界；
+- 共享 Prompt 分层编排只负责稳定/动态层的确定性顺序、预算与缓存指纹，不解释 Library / Work / Project 等 Feature 的业务语义；Prompt 也不作为权限、安全或副作用边界；
 - Structured Result 使用专用的有界 `JsonSchemaValidator` 处理子代理结果；模型收到 JSON-only 结果约束，终态先校验再提交。工具输入则统一通过 Tool Registry 的完整标准 JSON Schema 引擎（含原生、MCP 与 Work 草稿入口）；
 - 前台与持久子代理共享 `QueuedAgentInput` 消息契约；Inbox 有界且满载显式拒绝，禁止通过淘汰旧消息伪装成功；
 - checkpoint；
@@ -316,7 +301,7 @@ Session ownership、Agent run identity、迟到提交栅栏、资源调度、共
 
 Kernel 不理解：
 
-- 人物、图集、日记、群聊；
+- 人物、图集、日记和旧会话载荷；
 - Work 计划 / Todo / Goal；
 - Model Provider 业务；
 - GitHub Token / Tool 领域配置；
@@ -333,12 +318,9 @@ KernelState
 ├─ owner
 └─ resources
 
-ChatState
-├─ persona
-├─ gallery binding
-├─ continuity
-├─ group
-└─ reply suggestions
+Library（独立资料投影）
+├─ PersonaGallery
+└─ Diary
 
 WorkState
 ├─ plan
@@ -352,13 +334,13 @@ ModelState
 └─ route / profiles / configuration
 ```
 
-UI 继续只消费窄投影，例如 Chat surface、Work surface、Shell state；高频 streaming 保持独立，不重新塞回聚合状态。
+UI 通过会话、队列、资料库和外壳的窄接口读取状态；高频流式输出独立更新，不写回全局聚合对象。
 
 ## 9. UI 与导航
 
 UI 只依赖 Feature API / projection，不依赖 Store、Coordinator 或 Kernel 内部实现。
  
-当前 Tools 页面以 `ToolsManagementUiPort` 作为注入的功能接口，`LocalToolsUiFacade` 负责实现与 DI 绑定。页面仅持有经过身份校验的技能来源、连接及可用状态投影，不能绕过接口调用工具内部 Store。Chat/Work 的实时消息与历史读取统一经 `projectTranscriptHistoryMessage` 映射到 `UiMessageSnapshot`；其只读契约完整投影说话人、富媒体块、未知块原始数据、工具调用及结果身份。V6 原生历史仍保留原消息的完整表现力，并与独立 UI 共用唯一 `TranscriptHistoryPager`，直至等效 UI 渲染完整验证。
+Tools 页面通过 `ToolsManagementUiPort` 读取经身份校验的技能来源、连接及可用状态，`LocalToolsUiFacade` 负责实现与装配。会话历史使用分页投影；旧档案的检索和显示都使用只读文本，媒体与未知类型按名称或类型呈现，不触发旧附件或工具执行。
 
 
 目标导航链：
@@ -385,7 +367,7 @@ Feature UI
 
 | 机制 | 适用对象 | 生命周期 |
 |---|---|---|
-| Feature Catalog | Chat / Work / Automation / Tools 等产品功能 | 启动期组合，运行时不可变 |
+| Feature Catalog | Library / Work / Automation / Tools 等产品功能 | 启动期组合，运行时不可变 |
 | PluginCatalog / PluginManager / PluginRegistry | MCP、设备、运行时 provider、可替换工具插件 | 支持受控运行时启停/替换 |
 
 产品 Feature 不采用任意热卸载，避免 Session 正在运行时业务解释器突然消失。
@@ -422,7 +404,7 @@ LocalRuntimeBootstrapPort
 
 - Shared Capability 不依赖 Feature internal；
 - Feature internal 不依赖 sibling Feature internal；
-- Automation 通过 Chat / Work Execution Port 调用提供方能力；
+- Automation 通过 `LocalWorkAutomationExecutionPort` 调用任务能力；
 - UI 不直接依赖领域 Store / Coordinator / Runtime；
 - Kernel 不依赖 Feature internal，也不承载 Feature / Provider 构造；
 - 跨 Feature 调用必须通过稳定 Port，且 Port 归属于提供能力的一侧。
@@ -433,7 +415,7 @@ LocalRuntimeBootstrapPort
 
 ### 12.1 Feature 领域所有权
 
-- ChatFeature 拥有人物、图集、群聊、日记、关系记忆、聊天时间线、回复建议与 Chat 领域解释。
+- Library 提供人物图集与日记入口；旧会话归档仅作兼容读取。
 - WorkFeature 拥有计划、Todo、Goal、Work 上下文、Work 恢复语义、运行中心领域投影与 Work 专属规则。
 - AutomationFeature 拥有任务目录、调度、计划、Webhook、结算和 Automation 领域状态。
 - ToolsFeature 拥有用户可见工具管理与 MCP 设置体验；实际 Tool execution contract 属于 Shared Tool Capability。
@@ -480,7 +462,7 @@ Kernel 不承担具体产品 Feature、Model Provider、Tool 领域、Settings �
 ### 12.4 状态与投影
 
 - `LocalHarnessState` 只作为 Runtime-owned 兼容聚合与只读投影容器。
-- Chat / Work / Model / Runtime 等领域状态由各自 Owner 维护。
+- Library / Work / Model / Runtime 等领域状态由各自 Owner 维护。
 - UI 只消费窄 presentation / Feature API / projection。
 - 高频 streaming preview 独立于低频 Shell / 页面聚合状态。
 - 配置、EventLog、Session snapshot、Jobs、Usage 等事实都必须保持单写。
@@ -525,11 +507,11 @@ Kernel 不承担具体产品 Feature、Model Provider、Tool 领域、Settings �
 - `LocalSessionRuntimeRegistry` 的 Session owner 单一所有权；
 - Automation `scheduleGeneration` 的提交权；
 - `LocalAgentRunCoordinator` 的迟到结果栅栏；
-- 模型 Run 冻结 profile / route identity；全局温度上限在请求配置冻结时应用，等待和重试不再次读取实时上限；人物精细滑杆与发送值使用同一上限，降低上限不覆盖原保存选择。
+- 模型请求冻结配置和路由身份；在请求配置冻结时应用温度上限，等待和重试不应再读取实时上限；
 - Tool side-effect 不明时禁止盲目重放；
 - EventLog 继续作为持久事实流，模型历史缓存 / Checkpoint 只能作为带水位的派生物；
 - 每次模型请求必须留下可校验的 request evidence；工具与模型可见 Context Surface 变化必须可追踪；
-- Chat / Work UI projection 隔离；
+- 活动会话与只读归档隔离，普通回复不继承工具任务权限；
 - streaming preview 独立；
 - Token ledger 单一账本；
 - Plugin lifecycle 继续由 PluginManager 管理。
@@ -558,7 +540,7 @@ Feature、Shared Capability 和 Runtime Kernel 继续保持既定所有权、依
 
 ### 2026-10-09 审计机制收口
 
-存储层由 `RecoveringDocumentFile` 保留待恢复状态，`DurableFileCommit` 定义可靠提交顺序，`JournalDocumentFile` 维护有界 WAL 与缓存；领域继续拥有变更编解码和归约。上下文放置与压缩机制共享，Chat/Work 摘要内容和完整技能规则由 Feature 解释。团队使用独立事件 codec 与纯 reducer；命令副作用仍只有 `LocalAgentTeamRuntime` 所有者。Work 智能体操作、后台执行及邮箱恢复从组合根移入对应服务。运行中心完整历史使用已有 EventLog 游标，无新增持久事实库。
+存储层由 `RecoveringDocumentFile` 保留待恢复状态，`DurableFileCommit` 定义可靠提交顺序，`JournalDocumentFile` 维护有界 WAL 与缓存；领域继续拥有变更编解码和归约。上下文放置与压缩机制共享，会话摘要内容和完整技能规则由 Feature 解释。团队使用独立事件 codec 与纯 reducer；命令副作用仍只有 `LocalAgentTeamRuntime` 所有者。Work 智能体操作、后台执行及邮箱恢复从组合根移入对应服务。运行中心完整历史使用已有 EventLog 游标，无新增持久事实库。
 
 
 ## 18. 统一智能体运行、客户端契约与高级功能入口（PR #924）
@@ -568,7 +550,7 @@ Feature、Shared Capability 和 Runtime Kernel 继续保持既定所有权、依
 - **唯一执行**：普通前台子智能体、普通持久子智能体、Fork 与 Team 成员复用 `LocalSubagentRunner` / `LocalPersistentJobRecoveryCoordinator`。持久子智能体与团队成员从 `LocalAgentSpawnController.startPersistent` 接收同一请求契约；Team 仅提供成员身份、任务板、消息路由和成员准入要求。
 - **唯一 Agent 控制**：`LocalWorkAgentControlRuntime` 由 Work Composition 创建一次。模型工具经 `LocalAgentControlPlane` 调用，UI 经 `LocalWorkAgentController` 调用，复用同一个 `LocalAgentControlPort`。原始 Job ID、Session owner、成员关联及 checkpoint 是真实身份；UI 仅持有快照和操作回执。
 - **唯一 UI 契约**：`WorkAgentUiPort` 发布 `UiWorkTeamSnapshot`（含 Team 与独立 Child 列表），`WorkTeamUiCommand` 是同一组类型化控制命令。旧 `WorkTeamUiPort` 仅为编译时别名，未保留第二实现。现行 V6 页面只经 `LocalWorkFeatureUiActions.agentAction` 调用该契约；Team 独有的成员和任务规则仍由 Team Owner 处理。
-- **统一展示**：工作模式的“智能体协作”入口由 `LocalAgentTeamUiState.withJobs` 从现有 Job 列表投影普通子智能体，Team 成员由 Team EventLog 派生。没有新增可写 UI 事实库。单独子智能体可查看、发消息、暂停、继续、关闭；Team 保留任务板与消息处理。
+- **统一展示**：会话的“智能体协作”入口由 `LocalAgentTeamUiState.withJobs` 从现有 Job 列表投影普通子智能体，Team 成员由 Team EventLog 派生。没有新增可写 UI 事实库。单独子智能体可查看、发消息、暂停、继续、关闭；Team 保留任务板与消息处理。
 - **完整恢复与结果**：子任务 history checkpoint v3 完整保存已选工具和最终结果，读取继续支持 v1/v2。Job 输出是有界状态摘要；团队、独立助手与 Agent 的 `job_output` 在校验原 Job 所有权后，通过同一无状态结果投影读取 Session 原检查点。活跃轮次显示当前进度，终态缺少结果事实时明确报错。
 - **高级功能按需**：日常 Work 使用单 Agent，要求独立调查时使用 Subagent，确需多成员及任务依赖时使用 Team；不让普通任务为没有运行的团队持续占用模型工具表。MCP、技能、LSP、Android 设备仍通过原 `ToolRegistry` 发现与审批，不通过 UI 获得额外权限。
 

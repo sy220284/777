@@ -20,17 +20,14 @@ Source: upstream/deepseek-harness.lock.json
 核心关系：
 
 ```text
-user input
-→ AgentLoop turn
-→ model request
-→ assistant / tool calls
-→ tool results
-→ next step
-→ turn settlement
-→ Session Event Log
+user input → 本轮动作 → AgentLoop turn → model request
+  ├─ 普通回复：不提供工具，生成正文
+  └─ 显式任务：检查可用工具、状态与授权
+               → 按需调用工具 → 记录结果 → 继续请求或结束
+→ turn settlement → Session Event Log
 ```
 
-本机事件日志是主要事实源；运行时快照、UI 投影和模型历史都是有界派生状态。
+本机事件日志是主要事实源；运行时快照、UI 投影和模型历史都是有界派生状态。普通回复不会沿用前一轮任务的工具资格。前台动作和队列按[本轮动作协议](../app/src/main/java/com/labteto/dshmobile/local/agent/LocalForegroundAction.kt)解释，缺少有效动作时不推断授权。
 
 前台、子代理和 Automation 使用统一 run checkpoint：
 
@@ -56,7 +53,7 @@ API usage = 实际总量
 prompt breakdown = 输入构成诊断
 ```
 
-系统提示词、人物状态、记忆、历史和工具定义不会再次加到总量。
+系统提示词、记忆、历史和工具定义用于输入构成诊断，不会再次加到总量。旧计量分类只用于兼容历史数据。
 
 Web、Vision、Subagent、Automation 的模型请求继承父 run 归属。
 
@@ -67,6 +64,7 @@ Web、Vision、Subagent、Automation 的模型请求继承父 run 归属。
 当前策略：
 
 - 已验证的字段和 endpoint 使用固定当前契约。
+- `CHAT` 和 `GROUP` 是旧档案标识；[任一标识命中](../app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionArchivePolicy.kt)就只读，不按另一字段推断可执行。Chat Completions 是模型协议，ChatGPT 是登录及模型服务，均与旧会话模式无关。
 - 未知 JSON 字段忽略。
 - 未知事件保留可诊断信息。
 - 缺失的可选能力按 capability unavailable 处理。

@@ -47,7 +47,7 @@ import com.labteto.dshmobile.local.agent.LocalStructuredSubagentOutputException
 import com.labteto.dshmobile.local.agent.validateLocalStructuredSubagentOutput
 import com.labteto.dshmobile.local.agent.buildLocalSubagentInitialHistory
 import com.labteto.dshmobile.local.agent.inheritedHistoryBeforeToolCall
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.subagentRunPolicy
 import com.labteto.dshmobile.local.jobs.LocalJobManager
 import com.labteto.dshmobile.local.model.LocalHistoryCompactor
 import com.labteto.dshmobile.local.model.LocalImageInputMode
@@ -402,7 +402,7 @@ internal class LocalSubagentRunner(
             baseUrl = snapshot.modelState.baseUrl,
             routeProfile = runProfile,
             planMode = snapshot.work.planMode,
-            policy = localAgentRunPolicy(LocalUsageMode.WORK),
+            policy = subagentRunPolicy,
             safeAutoApprovalEnabled = snapshot.safeAutoApprovalEnabled,
             maxSteps = stepLimit,
             input = task,
@@ -426,6 +426,9 @@ internal class LocalSubagentRunner(
             contextChars = history.encodedChars + task.length + instructions.length,
             parentRunId = parentRunId,
             agentId = subagentId,
+            automationProvenance = if (runKind == LocalAgentRunKind.AUTOMATION) {
+                kotlinx.coroutines.currentCoroutineContext()[com.labteto.dshmobile.local.runtime.LocalAutomationTrigger]?.provenance
+            } else null,
         )
 
         val resultIds = mutableMapOf<Int, String>()
@@ -798,6 +801,7 @@ internal class LocalSubagentRunner(
                                 // approved blocked tool to resume this SAME model step.
                                 // Capture it before any tool side effect or approval decision.
                                 eventLog().append("automation/approval-step", buildJsonObject {
+                                    runContext?.automationProvenance?.let { put("automation_trigger", it) }
                                     put("agent_id", subagentId)
                                     put("call_id", event.call.id)
                                     put("step", absoluteStep)

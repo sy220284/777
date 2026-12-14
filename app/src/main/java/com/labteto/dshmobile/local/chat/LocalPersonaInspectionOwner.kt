@@ -2,7 +2,6 @@ package com.labteto.dshmobile.local.chat
 
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
-import com.labteto.dshmobile.local.session.LocalSessionRuntime
 import com.labteto.dshmobile.local.uiBindingIdentity
 import com.labteto.dshmobile.uicontract.UiPersonaConflict
 import com.labteto.dshmobile.uicontract.UiPersonaInspection
@@ -21,7 +20,6 @@ internal class LocalPersonaInspectionOwner @Inject constructor(
     private val gallery: ChatPersonaGalleryStore,
     private val service: PersonaInspectionService,
     private val state: LocalRuntimeStateStore,
-    private val session: LocalSessionRuntime,
 ) {
     suspend fun inspect(identity: UiSessionIdentity, galleryId: String, storyId: String?): UiPersonaInspectionReceipt =
         withContext(Dispatchers.IO) {
@@ -29,7 +27,7 @@ internal class LocalPersonaInspectionOwner @Inject constructor(
                 val before = synchronized(state.foregroundRunHandle.lock) {
                     state.state.value.takeIf { current ->
                         !state.sessionTransitioning && !current.loading && !current.kernel.running &&
-                            current.usageMode == LocalUsageMode.CHAT && current.modelState.configured &&
+                            current.usageMode == LocalUsageMode.WORK && current.modelState.configured &&
                             state.uiBindingIdentity(current) == identity
                     }
                 } ?: return@withContext UiPersonaInspectionReceipt.Rejected
@@ -37,17 +35,15 @@ internal class LocalPersonaInspectionOwner @Inject constructor(
                 val story = if (storyId == null) entry.story(null) else entry.stories.firstOrNull { it.id == storyId }
                 if (storyId != null && story == null) return@withContext UiPersonaInspectionReceipt.Rejected
                 val archived = story?.let { gallery.loadStoryHistory(entry.id, it.id, 32).messages }.orEmpty()
-                val recent = if (before.chat.galleryId == galleryId && before.chat.galleryStoryId == story?.id)
-                    session.transcriptTailForUi(before.sessionId, 28) else emptyList()
                 fun stillCurrent() = synchronized(state.foregroundRunHandle.lock) {
                     val current = state.state.value
                     !state.sessionTransitioning && state.uiBindingIdentity(current) == identity &&
-                        current.modelState == before.modelState && current.usageMode == LocalUsageMode.CHAT &&
+                        current.modelState == before.modelState && current.usageMode == LocalUsageMode.WORK &&
                         !current.loading && !current.kernel.running
                 }
                 if (!stillCurrent() || gallery.findEntry(galleryId)?.updatedAt != entry.updatedAt)
                     return@withContext UiPersonaInspectionReceipt.Rejected
-                val dialogue = (archived + recent).distinctBy { galleryMessageArchiveKey(it) }
+                val dialogue = archived.distinctBy { galleryMessageArchiveKey(it) }
                 val result = service.inspect(before.modelState.model, before.modelState.baseUrl,
                     before.modelState.modelSelection.activeProfileId, entry.persona, dialogue,
                     story?.chatContext?.storyStage.orEmpty(), story?.chatContext?.visibleStoryStages().orEmpty())

@@ -4,11 +4,16 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import com.labteto.dshmobile.local.model.LocalMediaCreationJob
+import com.labteto.dshmobile.local.model.LocalMediaCreationPhase
 import com.labteto.dshmobile.local.model.LocalMediaDatabase
 import com.labteto.dshmobile.local.model.LocalMediaRecord
 import com.labteto.dshmobile.local.model.LocalMediaResult
 import com.labteto.dshmobile.local.model.LocalMediaStore
 import com.labteto.dshmobile.local.model.LocalMediaStudioBackupInstaller
+import com.labteto.dshmobile.local.model.LocalMediaStudioBackupSnapshot
+import com.labteto.dshmobile.local.model.LocalMediaVideoPhase
+import com.labteto.dshmobile.local.model.LocalMediaVideoTask
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
@@ -20,9 +25,11 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -497,6 +504,192 @@ class SqliteSessionMediaRestoreAndroidTest {
             }
             assertTrue(!pending.exists())
         } finally { root.deleteRecursively() }
+    }
+
+    private fun studioDevices(block: (Context, Context) -> Unit) {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(base.cacheDir, "studio-identities-" + UUID.randomUUID()).apply { check(mkdirs()) }
+        val privateBase = object : ContextWrapper(base) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                base.getSharedPreferences(root.name + name, mode)
+        }
+        try {
+            block(
+                isolatedContext(privateBase, root.resolve("source").apply { check(mkdirs()) }),
+                isolatedContext(privateBase, root.resolve("target").apply { check(mkdirs()) }),
+            )
+        } finally {
+            base.deleteSharedPreferences(root.name + "local_media_migration")
+            root.deleteRecursively()
+        }
+    }
+
+    private fun Context.seedStudio(session: String, title: String, records: List<LocalMediaRecord>) {
+        SqliteSessionSnapshotStore(this, Json).use { snapshots ->
+            val parent = "root-$session"
+            snapshots.write(parent, buildJsonObject {
+                put("id", parent); put("title", "$title-parent")
+            }, 9L)
+            snapshots.write(session, buildJsonObject {
+                put("id", session); put("title", title)
+                put("parentSessionId", parent); put("lineageId", parent)
+            }, 10L)
+        }
+        SqliteSessionEventDatabase(this, Json).use { events ->
+            events.append(session, "user/message", buildJsonObject {
+                put("sessionId", session); put("content", session)
+            })
+        }
+        LocalMediaDatabase(this, Json).use { it.migrate(records) }
+    }
+
+    private fun Context.restoreStudioFrom(source: Context): String {
+        fun Context.manage(action: (SqliteSessionStorageManager) -> Unit) {
+            SqliteSessionSnapshotStore(this, Json).use { snapshots ->
+                SqliteSessionEventDatabase(this, Json).use { events ->
+                    action(SqliteSessionStorageManager(this, snapshots, events, studioJson = Json,
+                        stageStudioSnapshot = { directory ->
+                            LocalMediaDatabase(this, Json).use {
+                                LocalMediaStudioBackupSnapshot(this, Json).prepare(it, directory)
+                            }
+                        }))
+                }
+            }
+        }
+        val archive = ByteArrayOutputStream()
+        source.manage { it.exportAll(archive, includeMediaStudio = true) }
+        manage { assertEquals(2, it.stageRestore(archive.toByteArray())) }
+        // New owners for installation, replay and the first indexed read.
+        manage { assertEquals(2, it.applyPendingRestore()) }
+        manage { assertEquals(0, it.applyPendingRestore()) }
+        return SqliteSessionSnapshotStore(this, Json).use { snapshots ->
+            val summaries = snapshots.readSummaries()
+            assertEquals(4, summaries.size)
+            val sibling = summaries.single { it.title == "incoming" }
+            val parent = summaries.single { it.title == "incoming-parent" }
+            assertNotEquals(summaries.single { it.title == "local-parent" }.id, parent.id)
+            assertEquals(parent.id, sibling.lineageId)
+            val snapshot = requireNotNull(snapshots.read(sibling.id)).document.payload
+            assertEquals(JsonPrimitive(parent.id), snapshot["parentSessionId"])
+            assertEquals(JsonPrimitive(parent.id), snapshot["lineageId"])
+            sibling.id
+        }
+    }
+
+    private fun receipt(id: String, session: String?, revision: String? = null) =
+        LocalMediaRecord(id, result = LocalMediaResult(id, "model", "provider", "TRANSCRIBE", 1L,
+            sessionId = session, revisionOf = revision, textOutput = "same", sourceMessageId = "child"))
+
+    @Test fun studioMergeKeepsBothCollidingRevisionFamiliesIndependentlyOperable() = studioDevices { source, target ->
+        fun family(): List<LocalMediaRecord> {
+            fun video(id: String, previous: String?) = LocalMediaRecord(id, video = LocalMediaVideoTask(
+                id, "offer", "route", "provider", "model", "profile", 2L, 3L, LocalMediaVideoPhase.FAILED,
+                sessionId = "same", revisionOf = previous, providerTaskId = "same",
+            ))
+            return listOf(
+                receipt("same", "same"),
+                receipt("child", "same", "same").copy(job = LocalMediaCreationJob(
+                    "child", "same", "TRANSCRIBE", "provider", "model", "same", 1L,
+                    LocalMediaCreationPhase.SUCCEEDED, revisionOf = "same",
+                )),
+                receipt("leaf", "same", "child"), video("clip", null), video("edit", "clip"),
+            )
+        }
+        val local = family()
+        source.seedStudio("same", "incoming", family())
+        target.seedStudio("same", "local", local)
+        val imported = target.restoreStudioFrom(source)
+        assertNotEquals("same", imported)
+        SqliteSessionEventDatabase(target, Json).use { events ->
+            val event = events.pageAfter(imported, -1L).single().data
+            assertEquals(JsonPrimitive(imported), event["sessionId"])
+            assertEquals(JsonPrimitive("same"), event["content"])
+        }
+        val leafId = LocalMediaDatabase(target, Json).use { db ->
+            assertEquals(local.toSet(), db.activeForSession("same").toSet())
+            val rows = db.activeForSession(imported)
+            assertEquals(5, rows.size)
+            val ids = rows.map { it.id }.toSet()
+            assertTrue(ids.intersect(local.map { it.id }.toSet() + imported).isEmpty())
+            for (row in rows) {
+                assertEquals(row, db.get(row.id))
+                assertEquals(imported, row.sessionId)
+                row.result?.let {
+                    assertEquals(row.id, it.id)
+                    assertEquals(imported, it.sessionId)
+                    assertEquals("same", it.textOutput)
+                    assertEquals("child", it.sourceMessageId)
+                }
+            }
+            val parent = rows.mapNotNull { it.result }.single { it.revisionOf == null }
+            val child = rows.single { it.job != null }
+            assertEquals(parent.id, child.result?.revisionOf)
+            assertEquals(parent.id, child.job?.revisionOf)
+            assertEquals(child.id, child.job?.id)
+            assertEquals("same", child.job?.prompt)
+            val edit = rows.single { it.video?.revisionOf != null }
+            assertEquals(edit.id, edit.video?.id)
+            assertEquals("same", edit.video?.providerTaskId)
+            val original = rows.mapNotNull { it.video }.single { it.revisionOf == null }
+            assertEquals(original.id, edit.video?.revisionOf)
+            rows.single { it.result?.revisionOf == child.id }.id
+        }
+        val store = LocalMediaStore(target, Json)
+        store.removeRevisionFamily(leafId)
+        assertTrue(store.page(imported).results.isEmpty())
+        assertTrue(store.page(imported).jobs.isEmpty())
+        assertEquals(2, store.page(imported).videos.size)
+        assertEquals(local.mapNotNull { it.result }.toSet(), store.page("same").results.toSet())
+        store.removeRevisionFamily("clip")
+        assertTrue(store.page("same").videos.isEmpty())
+        assertEquals(2, store.page(imported).videos.size)
+    }
+
+    @Test fun studioMergeAlsoReservesSessionOwnersThatOnlySurviveInStudio() = studioDevices { source, target ->
+        source.seedStudio("source", "incoming", listOf(
+            receipt("live", "source"), receipt("detached", "target"), receipt("legacy", null),
+        ))
+        target.seedStudio("target", "local", listOf(receipt("original", "source")))
+        val imported = target.restoreStudioFrom(source)
+        assertNotEquals("source", imported)
+        LocalMediaDatabase(target, Json).use { db ->
+            assertEquals("original", db.activeForSession("source").single().id)
+            assertEquals("live", db.activeForSession(imported).single().id)
+            assertTrue(db.activeForSession("target").isEmpty())
+            val owner = requireNotNull(db.get("detached")?.sessionId)
+            assertNotEquals(imported, owner)
+            assertEquals("detached", db.activeForSession(owner).single().id)
+            assertEquals(receipt("legacy", null), db.get("legacy"))
+        }
+    }
+
+    @Test fun studioMergeKeepsMissingParentsUnresolvedOnBothDevices() = studioDevices { source, target ->
+        source.seedStudio("source", "incoming", listOf(
+            receipt("child", "source", "absent"), receipt("local-gap", "source"),
+        ))
+        target.seedStudio("target", "local", listOf(
+            receipt("absent", "target"), receipt("local-child", "target", "local-gap"),
+        ))
+        assertEquals("source", target.restoreStudioFrom(source))
+        LocalMediaDatabase(target, Json).use { db ->
+            val previous = requireNotNull(db.get("child")?.result?.revisionOf)
+            assertEquals(null, db.get(previous))
+            assertEquals(null, db.get("local-gap"))
+            assertEquals(receipt("absent", "target"), db.get("absent"))
+            assertEquals(receipt("local-child", "target", "local-gap"), db.get("local-child"))
+            assertEquals(2, db.activeForSession("source").size)
+        }
+    }
+
+    @Test fun initializedEmptyStudioIndexesReceiptsUnderImportedSibling() = studioDevices { source, target ->
+        source.seedStudio("same", "incoming", listOf(receipt("same", "same")))
+        target.seedStudio("same", "local", emptyList())
+        val imported = target.restoreStudioFrom(source)
+        assertNotEquals("same", imported)
+        LocalMediaDatabase(target, Json).use { db ->
+            assertTrue(db.activeForSession("same").isEmpty())
+            assertEquals(receipt("same", imported), db.activeForSession(imported).single())
+        }
     }
 
     @Test fun interruptedCleanupOfCommittedRestoreNeverReplaysInstalledDatabases() {

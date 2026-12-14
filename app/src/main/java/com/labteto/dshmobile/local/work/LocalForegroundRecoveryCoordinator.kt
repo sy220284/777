@@ -30,12 +30,17 @@ internal class LocalForegroundRecoveryCoordinator(
         decision ?: return LocalForegroundRecoveryResult()
         val route = decision.route
         val exactProfile = route?.let { resolveRecoveryModelProfile(profiles, it) }
-        val blocked = when {
-            decision.blockedReason != null -> decision.blockedReason
-            route != null && (exactProfile == null || !hasCredential(exactProfile)) ->
-                "上次任务绑定的模型账户或凭据身份已变化，已停止自动续跑。请恢复原模型配置后再继续。"
-            else -> null
+        if (decision.blockedReason == null && decision.queuedInput != null &&
+            (exactProfile == null || !hasCredential(exactProfile))
+        ) {
+            // This is not an unknown tool outcome. Preserve the original checkpoint and FIFO
+            // so that restoring the exact route can make a following load eligible again.
+            return LocalForegroundRecoveryResult(
+                error = "上次任务的原模型身份或凭据不可用，已保留输入并暂停续跑。请恢复原配置后再继续。",
+                autoResumeAllowed = false,
+            )
         }
+        val blocked = decision.blockedReason
         if (blocked != null) {
             // Keep blocked inputs in the event archive, outside the executable inbox.
             pendingInputs.drainCommitted { blockedInputs ->
@@ -68,8 +73,8 @@ internal class LocalForegroundRecoveryCoordinator(
                 ),
             )
         }) {
-            val error = "上次任务可以安全续跑，但待处理输入队列已满，请先处理现有任务。"
-            agentRunCoordinator.markRecoveryBlocked(sessionId, decision.runId, error)
+            val error = "待处理队列已满，上次任务和排队消息均已保留。请腾出一个位置后重新打开会话。"
+            agentRunCoordinator.deferForegroundRecoveryForCapacity(sessionId, decision.runId, error)
             return LocalForegroundRecoveryResult(profile = exactProfile, error = error, autoResumeAllowed = false)
         }
 

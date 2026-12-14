@@ -48,6 +48,8 @@ internal fun TaskManagementFeedback(
     } else if (showNotice) {
         state.notice?.let { notice ->
             val res = when (notice) {
+                TasksNotice.EXPORTED -> R.string.tasks_archive_exported
+                TasksNotice.EXPORT_FAILED -> R.string.tasks_archive_export_failed
                 TasksNotice.CANCELLED -> R.string.tasks_cancelled
                 TasksNotice.MISSING -> R.string.tasks_missing
                 TasksNotice.RUN_STARTED -> R.string.tasks_run_started
@@ -58,7 +60,7 @@ internal fun TaskManagementFeedback(
                 TasksNotice.OPERATION_REJECTED -> R.string.tasks_operation_rejected
             }
             val kind = when (notice) {
-                TasksNotice.RUN_FAILED, TasksNotice.OPERATION_FAILED -> SyBannerKind.ERROR
+                TasksNotice.EXPORT_FAILED, TasksNotice.RUN_FAILED, TasksNotice.OPERATION_FAILED -> SyBannerKind.ERROR
                 TasksNotice.MISSING, TasksNotice.OPERATION_REJECTED -> SyBannerKind.WARNING
                 TasksNotice.RUN_STARTED -> SyBannerKind.INFO
                 else -> SyBannerKind.SUCCESS

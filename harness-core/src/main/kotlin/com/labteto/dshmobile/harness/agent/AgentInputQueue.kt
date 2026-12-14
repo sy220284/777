@@ -31,7 +31,12 @@ data class QueuedAgentInput(
     val kind: QueuedAgentInputKind = QueuedAgentInputKind.USER,
     val continuation: AgentContinuationRef? = null,
     val agentSource: JsonObject? = null,
-)
+) {
+    // One in-memory edit lease per immutable user item. A copy (even A -> B -> A) or
+    // decoding after restart creates a new lease. Reordering keeps the same instance.
+    // Not part of equality, the durable payload, or any model-facing message.
+    val editRevision: String = if (kind == QueuedAgentInputKind.USER) java.util.UUID.randomUUID().toString() else ""
+}
 
 class AgentInputQueue(
     private val capacity: Int = DEFAULT_CAPACITY,
@@ -144,7 +149,7 @@ class AgentInputQueue(
 
     /**
      * Compare-and-swap a complete user message, including the model-visible envelope.
-     * Work/Chat owners must reconstruct image/file blocks before calling this; preserving the
+     * Pass the exact item from snapshot(), not an equal copy. Rebuild image/file blocks first; the
      * original ID keeps the admission receipt and user-visible message identity consistent.
      */
     fun replaceUserCommitted(
@@ -160,7 +165,7 @@ class AgentInputQueue(
             (replacement.modelMessage["role"] as? kotlinx.serialization.json.JsonPrimitive)?.content ==
                 "user") { "模型消息必须维持用户身份" }
         val index = items.indexOfFirst { it.id == expected.id && it.kind == QueuedAgentInputKind.USER }
-        if (index < 0 || items[index] != expected) return@synchronized false
+        if (index < 0 || items[index] !== expected) return@synchronized false
         items[index] = replacement
         try {
             commit(items.toList())

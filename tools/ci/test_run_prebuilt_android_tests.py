@@ -27,6 +27,48 @@ def instrumentation(classes):
     return "\n".join(parts + [f"OK ({len(classes)} {'test' if len(classes) == 1 else 'tests'})", "INSTRUMENTATION_CODE: -1"])
 
 
+def performance_fixtures():
+    """Construct six independent status streams, without invoking Android."""
+    scroll, timeline, automation = (
+        "com.labteto.dshmobile.ui.screens.local.DeviceScrollFrameAndMemoryTest",
+        "com.labteto.dshmobile.local.DevicePerformanceBaselineTest",
+        "com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest",
+    )
+    scroll_fields = ("samples=60 refresh_hz=60.0 observed_fps_p50=45.00 jank_pct=10.00 "
+                     "sample_quality=valid gesture_source=android_instrumentation_verified_touch "
+                     "valid_vsync_intervals=40 max_visible_index=3 peak_pss_kib=1000 peak_java_used_kib=200")
+    time_fields = "p50_ms=1.5 p95_ms=2.0 max_ms=3.5 sample_pss_kib=2000 sample_java_used_kib=500"
+    records = {
+        scroll: {
+            "workTimelineScrollReportsFrameRateJankAndPeakPss": [
+                "work_transcript_glass_scroll " + scroll_fields],
+            "chatTranscriptScrollReportsFrameRateJankAndPeakPss": [
+                "chat_transcript_glass_scroll " + scroll_fields],
+        },
+        timeline: {
+            "longWorkEventLogColdAndIncrementalRecoveryPercentiles": [
+                "work_2000_events_cold_projection samples=20 " + time_fields,
+                "work_2000_events_incremental_projection samples=30 " + time_fields],
+            "largeChatAndToolTimelineMaterializationPercentiles": [
+                "chat_10000_tool_rows_timeline_materialization samples=20 " + time_fields],
+        },
+        automation: {
+            "scheduledTaskDispatchAndPersistedFailureReceiptLatency": [
+                "automation_real_workmanager_fail_closed_e2e samples=3 p50_ms=12.5 p95_ms=5000.0"],
+        },
+    }
+    results = {}
+    for name, methods in records.items():
+        chunks = []
+        for method, reports in methods.items():
+            raw = instrumentation([name]).replace("test=works", "test=" + method).split("\nOK ")[0]
+            chunks.append(raw.replace("INSTRUMENTATION_STATUS_CODE: 1", "INSTRUMENTATION_STATUS_CODE: 1" +
+                                      "".join("\nINSTRUMENTATION_STATUS: stream=ANDROID_PERF api=36 scenario=" +
+                                              report + "\nINSTRUMENTATION_STATUS_CODE: 2" for report in reports)))
+        results[name] = "\n".join(chunks + [f"OK ({len(methods)} tests)", "INSTRUMENTATION_CODE: -1"])
+    return results
+
+
 class SharedApkDeviceTests(unittest.TestCase):
     def test_all_requested_classes_really_passed(self):
         classes = ["example.FirstTest", "example.SecondTest"]
@@ -104,6 +146,258 @@ class SharedApkDeviceTests(unittest.TestCase):
             self.assertEqual(len(classes), expected_classes)
             self.assertEqual(len(classes), len(set(classes)))
             self.assertTrue(all(re.fullmatch(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+", name) for name in classes))
+
+
+    def test_ui_journey_requires_real_runtime_methods_and_keeps_navigation_and_archive(self):
+        import ast
+        source = SCRIPT.parents[1] / "ui/run-native-ui-audit.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        classes = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                       and getattr(n.targets[0], "id", "") == "CLASSES")
+        self.assertEqual(len(classes), len(set(classes)))
+        for required in ("LocalRuntimeKernelAndroidTest", "LocalColdStartupRegressionTest", "SidebarSystemBackRegressionTest",
+                         "V6SeamlessNavigationInteractionTest", "LocalSessionEntryRegressionTest",
+                         "LocalSessionDraftPersistenceAndroidTest", "LocalAttachmentSelectionRegressionTest",
+                         "LocalSessionDrawerRapidInteractionTest", "ArchivedSessionReaderAndroidTest",
+                         "AutomationArchiveScreenTest", "LocalSessionBackupScopeAndroidTest"):
+            self.assertIn(required, [name.split(".")[-1] for name in classes])
+        for runtime, method in (("Git", "bundledGitRunsCoreRepositoryWorkflowOnAndroid16"),
+                                ("Python", "bundledPythonRunsStdlibAndAndroidShellOnAndroid16")):
+            name = "com.labteto.dshmobile.local.Bundled" + runtime + "RuntimeTest"
+            self.assertIn(name, classes)
+            with self.assertRaisesRegex(ValueError, "方法"):
+                tool.parse_results(instrumentation([name]), [name])
+            self.assertEqual(tool.parse_results(instrumentation([name]).replace("works", method),
+                                                [name])[0][1], method)
+
+    def test_performance_coverage_is_not_a_speed_threshold(self):
+        records = performance_fixtures()
+        samples = tool.performance_samples(records, "36")
+        self.assertEqual(len(samples), 6)
+        self.assertEqual(samples["work_transcript_glass_scroll"]["samples"], "60")
+        self.assertEqual(samples["automation_real_workmanager_fail_closed_e2e"]["p95_ms"], "5000.0")
+        api37 = {k: v.replace("api=36", "api=37") for k, v in records.items()}
+        self.assertEqual(len(tool.performance_samples(api37, "37")), 6)
+
+    def test_incomplete_or_misattributed_measurement_is_not_verified(self):
+        records = performance_fixtures()
+        for old, new in (
+            ("samples=60", "samples=59"), ("valid_vsync_intervals=40", "valid_vsync_intervals=39"),
+            ("valid_vsync_intervals=40", "valid_vsync_intervals=60"),
+            ("sample_quality=valid", "sample_quality=insufficient"),
+            ("observed_fps_p50=45.00", "observed_fps_p50=NA"), ("jank_pct=10.00", "jank_pct=101"),
+            ("samples=20", "samples=19"), ("samples=30", "samples=29"), ("samples=3 ", "samples=2 "),
+            ("p50_ms=1.5", "p50_ms=2.5"), ("p95_ms=2.0", "p95_ms=NaN"), ("max_ms=3.5", "max_ms=1.6"),
+            ("peak_pss_kib=1000", "peak_pss_kib=0"), ("sample_pss_kib=2000", "sample_pss_kib=0"),
+            ("max_visible_index=3", "max_visible_index=2"), ("api=36", "api=37"),
+            ("samples=60", "samples=60 samples=60"), ("INSTRUMENTATION_STATUS_CODE: 2", "OTHER"),
+            ("work_transcript_glass_scroll", "chat_transcript_glass_scroll"),
+            ("test=workTimelineScrollReportsFrameRateJankAndPeakPss", "test=unrelated"),
+        ):
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                tool.performance_samples({k: v.replace(old, new, 1) for k, v in records.items()}, "36")
+        for missing in records:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                tool.performance_samples({k: v for k, v in records.items() if k != missing}, "36")
+
+    def test_changed_journeys_require_every_instrumented_method(self):
+        import re
+        # Include the startup identity fixture changed after the original coverage audit.
+        # Check Kotlin independently of the runner; a stub/renamed test is not a witness.
+        for name in (
+            "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest",
+            "com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest",
+            "com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest",
+            "com.labteto.dshmobile.ui.screens.local.GalleryArchiveInteractionTest",
+            "com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest",
+            "com.labteto.dshmobile.ui.screens.local.V6EditingSheetReachabilityTest",
+            "com.labteto.dshmobile.local.chat.ChatExpressionFreedomDeviceTest",
+        ):
+            with self.subTest(name=name):
+                src = SCRIPT.parents[2] / "app/src/androidTest/java" / (name.replace(".", "/") + ".kt")
+                source = src.read_text(encoding="utf-8")
+                self.assertIn("package " + name.rsplit(".", 1)[0], source)
+                self.assertIn("class " + name.rsplit(".", 1)[1], source)
+                methods = re.findall(r"@Test\s+fun\s+(\w+)\(", source)
+                self.assertTrue(methods)
+                self.assertCountEqual(tool.JOURNEY_METHODS[name], methods)
+                raw = instrumentation([name] * len(methods))
+                for method in methods:
+                    raw = raw.replace("test=works", "test=" + method, 2)
+                self.assertEqual([r[1] for r in tool.parse_results(raw, [name])], methods)
+                for method in methods:
+                    with self.assertRaisesRegex(ValueError, method):
+                        tool.parse_results(raw.replace("test=" + method, "test=anotherMethod"), [name])
+
+    def test_ui_script_passes_journeys_to_instrument_and_records_results(self):
+        self.exercise_runner(insufficient=False)
+
+    def test_green_functional_result_does_not_replace_insufficient_sampling(self):
+        self.exercise_runner(insufficient=True)
+
+    def exercise_runner(self, insufficient):
+        """Run the actual command loop with synthetic outputs, no network, video or adb."""
+        import contextlib
+        import io
+        import json
+        import os
+        import runpy
+        import subprocess
+        import sys
+        from unittest.mock import Mock
+        invoked, tours = [], []
+        streams = performance_fixtures()
+        if insufficient:
+            streams = {k: v.replace("sample_quality=valid", "sample_quality=insufficient", 1)
+                       for k, v in streams.items()}
+        tag = "v0.12.0-777.424"
+        source = "15437765368eecfbdbee7d9e372a74195efff0e4"
+        synthetic = b"x" * 1_000_000
+        digest = hashlib.sha256(synthetic).hexdigest()
+        metadata = {
+            "tag_name": tag, "target_commitish": source, "draft": False, "prerelease": False,
+            "assets": [{"name": "app-release.apk", "size": len(synthetic), "digest": "sha256:" + digest,
+                        "browser_download_url": f"https://github.com/sy220284/777/releases/download/{tag}/app-release.apk"}],
+        }
+
+        def run(argv, **kwargs):
+            if "tools/ui/native-page-audit.py" in argv:
+                tours.append(argv)
+                # Refuse the synthetic APK as a real baseline even after metadata checks.
+                rejected = argv[argv.index("--package") + 1] != tool.APP_PACKAGE
+                return subprocess.CompletedProcess(argv, int(rejected), "", "synthetic baseline" if rejected else "")
+            if "getprop" in argv:
+                value = {"ro.build.version.sdk": "36", "ro.product.model": "Synthetic",
+                         "ro.product.cpu.abi": "x86_64"}[argv[-1]]
+                return subprocess.CompletedProcess(argv, 0, value, "")
+            if "instrument" in argv:
+                self.assertEqual(argv[1:9], ["shell", "-n", "am", "instrument", "-w", "-r", "-e", "class"])
+                self.assertEqual(argv[10:], [tool.TEST_PACKAGE])
+                name = argv[9]
+                invoked.append(name)
+                if name in streams:
+                    return subprocess.CompletedProcess(argv, 0, streams[name], "")
+                methods = tool.JOURNEY_METHODS.get(name, (tool.VERSION_TESTS.get(name, "smoke"),))
+                raw = instrumentation([name] * len(methods))
+                for method in methods:
+                    raw = raw.replace("test=works", "test=" + method, 2)
+                return subprocess.CompletedProcess(argv, 0, raw, "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            script = root / "tools/ui/run-native-ui-audit.py"
+            script.parent.mkdir(parents=True)
+            script.write_bytes((SCRIPT.parents[1] / "ui" / script.name).read_bytes())
+            for apk in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk"):
+                fake = root / "app/build/outputs/apk" / apk
+                fake.parent.mkdir(parents=True)
+                fake.write_bytes(b"fixture")
+            video = Mock()
+            video.DeviceVideoRecorder.return_value.stop.return_value = {"clips": []}
+            with patch.dict(sys.modules, {"device_video": video, "run_prebuilt_android_tests": tool}), \
+                    patch.object(sys, "path", sys.path.copy()), \
+                    patch.dict(os.environ, {"DSH_NATIVE_UI_PREBUILT_APKS": "0", "GITHUB_TOKEN": ""}), \
+                    patch.object(subprocess, "run", side_effect=run), \
+                    patch("urllib.request.urlopen", side_effect=[io.BytesIO(json.dumps(metadata).encode()), io.BytesIO(synthetic)]), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as done:
+                runpy.run_path(str(script), run_name="__main__")
+            # The blocked baseline must fail the overall job even if every class passed.
+            self.assertEqual(done.exception.code, 1)
+            steps = json.loads((root / "app/build/outputs/ui-audit/execution.json").read_text())
+            expected = ["performance-sample-coverage"] if insufficient else []
+            self.assertEqual([s["phase"] for s in steps if not s["passed"]], expected + ["installed-release-page-tour"])
+            measurement, = [s for s in steps if s["phase"] == "performance-sample-coverage"]
+            if insufficient:
+                self.assertIn("性能采样未验证", measurement["error"])
+                scroll, = [s for s in steps if s["phase"] == "DeviceScrollFrameAndMemoryTest"]
+                self.assertTrue(scroll["passed"])
+            else:
+                self.assertEqual(len(measurement["result"]["scenarios"]), 6)
+            baseline, candidate = tours
+            self.assertEqual(baseline[baseline.index("--baseline-tag")+1], tag)
+            self.assertEqual(baseline[baseline.index("--baseline-commit")+1], source)
+            self.assertEqual(baseline[baseline.index("--expected-sha256")+1], digest)
+            self.assertNotIn("--baseline-tag", candidate)
+            self.assertNotIn("--baseline-commit", candidate)
+            for name, methods in tool.JOURNEY_METHODS.items():
+                self.assertEqual(invoked.count(name), 1)
+                entry, = [s for s in steps if s["phase"] == name.rsplit(".", 1)[1]]
+                self.assertEqual(entry["result"]["class"], name)
+                self.assertCountEqual(entry["result"]["methods"], methods)
+
+    def test_skips_and_bad_terminal_status_are_not_passes(self):
+        name = "example.One"
+        output = instrumentation([name])
+        for bad in (output.replace("STATUS_CODE: 0", "STATUS_CODE: -3"),
+                    output.replace("STATUS_CODE: 0", "STATUS_CODE: -4"),
+                    output.replace("CODE: -1", "CODE: -10")):
+            with self.assertRaises(ValueError):
+                tool.parse_results(bad, [name])
+
+    def test_restore_forces_external_stop_between_exact_instrumentation_methods(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            calls = []
+            def run(argv, **kwargs):
+                calls.append(argv)
+                if "force-stop" in argv:
+                    self.assertEqual(argv[-1], "com.sy220284.dshmobile.debug")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if "pidof" in argv:
+                    return subprocess.CompletedProcess(argv, 1, "", "")
+                name, method = argv[argv.index("class")+1].split("#")
+                phase = argv[argv.index("dsh_acceptance")+1]
+                self.assertEqual(name, "com.labteto.dshmobile.local.session.SqliteCrossProcessRestoreAcceptanceAndroidTest")
+                self.assertEqual(method, {"stage": "stageRestoreForExternalProcessRestart",
+                                          "resume": "resumeRestoreAfterExternalProcessDeath"}[phase])
+                return subprocess.CompletedProcess(argv, 0, instrumentation([name]).replace("works", method), "")
+            with patch.object(tool.subprocess, "run", side_effect=run):
+                tool.restart_acceptance(Path(folder))
+            self.assertEqual([("stage" if "stage" in c else "resume" if "resume" in c else c[-2])
+                              for c in calls], ["stage", "force-stop", "pidof", "resume"])
+            self.assertEqual(len(list(Path(folder).glob("TEST-*.xml"))), 2)
+
+    def test_restart_does_not_continue_on_wrong_case_or_live_process(self):
+        import subprocess
+        for fail_at, count in (("stage", 1), ("pidof", 3)):
+            def run(argv, **kwargs):
+                if "instrument" in argv:
+                    name, method = argv[argv.index("class")+1].split("#")
+                    output = instrumentation([name]).replace("works", "wrong" if fail_at == "stage" else method)
+                else:
+                    output = "123" if "pidof" in argv else ""
+                return subprocess.CompletedProcess(argv, 0, output, "")
+            with tempfile.TemporaryDirectory() as folder, patch.object(tool.subprocess, "run", side_effect=run) as adb:
+                with self.assertRaises((ValueError, RuntimeError)):
+                    tool.restart_acceptance(Path(folder))
+                self.assertEqual(adb.call_count, count)
+                self.assertTrue(any("<failure" in p.read_text() for p in Path(folder).glob("TEST-*.xml")))
+
+    def test_storage_runner_keeps_workflow_scope_and_adds_lifecycle_cases(self):
+        import io
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as folder, patch.object(tool, "ROOT", Path(folder)), \
+                patch.object(tool, "APK_ROOT", Path(folder)), redirect_stdout(io.StringIO()), \
+                patch.object(tool, "verify_apks", return_value=[]), \
+                patch.object(tool, "restart_acceptance") as restart, \
+                patch.object(tool.subprocess, "run") as adb:
+            (Path(folder) / "SHA256SUMS").write_text("mock manifest")
+            def execute(argv, **kwargs):
+                import subprocess
+                classes = argv[argv.index("class")+1].split(",")
+                return subprocess.CompletedProcess(argv, 0, instrumentation(classes), "")
+            adb.side_effect = execute
+            self.assertEqual(tool.main(["--suite", "session-storage", "--classes", "example.Original"]), 0)
+            restart.assert_called_once()
+            args = adb.call_args.args[0]
+            actual = args[args.index("class")+1].split(",")
+            self.assertIn("example.Original", actual)
+            for name in ("LocalPendingSessionRegistryAndroidTest", "SqliteSessionSafetyBoundariesAndroidTest",
+                         "SqliteHistoricalWorkArchiveAndroidTest", "SqliteLegacyZipConversionAndroidTest",
+                         "SqliteSessionEventDatabaseAndroidTest", "SqliteSessionReplayPagingAndroidTest"):
+                self.assertIn("com.labteto.dshmobile.local.session." + name, actual)
+            self.assertNotIn(tool.RESTORE, actual)
 
 
 if __name__ == "__main__":

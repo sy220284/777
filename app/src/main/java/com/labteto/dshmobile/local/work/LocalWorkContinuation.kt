@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.local.work
 
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.harness.agent.AgentContinuationRef
@@ -56,12 +57,16 @@ internal data class LocalWorkResumeCommand(
 
     val id: String get() = "continuation-$sourceRunId-$index"
 
-    fun toQueueInput(): QueuedAgentInput = QueuedAgentInput(
+    fun toQueueInput(action: LocalForegroundAction = LocalForegroundAction.REPLY): QueuedAgentInput = QueuedAgentInput(
         content = prompt,
         memoryInput = "",
         modelMessage = buildJsonObject {
             put("role", "system")
             put("content", prompt)
+            if (action != LocalForegroundAction.REPLY) {
+                val inherited = if (action == LocalForegroundAction.STEER) LocalForegroundAction.TASK else action
+                put(LOCAL_WORK_EXECUTION_MODE_KEY, inherited.wire)
+            }
         },
         id = id,
         kind = QueuedAgentInputKind.WORK_CONTINUATION,
@@ -124,7 +129,7 @@ internal fun queueAutomaticWorkContinuation(
             else -> INTERNAL_WORK_CONTINUATION_PROMPT
         },
     )
-    val queued = command.toQueueInput()
+    val queued = command.toQueueInput(binding.activeAction)
     // The user may queue a new instruction after the earlier pending-count check.
     // Keep failure recovery behind the same atomic user-priority gate as Goal progress.
     val accepted = binding.runHandle.pendingInputs.offerIfEmpty(queued) {

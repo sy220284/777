@@ -21,7 +21,6 @@ import kotlinx.serialization.json.put
  */
 @Singleton
 internal class LocalForegroundModelHistoryRuntime @Inject constructor(
-    summaries: com.labteto.dshmobile.local.model.LocalHistorySummaryProvider,
     private val runtimeStateStore: LocalRuntimeStateStore,
     private val sessionStorage: LocalSessionStorageRuntime,
 ) {
@@ -50,51 +49,6 @@ internal class LocalForegroundModelHistoryRuntime @Inject constructor(
             buildJsonObject { put("content", content) },
         )
         refreshMetrics(expectedSessionId)
-        return true
-    }
-
-    internal fun compactChatIfNeeded(
-        expectedSessionId: String,
-        extraTokens: Int = 0,
-    ): Boolean {
-        val state = runtimeStateStore.state.value
-        if (state.sessionId != expectedSessionId) return false
-        val budget = runtimeStateStore.historyBudgetFor(
-            state,
-            runtimeStateStore.resourceSnapshot(),
-        )
-        val eventLog = sessionStorage.eventLogs.get(expectedSessionId)
-        val sourceAsOfSequence = eventLog.latestSequence()
-        val sourceCheckpointSequence = eventLog.latest(ModelHistoryCheckpointCodec.EVENT_TYPE)?.sequence
-        val sourceMessageCount = history.size
-        val compaction = history.compact(
-            compactor = compactor,
-            budget = budget,
-            extraTokens = extraTokens,
-            summaryMode = LocalHistorySummaryMode.CHAT,
-        ) ?: return refreshMetrics(expectedSessionId)
-
-        runtimeStateStore.requestPressureStore.advanceGeneration(
-            expectedSessionId,
-            compaction.estimatedTokensAfter,
-        )
-        eventLog.append("session/compaction", buildJsonObject {
-            put("version", 2)
-            put("source_as_of_sequence", sourceAsOfSequence)
-            sourceCheckpointSequence?.let { put("source_checkpoint_sequence", it) }
-            put("source_message_count", sourceMessageCount)
-            put("result_message_count", history.size)
-            put("omitted_messages", compaction.omittedMessages)
-            put("summary", compaction.summary)
-            put("summary_digest", stableJsonSha256(JsonPrimitive(compaction.summary)))
-            put("estimated_tokens_before", compaction.estimatedTokensBefore)
-            put("estimated_tokens_after", compaction.estimatedTokensAfter)
-            put("extra_request_tokens", extraTokens)
-            put("work_steady_state", false)
-        })
-        checkpoint(expectedSessionId, "session/compaction")
-        refreshMetrics(expectedSessionId)
-        sessionStorage.enqueueCurrentSnapshot(expectedSessionId)
         return true
     }
 
@@ -159,5 +113,4 @@ internal class LocalForegroundModelHistoryRuntime @Inject constructor(
     }
 
     private val codec = ModelHistoryCheckpointCodec()
-    private val compactor = LocalHistoryCompactor(summaries = summaries)
 }

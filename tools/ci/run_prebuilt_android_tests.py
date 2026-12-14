@@ -2,6 +2,7 @@
 """在模拟器上直接运行已校验的测试 APK，无需在设备任务中重新编译。"""
 import argparse
 import hashlib
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -10,7 +11,59 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 APK_ROOT = ROOT / "app/build/outputs/apk"
-TEST_PACKAGE = "com.sy220284.dshmobile.debug.test/androidx.test.runner.AndroidJUnitRunner"
+APP_PACKAGE = "com.sy220284.dshmobile.debug"
+TEST_PACKAGE = APP_PACKAGE + ".test/androidx.test.runner.AndroidJUnitRunner"
+SESSION = "com.labteto.dshmobile.local.session."
+RESTORE = SESSION + "SqliteCrossProcessRestoreAcceptanceAndroidTest"
+STORAGE_LIFECYCLE = (
+    SESSION + "LocalPendingSessionRegistryAndroidTest",
+    SESSION + "SqliteSessionSafetyBoundariesAndroidTest",
+    SESSION + "SqliteSessionEventDatabaseAndroidTest",
+    SESSION + "SqliteSessionReplayPagingAndroidTest",
+    SESSION + "SqliteHistoricalWorkArchiveAndroidTest",
+    SESSION + "SqliteLegacyZipConversionAndroidTest",
+    "com.labteto.dshmobile.local.model.LocalMediaStudioBackupInstallerAndroidTest",
+)
+VERSION_TESTS = {
+    "com.labteto.dshmobile.local.BundledGitRuntimeTest": "bundledGitRunsCoreRepositoryWorkflowOnAndroid16",
+    "com.labteto.dshmobile.local.BundledPythonRuntimeTest": "bundledPythonRunsStdlibAndAndroidShellOnAndroid16",
+}
+# A green class with a different subset of methods is not sufficient evidence.
+JOURNEY_METHODS = {
+    "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest": (
+        "startIsIdempotentAndPersistsGeneratedSessionIdentity",
+        "startReusesPersistedSessionIdentity",
+        "bootstrapFailureIsProjectedWithoutRestartingKernel",
+    ),
+    "com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest": (
+        "scheduledTaskDispatchAndPersistedFailureReceiptLatency",
+    ),
+    "com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest": (
+        "threeRunnerLevelsPersistParentLinksAndReturnRealFileEvidence",
+        "parentCancellationReleasesEveryDescendantAgentAndModelLease",
+        "recursiveLeafCannotExecuteAnUnexposedWriteTool",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.GalleryArchiveInteractionTest": (
+        "archiveIsReadOnlyAndOnlyExplicitActionsOpenTheSourceOrLoadMore",
+        "missingSourceHasNoLinkAndPendingPageCannotBeRequestedTwice",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest": (
+        "fullscreenImageUsesTopRightActionsWithoutLegacyButtons",
+        "tappingPictureDoesNotDismissButBackgroundDoes",
+        "messageOverflowContainsOnlySecondaryActions",
+        "longPressImageRequestsConfirmedDeletionWithoutOpeningPreview",
+        "videoAndAudioCardsKeepLongPressDeletionButPendingCannotDelete",
+        "zoomedOverlayDoesNotDismissOnBackgroundTap",
+        "remoteOnlyImageShowsShareWithoutPretendingLocalSave",
+        "studioTabsPreserveFortyEightDpTouchTargets",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.V6EditingSheetReachabilityTest": (
+        "taskTimePickerUsesConstrainedScrollableBody",
+    ),
+    "com.labteto.dshmobile.local.chat.ChatExpressionFreedomDeviceTest": (
+        "imaginedSceneDoesNotOverwriteARealLocation",
+    ),
+}
 
 
 def verify_apks(directory=APK_ROOT):
@@ -44,7 +97,7 @@ def verify_apks(directory=APK_ROOT):
 
 
 def parse_results(output, requested):
-    if "INSTRUMENTATION_CODE: -1" not in output:
+    if re.findall(r"^INSTRUMENTATION_CODE: (.+)$", output, re.MULTILINE) != ["-1"]:
         raise ValueError("Android 仪表测试未正常结束")
     if "FAILURES!!!" in output or "INSTRUMENTATION_ABORTED" in output:
         raise ValueError("Android 仪表测试报告失败或中止")
@@ -60,6 +113,8 @@ def parse_results(output, requested):
                 fields[field] = value
         elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
             code = int(line.removeprefix("INSTRUMENTATION_STATUS_CODE: "))
+            if code in (-3, -4):
+                raise ValueError(f"设备用例跳过：{fields.get('class')}#{fields.get('test')} {fields.get('stack', '')}")
             if code in (0, -1, -2) and "class" in fields and "test" in fields:
                 results.append((fields["class"], fields["test"], code, fields.get("stack", "")))
             fields = {}
@@ -68,10 +123,102 @@ def parse_results(output, requested):
     missing = sorted(set(requested) - {item[0] for item in results})
     if missing:
         raise ValueError("以下测试类未执行：" + ", ".join(missing))
+    for cls in requested:
+        executed = {method for name, method, _, _ in results if name == cls}
+        version = VERSION_TESTS.get(cls)
+        if version and version not in executed:
+            raise ValueError(f"设备版本校验方法未执行：{cls}#{version}")
+        for method in JOURNEY_METHODS.get(cls, ()):
+            if method not in executed:
+                raise ValueError(f"设备回归方法未执行：{cls}#{method}")
     errors = [f"{cls}.{test}" for cls, test, code, _ in results if code != 0]
     if errors:
         raise ValueError("Android 测试断言失败：" + ", ".join(errors))
     return results
+
+
+# These are sample counts in one instrumentation invocation, not speed budgets.
+# A scroll scenario has variable frame count, so it has two independent minima.
+PERFORMANCE = {
+    "com.labteto.dshmobile.ui.screens.local.DeviceScrollFrameAndMemoryTest": {
+        "work_transcript_glass_scroll": ("workTimelineScrollReportsFrameRateJankAndPeakPss", None),
+        "chat_transcript_glass_scroll": ("chatTranscriptScrollReportsFrameRateJankAndPeakPss", None),
+    },
+    "com.labteto.dshmobile.local.DevicePerformanceBaselineTest": {
+        "work_2000_events_cold_projection": ("longWorkEventLogColdAndIncrementalRecoveryPercentiles", 20),
+        "work_2000_events_incremental_projection": ("longWorkEventLogColdAndIncrementalRecoveryPercentiles", 30),
+        "chat_10000_tool_rows_timeline_materialization": ("largeChatAndToolTimelineMaterializationPercentiles", 20),
+    },
+    "com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest": {
+        "automation_real_workmanager_fail_closed_e2e": ("scheduledTaskDispatchAndPersistedFailureReceiptLatency", 3),
+    },
+}
+
+
+def validate_sample(row, api, count):
+    def number(key, integer=False):
+        value = row.get(key, "")
+        if not re.fullmatch(r"\d+" if integer else r"\d+(?:\.\d+)?", value) or not math.isfinite(float(value)):
+            raise ValueError(f"{key} 无有效测量")
+        return int(value) if integer else float(value)
+
+    if api not in ("36", "37") or row.get("api") != api:
+        raise ValueError("采样系统版本与设备不一致")
+    size = number("samples", True)
+    if count is None:
+        if (row.get("sample_quality") != "valid" or size < 60
+                or not 40 <= number("valid_vsync_intervals", True) < size
+                or row.get("gesture_source") != "android_instrumentation_verified_touch"
+                or not 2 < number("max_visible_index", True) < 400
+                or number("peak_pss_kib", True) <= 0 or number("peak_java_used_kib", True) <= 0
+                or number("refresh_hz") <= 0 or number("observed_fps_p50") <= 0 or number("jank_pct") > 100):
+            raise ValueError("滚动帧、间隔、真实手势或内存采样不完整")
+        return
+    if size != count or not 0 < number("p50_ms") <= number("p95_ms"):
+        raise ValueError("耗时样本数或分位值无效")
+    if row["scenario"] == "automation_real_workmanager_fail_closed_e2e":
+        return  # Dispatch currently reports latency only.
+    if (number("p95_ms") > number("max_ms") or number("sample_pss_kib", True) <= 0
+            or number("sample_java_used_kib", True) <= 0):
+        raise ValueError("时间线耗时或内存采样无效")
+
+
+def performance_samples(outputs, api):
+    """Use current instrumentation streams only, never files left on a device."""
+    samples = {}
+    for cls, scenarios in PERFORMANCE.items():
+        if cls not in outputs:
+            raise ValueError(f"无本轮结果：{cls}")
+        output = outputs[cls]
+        completed = {(c, method) for c, method, _, _ in parse_results(output, [cls])}
+        active, fields = None, {}
+        for line in output.splitlines():
+            if line.startswith("INSTRUMENTATION_STATUS: "):
+                key, _, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                fields[key] = value
+            elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                code = int(line.removeprefix("INSTRUMENTATION_STATUS_CODE: "))
+                stream = fields.get("stream", "")
+                if code == 1:
+                    active = (fields.get("class"), fields.get("test"))
+                elif code == 2 and stream.startswith("ANDROID_PERF "):
+                    items = stream.split()[1:]
+                    row = dict(item.split("=", 1) for item in items)
+                    scenario = row.get("scenario")
+                    if len(row) != len(items) or scenario in samples or scenario not in scenarios:
+                        raise ValueError(f"重复或不匹配的采样：{scenario}")
+                    method, count = scenarios[scenario]
+                    if active != (cls, method) or active not in completed:
+                        raise ValueError(f"采样没有对应的完成方法：{scenario}")
+                    validate_sample(row, api, count)
+                    samples[scenario] = row
+                elif code <= 0:
+                    active = None
+                fields = {}
+        missing = set(scenarios) - set(samples)
+        if missing:
+            raise ValueError("缺少本轮采样：" + ", ".join(sorted(missing)))
+    return samples
 
 
 def save_results(folder, suite, output, cases=None, error=None):
@@ -92,6 +239,37 @@ def save_results(folder, suite, output, cases=None, error=None):
     ET.ElementTree(group).write(folder / f"TEST-{suite}.xml", encoding="utf-8", xml_declaration=True)
 
 
+def restart_acceptance(report):
+    """Run the two witnesses on one install; ordinary discovery intentionally skips both."""
+    for phase, method in (("stage", "stageRestoreForExternalProcessRestart"),
+                          ("resume", "resumeRestoreAfterExternalProcessDeath")):
+        suite = "session-storage-" + phase
+        output = ""
+        try:
+            if phase == "resume":
+                subprocess.run(["adb", "shell", "-n", "am", "force-stop", APP_PACKAGE],
+                               check=True, capture_output=True, text=True, timeout=30)
+                stopped = subprocess.run(["adb", "shell", "-n", "pidof", APP_PACKAGE],
+                                         text=True, capture_output=True, timeout=30)
+                if stopped.returncode != 1 or (stopped.stdout + stopped.stderr).strip():
+                    raise RuntimeError("两段恢复之间未确认应用主进程已停止")
+            result = subprocess.run([
+                "adb", "shell", "-n", "am", "instrument", "-w", "-r",
+                "-e", "dsh_acceptance", phase, "-e", "class", RESTORE + "#" + method, TEST_PACKAGE,
+            ], text=True, capture_output=True, timeout=300)
+            output = result.stdout + "\n" + result.stderr
+            if result.returncode:
+                raise RuntimeError(f"{phase} 仪表测试退出码：{result.returncode}")
+            cases = parse_results(output, [RESTORE])
+            if [(cls, name) for cls, name, _, _ in cases] != [(RESTORE, method)]:
+                raise ValueError(f"恢复阶段 {phase} 未执行指定方法 {method}")
+            save_results(report, suite, output, cases)
+            print(f"{phase}: {RESTORE}#{method} 通过", flush=True)
+        except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as exc:
+            save_results(report, suite, output, error=exc)
+            raise
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", required=True, choices=["extension-market", "session-storage"])
@@ -102,13 +280,21 @@ def main(argv=None):
         parser.error("--classes 必须提供完整类名，逗号之间不允许空条目")
     if len(requested) != len(set(requested)):
         parser.error("测试类重复")
+    if RESTORE in requested:
+        parser.error("跨进程恢复必须由分阶段执行器单独运行")
+    if args.suite == "session-storage":
+        requested.extend(cls for cls in STORAGE_LIFECYCLE if cls not in requested)
     report = ROOT / "app/build/outputs/androidTest-results/connected"
     output = ""
     try:
         verified = verify_apks()
+        report.mkdir(parents=True, exist_ok=True)
+        (report / f"{args.suite}-SHA256SUMS").write_bytes((APK_ROOT / "SHA256SUMS").read_bytes())
         for apk in verified:
             result = subprocess.run(["adb", "install", "--no-streaming", "-r", str(apk)], text=True, capture_output=True, check=True, timeout=180)
             print(result.stdout, flush=True)
+        if args.suite == "session-storage":
+            restart_acceptance(report)
         result = subprocess.run([
             "adb", "shell", "-n", "am", "instrument", "-w", "-r", "-e", "class",
             ",".join(requested), TEST_PACKAGE,

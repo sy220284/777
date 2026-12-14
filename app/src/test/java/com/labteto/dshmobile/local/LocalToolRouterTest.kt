@@ -184,8 +184,7 @@ class LocalToolRouterTest {
             )
         )
         val modelSchemas = projection.modelSchemas(
-            com.labteto.dshmobile.local.agent.localAgentRunPolicy(
-                com.labteto.dshmobile.local.LocalUsageMode.WORK),
+            com.labteto.dshmobile.local.agent.LocalForegroundAction.TASK.policy,
         )
         assertEquals(listOf("tool_search", "tool_call"), projection.names(modelSchemas))
         val fullCost = LocalToolCatalog.specs.sumOf {

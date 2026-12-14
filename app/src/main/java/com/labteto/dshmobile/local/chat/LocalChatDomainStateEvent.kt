@@ -1,6 +1,5 @@
 package com.labteto.dshmobile.local.chat
 
-import com.labteto.dshmobile.local.session.LocalSessionEventLog
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -29,20 +28,6 @@ internal data class LocalChatDurableState(
     val handoffSummary: String? = null,
 )
 
-internal fun LocalChatProjectionState.toLocalChatDurableState(): LocalChatDurableState =
-    LocalChatDurableState(
-        personaId = chat.personaId,
-        galleryId = chat.galleryId,
-        galleryStoryId = chat.galleryStoryId,
-        gallerySaveSuppressedThrough = chat.gallerySaveSuppressedThrough,
-        chatState = chat.chatState,
-        chatContext = chat.chatContext,
-        replySuggestions = chat.replySuggestions,
-        chatBranches = chat.chatBranches,
-        groupChat = chat.groupChat,
-        handoffSummary = handoffSummary,
-    )
-
 internal fun encodeChatDomainStateEvent(
     state: LocalChatDurableState,
     reason: String,
@@ -60,13 +45,3 @@ internal fun decodeChatDomainStateEvent(data: JsonObject): LocalChatDurableState
         localChatDomainStateJson.decodeFromJsonElement(LocalChatDurableState.serializer(), encoded)
     }.getOrNull()
 }
-
-internal fun appendChatDomainStateCommit(
-    eventLog: LocalSessionEventLog,
-    state: LocalChatProjectionState,
-    reason: String,
-): LocalSessionEventLog.Event =
-    eventLog.append(
-        LOCAL_CHAT_DOMAIN_STATE_EVENT_TYPE,
-        encodeChatDomainStateEvent(state.toLocalChatDurableState(), reason),
-    )

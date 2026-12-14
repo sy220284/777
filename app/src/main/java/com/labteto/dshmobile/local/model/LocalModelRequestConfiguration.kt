@@ -1,6 +1,5 @@
 package com.labteto.dshmobile.local.model
 
-import com.labteto.dshmobile.local.LocalUsageMode
 import kotlinx.serialization.json.JsonArray
 
 /** Neutral facts projected once by the caller; no aggregate Feature state enters Model. */
@@ -9,7 +8,6 @@ internal data class LocalModelRequestSelection(
     val activeProfileId: String?,
     val model: String,
     val baseUrl: String,
-    val usageMode: LocalUsageMode,
 )
 
 /** Frozen model identity and request options, reused across retries and context recovery. */
@@ -42,14 +40,11 @@ internal suspend fun freezeLocalModelRequestConfiguration(
         sessionId = selection.sessionId,
         profile = frozenProfile,
         withTools = tools.isNotEmpty(),
-        defaultChatFast = selection.usageMode == LocalUsageMode.CHAT,
     )
     val effectiveTemperature = LocalModelPerformanceStore.current().constrainTemperature(
-        temperature ?: if (selection.usageMode == LocalUsageMode.WORK) {
-            LocalWorkTemperatureStore.requestTemperature(
-                selection.sessionId, frozenProfile.model, frozenProfile.baseUrl,
-            )
-        } else null,
+        temperature ?: LocalWorkTemperatureStore.requestTemperature(
+            selection.sessionId, frozenProfile.model, frozenProfile.baseUrl,
+        ),
     )
     val credentialDiagnostic = modelGateway.credentialDiagnostic(frozenProfile)
     return FrozenLocalModelRequestConfiguration(

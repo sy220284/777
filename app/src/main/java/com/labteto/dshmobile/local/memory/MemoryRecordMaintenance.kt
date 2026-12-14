@@ -80,8 +80,17 @@ internal fun consolidateMemoryRecords(
         val content: String,
     )
 
+    // Never transfer a rollback edge or erase an outstanding edit. Without complete
+    // provenance we cannot undo just one source, so leave those records independent.
+    val linked = records.mapNotNullTo(hashSetOf(), MemoryRecord::supersededBy)
     val duplicateGroups = records.asSequence()
-        .filter { it.active && it.pendingSourceInvalidations.isEmpty() }
+        .filter {
+            it.active && it.supersededBy == null && it.id !in linked &&
+                it.previousManualRevision == null && it.pendingSourceInvalidations.isEmpty() &&
+                !it.hasUnboundSource && it.sourceMessages.isNotEmpty() &&
+                it.sourceMessages.all { ref -> ref.sessionId.isNotBlank() && ref.messageId.isNotBlank() } &&
+                it.content.isNotBlank()
+        }
         .groupBy { record ->
             Key(
                 scope = record.scope,
@@ -91,59 +100,42 @@ internal fun consolidateMemoryRecords(
                 kind = record.kind,
                 disclosure = record.disclosure,
                 disclosureExplicit = record.disclosureExplicit,
-                content = canonicalMemoryIdentity(record.content),
+                content = equivalentProse(record.content),
             )
         }
         .values
-        .filter { group -> group.size > 1 && canonicalMemoryIdentity(group.first().content).isNotBlank() }
-        .toList()
-    if (duplicateGroups.isEmpty()) return MemoryConsolidationResult(records, 0)
+        .filter { it.size > 1 }
+    val latest = records.maxOf(MemoryRecord::updatedAt)
+    if (duplicateGroups.isEmpty() || latest == Long.MAX_VALUE) return MemoryConsolidationResult(records, 0)
 
-    val loserToWinner = mutableMapOf<String, String>()
+    val removed = hashSetOf<String>()
     val mergedWinners = mutableMapOf<String, MemoryRecord>()
     duplicateGroups.forEach { group ->
+        val mergedSources = group.flatMap { it.sourceMessages }.distinct()
+        if (mergedSources.size > maxSourceMessages) return@forEach
         val winner = group.maxWith(
             compareBy<MemoryRecord> { it.updatedAt }
                 .thenBy { it.createdAt }
                 .thenBy { it.id },
         )
-        group.filter { it.id != winner.id }.forEach { loser -> loserToWinner[loser.id] = winner.id }
-        val allMergedSources = group.asSequence()
-            .flatMap { it.sourceMessages.asSequence() }
-            .distinct()
-            .toList()
-        val boundedSourceLimit = maxSourceMessages.coerceAtLeast(1)
-        val sourcesTruncated = allMergedSources.size > boundedSourceLimit
-        val mergedSources = allMergedSources.takeLast(boundedSourceLimit)
+        group.filter { it.id != winner.id }.mapTo(removed, MemoryRecord::id)
         mergedWinners[winner.id] = winner.copy(
-            sourceSessionId = winner.sourceSessionId
-                ?: group.asSequence().sortedByDescending(MemoryRecord::updatedAt)
-                    .mapNotNull(MemoryRecord::sourceSessionId)
-                    .firstOrNull(),
             sourceMessages = mergedSources,
-            hasUnboundSource = group.any(MemoryRecord::hasUnboundSource) || sourcesTruncated,
             importance = group.maxOf(MemoryRecord::importance),
             pinned = group.any(MemoryRecord::pinned),
             createdAt = group.minOf(MemoryRecord::createdAt),
-            updatedAt = group.maxOf(MemoryRecord::updatedAt),
+            updatedAt = latest + 1L,
         )
     }
-
+    if (removed.isEmpty()) return MemoryConsolidationResult(records, 0)
     val merged = records.mapNotNull { record ->
-        if (record.id in loserToWinner) {
-            null
-        } else {
-            val winner = mergedWinners[record.id] ?: record
-            val successor = winner.supersededBy?.let { loserToWinner[it] ?: it }
-            if (successor == winner.supersededBy) winner else winner.copy(supersededBy = successor)
-        }
+        if (record.id in removed) null else mergedWinners[record.id] ?: record
     }
-    return MemoryConsolidationResult(
-        records = merged,
-        mergedCount = loserToWinner.size,
-    )
+    return MemoryConsolidationResult(merged, removed.size)
 }
 
-internal fun canonicalMemoryIdentity(text: String): String =
-    text.lowercase()
-        .replace(Regex("""[\s，。！？；：、,.!?;:'"“”‘’()（）\[\]【】|｜=_-]+"""), "")
+// Only a terminal Chinese full stop on plain Chinese prose is optional. Identifiers,
+// number signs, decimals, whitespace, casing and all internal punctuation are literal.
+private val terminatedProse = Regex("""[\u4e00-\u9fff]+。""")
+private fun equivalentProse(content: String): String =
+    if (terminatedProse.matches(content)) content.dropLast(1) else content

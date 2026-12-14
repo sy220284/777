@@ -91,6 +91,25 @@ class LocalMiniMaxSkillBundleTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun mediaSkillUpgradeRequiresExplicitToolsWithoutReintroducingAChatMode() {
+        val root = Files.createTempDirectory("minimax-explicit-tool-upgrade").toFile()
+        try {
+            val workspace = LocalWorkspace(root)
+            LocalSkillStore(workspace, bundleFiles = { id ->
+                if (id == "minimax-media") bundle(id) + ("MOBILE.md" to "旧版技能指引")
+                else bundle(id)
+            }).seedOnce()
+            val media = ".dsh/skills/minimax-media/MOBILE.md"
+            assertEquals("旧版技能指引", workspace.readRaw(media))
+            LocalSkillStore(workspace, ::bundle).seedOnce()
+            val updated = workspace.readRaw(media)
+            assertTrue(updated.contains("普通回复不调用工具"))
+            assertTrue(updated.contains("media_image_options"))
+            assertTrue(updated.contains("原有审批"))
+            assertFalse(updated.contains("聊天模式") || updated.contains("Work 模式"))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun editedMobileAndCliReferencesSurviveSeedRefresh() {
         val root = Files.createTempDirectory("minimax-user-references").toFile()
         try {

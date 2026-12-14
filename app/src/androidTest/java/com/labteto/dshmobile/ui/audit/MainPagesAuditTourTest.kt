@@ -53,7 +53,7 @@ class MainPagesAuditTourTest {
     }
 
     private fun text(resource: Int) = compose.activity.getString(resource)
-    private fun drawerVisible(): Boolean = listOf(R.string.local_usage_chat, R.string.local_usage_work)
+    private fun drawerVisible(): Boolean = listOf(R.string.tasks_title, R.string.chatlist_workspace_files)
         .all { resource -> compose.onAllNodesWithText(text(resource), useUnmergedTree = true).fetchSemanticsNodes()
             .any { it.boundsInRoot.left >= 0 && it.boundsInRoot.right > 0 } }
     private fun back() {
@@ -64,12 +64,6 @@ class MainPagesAuditTourTest {
         compose.onNodeWithContentDescription(text(R.string.app_open_navigation)).performClick()
         captureUiAudit(compose, "main-drawer-open-attempt")
         compose.waitUntil(10_000) { drawerVisible() }
-    }
-    private fun selectMode(resource: Int) {
-        openDrawer()
-        compose.onNodeWithText(text(resource)).performClick()
-        compose.waitForIdle()
-        if (drawerVisible()) back()
     }
     private fun page(resource: Int, name: String, inspect: (() -> Unit)? = null) {
         openDrawer()
@@ -103,7 +97,6 @@ class MainPagesAuditTourTest {
             compose.onAllNodesWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        selectMode(R.string.local_usage_work)
         captureUiAudit(compose, "main-work")
         openDrawer(); captureUiAudit(compose, "main-sidebar-work"); back()
         page(R.string.chatlist_workspace_files, "main-workspace")
@@ -168,9 +161,6 @@ class MainPagesAuditTourTest {
             back()
             back()
         }
-        selectMode(R.string.local_usage_chat)
-        captureUiAudit(compose, "main-chat")
-        openDrawer(); captureUiAudit(compose, "main-sidebar-chat"); back()
         page(R.string.persona_gallery_title, "main-personas") {
             compose.onNodeWithText(text(R.string.persona_gallery_add)).performClick()
             captureUiAudit(compose, "main-persona-presets")
@@ -190,6 +180,5 @@ class MainPagesAuditTourTest {
             back()
         }
         page(R.string.chat_diary_title, "main-diary")
-        page(R.string.tasks_chat_title, "main-tasks-chat")
     }
 }

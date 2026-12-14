@@ -1,5 +1,10 @@
 package com.labteto.dshmobile.local
 
+import com.labteto.dshmobile.local.memory.MemoryScope
+import com.labteto.dshmobile.local.memory.MemoryStore
+import com.labteto.dshmobile.local.runtime.LOCAL_PROJECT_ID
+import com.labteto.dshmobile.local.session.LocalConversationMode
+import com.labteto.dshmobile.local.session.LocalHarnessSession
 import com.labteto.dshmobile.local.session.LocalSessionAccessCoordinator
 import com.labteto.dshmobile.local.session.LocalSessionAccessScope
 import com.labteto.dshmobile.local.session.LocalSessionEventLog
@@ -8,12 +13,76 @@ import java.nio.file.Files
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalSessionAccessCoordinatorTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun reopeningAnIndependentContinuationKeepsHistoryAndMemoryInTheOriginalLineage() {
+        val directory = Files.createTempDirectory("local-session-reopen").toFile()
+        val log = LocalSessionEventLog(directory.resolve("sample.events.jsonl"), json)
+        try {
+            val memoryRoot = directory.resolve("memory")
+            MemoryStore(memoryRoot, json).apply {
+                remember("samplegem green", MemoryScope.LINEAGE, lineageId = "a")
+                remember("samplegem blue", MemoryScope.LINEAGE, lineageId = "b")
+                remember("samplegem gold", MemoryScope.PROJECT, projectId = LOCAL_PROJECT_ID)
+            }
+            log.append("user/message", buildJsonObject { put("content", "samplegem") })
+            val rows = listOf(
+                LocalSessionSummary(id = "parent", title = "原链", updatedAt = 1, lineageId = "a"),
+                LocalSessionSummary(id = "other", title = "另一链", updatedAt = 2, lineageId = "b"),
+                LocalSessionSummary(id = "workspace", title = "项目", updatedAt = 3, projectId = LOCAL_PROJECT_ID),
+            )
+            val snapshot = directory.resolve("snapshot.json")
+            var session = LocalHarnessSession(
+                id = "child", parentSessionId = "parent", lineageId = "a",
+                conversationMode = LocalConversationMode.CONTINUATION,
+            )
+            repeat(2) {
+                snapshot.writeText(json.encodeToString(LocalHarnessSession.serializer(), session))
+                val stored = json.decodeFromString(LocalHarnessSession.serializer(), snapshot.readText())
+                session = stored.copy(projectId = stored.restoredSessionProjectId())
+                val scanned = mutableSetOf<String>()
+                val coordinator = LocalSessionAccessCoordinator(
+                    summaries = { rows },
+                    currentSessionId = { session.id },
+                    currentScope = { LocalSessionAccessScope(session.projectId, session.lineageId) },
+                    activeScope = { null },
+                    eventLogFor = { id -> scanned += id; log },
+                )
+                assertTrue(coordinator.search("samplegem").contains("会话 parent"))
+                assertEquals(setOf("child", "parent"), scanned)
+                assertSame(log, coordinator.authorizedLog("parent"))
+                for (id in listOf("other", "workspace")) {
+                    assertTrue(runCatching { coordinator.authorizedLog(id) }.exceptionOrNull() is IllegalArgumentException)
+                }
+                val recalled = MemoryStore(memoryRoot, json).search(
+                    "samplegem", MemoryScope.values().toSet(), session.projectId, session.lineageId,
+                )
+                assertEquals(listOf("samplegem green"), recalled.map { it.content })
+                assertNull(session.projectId)
+            }
+        } finally {
+            log.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun onlyLegacyProjectSessionsFallBackToTheLocalWorkspace() {
+        for (mode in LocalConversationMode.values()) {
+            val stored = LocalHarnessSession(conversationMode = mode)
+            val expected = if (mode == LocalConversationMode.PROJECT) LOCAL_PROJECT_ID else null
+            assertEquals(expected, stored.restoredSessionProjectId())
+            assertEquals("explicit", stored.copy(projectId = "explicit").restoredSessionProjectId())
+        }
+    }
 
     @Test
     fun activeDetachedSessionKeepsLineageAccessWithoutPersistedSummary() {

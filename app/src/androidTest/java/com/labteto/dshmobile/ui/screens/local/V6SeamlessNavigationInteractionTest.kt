@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.ui.theme.DshTheme
 import org.junit.Assert.assertEquals
@@ -27,8 +26,6 @@ class V6SeamlessNavigationInteractionTest {
         compose.setContent {
             DshTheme {
                 DrawerQuickActions(
-                    usageMode = LocalUsageMode.CHAT,
-                    onOpenGroupChat = { opened = "group" },
                     onOpenPersonaGallery = { opened = "gallery" },
                     onOpenDiary = {},
                     onTasks = {},
@@ -39,8 +36,9 @@ class V6SeamlessNavigationInteractionTest {
         }
         compose.onNodeWithText(ctx.getString(R.string.persona_gallery_title)).performClick()
         compose.runOnIdle { assertEquals("gallery", opened) }
-        compose.onNodeWithText(ctx.getString(R.string.local_group_chat_title)).performClick()
-        compose.runOnIdle { assertEquals("group", opened) }
+        listOf("群聊", "聊天", "工作", "聊天模式", "工作模式").forEach {
+            compose.onNodeWithText(it).assertDoesNotExist()
+        }
         compose.onNodeWithText("2").assertDoesNotExist()
     }
 
@@ -76,34 +74,6 @@ class V6SeamlessNavigationInteractionTest {
         compose.runOnIdle { assertEquals(1, backs) }
     }
 
-    @Test fun selectedUserMessageOpensTheRealWorkHandoffWithExactText() {
-        val message = LocalHarnessMessage(
-            id = "user-selected-67", role = "user",
-            content = "把最近的研究整理成工作计划", createdAt = 1L,
-        )
-        var selected: LocalHarnessMessage? = null
-        compose.setContent {
-            DshTheme {
-                LocalMessageRow(
-                    message = message, chatMode = true, groupMode = false,
-                    canEdit = true, canRegenerate = false, canSelectVariant = false,
-                    branchInfo = null, onEdit = {}, onSelectVariant = { _, _ -> false },
-                    onRegenerate = { false },
-                    onConvertToWork = { selected = it },
-                )
-            }
-        }
-        compose.onNodeWithText("把最近的研究整理成工作计划", substring = true)
-            .performTouchInput { longClick() }
-        compose.onNodeWithText("转为任务").performClick()
-        compose.runOnIdle {
-            assertEquals("user-selected-67", selected?.id)
-            assertEquals("把最近的研究整理成工作计划", selected?.content)
-            assertEquals("把最近的研究整理成工作计划", message.content)
-        }
-        compose.onNodeWithText("转为任务").assertDoesNotExist()
-    }
-
     @Test fun workMessageMustNotExposeTheChatOnlyHandoffAction() {
         val message = LocalHarnessMessage(
             id = "work-selected", role = "user", content = "完成构建", createdAt = 1L,
@@ -111,41 +81,16 @@ class V6SeamlessNavigationInteractionTest {
         compose.setContent {
             DshTheme {
                 LocalMessageRow(
-                    message = message, chatMode = false, groupMode = false,
-                    canEdit = true, canRegenerate = false, canSelectVariant = false,
-                    branchInfo = null, onEdit = {}, onSelectVariant = { _, _ -> false },
-                    onRegenerate = { false }, onConvertToWork = {},
+                    message = message,
+                    canEdit = true, canRegenerate = false,
+                    onEdit = {},
+                    onRegenerate = { false },
                 )
             }
         }
         compose.onNodeWithText("完成构建", substring = true).performTouchInput { longClick() }
         compose.onNodeWithText("转为任务").assertDoesNotExist()
     }
-    @Test fun chatAssistantDoesNotExposeInteractiveDocumentGeneration() {
-        val message = LocalHarnessMessage(
-            id = "assistant-chat-1", role = "assistant",
-            content = "普通聊天回复", createdAt = 1L,
-        )
-        var generated = 0
-        compose.setContent {
-            DshTheme {
-                LocalMessageRow(
-                    message = message, chatMode = true, groupMode = false,
-                    canEdit = false, canRegenerate = false, canSelectVariant = false,
-                    branchInfo = null, onEdit = {}, onSelectVariant = { _, _ -> false },
-                    onRegenerate = { false },
-                    onCreateDocument = { generated++ },
-                )
-            }
-        }
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        compose.onNodeWithText("普通聊天回复").assertExists()
-        compose.onNodeWithContentDescription(context.getString(R.string.fluid_message_actions))
-            .assertDoesNotExist()
-        compose.onNodeWithText("为此回复生成交互文档").assertDoesNotExist()
-        compose.runOnIdle { assertEquals(0, generated) }
-    }
-
     @Test fun workAssistantStillOffersInteractiveDocumentGeneration() {
         val message = LocalHarnessMessage(
             id = "assistant-doc-1", role = "assistant",
@@ -155,9 +100,9 @@ class V6SeamlessNavigationInteractionTest {
         compose.setContent {
             DshTheme {
                 LocalMessageRow(
-                    message = message, chatMode = false, groupMode = false,
-                    canEdit = false, canRegenerate = false, canSelectVariant = false,
-                    branchInfo = null, onEdit = {}, onSelectVariant = { _, _ -> false },
+                    message = message,
+                    canEdit = false, canRegenerate = false,
+                    onEdit = {},
                     onRegenerate = { false },
                     onCreateDocument = { selectedId = it.id },
                 )
@@ -174,30 +119,6 @@ class V6SeamlessNavigationInteractionTest {
         compose.runOnIdle { assertEquals("assistant-doc-1", selectedId) }
     }
 
-    @Test fun historicalAssistantActionsAppearOnTapAndNewestCanStayVisible() {
-        val message = LocalHarnessMessage(
-            id = "chat-history-actions", role = "assistant",
-            content = "一条较早的回复", createdAt = 1L,
-        )
-        compose.setContent {
-            DshTheme {
-                LocalMessageRow(
-                    message = message, chatMode = true, groupMode = false,
-                    canEdit = false, canRegenerate = true, canSelectVariant = false,
-                    branchInfo = null, onEdit = {}, onSelectVariant = { _, _ -> false },
-                    onRegenerate = { true },
-                )
-            }
-        }
-        compose.onNodeWithTag("messageActionToolbar:chat-history-actions").assertDoesNotExist()
-        compose.onNodeWithTag("messageActionToggle:chat-history-actions").assertExists()
-        compose.onNodeWithTag("messageActionToggle:chat-history-actions").performClick()
-        compose.onNodeWithTag("messageActionToolbar:chat-history-actions").assertExists()
-        compose.onNodeWithTag("messageActionToggle:chat-history-actions").performClick()
-        compose.onNodeWithTag("messageActionToolbar:chat-history-actions").assertDoesNotExist()
-    }
-
-
     @Test fun latestAssistantShowsPrimaryToolsWithoutExtraTap() {
         val message = LocalHarnessMessage(
             id = "chat-latest-tools", role = "assistant",
@@ -206,10 +127,10 @@ class V6SeamlessNavigationInteractionTest {
         compose.setContent {
             DshTheme {
                 LocalMessageRow(
-                    message = message, chatMode = true, groupMode = false,
-                    isLatestAssistant = true, canEdit = false, canRegenerate = true,
-                    canSelectVariant = false, branchInfo = null,
-                    onEdit = {}, onSelectVariant = { _, _ -> false },
+                    message = message,
+                    canEdit = false, canRegenerate = true,
+
+                    onEdit = {},
                     onRegenerate = { true },
                 )
             }

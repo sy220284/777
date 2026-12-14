@@ -16,6 +16,7 @@ internal fun ContextComposer.composeWorkTurnContext(
     snapshot: LocalHarnessState,
     workspacePath: String,
     skillGuidance: String = "",
+    taskCapabilities: Boolean = true,
 ): LocalWorkTurnPromptContext {
     val composed = composeParts(
         ContextRequest(
@@ -26,6 +27,9 @@ internal fun ContextComposer.composeWorkTurnContext(
             handoffSummary = snapshot.handoffSummary,
         ),
     )
+    // Keep the existing preference, recall and handoff composition; execution and skill
+    // instructions belong exclusively to an explicitly requested task.
+    if (!taskCapabilities) return LocalWorkTurnPromptContext(composed.stable, composed.dynamic)
     val runtime = workRuntimeContextParts(
         context = composed.stable,
         workspacePath = workspacePath,

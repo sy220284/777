@@ -1,6 +1,9 @@
 package com.labteto.dshmobile.local
 
-import com.labteto.dshmobile.local.chat.LocalChatComposition
+import com.labteto.dshmobile.local.session.isArchivedRecord
+
+import com.labteto.dshmobile.local.model.LocalModelGateway
+import com.labteto.dshmobile.local.work.LocalWorkResumeAdmission
 import com.labteto.dshmobile.local.work.LocalRuntimeOwnershipPolicy
 import com.labteto.dshmobile.local.runtime.LocalRuntimeStateStore
 import com.labteto.dshmobile.local.runtime.LocalSessionRuntimeLease
@@ -15,25 +18,38 @@ import kotlinx.coroutines.Job
 /**
  * App-level wake router for a recovered foreground inbox.
  *
- * Chat and Work each own how a turn starts. This coordinator only selects the product owner from
- * the already-authoritative visible usage mode and never executes a product turn itself.
+ * Resume the visible conversation only. Archived records have no execution owner.
  */
 @Singleton
 internal class LocalForegroundTurnWakeCoordinator @Inject constructor(
     private val runtimeStateStore: LocalRuntimeStateStore,
-    private val chat: LocalChatComposition,
     private val work: LocalWorkComposition,
     private val workRuns: LocalWorkRunRegistry,
+    private val modelGateway: LocalModelGateway,
 ) {
-    internal fun startNextIfIdle(): Job? {
-        val handle = runtimeStateStore.foregroundRunHandle
-        if (handle.recoveryBlockedReason != null || handle.cancellationRequested) return null
-        val snapshot = runtimeStateStore.state.value
-        if (snapshot.usageMode == LocalUsageMode.CHAT) {
-            return chat.queue.startNextIfIdle()
+    internal suspend fun startNextIfIdle(): Job? = startNextIfIdle { true }
+
+    internal suspend fun startNextIfIdle(canStart: () -> Boolean): Job? {
+        val sessionId = runtimeStateStore.currentSessionId
+        return LocalWorkResumeAdmission.check(modelGateway::hasCredential) { admission ->
+            startChecked(sessionId, canStart, admission)
         }
+    }
+
+    private fun startChecked(
+        sessionId: String,
+        canStart: () -> Boolean,
+        admission: LocalWorkResumeAdmission,
+    ): Job? {
+        val handle = runtimeStateStore.foregroundRunHandle
         return synchronized(handle.lock) {
-            val sessionId = runtimeStateStore.currentSessionId
+            if (!canStart() || runtimeStateStore.currentSessionId != sessionId ||
+                handle.recoveryBlockedReason != null || handle.cancellationRequested
+            ) return@synchronized null
+            val snapshot = runtimeStateStore.state.value
+            if (snapshot.sessionId != sessionId || snapshot.usageMode != LocalUsageMode.WORK ||
+                snapshot.loading || snapshot.sessions.any { it.id == sessionId && it.isArchivedRecord() }
+            ) return@synchronized null
             if (
                 !LocalRuntimeOwnershipPolicy.allowVisibleQueuedTurn(
                     sessionTransitioning = runtimeStateStore.sessionTransitioning,
@@ -46,7 +62,7 @@ internal class LocalForegroundTurnWakeCoordinator @Inject constructor(
                 sessionId,
                 LocalSessionRuntimeKind.FOREGROUND,
             ) ?: return@synchronized null
-            handoffForegroundSessionLease(lease) { work.turnStarter.startNextResumed(lease) }
+            handoffForegroundSessionLease(lease) { work.turnStarter.startNextResumed(lease, admission) }
         }
     }
 }

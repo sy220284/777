@@ -43,17 +43,18 @@ data class AppLogExport(
     val pendingRows: Int = 0,
     val overflowRows: Long = 0,
     val writeFailure: String? = null,
-    val truncated: Boolean = false,
     val emergencyRows: Int = 0,
     val emergencyFailure: String? = null,
+    val omittedRows: Int = 0,
 ) {
+    val truncated: Boolean get() = omittedRows > 0
     val integrity: String get() = buildList {
         if (malformedRows > 0) add("损坏行=$malformedRows")
         readFailure?.let { add("读取失败=$it") }
-        if (pendingRows > 0) add("待写入=$pendingRows（已包含在报告中）")
+        if (pendingRows > 0) add("待写入=$pendingRows（已纳入导出筛选）")
         if (overflowRows > 0) add("拥塞丢弃=$overflowRows")
         writeFailure?.let { add("写入失败=$it") }
-        if (truncated) add("超过近期导出容量，已截取最新记录")
+        if (truncated) add("超过近期导出容量，省略=${omittedRows}条")
         if (emergencyRows > 0) add("崩溃现场待恢复=$emergencyRows")
         emergencyFailure?.let { add("崩溃现场读取失败=$it") }
     }.let { if (it.isEmpty()) "正常" else it.joinToString("；") }
@@ -261,33 +262,56 @@ object AppLog {
 
     /** Snapshot disk + pending + in-flight rows under one disk lock; no queue-drain wait. */
     fun exportForDiagnostics(): AppLogExport = synchronized(persistenceLock) {
-        val persisted = readPersistedUnsafe()
         val emergency = synchronized(emergencyLock) { persistentFile?.let(::readEmergency) ?: EmergencyRead() }
         val pending = pendingWrites.snapshot()
         val currentPending = pending.outstanding.filter { it.generation == persistenceGeneration.get() }
-        val merged = deduplicateDiagnosticEntries(
-            persisted.entries + emergency.entries + currentPending.map { it.entry } + snapshot(),
-        ).sortedWith(compareBy(AppLogEntry::timestampMillis, { it.eventId.orEmpty() }))
-        val roots = LinkedHashMap<String, AppLogEntry>()
-        merged.forEach { entry ->
-            if (entry.isDiagnosticFailure() && roots.size < MAX_ROOT_CAUSE_ANCHORS) {
-                roots.putIfAbsent(rootCauseKey(entry), entry)
-            }
-        }
-        val retained = deduplicateDiagnosticEntries(
-            roots.values.toList() + merged.takeLast(MAX_EXPORT_ENTRIES - roots.size),
-        ).sortedWith(compareBy(AppLogEntry::timestampMillis, { it.eventId.orEmpty() }))
-        AppLogExport(
-            entries = retained,
-            malformedRows = persisted.malformedRows,
-            readFailure = persisted.failure,
+        exportLogRows(
+            persistentFile, emergency.entries + currentPending.map { it.entry } + snapshot(),
+        ).copy(
             pendingRows = currentPending.size,
             overflowRows = pending.overflow,
             writeFailure = pending.writeError,
-            truncated = persisted.truncated || merged.size > MAX_EXPORT_ENTRIES,
             emergencyRows = emergency.entries.size,
             emergencyFailure = emergency.failure ?: if (emergency.malformedRows > 0) "损坏行=${emergency.malformedRows}" else null,
         )
+    }
+
+    /** Count every distinct identity, including records older than the on-disk tail. */
+    internal fun exportLogRows(file: File?, extra: List<AppLogEntry>): AppLogExport {
+        val seen = HashSet<Any>()
+        val candidates = ArrayList<AppLogEntry>(MAX_EXPORT_ENTRIES)
+        fun accept(entry: AppLogEntry) {
+            if (!seen.add(entry.diagnosticIdentity())) return
+            candidates.add(entry)
+            // Bound decoded payloads independently of the journal length. Additional records
+            // cannot make a discarded row a first failure or move it into the newest tail.
+            if (candidates.size == 2 * MAX_EXPORT_ENTRIES) {
+                val retained = selectForExport(candidates)
+                candidates.clear()
+                candidates.addAll(retained)
+            }
+        }
+        val persisted = readPersistedUnsafe(file, ::accept)
+        extra.forEach(::accept)
+        val entries = selectForExport(candidates)
+        return AppLogExport(
+            entries = entries,
+            malformedRows = persisted.malformedRows,
+            readFailure = persisted.failure,
+            omittedRows = seen.size - entries.size,
+        )
+    }
+
+    private fun selectForExport(unique: List<AppLogEntry>): List<AppLogEntry> {
+        val sorted = unique.sortedWith(compareBy(AppLogEntry::timestampMillis, { it.eventId.orEmpty() }))
+        if (sorted.size <= MAX_EXPORT_ENTRIES) return sorted
+        val selected = sorted.asSequence().filter(AppLogEntry::isDiagnosticFailure)
+            .distinctBy(::rootCauseKey).take(MAX_ROOT_CAUSE_ANCHORS).toHashSet()
+        for (entry in sorted.asReversed()) {
+            if (selected.size == MAX_EXPORT_ENTRIES) break
+            selected.add(entry)
+        }
+        return sorted.filter { it in selected }
     }
 
     fun exportSnapshot(): List<AppLogEntry> = exportForDiagnostics().entries
@@ -414,14 +438,15 @@ object AppLog {
         val entries: List<AppLogEntry>,
         val malformedRows: Int,
         val failure: String?,
-        val truncated: Boolean,
     )
 
-    private fun readPersistedUnsafe(): PersistedRead {
-        val file = persistentFile ?: return PersistedRead(emptyList(), 0, null, false)
+    private fun readPersistedUnsafe(
+        source: File? = persistentFile,
+        exportRow: ((AppLogEntry) -> Unit)? = null,
+    ): PersistedRead {
+        val file = source ?: return PersistedRead(emptyList(), 0, null)
         val tail = ArrayDeque<AppLogEntry>(MAX_EXPORT_ENTRIES)
         val anchors = LinkedHashMap<String, AppLogEntry>()
-        var totalRows = 0
         var malformed = 0
         var failure: String? = null
         try {
@@ -431,8 +456,10 @@ object AppLog {
                         val entry = decodeEntry(line)
                         if (entry == null) {
                             malformed++
+                        } else if (exportRow != null) {
+                            exportRow(entry)
                         } else {
-                            totalRows++
+                            // Crash recovery keeps its original bounded disk-only read.
                             if (entry.isDiagnosticFailure() && anchors.size < MAX_ROOT_CAUSE_ANCHORS) {
                                 anchors.putIfAbsent(rootCauseKey(entry), entry)
                             }
@@ -447,7 +474,7 @@ object AppLog {
         }
         return PersistedRead(
             deduplicateDiagnosticEntries(anchors.values.toList() + tail.toList()),
-            malformed, failure, totalRows > MAX_EXPORT_ENTRIES,
+            malformed, failure,
         )
     }
 
@@ -497,8 +524,10 @@ object AppLog {
 }
 
 /** New records have stable IDs; older 6/10/11-column records use structural identity. */
+private fun AppLogEntry.diagnosticIdentity(): Any = eventId ?: this
+
 internal fun deduplicateDiagnosticEntries(entries: List<AppLogEntry>): List<AppLogEntry> =
-    entries.distinctBy { it.eventId ?: it.copy(eventId = null) }
+    entries.distinctBy(AppLogEntry::diagnosticIdentity)
 
 /** A warning with an explicit failure marker is still a real diagnostic failure. */
 internal fun AppLogEntry.isDiagnosticFailure(): Boolean {

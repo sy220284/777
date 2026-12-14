@@ -5,7 +5,7 @@
 ## 777
 
 ```text
-App baseline: `.github/release-version`（构建与发行读取该文件；本文不复制固定版本号）
+Version fallback: .github/release-version（本地构建和发行流程的兜底值，不是最新已发布版本号）
 minSdk: 36
 targetSdk: 36
 compileSdk: 37
@@ -22,7 +22,7 @@ AGP: 9.4.0
 
 安装前在系统「关于手机」中检查 Android 版本。已连接 ADB 的设备可用 `adb shell getprop ro.product.cpu.abilist` 检查是否包含 `arm64-v8a`。官方发布流程验证最低系统版本、签名、APK ABI 和内置 Node.js、Python、Git 运行时 ABI。
 
-## 本机模式
+## 本机运行环境
 
 本机 Harness 运行在 Android 应用进程内。
 
@@ -35,7 +35,7 @@ arm64-v8a
 模拟器 / x86_64 构建：
 
 ```sh
-DSH_RUNTIME_ABIS=x86_64 ./gradlew :app:assembleDebug
+DSH_RUNTIME_ABIS=x86_64 bash tools/dev/ai-toolchain.sh gradle :app:assembleDebug
 ```
 
 当前 APK 内工具运行环境包括：
@@ -86,7 +86,7 @@ Android 本机模式目标是语义等价，不要求复制桌面宿主的物理
 
 ## 验证
 
-兼容性放行依赖：
+以下是兼容性验收目标，不是每个 PR 已执行的结果：
 
 - 官方 fixture provenance。
 - `reference-validation`。
@@ -95,7 +95,7 @@ Android 本机模式目标是语义等价，不要求复制桌面宿主的物理
 - optimized APK 安装 / 启动。
 - 当前 main + PR head 的最终组合 CI。
 
-详见 [VALIDATION.md](VALIDATION.md)。
+[Android 能力契约工作流](../.github/workflows/android-capability-contract.yml)按变更路径触发。JVM 测试、x86_64 调试 APK 与测试 APK 构建、模拟器运行分别记录；界面、扩展和迁移任务还受检查计划控制。不能把跳过写成通过，也不能从模拟器结果推断发布 APK 或真实设备已经验收。详见 [VALIDATION.md](VALIDATION.md)。
 
 ## MCP Schema 兼容
 

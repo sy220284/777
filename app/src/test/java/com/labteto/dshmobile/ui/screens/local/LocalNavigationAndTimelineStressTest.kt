@@ -4,6 +4,7 @@ import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import kotlin.random.Random
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,6 +12,55 @@ import org.junit.Test
 
 /** Cold, long and out-of-order histories; sidebar and feature routes share these entry decisions. */
 class LocalNavigationAndTimelineStressTest {
+    @Test fun failedRestoreDismissesOnlyItsOwnPreviewEvenForRepeatedTapsOnB() = runTest {
+        val first = LocalDrawerSessionRequest("B")
+        val latest = LocalDrawerSessionRequest("B")
+        var pending: LocalDrawerSessionRequest? = latest
+        first.settled.complete(Unit)
+        first.dismissWhenSettled({ pending }) { pending = null }
+        assertEquals(latest, pending)
+        latest.settled.complete(Unit)
+        latest.dismissWhenSettled({ pending }) { pending = null }
+        assertEquals(null, pending)
+    }
+
+    @Test fun currentSessionNotificationRevealsConversationWithoutRebindingItOrTheArchive() {
+        val archived = LocalSessionSummary("old", "archive", 1L, usageMode = LocalUsageMode.CHAT)
+        var archiveId: String? = archived.id
+        var consumed = 0
+        val accepted = acceptLocalSessionNavigation(
+            currentSessionId = "active",
+            targetSessionId = "active",
+            sessions = listOf(archived),
+            onShowCurrent = { archiveId = null },
+            onConsumed = { consumed++ },
+            switchSession = { error("neither the current nor the archived session should be loaded") },
+        )
+        assertTrue(accepted)
+        assertEquals(1, consumed)
+        assertEquals(null, archiveId)
+    }
+
+    @Test fun notificationIsConsumedOnSubmissionEvenWhenRestoreKeepsAVisible() {
+        val sessions = listOf(LocalSessionSummary(id = "B", title = "B", updatedAt = 1L))
+        var requested: String? = "B"
+        val submitted = mutableListOf<String>()
+        repeat(3) {
+            requested?.let { target ->
+                acceptLocalSessionNavigation("A", target, sessions,
+                    onShowCurrent = { error("another session was requested") },
+                    onConsumed = { requested = null },
+                ) {
+                    assertEquals(null, requested)
+                    submitted += it
+                    true
+                }
+            }
+        }
+        assertEquals(listOf("B"), submitted)
+        assertEquals(null, requested)
+    }
+
     private fun legacyOrder(input: List<LocalHarnessMessage>): List<String> {
         val ordered = input.toMutableList()
         val completed = ordered.filter { it.toolDeclaredAt != null }
@@ -70,7 +120,9 @@ class LocalNavigationAndTimelineStressTest {
         var accepted = ""
         repeat(10_000) { n ->
             val id = "session-${n % all.size}"
-            val ok = acceptLocalSessionNavigation("current", id, all) {
+            val ok = acceptLocalSessionNavigation("current", id, all,
+                onShowCurrent = { error("a different session must be loaded") },
+            ) {
                 accepted = it
                 true
             }
@@ -87,7 +139,9 @@ class LocalNavigationAndTimelineStressTest {
             assertEquals(null, back.drawerOriginStack)
         }
         val before = accepted
-        assertFalse(acceptLocalSessionNavigation("current", "deleted", all) {
+        assertFalse(acceptLocalSessionNavigation("current", "deleted", all,
+            onShowCurrent = { error("a missing session must not close the archive") },
+        ) {
             accepted = it
             true
         })

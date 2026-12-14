@@ -41,7 +41,7 @@ class LocalConversationFilesTest {
             val coordinator = LocalConversationFilesCoordinator(
                 workspaceFilesProvider = { error("不应扫描工作区") },
                 workspaceFileAt = { file(it) }, previewWorkspaceFile = { error("不应预览") },
-                eventLogFor = { log }, currentSessionId = { "current" }, currentEventLog = { log })
+                eventLogFor = { log })
             log.append("tool/call", buildJsonObject {
                 put("name", "read"); put("arguments", buildJsonObject { put("path", "旧.md") })
             })
@@ -158,8 +158,6 @@ class LocalConversationFilesTest {
                 workspaceFileAt = workspace::workspaceFileAt,
                 previewWorkspaceFile = workspace::preview,
                 eventLogFor = { log },
-                currentSessionId = { "current" },
-                currentEventLog = { log },
             )
             assertTrue(coordinator.conversationFiles("current").involved.isEmpty())
             workspace.write("任务/待生成资料.md", "内容")

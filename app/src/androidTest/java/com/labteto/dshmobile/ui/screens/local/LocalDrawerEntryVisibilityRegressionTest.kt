@@ -1,6 +1,23 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.labteto.dshmobile.ui.theme.ThemePreference
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,7 +28,6 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.audit.captureUiAudit
@@ -24,13 +40,11 @@ class LocalDrawerEntryVisibilityRegressionTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun workDrawerDisplaysEntriesDirectlyWithoutExtraExpandButton() {
+    fun drawerDisplaysEntriesDirectlyWithoutExtraExpandButton() {
         var openToolsCount = 0
         compose.setContent {
             DshTheme {
                 DrawerQuickActions(
-                    usageMode = LocalUsageMode.WORK,
-                    onOpenGroupChat = {},
                     onOpenPersonaGallery = {},
                     onOpenDiary = {},
                     onTasks = {},
@@ -50,104 +64,39 @@ class LocalDrawerEntryVisibilityRegressionTest {
         compose.onNodeWithText(context.getString(R.string.tools_title)).performClick()
         compose.runOnIdle { assertEquals(1, openToolsCount) }
     }
-    @Test
-    fun chatDrawerHidesProjectManagementAndKeepsChatActions() {
-        compose.setContent {
-            DshTheme {
-                DrawerQuickActions(
-                    usageMode = LocalUsageMode.CHAT,
-                    onOpenGroupChat = {},
-                    onOpenPersonaGallery = {},
-                    onOpenDiary = {},
-                    onTasks = {},
-                    onWorkspaceFiles = {},
-                    onTools = {},
-                )
-            }
-        }
 
-        compose.onNodeWithText("工作项目").assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.persona_gallery_title)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.local_group_chat_title)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.tasks_chat_title)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.chat_diary_title)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.local_run_center)).assertDoesNotExist()
-    }
     @Test
-    fun workSidebarLabelsCallMatchingFeatureActions() {
+    fun oneDrawerKeepsAllFiveFeatureTargetsAtLargeTextWithoutAModeSwitch() {
         val opened = mutableListOf<String>()
         compose.setContent {
-            DshTheme {
-                DrawerQuickActions(
-                    usageMode = LocalUsageMode.WORK,
-                    onOpenGroupChat = {}, onOpenPersonaGallery = {}, onOpenDiary = {},
-                    onTasks = { opened += "tasks" },
-                    onWorkspaceFiles = { opened += "workspace" },
-                    onTools = { opened += "tools" },
-                )
+            DshTheme(textScale = 1.3f) {
+                Box(Modifier.width(248.dp)) {
+                    DrawerQuickActions(
+                        onOpenPersonaGallery = { opened += "gallery" },
+                        onOpenDiary = { opened += "diary" },
+                        onTasks = { opened += "tasks" },
+                        onWorkspaceFiles = { opened += "workspace" },
+                        onTools = { opened += "tools" },
+                    )
+                }
             }
         }
         listOf(
             R.string.chatlist_workspace_files to "workspace",
             R.string.tasks_title to "tasks",
             R.string.tools_title to "tools",
-        ).forEach { (label, action) ->
-            compose.onNodeWithText(context.getString(label)).performClick()
-            compose.runOnIdle { assertEquals(action, opened.last()) }
-        }
-        compose.runOnIdle { assertEquals(3, opened.size) }
-        compose.onNodeWithText(context.getString(R.string.usage_calculation_title)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.minimax_quota_title)).assertDoesNotExist()
-        compose.onNodeWithText("沉浸阅读").assertDoesNotExist()
-    }
-
-    @Test
-    fun chatSidebarLabelsCallMatchingFeatureActions() {
-        val opened = mutableListOf<String>()
-        compose.setContent {
-            DshTheme {
-                DrawerQuickActions(
-                    usageMode = LocalUsageMode.CHAT,
-                    onOpenGroupChat = { opened += "group" },
-                    onOpenPersonaGallery = { opened += "gallery" },
-                    onOpenDiary = { opened += "diary" },
-                    onTasks = { opened += "chat_tasks" },
-                    onWorkspaceFiles = {}, onTools = {},
-                )
-            }
-        }
-        listOf(
             R.string.persona_gallery_title to "gallery",
-            R.string.local_group_chat_title to "group",
-            R.string.tasks_chat_title to "chat_tasks",
             R.string.chat_diary_title to "diary",
         ).forEach { (label, action) ->
-            compose.onNodeWithText(context.getString(label)).performClick()
+            compose.onNodeWithText(context.getString(label)).assertIsDisplayed().performClick()
             compose.runOnIdle { assertEquals(action, opened.last()) }
         }
-        compose.runOnIdle { assertEquals(4, opened.size) }
-        compose.onNodeWithText("沉浸阅读").assertDoesNotExist()
-    }
-
-    @Test
-    fun modelUsageEntriesStayOutsideChatAndWorkQuickActions() {
-        val mode = androidx.compose.runtime.mutableStateOf(LocalUsageMode.WORK)
-        compose.setContent {
-            DshTheme {
-                DrawerQuickActions(
-                    usageMode = mode.value,
-                    onOpenGroupChat = {}, onOpenPersonaGallery = {}, onOpenDiary = {},
-                    onTasks = {}, onWorkspaceFiles = {}, onTools = {},
-                )
-            }
+        compose.runOnIdle { assertEquals(5, opened.size) }
+        listOf("聊天模式", "工作模式", "群聊", "沉浸阅读").forEach {
+            compose.onNodeWithText(it).assertDoesNotExist()
         }
-        val usage = context.getString(R.string.usage_calculation_title)
-        val quota = context.getString(R.string.minimax_quota_title)
-        compose.onNodeWithText(usage).assertDoesNotExist()
-        compose.onNodeWithText(quota).assertDoesNotExist()
-        compose.runOnIdle { mode.value = LocalUsageMode.CHAT }
-        compose.onNodeWithText(usage).assertDoesNotExist()
-        compose.onNodeWithText(quota).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.usage_calculation_title)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.minimax_quota_title)).assertDoesNotExist()
     }
 
     @Test
@@ -157,7 +106,6 @@ class LocalDrawerEntryVisibilityRegressionTest {
             id = "swipe-regression",
             title = title,
             updatedAt = 10L,
-            usageMode = LocalUsageMode.WORK,
         )
         var deleteRequests = 0
         compose.setContent {
@@ -165,7 +113,6 @@ class LocalDrawerEntryVisibilityRegressionTest {
                 LocalSessionDrawerRow(
                     session = session,
                     displayTitle = title,
-                    galleryEntry = null,
                     current = true,
                     pinned = false,
                     running = false,
@@ -204,7 +151,6 @@ class LocalDrawerEntryVisibilityRegressionTest {
                 LocalSessionDrawerRow(
                     session = LocalSessionSummary(id = "touch-menu", title = "触点定位会话", updatedAt = 1L),
                     displayTitle = "触点定位会话",
-                    galleryEntry = null,
                     current = false,
                     pinned = false,
                     running = false,
@@ -225,4 +171,114 @@ class LocalDrawerEntryVisibilityRegressionTest {
         compose.runOnIdle { assertEquals(1, renamed) }
     }
 
+
+    @Composable
+    private fun HeaderFixture(wide: Boolean, content: @Composable () -> Unit) {
+        val width = if (wide) 430.dp else 224.dp
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scale = minOf(LocalDensity.current.density, constraints.maxWidth / width.value)
+            CompositionLocalProvider(LocalDensity provides Density(
+                density = scale, fontScale = if (wide) 1f else 1.3f,
+            )) {
+                Box(Modifier.width(width).testTag("conversation-header-fixture")) { content() }
+            }
+        }
+    }
+
+    @Test
+    fun narrowHeaderKeepsTitleNewSessionAndSearchReachable() {
+        val title = "沿海列车 · 第七次共同旅程"
+        var created = 0
+        var searched = 0
+        compose.setContent {
+            DshTheme(preference = ThemePreference.MATTE_BLACK) {
+                HeaderFixture(wide = false) {
+                    WorkSurfaceHeader(
+                        sessionTitle = title, statusText = "就绪", onNewSession = { created++ },
+                        sessionPinned = false, onTogglePin = {}, onRenameSession = {},
+                        onDeleteSession = {}, onSearchMessages = { searched++ },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithTag("work-status-summary").assertHasNoClickAction()
+        compose.onNodeWithContentDescription(context.getString(R.string.chatlist_new_session)).performClick()
+        captureUiAudit(compose, "conversation-narrow-dark", "conversation-header-fixture")
+        compose.onNodeWithContentDescription(context.getString(R.string.local_session_actions)).performClick()
+        compose.onNodeWithTag("sy-action:search").performClick()
+        compose.runOnIdle { assertEquals(1, searched); assertEquals(1, created) }
+    }
+
+    @Test
+    fun wideHeaderKeepsExecutionRecordOnTitleAndInActions() {
+        val status = mutableStateOf("等待工具授权")
+        var opened = 0
+        compose.setContent {
+            DshTheme(preference = ThemePreference.LIGHT) {
+                HeaderFixture(wide = true) {
+                    WorkSurfaceHeader(
+                        sessionTitle = "访谈录音 · 归档与校对", statusText = status.value,
+                        onNewSession = {}, sessionPinned = false, onTogglePin = {},
+                        onRenameSession = {}, onDeleteSession = {}, onOpenWorkEvidence = { opened++ },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(status.value, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("work-status-summary").assertIsDisplayed().performClick()
+        compose.runOnIdle { status.value = "任务步骤失败 · 可查看工作记录" }
+        compose.onNodeWithText(status.value, useUnmergedTree = true).assertIsDisplayed()
+        captureUiAudit(compose, "conversation-wide-work-light", "conversation-header-fixture")
+        compose.onNodeWithContentDescription(context.getString(R.string.local_session_actions)).performClick()
+        compose.onNodeWithTag("sy-action:evidence").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(2, opened) }
+    }
+
+    @Test
+    fun archivedRowOpensItsReaderWithoutDisplayingActivity() {
+        val label = context.getString(R.string.local_archived_session_badge)
+        var opened = 0
+        compose.setContent {
+            DshTheme {
+                LocalSessionDrawerRow(
+                    session = LocalSessionSummary("archived", "历史记录", 1L),
+                    displayTitle = "历史记录", current = true, pinned = false, archived = true,
+                    running = true, selected = false, selectionOpen = false,
+                    onClick = { opened++ }, onSelectMultiple = {}, onRename = {},
+                    onTogglePinned = {}, onDelete = {},
+                )
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.local_drawer_running)).assertDoesNotExist()
+        compose.onNodeWithText(label).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test
+    fun currentRowDoesNotReportACancelledRunAsSuccessful() {
+        val running = mutableStateOf(true)
+        val title = "整理访谈录音并核查需要跟进的跨团队事项"
+        var opened = 0
+        compose.setContent {
+            DshTheme(preference = ThemePreference.LIGHT, textScale = 1.3f) {
+                Box(Modifier.width(246.dp).testTag("history-focus")) {
+                    LocalSessionDrawerRow(
+                        session = LocalSessionSummary("work", title, 1L),
+                        displayTitle = title, current = true, pinned = true,
+                        running = running.value, selected = false, selectionOpen = false,
+                        onClick = { opened++ }, onSelectMultiple = {}, onRename = {},
+                        onTogglePinned = {}, onDelete = {},
+                    )
+                }
+            }
+        }
+        val live = context.getString(R.string.local_drawer_running)
+        compose.onNodeWithText(title).assertIsSelected().performClick()
+        compose.onNodeWithText(live, useUnmergedTree = true).assertIsDisplayed()
+        captureUiAudit(compose, "conversation-drawer-running", "history-focus")
+        compose.runOnIdle { assertEquals(1, opened); running.value = false }
+        compose.onNodeWithText(live).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.sy_v5_session_current)).assertIsDisplayed()
+    }
 }

@@ -544,6 +544,14 @@ class PersonaTransferDocumentsTest {
         assertFalse(result.exceptionOrNull()?.message.isNullOrBlank())
     }
 
+    // Codec/store tests exercise the transaction primitives without a production diary.
+    private fun ChatPersonaGalleryStore.importPersonaDocument(
+        bytes: ByteArray,
+        fileName: String? = null,
+        mimeType: String? = null,
+    ): PersonaGalleryEntry =
+        commitPersonaDocumentImport(preparePersonaDocumentImport(bytes, fileName, mimeType))
+
     private fun sampleDiaryEntries(): List<ChatDiaryEntry> = listOf(
         ChatDiaryEntry(
             id = "diary-1",

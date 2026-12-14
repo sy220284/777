@@ -17,6 +17,12 @@ import kotlinx.serialization.json.intOrNull
 internal const val LOCAL_AGENT_INBOX_EVENT_TYPE = "agent/inbox/spliced"
 internal const val LOCAL_QUEUED_USER_TIMELINE_ACTION = "queued-user-timeline"
 
+/** Full timeline replacements. Per-message deltas must be decoded and applied before this check. */
+internal fun LocalSessionEventLog.Event.isActiveTranscriptBoundary(): Boolean =
+    type == "chat/active-transcript" || type == "work/active-transcript" ||
+        (type == LOCAL_AGENT_INBOX_EVENT_TYPE && "transcript_delta" !in data &&
+            (data["action"] as? JsonPrimitive)?.contentOrNull == LOCAL_QUEUED_USER_TIMELINE_ACTION)
+
 /** Shared durable event contract for visible Chat checkpoints (never model history). */
 internal const val CHAT_STREAM_CHECKPOINT_EVENT = "chat/stream-checkpoint"
 
@@ -26,6 +32,7 @@ internal fun chatReasoningTranscriptId(assistantId: String): String = "reasoning
 internal data class LocalSessionTranscriptProjection(
     val messages: List<LocalHarnessMessage>,
     val projectedThroughSequence: Long,
+    val index: LocalTranscriptRuntimeIndex? = null,
 )
 
 internal fun transcriptProjectionReplayCursor(
@@ -207,7 +214,21 @@ internal fun projectSessionTranscriptTail(
     events: List<LocalSessionEventLog.Event>,
     sequenceExclusive: Long,
     maxMessages: Int? = null,
+): LocalSessionTranscriptProjection = projectOrderedSessionTranscriptTail(
+    snapshotMessages, events.asSequence().filter { it.sequence > sequenceExclusive }.sortedBy { it.sequence },
+    sequenceExclusive, maxMessages, strict = false,
+)
+
+/** Maintain the same identity set across every page, including full timeline rewrites. */
+internal fun projectOrderedSessionTranscriptTail(
+    snapshotMessages: List<LocalHarnessMessage>,
+    events: Sequence<LocalSessionEventLog.Event>,
+    sequenceExclusive: Long,
+    maxMessages: Int? = null,
+    strict: Boolean = true,
+    baseIndex: LocalTranscriptRuntimeIndex? = null,
 ): LocalSessionTranscriptProjection {
+    var index = baseIndex
     val messages = snapshotMessages
         .let { source -> maxMessages?.let(source::takeLast) ?: source }
         .toMutableList()
@@ -215,83 +236,73 @@ internal fun projectSessionTranscriptTail(
     var projectedThrough = sequenceExclusive
     var undecodableTranscript = false
 
-    events
-        .asSequence()
-        .filter { event -> event.sequence > sequenceExclusive }
-        .sortedBy { event -> event.sequence }
-        .forEach { event ->
-            // An unreadable transcript cannot be marked as durably projected.
-            if (undecodableTranscript) return@forEach
-            val delta = decodeQueuedUserTranscriptDelta(event)
-            if (delta != null) {
-                // The durable Event contains a single change, not a duplicate of the whole
-                // conversation. Historical rows stay in their original order.
-                val position = messages.indexOfFirst { it.id == delta.messageId }
-                if (position >= 0) {
-                    if (delta.replacement == null) {
-                        messages.removeAt(position)
-                        knownIds.remove(delta.messageId)
-                    } else {
-                        messages[position] = delta.replacement
-                    }
-                }
-                projectedThrough = maxOf(projectedThrough, event.sequence)
-                return@forEach
-            }
-            if (event.type == "chat/active-transcript" || event.type == "work/active-transcript" ||
-                (event.type == LOCAL_AGENT_INBOX_EVENT_TYPE &&
-                    (event.data["action"] as? JsonPrimitive)?.contentOrNull == LOCAL_QUEUED_USER_TIMELINE_ACTION)
-            ) {
-                val decoded = decodeTranscriptMessages(event.data)
-                if (decoded == null) {
-                    AppLog.warn("TranscriptRestore",
-                        "failure=true operation=replay_active_transcript event_type=${event.type} " +
-                            "event_seq=${event.sequence} cause_type=InvalidTranscript")
-                    undecodableTranscript = true
-                    return@forEach
-                }
-                if (decoded != null) {
-                    messages.clear()
-                    messages += maxMessages?.let(decoded::takeLast) ?: decoded
-                    knownIds.clear()
-                    knownIds += decoded.map(LocalHarnessMessage::id)
-                }
-                projectedThrough = maxOf(projectedThrough, event.sequence)
-                return@forEach
-            }
-            val decoded = decodeTranscriptMessages(event.data)
-            if (decoded == null && event.data.containsKey("transcript")) {
-                AppLog.warn("TranscriptRestore",
-                    "failure=true operation=replay_transcript_event event_type=${event.type.take(64)} " +
-                        "event_seq=${event.sequence} cause_type=InvalidTranscript")
-                undecodableTranscript = true
-                return@forEach
-            }
-            if (event.type == "assistant/message") {
-                val replacedId = (event.data["replaces"] as? JsonPrimitive)?.contentOrNull
-                if (replacedId != null) {
-                    val replacedThinkingId = chatReasoningTranscriptId(replacedId)
-                    messages.removeAll { it.id == replacedId || it.id == replacedThinkingId }
-                    knownIds.remove(replacedId)
-                    knownIds.remove(replacedThinkingId)
-                }
-            }
-            if (decoded != null) {
-                decoded.forEach { message ->
-                    if (knownIds.add(message.id)) messages += message
-                }
-                maxMessages?.let { limit ->
-                    while (messages.size > limit) {
-                        knownIds.remove(messages.removeAt(0).id)
-                    }
+    events.forEach { event ->
+        // An unreadable transcript cannot be marked as durably projected.
+        if (undecodableTranscript) return@forEach
+        val delta = decodeQueuedUserTranscriptDelta(event)
+        if (delta != null) {
+            if (index != null) index = queuedTranscriptIndex(event)
+            // The durable Event contains a single change, not a duplicate of the whole
+            // conversation. Historical rows stay in their original order.
+            val position = messages.indexOfFirst { it.id == delta.messageId }
+            if (position >= 0) {
+                if (delta.replacement == null) {
+                    messages.removeAt(position)
+                    knownIds.remove(delta.messageId)
+                } else {
+                    messages[position] = delta.replacement
                 }
             }
             projectedThrough = maxOf(projectedThrough, event.sequence)
+            return@forEach
         }
+        val boundary = event.isActiveTranscriptBoundary()
+        if (strict && ("transcript" in event.data || boundary)) {
+            check(event.data["transcript"] is JsonArray) { "对话记录格式无效，已停止恢复并保留原记录" }
+        }
+        val decoded = decodeTranscriptMessages(event.data)
+        if (decoded == null) {
+            check(!strict) { "对话记录无法读取，已停止恢复并保留原记录" }
+            AppLog.warn("TranscriptRestore",
+                "failure=true operation=replay_transcript_event event_type=${event.type.take(64)} " +
+                    "event_seq=${event.sequence} cause_type=InvalidTranscript")
+            undecodableTranscript = true
+            return@forEach
+        }
+        // The index consumes the full decoded change, before trimming the visible runtime window.
+        index = index?.let { projectDecodedTranscriptIndex(it, event, decoded) }
+        if (boundary) {
+            messages.clear()
+            messages += maxMessages?.let(decoded::takeLast) ?: decoded
+            knownIds.clear()
+            decoded.mapTo(knownIds, LocalHarnessMessage::id)
+            projectedThrough = event.sequence
+            return@forEach
+        }
+        if (event.type == "assistant/message") {
+            val replacedId = (event.data["replaces"] as? JsonPrimitive)?.contentOrNull
+            if (replacedId != null) {
+                val replacedThinkingId = chatReasoningTranscriptId(replacedId)
+                messages.removeAll { it.id == replacedId || it.id == replacedThinkingId }
+                knownIds.remove(replacedId)
+                knownIds.remove(replacedThinkingId)
+            }
+        }
+        decoded.forEach { message ->
+            if (knownIds.add(message.id)) messages += message
+        }
+        maxMessages?.let { limit ->
+            while (messages.size > limit) {
+                knownIds.remove(messages.removeAt(0).id)
+            }
+        }
+        projectedThrough = maxOf(projectedThrough, event.sequence)
+    }
 
     return LocalSessionTranscriptProjection(
         messages = messages,
         projectedThroughSequence = projectedThrough,
+        index = index,
     )
 }
 

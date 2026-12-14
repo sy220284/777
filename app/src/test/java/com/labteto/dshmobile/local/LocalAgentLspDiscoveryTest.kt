@@ -2,7 +2,7 @@ package com.labteto.dshmobile.local
 
 import com.labteto.dshmobile.harness.plugin.HarnessContext
 import com.labteto.dshmobile.interop.lsp.LspPlugin
-import com.labteto.dshmobile.local.agent.localAgentRunPolicy
+import com.labteto.dshmobile.local.agent.LocalForegroundAction
 import com.labteto.dshmobile.local.model.LocalModelState
 import com.labteto.dshmobile.local.model.LocalToolCall
 import com.labteto.dshmobile.local.tools.LocalToolSchemaProjection
@@ -59,7 +59,7 @@ class LocalAgentLspDiscoveryTest {
                 requestApproval = { _, _, _ -> true },
             )
             val projection = LocalToolSchemaProjection(ctx.tools, coordinator)
-            assertEquals(listOf("tool_search", "tool_call"), projection.names(projection.modelSchemas(localAgentRunPolicy(LocalUsageMode.WORK))))
+            assertEquals(listOf("tool_search", "tool_call"), projection.names(projection.modelSchemas(LocalForegroundAction.TASK.policy)))
             val args = kotlinx.serialization.json.buildJsonObject {
                 put("name", "lsp_status")
                 put("arguments", kotlinx.serialization.json.buildJsonObject {})
