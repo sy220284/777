@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -48,8 +49,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import com.shenyan.designsystem.components.SyMaterialTier
 import com.shenyan.designsystem.components.syMaterialColor
-import com.shenyan.designsystem.foundation.LocalSySceneBackdrop
-import androidx.compose.ui.graphics.compositeOver
+import com.shenyan.designsystem.components.LocalSyLiveGlassBacking
+import com.shenyan.designsystem.foundation.LocalSyColors
 import com.labteto.dshmobile.ui.shenyan.SyDimensions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -109,6 +110,22 @@ internal fun DrawerAdaptiveIconButton(
     )
 }
 
+/** The floating sheet refracts the aligned wallpaper, not the conversation's glyphs and buttons. */
+@Composable
+internal fun DrawerReadingSurface(docked: Boolean, content: @Composable () -> Unit) {
+    val backing = if (docked) LocalSyLiveGlassBacking.current else null
+    // Cover the whole panel, including empty space, before the scene gets its first measured viewport.
+    val base = if (docked) Modifier else Modifier.background(LocalSyColors.current.surfaceSolid)
+    CompositionLocalProvider(LocalSyLiveGlassBacking provides backing) {
+        SyMaterialSurface(
+            modifier = Modifier.fillMaxHeight().then(base).testTag("sy-global-glass-drawer"),
+            tier = SyMaterialTier.L4_OVERLAY,
+            shape = androidx.compose.ui.graphics.RectangleShape,
+            content = content,
+        )
+    }
+}
+
 @Composable
 internal fun LocalSessionDrawer(
     currentSessionId: String,
@@ -143,7 +160,7 @@ internal fun LocalSessionDrawer(
     onSettings: () -> Unit,
     globalSearchOpenRequest: Int = 0,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalSyColors.current
     val sy = LocalSyPalette.current
     // The entire drawer is one adaptive optical layer; nested rows inherit its depth.
     val expandLabel = stringResource(R.string.sy_v5_nav_expand)
@@ -346,12 +363,7 @@ internal fun LocalSessionDrawer(
             else LocalConfiguration.current.screenWidthDp.dp * SyHostMetrics.drawerWidthFraction
         ),
     ) {
-        // The glass panel samples the shared scene for either palette and every wallpaper.
-        SyMaterialSurface(
-            modifier = Modifier.fillMaxHeight().testTag("sy-global-glass-drawer"),
-            tier = SyMaterialTier.L4_OVERLAY,
-            shape = androidx.compose.ui.graphics.RectangleShape,
-        ) {
+        DrawerReadingSurface(docked) {
         Column(
             Modifier.fillMaxHeight().safeDrawingPadding()
         ) {

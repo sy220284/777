@@ -2,6 +2,9 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -47,7 +50,9 @@ class LocalWorkEvidenceSheetTest {
         }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         compose.onNodeWithContentDescription(context.getString(R.string.local_session_actions)).performClick()
-        compose.onNodeWithTag("menu-item:" + context.getString(R.string.local_session_documents)).performClick()
+        compose.onNodeWithTag("sy-action:documents")
+            .assertTextContains(context.getString(R.string.local_session_documents))
+            .assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, opened) }
     }
 
@@ -305,7 +310,9 @@ class LocalWorkEvidenceSheetTest {
         }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         compose.onNodeWithContentDescription(context.getString(R.string.local_session_actions)).performClick()
-        compose.onNodeWithTag("menu-item:" + context.getString(R.string.work_evidence_title)).performClick()
+        compose.onNodeWithTag("sy-action:evidence")
+            .assertTextContains(context.getString(R.string.work_evidence_title))
+            .assertIsDisplayed().assertIsEnabled().performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("work_evidence_records").fetchSemanticsNodes().isNotEmpty()
         }

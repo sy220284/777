@@ -31,6 +31,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.theme.ThemePreference
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import org.junit.Assert.assertTrue
@@ -72,6 +73,7 @@ class PluginInventoryBrowserRegressionTest {
         val address = mutableStateOf("https://example.invalid/original")
         val target = mutableStateOf("https://example.invalid/original")
         val calls = mutableListOf<String>()
+        val permissions = mutableListOf<Pair<String, () -> Unit>>()
         compose.setContent {
             DshTheme {
                 McpCredentialButton(
@@ -80,23 +82,52 @@ class PluginInventoryBrowserRegressionTest {
                         id = service.value, transport = "http", target = target.value, tools = emptyList(),
                     ))),
                     permissionPending = false,
-                    withNetworkPermission = { _, granted -> calls += "network"; granted() },
+                    withNetworkPermission = { url, granted -> permissions += url to granted },
                     onRevoke = { id, _ -> calls += id }, onClear = { calls += it },
                 )
             }
         }
-        fun replaceTarget(change: () -> Unit) {
+        fun replaceTarget(field: MutableState<String>, replacement: String) {
+            val original = field.value
             compose.onNodeWithText("撤销授权").performClick()
-            val stale = compose.onNodeWithText("确认撤销").fetchSemanticsNode()
-                .config[SemanticsActions.OnClick].action!!
-            compose.runOnIdle { change() }
+            compose.onNodeWithText("确认撤销").assertIsDisplayed()
+            compose.runOnIdle { field.value = replacement }
             compose.onNodeWithText("确认撤销").assertDoesNotExist()
-            compose.runOnIdle { stale() }
+            compose.runOnIdle {
+                assertTrue(permissions.isEmpty())
+                assertTrue(calls.isEmpty())
+                field.value = original
+            }
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+
+            // Confirm while attached. Only the permission reply can outlive its original target.
+            compose.onNodeWithText("撤销授权").performClick()
+            compose.onNodeWithText("确认撤销").performClick()
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+            val grant = compose.runOnIdle {
+                assertTrue(calls.isEmpty())
+                assertEquals(listOf(address.value), permissions.map { it.first })
+                val reply = permissions.single().second
+                permissions.clear()
+                field.value = replacement
+                reply
+            }
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+            compose.runOnIdle {
+                grant()
+                assertTrue(calls.isEmpty())
+                field.value = original
+            }
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+            compose.runOnIdle {
+                grant()
+                assertTrue(permissions.isEmpty())
+                assertTrue(calls.isEmpty())
+            }
         }
-        replaceTarget { address.value = "https://example.invalid/changed" }
-        replaceTarget { target.value = "https://example.invalid/reconnected" }
-        replaceTarget { service.value = "service-02" }
-        compose.runOnIdle { assertTrue(calls.isEmpty()) }
+        replaceTarget(address, "https://example.invalid/changed")
+        replaceTarget(target, "https://example.invalid/reconnected")
+        replaceTarget(service, "service-02")
     }
 
     @Test fun mcpCredentialConfirmationCommitsEachActionOnce() {

@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -19,6 +20,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.components.SyEntryIcons
@@ -55,15 +58,45 @@ class SettingsRowIconVisualTest {
         val label = compose.onNodeWithText(title, useUnmergedTree = true)
         val value = compose.onNodeWithText(status, useUnmergedTree = true)
         assertTrue(value.fetchSemanticsNode().boundsInRoot.top >= label.fetchSemanticsNode().boundsInRoot.bottom)
-        listOf(label, value).forEach { node ->
-            val layouts = mutableListOf<TextLayoutResult>()
-            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            assertFalse(layouts.single().hasVisualOverflow)
-        }
+        assertTextFits(label, title, scale)
+        assertTextFits(value, status, scale)
         compose.onNodeWithText(title)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assertHeightIsAtLeast(56.dp).performClick()
         compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    private fun assertTextFits(node: SemanticsNodeInteraction, expected: String, scale: Float) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val reported = layouts.single()
+        val input = reported.layoutInput
+        val visible = node.fetchSemanticsNode().boundsInRoot
+        val size = reported.size
+        val detail = "$expected at $scale×, node=$size, visible=$visible"
+        assertEquals(detail, expected, input.text.text)
+        assertEquals(detail, size.width.toFloat(), visible.width, 0f)
+        assertEquals(detail, size.height.toFloat(), visible.height, 0f)
+        assertFalse(detail, reported.didOverflowHeight)
+
+        // Plain Text semantics can rebuild the paragraph at the whole column's maximum
+        // width even when the label wraps its content. Use only the actual node's pixels.
+        val measured = compose.runOnIdle {
+            TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection).measure(
+                text = input.text, style = input.style, placeholders = input.placeholders,
+                maxLines = input.maxLines, softWrap = input.softWrap, overflow = input.overflow,
+                constraints = Constraints(maxWidth = size.width, maxHeight = size.height),
+            )
+        }
+        assertFalse(detail, measured.hasVisualOverflow)
+        assertEquals(detail, reported.lineCount, measured.lineCount)
+        repeat(reported.lineCount) { line ->
+            assertFalse(detail, reported.isLineEllipsized(line))
+            assertFalse(detail, measured.isLineEllipsized(line))
+            assertTrue(detail, reported.getLineLeft(line) >= 0f && reported.getLineRight(line) <= size.width)
+            assertEquals(detail, reported.getLineEnd(line), measured.getLineEnd(line))
+        }
+        assertEquals(detail, expected.length, measured.getLineEnd(measured.lineCount - 1, visibleEnd = true))
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.labteto.dshmobile.ui.screens.local
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -255,8 +254,9 @@ class LocalSessionEntryRegressionTest {
         compose.onNodeWithTag("sy-action:delete").performScrollTo().performClick()
         val prompt = ctx.getString(R.string.local_delete_session_confirm_message)
         compose.onNodeWithText(prompt).assertExists()
-        val stale = checkNotNull(compose.onAllNodesWithText(ctx.getString(R.string.local_delete_session))
-            .onLast().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val stale = compose.captureAttachedClick(
+            compose.onAllNodesWithText(ctx.getString(R.string.local_delete_session)).onLast(),
+        )
         compose.runOnIdle { session.value = "B" }
         compose.onNodeWithText(prompt).assertDoesNotExist()
         compose.runOnIdle { session.value = "A" }

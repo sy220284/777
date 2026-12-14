@@ -155,6 +155,7 @@ JOURNEY_METHODS = {
     "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest": (
         "drawerDisplaysEntriesDirectlyWithoutExtraExpandButton",
         "oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch",
+        "floatingDrawerKeepsConversationPixelsOutOfTheReadingArea",
         "sessionCannotBeDeletedBySwipeButLongPressOffersDelete",
         "longPressSessionOpensFingerAnchoredMenuAndKeepsActionsReachable",
         "narrowHeaderKeepsTitleNewSessionAndSearchReachable",

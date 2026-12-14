@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.foundation.layout.width
@@ -910,11 +909,11 @@ class LocalConversationComposerRegressionTest {
         assertTrue("scope must follow the actions", details.top >= revoke.bottom)
         compose.onNodeWithTag("composer-stop").performClick()
         compose.onNodeWithText("同时取消 3 个待发项", substring = true).assertExists()
-        val stale = checkNotNull(compose.onNodeWithTag("composer-stop-confirm")
-            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val stale = compose.captureAttachedClick(compose.onNodeWithTag("composer-stop-confirm"))
         compose.runOnIdle { frame.value = frame.value.copy(sessionId = "B") }
         compose.onNodeWithTag("composer-stop-confirm").assertDoesNotExist()
         compose.runOnIdle { frame.value = frame.value.copy(sessionId = "A") }
+        compose.onNodeWithTag("composer-stop-confirm").assertDoesNotExist()
         compose.runOnIdle { stale(); assertTrue(stops.isEmpty()) }
         compose.onNodeWithTag("composer-stop").performClick()
         compose.onNodeWithText(context.getString(R.string.common_cancel)).performScrollTo().performClick()
@@ -964,11 +963,11 @@ class LocalConversationComposerRegressionTest {
         compose.onNodeWithTag("composer-execute-team").assertDoesNotExist()
         open()
         compose.onNodeWithText(context.getString(R.string.local_execute_team_hint)).assertExists()
-        val stale = checkNotNull(compose.onNodeWithTag("composer-execute-team")
-            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val stale = compose.captureAttachedClick(compose.onNodeWithTag("composer-execute-team"))
         compose.runOnIdle { draft.value = "改写" }
         compose.onNodeWithTag("composer-execute-team").assertDoesNotExist()
-        compose.runOnIdle { stale(); assertTrue(sent.isEmpty()) }
+        compose.runOnIdle { stale() }
+        compose.runOnIdle { assertTrue(sent.isEmpty()); assertEquals("改写", draft.value) }
         open()
         compose.onNodeWithTag("composer-execute-team").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("", draft.value); draft.value = "下一份" }
