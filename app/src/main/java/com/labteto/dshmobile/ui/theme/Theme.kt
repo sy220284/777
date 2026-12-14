@@ -329,8 +329,14 @@ fun DshTheme(
                 reduceMotion = reducedMotion,
                 reduceTransparency = false,
             ) {
+                val wallpaper = LocalAppBackgroundState.current.hasImage
+                val scene = com.shenyan.designsystem.foundation.LocalSySceneBackdrop.current
+                val reading = remember(controlPalette, wallpaper, scene) {
+                    wallpaperReadingPlan(controlPalette, wallpaper, scene)
+                }
                 CompositionLocalProvider(
-                    com.shenyan.designsystem.foundation.LocalSyColors provides controlPalette,
+                    LocalWallpaperReadingFill provides reading.fill,
+                    com.shenyan.designsystem.foundation.LocalSyColors provides reading.palette,
                 ) {
                     SyThemeProvider(
                         mode = syMode,

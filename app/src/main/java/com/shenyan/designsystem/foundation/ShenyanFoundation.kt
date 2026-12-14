@@ -45,6 +45,8 @@ data class SyColors(
     val danger: Color = Color(0xFFD9705F),
     val selected: Color,
     val overlay: Color,
+    // Local reading column after the wallpaper's global veil and its own backing.
+    val readingBackdrop: Color? = null,
 ) {
     // Decoration and small status text have different contrast requirements.
     // Keep decorative accent fills independent from readable text colours.
@@ -52,7 +54,7 @@ data class SyColors(
     val actionInk: Color get() = onPrimary
     // The same marks appear on a plain page, a card and a selected row. Resolve
     // them once per immutable palette against the least forgiving of those surfaces.
-    private val readingSurface = listOf(canvas, materialL5, selected)
+    private val readingSurface = listOfNotNull(canvas, materialL5, selected, readingBackdrop)
         .minBy { syInkContrastRatio(text, it) }
     val controlInk: Color = syReadableInk(primary, readingSurface, minimumRatio = 3f)
     val linkInk: Color = syReadableInk(lerp(primary, text, .18f), readingSurface)

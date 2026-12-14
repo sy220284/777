@@ -135,6 +135,7 @@ fun SyComposerSurface(
         tier = SyMaterialTier.L2_BAR,
         shape = RoundedCornerShape(SyMetric.radiusCard),
         tint = tint,
+        protectTextEntry = true,
         // Let the canonical renderer draw the directional optical rim.
         shadowElevation = shadowElevation,
     ) {
@@ -159,6 +160,7 @@ fun SyMaterialSurface(
     contentColor: Color = LocalSyColors.current.text,
     tonalElevation: Dp = 0.dp,
     shadowElevation: Dp? = null,
+    protectTextEntry: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val c = LocalSyColors.current
@@ -203,14 +205,14 @@ fun SyMaterialSurface(
     val refract = optics.glass && syShouldRefract(resolved, nested, backdrop != null, interactive = onClick != null)
     // The lens and optional tint modify alpha after resolving the base layer. On a
     // sampled wallpaper protect their final colours too, without sampling live content.
-    val paintedFill = remember(fill, tint, refract, c, scene, region) {
+    val paintedFill = remember(fill, tint, refract, c, scene, region, protectTextEntry) {
         val painted = when {
             refract -> syLiquidTint(fill, tint)
             tint.isSpecified -> tint.copy(alpha = tint.alpha.coerceAtMost(.22f)).compositeOver(fill)
             else -> fill
         }
-        if (painted != fill && scene != null && scene.regionColors.isNotEmpty())
-            scene.protectReadingFill(c, painted, region) else painted
+        if (scene != null && (protectTextEntry || (painted != fill && scene.regionColors.isNotEmpty())))
+            scene.protectReadingFill(c, painted, region, protectTextEntry = protectTextEntry) else painted
     }
     val trackTouch = refract && !reduced && enabled
     var lensPoint by remember { mutableStateOf(Offset.Zero) }
@@ -378,14 +380,12 @@ private fun SyPaintAlignedScene(
             scene.veil?.let { drawRect(it) }
         } else if (scene.glowColors.size >= 3) {
             val extent = max(viewport.width, viewport.height).toFloat()
-            val baselineOpacity = if (scene.dark) 0.10f else 0.38f
-            val opacity = baselineOpacity * (scene.ambientGlow.coerceIn(0f, 1f) * 2f)
             val centers = listOf(.06f to .08f, .98f to .36f, .24f to .92f)
             val radii = listOf(.72f, .65f, .55f)
             scene.glowColors.take(3).forEachIndexed { index, color ->
                 val (x, y) = centers[index]
                 drawRect(Brush.radialGradient(
-                    colors = listOf(color.copy(alpha = color.alpha * opacity * if (index == 2) .45f else 1f), Color.Transparent),
+                    colors = listOf(color.copy(alpha = scene.glowAlpha(index)), Color.Transparent),
                     center = Offset(viewport.width * x - dx, viewport.height * y - dy),
                     radius = extent * radii[index],
                 ))

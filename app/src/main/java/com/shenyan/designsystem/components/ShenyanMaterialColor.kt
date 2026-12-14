@@ -37,18 +37,46 @@ private fun SySceneBackdrop.regionSample(index: Int): Color =
                 (ambientGlow.coerceIn(0f, 1f) * 2f))
     } else canvas
 
+internal fun SySceneBackdrop.glowAlpha(index: Int): Float {
+    val opacity = (if (dark) .10f else .38f) * (ambientGlow.coerceIn(0f, 1f) * 2f)
+    return glowColors[index].alpha * opacity * if (index == 2) .45f else 1f
+}
+
+/** The IME moves the composer across regions. With no picture, include the plain
+ * canvas and the extremes of the three overlapping radial fields instead. */
+private fun SySceneBackdrop.textEntryBackings(): List<Color> {
+    if (regionColors.isNotEmpty()) return regionColors + regionExtremes.flatten()
+    if (image != null) return listOf(Color.Black, Color.White)
+    if (glowColors.size < 3 || ambientGlow <= 0f) return listOf(canvas)
+    var layers = listOf(canvas)
+    repeat(3) { index ->
+        val glow = glowColors[index].copy(alpha = glowAlpha(index))
+        layers = layers + layers.map { glow.compositeOver(it) }
+    }
+    return layers
+}
+
 /** Solve on the actual composited colour, not the opaque tint before the user slider.
  * Search toward the solid reading surface only if one of this region's samples fails.
  */
 internal fun SySceneBackdrop.protectReadingFill(
     colors: SyColors, fill: Color, region: Int, sample: Color = regionSample(region),
+    protectTextEntry: Boolean = false,
 ): Color {
-    if (!adaptiveContrast) return fill
-    val extremes = regionExtremes.getOrNull(region).orEmpty()
+    // Preserve manual glass everywhere else. Only the live input surface gets a
+    // legibility floor after lens and tint; its region moves when the IME opens.
+    if (!adaptiveContrast && !protectTextEntry) return fill
+    val extremes = if (protectTextEntry) textEntryBackings()
+        else regionExtremes.getOrNull(region).orEmpty()
     fun readable(candidate: Color, behind: Color): Boolean {
         val actual = candidate.compositeOver(behind)
-        return syInkContrastRatio(colors.text, actual) >= 4.5f &&
-            syInkContrastRatio(colors.weakestReadingInk, actual) >= 4.5f
+        if (syInkContrastRatio(colors.text, actual) < 4.5f ||
+            syInkContrastRatio(colors.weakestReadingInk, actual) < 4.5f
+        ) return false
+        if (!protectTextEntry) return true
+        val button = colors.primary.copy(alpha = .26f).compositeOver(actual)
+        return syInkContrastRatio(colors.controlInk, actual) >= 3f &&
+            syInkContrastRatio(colors.linkInk, button) >= 3f
     }
     fun safe(candidate: Color) = readable(candidate, sample) && extremes.all { color ->
         readable(candidate, veil?.compositeOver(color) ?: color)
