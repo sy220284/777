@@ -291,36 +291,122 @@ class PageEvidenceTest(unittest.TestCase):
             tour.adb.assert_called_once_with('shell', '-n', 'input', 'keyevent', '4')
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
-    def test_full_synthetic_tour_requires_six_returns_and_publishes_once(self):
+    unified_tag = 'v0.12.0-777.425'
+    unified_commit = '12b17b29d7c38265a1d7b22bb71dc16e5e2220ed'
+    unified_digest = 'd7d5d8b1fc40b1df0c1f990402d19d98a15d49d6804e056b4394c6f76e658b5c'
+
+    def unified_walk(self, out, package, *, version='0.12.0-777.425', lose_tools=False):
+        from contextlib import ExitStack
         from unittest.mock import patch
-        current = 'home'
+        from zipfile import ZipFile
+
+        release = package == self.audit.PACKAGES[0]
+        current = 'intro' if release else 'home'
         routes = ('workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary')
         def adb(*args):
             nonlocal current
             if 'tap' in args:
-                current = 'sidebar' if current == 'home' else routes[(int(args[-1])-30)//50]
+                if current == 'intro':
+                    current = 'home'
+                elif current == 'home':
+                    current = 'sidebar'
+                else:
+                    self.assertEqual(current, 'sidebar')
+                    current = routes[(int(args[-1])-30)//50]
             elif 'keyevent' in args:
-                current = 'home'
+                current = 'sidebar' if release and current != 'sidebar' else 'home'
             elif 'screencap' in args:
                 return self.png()
             elif 'force-stop' not in args:
                 self.fail(args)
             return b''
-        with tempfile.TemporaryDirectory() as tmp, \
-                patch.object(self.audit.Tour, 'install', return_value={'package': self.package}), \
+
+        def frame():
+            if current == 'tools' and lose_tools:
+                return self.frame('tools', 'foreign.launcher')
+            return self.frame(current, package)
+
+        apk = out/'fixture.apk'
+        with ZipFile(apk, 'w') as archive:
+            for runtime in ('git', 'node', 'python'):
+                archive.writestr(f'assets/runtime/{runtime}/arm64-v8a/libraries.tsv', b'fixture')
+        digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+        installed = {'package': package, 'version': version, 'abis': 'arm64-v8a'}
+        with ExitStack() as stack, patch.dict(self.screens, {'intro': ['跳过引导']}), \
+                patch.object(self.audit.Tour, 'install', return_value=installed), \
                 patch.object(self.audit.Tour, 'launch'), patch.object(self.audit.time, 'sleep'), \
-                patch.object(self.audit.Tour, 'tree', side_effect=lambda: self.frame(current)), \
+                patch.object(self.audit.time, 'monotonic', side_effect=range(1000)), \
+                patch.object(self.audit.Tour, 'tree', side_effect=frame), \
                 patch.object(self.audit.Tour, 'adb', side_effect=adb):
+            if release:
+                # Only the fixture APK's digest is substituted. Release anchors must
+                # remain usable if candidate navigation and copy change independently.
+                stack.enter_context(patch.dict(self.audit.UNIFIED_RELEASES,
+                                               {self.unified_tag: (self.unified_commit, digest)}))
+                stack.enter_context(patch.dict(self.audit.STRINGS, {'tools_title': '新版工具'}))
+                stack.enter_context(patch.dict(self.audit.PAGES, {'future': ('future', 'future')}))
+                return self.audit.run(apk, package, out, digest, baseline_tag=self.unified_tag,
+                                      baseline_commit=self.unified_commit)
+            return self.audit.run(apk, package, out)
+
+    def test_full_synthetic_tour_requires_six_returns_and_publishes_once(self):
+        routes = {'workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary'}
+        for package, contract in zip(self.audit.PACKAGES, ('published-unified-v1', 'candidate-unified-v1')):
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                actual = self.unified_walk(out, package)
+                self.assertEqual(actual, json.loads((out/'coverage.json').read_text()))
+                self.assertEqual(actual['contract'], contract)
+                expected = routes | {'home-initial', 'home-work', 'sidebar-work'}
+                if package == self.audit.PACKAGES[0]:
+                    expected.add('first-launch-0')
+                    self.assertEqual(actual['baseline_tag'], self.unified_tag)
+                    self.assertEqual(actual['runtime_manifests']['missing'], [])
+                self.assertEqual(set(actual['captured']), expected)
+                for route in routes:
+                    self.assertEqual(actual['routes'][route]['returned_to'], 'home')
+                    self.assertEqual(actual['routes'][route]['observed'], route)
+                    self.assertEqual((out/(route+'.png')).read_bytes(), self.png())
+
+    def test_unified_release_requires_exact_published_tuple_and_actual_apk(self):
+        from unittest.mock import patch
+        tag, commit, digest = self.unified_tag, self.unified_commit, self.unified_digest
+        package, debug = self.audit.PACKAGES
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.Tour, 'install') as install:
             out = Path(tmp)
-            apk = out/'fixture.apk'
+            apk = out/'not-the-published.apk'
             apk.write_bytes(b'fixture')
-            self.audit.run(apk, self.package, out)
-            actual = json.loads((out/'coverage.json').read_text())
-            self.assertEqual(set(actual['captured']), set(routes) | {'home-initial', 'home-work', 'sidebar-work'})
-            for route in routes:
-                self.assertEqual(actual['routes'][route]['returned_to'], 'home')
-                self.assertEqual(actual['routes'][route]['observed'], route)
-                self.assertEqual((out/(route+'.png')).read_bytes(), self.png())
+            # Exact reviewed metadata reaches the byte check, not the install.
+            with self.assertRaisesRegex(RuntimeError, 'APK SHA256'):
+                self.audit.run(apk, package, out, digest, baseline_tag=tag, baseline_commit=commit)
+            for pkg, label, source, sha, abi in (
+                    (package, 'v0.12.0-777.426', commit, digest, None),
+                    (package, tag, 'f'*40, digest, None),
+                    (package, tag, commit, 'f'*64, None),
+                    (package, tag, commit, digest, 'arm64-v8a'),
+                    (package, 'v0.12.0-777.424', commit, digest, None),
+                    (debug, tag, commit, digest, None)):
+                with self.subTest(label=label, source=source, sha=sha, abi=abi, pkg=pkg), \
+                        self.assertRaisesRegex(RuntimeError, 'Unreviewed release|candidate cannot'):
+                    self.audit.run(apk, pkg, out, sha, optimized_abi=abi,
+                                   baseline_tag=label, baseline_commit=source)
+            install.assert_not_called()
+            self.assertFalse((out/'coverage.json').exists())
+
+    def test_unified_release_does_not_publish_a_failed_visit_or_wrong_version(self):
+        for kwargs, error in (({'lose_tools': True}, 'Foreground window'),
+                              ({'version': '0.12.0-777.424'}, 'versionName')):
+            with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                (out/'coverage.json').write_text('stale')
+                with self.assertRaisesRegex(RuntimeError, error):
+                    self.unified_walk(out, self.audit.PACKAGES[0], **kwargs)
+                failure = json.loads((out/'failure.json').read_text())
+                self.assertEqual(failure['contract'], 'published-unified-v1')
+                if kwargs.get('lose_tools'):
+                    self.assertEqual(failure['target_route'], 'tools')
+                self.assertFalse((out/'coverage.json').exists())
+                self.assertFalse(list(out.glob('*.png')))
 
     def test_package_and_installed_digest_must_be_the_tested_binary(self):
         from unittest.mock import Mock
