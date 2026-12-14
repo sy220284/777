@@ -49,6 +49,11 @@ class SettingsSearchTest {
         assertEquals(setOf(SettingsDestination.MODEL_PERFORMANCE), matching("温度"))
     }
 
+    @Test fun previousModelAndUsageLabelsStillFindTheirExistingPages() {
+        assertEquals(SettingsDestination.MODELS, searchSettingsEntries("模型与账户") { "" }.single().destination)
+        assertEquals(SettingsDestination.MODEL_USAGE, searchSettingsEntries("模型价格与消耗") { "" }.single().destination)
+    }
+
     @Test fun formerApprovalShortcutAndAllThreeModesFindTheSameEditor() {
         listOf("自动审批", "全自动", "默认审批", "手动批准", "执行确认").forEach { alias ->
             val hit = searchSettingsEntries(alias) { "" }.single()

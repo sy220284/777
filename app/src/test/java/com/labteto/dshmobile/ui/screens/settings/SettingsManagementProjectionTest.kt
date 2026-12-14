@@ -11,6 +11,22 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SettingsManagementProjectionTest {
+    @Test fun settingsHomeHasOneSearchableEntryForEverySecondLevelPage() {
+        val pages = SettingsHomeSection.entries.flatMap { it.destinations }
+        val secondLevel = SettingsDestination.entries.filter { it.menuLevel == 2 && it != SettingsDestination.SEARCH }
+        assertEquals(secondLevel.toSet(), pages.toSet())
+        assertEquals(pages.distinct(), pages)
+        pages.forEach { page -> assertEquals(page, settingsPageEntry(page)?.destination) }
+        assertEquals(listOf(
+            SettingsDestination.MODELS, SettingsDestination.ACCOUNT,
+            SettingsDestination.MODEL_PERFORMANCE, SettingsDestination.MODEL_USAGE,
+        ), SettingsHomeSection.entries.first().destinations)
+        assertEquals(listOf(SettingsDestination.SESSION_STORAGE, SettingsDestination.MEMORY),
+            SettingsHomeSection.DATA.destinations)
+        assertEquals(listOf(SettingsDestination.PERMISSIONS, SettingsDestination.ADVANCED),
+            SettingsHomeSection.SYSTEM.destinations)
+    }
+
     @Test fun homeCountsOnlyProfilesThatActuallyAppearInTheApiEditor() {
         val api = LocalModelProfile("api", "same-name", "https://example.test")
         val plan = api.copy(id = "plan", authKind = LocalModelAuthKind.CHATGPT_PLAN)

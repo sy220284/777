@@ -658,15 +658,15 @@
     <string name="local_files_binary_hint">这种文件目前无法直接显示内容，你仍可查看名称、位置和大小。</string>
     <string name="local_files_truncated_hint">文件较大，以下为前 512 KB 预览。</string>
 
-    <string name="settings_page_models">模型与账户</string>
-    <string name="settings_page_model_usage">模型价格与消耗</string>
+    <string name="settings_page_models">API 模型配置</string>
+    <string name="settings_page_model_usage">用量与费用</string>
     <string name="settings_page_memory">个性化与记忆</string>
     <string name="settings_page_permissions">审批与设备权限</string>
     <string name="settings_page_notifications">通知</string>
     <string name="settings_page_advanced">高级与诊断</string>
     <string name="settings_group_appearance_experience">外观与体验</string>
     <string name="settings_group_models_account">模型与账户</string>
-    <string name="settings_group_memory_data">记忆与数据</string>
+    <string name="settings_group_memory_data">数据与记忆</string>
     <string name="settings_group_system_maintenance">系统与维护</string>
     <string name="settings_permissions_check_failed">检查失败</string>
     <string name="settings_permissions_ready">已就绪</string>

@@ -16,10 +16,10 @@ internal data class SettingsSearchEntry(
 
 internal val settingsPageEntries = listOf(
     SettingsSearchEntry("appearance", SettingsDestination.APPEARANCE, R.string.settings_page_appearance, listOf("appearance", "theme")),
-    SettingsSearchEntry("models", SettingsDestination.MODELS, R.string.settings_page_models, listOf("model", "供应商", "provider")),
+    SettingsSearchEntry("models", SettingsDestination.MODELS, R.string.settings_page_models, listOf("模型与账户", "model", "供应商", "provider")),
     SettingsSearchEntry("performance", SettingsDestination.MODEL_PERFORMANCE, R.string.settings_model_performance_title, listOf("思考", "reasoning", "温度", "temperature", "上下文摘要")),
     SettingsSearchEntry("account", SettingsDestination.ACCOUNT, R.string.chatgpt_account_title, listOf("登录", "ChatGPT", "订阅", "account")),
-    SettingsSearchEntry("model-usage", SettingsDestination.MODEL_USAGE, R.string.settings_page_model_usage, listOf("消耗", "usage", "费用")),
+    SettingsSearchEntry("model-usage", SettingsDestination.MODEL_USAGE, R.string.settings_page_model_usage, listOf("模型价格与消耗", "消耗", "usage", "费用")),
     SettingsSearchEntry("minimax", SettingsDestination.MINIMAX_QUOTA, R.string.minimax_quota_title, listOf("MiniMax", "额度", "quota")),
     SettingsSearchEntry("pricing", SettingsDestination.PRICING, R.string.settings_page_pricing, listOf("price", "价格", "计费")),
     SettingsSearchEntry("usage", SettingsDestination.USAGE, R.string.usage_calculation_title, listOf("token", "用量", "花费", "消耗统计")),

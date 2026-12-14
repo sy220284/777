@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -15,23 +16,42 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import com.labteto.dshmobile.ui.components.FeatherIcons
+import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
+
+/** Keep search and menu affordances tied to the destination, not to the search keyword. */
+internal val SettingsDestination.settingsIcon: ImageVector
+    get() = when (this) {
+        SettingsDestination.ROOT -> SyEntryIcons.Settings
+        SettingsDestination.SEARCH -> SyEntryIcons.Search
+        SettingsDestination.MODELS -> SyEntryIcons.Models
+        SettingsDestination.ACCOUNT -> SyEntryIcons.Account
+        SettingsDestination.MODEL_PERFORMANCE -> SyEntryIcons.Performance
+        SettingsDestination.MODEL_USAGE, SettingsDestination.PRICING, SettingsDestination.USAGE,
+        SettingsDestination.USAGE_LOG, SettingsDestination.USAGE_DETAIL -> SyEntryIcons.Usage
+        SettingsDestination.MINIMAX_QUOTA -> SyEntryIcons.Quota
+        SettingsDestination.SESSION_STORAGE -> SyEntryIcons.SessionStorage
+        SettingsDestination.MEMORY, SettingsDestination.MEMORY_MANAGEMENT -> SyEntryIcons.Memory
+        SettingsDestination.MEMORY_SETTINGS -> SyEntryIcons.ChatStyle
+        SettingsDestination.APPEARANCE -> SyEntryIcons.Appearance
+        SettingsDestination.NOTIFICATIONS -> SyEntryIcons.Notifications
+        SettingsDestination.PERMISSIONS -> SyEntryIcons.Permissions
+        SettingsDestination.ADVANCED, SettingsDestination.DIAGNOSTICS -> SyEntryIcons.Advanced
+    }
 
 /**
  * One quiet settings group: a single surface with independent, full-width tap targets.
@@ -88,13 +108,23 @@ internal fun AppSettingsRow(
     showChevron: Boolean = true,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val stackedValue = LocalDensity.current.fontScale >= 1.2f
+    val titleStyle = (if (compact) SyType.settingsItem else SyType.navigationItem).withReadingWeight()
+    val supportingStyle = SyType.navigationSupporting.withReadingWeight()
+    val labels: @Composable (Modifier, String?) -> Unit = { modifier, stackedValue ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
+            Text(title, style = titleStyle, color = colors.text)
+            subtitle?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = supportingStyle, color = colors.textSecondary)
+            }
+            stackedValue?.let { Text(it, style = supportingStyle, color = colors.textSecondary) }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .settingsSearchAnchor(title)
             .heightIn(min = reservedEntryHeight ?: if (compact) 56.dp else 64.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = SyMetric.gapSection, vertical = if (compact) SyMetric.gapMd else SyMetric.gapLg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
@@ -113,34 +143,25 @@ internal fun AppSettingsRow(
                 )
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
-            Text(
-                title,
-                style = (if (compact) SyType.settingsItem else SyType.navigationItem).withReadingWeight(),
-                color = colors.text,
-            )
-            subtitle?.takeIf(String::isNotBlank)?.let {
-                Text(
-                    it,
-                    style = SyType.navigationSupporting.withReadingWeight(),
-                    color = colors.textSecondary,
-                )
+        if (value.isNullOrBlank()) {
+            labels(Modifier.weight(1f), null)
+        } else {
+            // Measure only rows that have a value, after the icon and controls take their slots.
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val measurer = rememberTextMeasurer()
+                val inlineWidth = measurer.measure(title, style = titleStyle, softWrap = false).size.width +
+                    measurer.measure(value, style = supportingStyle, softWrap = false).size.width +
+                    with(LocalDensity.current) { SyMetric.gapLg.roundToPx() }
+                if (inlineWidth <= constraints.maxWidth) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg)) {
+                        labels(Modifier.weight(1f), null)
+                        Text(value, style = supportingStyle, color = colors.textSecondary)
+                    }
+                } else {
+                    labels(Modifier.fillMaxWidth(), value)
+                }
             }
-            if (stackedValue && !value.isNullOrBlank()) {
-                Text(value, style = SyType.navigationSupporting.withReadingWeight(),
-                    color = colors.textSecondary)
-            }
-        }
-        value?.takeIf { it.isNotBlank() && !stackedValue }?.let {
-            Text(
-                it,
-                modifier = Modifier.widthIn(max = 108.dp),
-                style = SyType.navigationSupporting.withReadingWeight(),
-                color = colors.textSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
         }
         trailing?.invoke()
         if (onClick != null && showChevron) {

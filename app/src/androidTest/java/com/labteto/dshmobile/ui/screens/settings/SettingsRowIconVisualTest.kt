@@ -1,20 +1,70 @@
 package com.labteto.dshmobile.ui.screens.settings
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.theme.DshTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class SettingsRowIconVisualTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun narrowStatusStacksEvenAtNormalFontScale() = checkNarrowStatus(1f)
+
+    @Test fun largeTextKeepsTheSameOneTapTarget() = checkNarrowStatus(2f)
+
+    private fun checkNarrowStatus(scale: Float) {
+        val title = "审批与设备权限"
+        val status = "已开启 1 项 · 其余可按需开启"
+        var opened = 0
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                DshTheme {
+                    // A 320dp page with the real section insets already removed.
+                    Box(Modifier.width(276.dp)) {
+                        AppSettingsRow(SyEntryIcons.Permissions, title, value = status,
+                            onClick = { opened++ }, compact = true)
+                    }
+                }
+            }
+        }
+        val label = compose.onNodeWithText(title, useUnmergedTree = true)
+        val value = compose.onNodeWithText(status, useUnmergedTree = true)
+        assertTrue(value.fetchSemanticsNode().boundsInRoot.top >= label.fetchSemanticsNode().boundsInRoot.bottom)
+        listOf(label, value).forEach { node ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse(layouts.single().hasVisualOverflow)
+        }
+        compose.onNodeWithText(title)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertHeightIsAtLeast(56.dp).performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
 
     @Test
     fun settingsIconKeepsAlignmentSlotAndWholeRowRemainsClickable() {

@@ -41,3 +41,25 @@ internal val SettingsDestination.menuLevel: Int
         SettingsDestination.DIAGNOSTICS -> 3
         else -> 2
     }
+
+/** Only direct pages are listed. Details and immediate actions stay with their owners. */
+internal enum class SettingsHomeSection(val titleRes: Int, val destinations: List<SettingsDestination>) {
+    MODELS(R.string.settings_group_models_account, listOf(
+        SettingsDestination.MODELS,
+        SettingsDestination.ACCOUNT,
+        SettingsDestination.MODEL_PERFORMANCE,
+        SettingsDestination.MODEL_USAGE,
+    )),
+    DATA(R.string.settings_group_memory_data, listOf(
+        SettingsDestination.SESSION_STORAGE,
+        SettingsDestination.MEMORY,
+    )),
+    EXPERIENCE(R.string.settings_group_appearance_experience, listOf(
+        SettingsDestination.APPEARANCE,
+        SettingsDestination.NOTIFICATIONS,
+    )),
+    SYSTEM(R.string.settings_group_system_maintenance, listOf(
+        SettingsDestination.PERMISSIONS,
+        SettingsDestination.ADVANCED,
+    )),
+}

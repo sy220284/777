@@ -199,6 +199,11 @@ class PageEvidenceTest(unittest.TestCase):
         'diary': ['返回', '人物手记', '写给自己的一点心里话'],
     }
 
+    # Only development builds use the new labels. Published snapshots are immutable.
+    candidate = {
+        'settings-root': ['返回', '设置', '搜索设置', 'API 模型配置'],
+    }
+
     @classmethod
     def setUpClass(cls):
         import importlib.util
@@ -210,7 +215,8 @@ class PageEvidenceTest(unittest.TestCase):
         import xml.etree.ElementTree as ET
         root = ET.Element('hierarchy')
         app = ET.SubElement(root, 'node', package=package or self.package, bounds='[0,0][320,640]')
-        for i, text in enumerate(self.screens[screen] + list(extra)):
+        labels = self.screens if package == self.audit.PACKAGES[0] else {**self.screens, **self.candidate}
+        for i, text in enumerate(labels[screen] + list(extra)):
             desc = text in ('打开侧栏', '新建会话', '对话操作', '返回', '刷新', '新建自动化', '搜索设置', '刷新能力状态')
             top = 10 + 50*i + offset
             ET.SubElement(app, 'node', {
@@ -238,6 +244,16 @@ class PageEvidenceTest(unittest.TestCase):
                     self.frame('workspace', extra=['定时任务', '设置']),
                     self.frame('diary', extra=['打开侧栏', '对话操作', '新建会话'])):
             self.assertNotIn(self.audit.identify(bad, self.package), self.audit.PAGES)
+
+    def test_model_group_is_not_a_clickable_settings_destination(self):
+        for key in ('visible-to-user', 'enabled'):
+            tree = self.frame('settings-root', extra=['模型与账户'])
+            tree[0][-2].set(key, 'false')
+            self.assertIsNone(self.audit.identify(tree, self.package))
+        published = self.audit.PACKAGES[0]
+        self.assertEqual(self.audit.identify(self.frame('settings-root', published), published,
+                                             strings=self.audit.UNIFIED_STRINGS,
+                                             pages=self.audit.PUBLISHED_PAGES), 'settings-root')
 
     def test_archive_or_shared_label_and_hidden_action_cannot_identify_destination(self):
         for screen in self.screens:

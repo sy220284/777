@@ -558,83 +558,35 @@ fun SettingsScreen(
                             pageStack = settingsNavigationPush(pageStack, entry.destination)
                         })
                     SettingsDestination.ROOT -> {
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_appearance_experience)) {
-                            AppSettingsRow(icon = SyEntryIcons.Appearance,
-                                title = stringResource(settingsPageEntry(SettingsDestination.APPEARANCE)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.APPEARANCE) }, compact = true)
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Notifications,
-                                title = stringResource(settingsPageEntry(SettingsDestination.NOTIFICATIONS)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.NOTIFICATIONS) },
-                                compact = true,
-                            )
-                        }
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_models_account)) {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Models,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MODELS)!!.titleRes),
-                                value = localHarness.apiProfileCount?.let { stringResource(R.string.fluid_item_count, it) },
-                                onClick = { openPage(SettingsDestination.MODELS) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Account,
-                                title = stringResource(settingsPageEntry(SettingsDestination.ACCOUNT)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.ACCOUNT) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Performance,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MODEL_PERFORMANCE)!!.titleRes),
-                                reservedEntryHeight = 72.dp,
-                                onClick = { openPage(SettingsDestination.MODEL_PERFORMANCE) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Usage,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MODEL_USAGE)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.MODEL_USAGE) },
-                                compact = true,
-                            )
-                        }
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_memory_data)) {
-                            AppSettingsRow(icon = SyEntryIcons.Memory,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MEMORY)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.MEMORY) }, compact = true)
-                            AppSettingsDivider()
-                            AppSettingsRow(icon = SyEntryIcons.SessionStorage,
-                                title = stringResource(R.string.settings_local_session_storage),
-                                onClick = { openPage(SettingsDestination.SESSION_STORAGE) }, compact = true)
-                        }
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_system_maintenance)) {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Permissions,
-                                title = stringResource(settingsPageEntry(SettingsDestination.PERMISSIONS)!!.titleRes),
-                                value = when (val ready = deviceCapabilities.readyPermissionCount) {
-                                    null -> stringResource(if (deviceCapabilities.error != null)
-                                        R.string.settings_permissions_check_failed else R.string.common_loading)
-                                    PermissionSetupFeature.entries.size -> stringResource(R.string.advanced_device_status_ready)
-                                    else -> stringResource(R.string.permission_setup_enabled_count, ready)
-                                },
-                                onClick = { openPage(SettingsDestination.PERMISSIONS) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Advanced,
-                                title = stringResource(settingsPageEntry(SettingsDestination.ADVANCED)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.ADVANCED) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            UpdateCheckSettingsRow(
-                                updateStatus = updateStatus,
-                                onCheckUpdate = onCheckUpdate,
-                            )
+                        SettingsHomeSection.entries.forEach { section ->
+                            AppSettingsMenuGroup(stringResource(section.titleRes)) {
+                                section.destinations.forEachIndexed { index, destination ->
+                                    if (index > 0) AppSettingsDivider()
+                                    val status = when (destination) {
+                                        SettingsDestination.MODELS -> localHarness.apiProfileCount?.let {
+                                            stringResource(R.string.fluid_item_count, it)
+                                        }
+                                        SettingsDestination.PERMISSIONS -> when (val ready = deviceCapabilities.readyPermissionCount) {
+                                            null -> stringResource(if (deviceCapabilities.error != null)
+                                                R.string.settings_permissions_check_failed else R.string.common_loading)
+                                            PermissionSetupFeature.entries.size -> stringResource(R.string.advanced_device_status_ready)
+                                            else -> stringResource(R.string.permission_setup_enabled_count, ready)
+                                        }
+                                        else -> null
+                                    }
+                                    AppSettingsRow(
+                                        icon = destination.settingsIcon,
+                                        title = stringResource(checkNotNull(settingsPageEntry(destination)).titleRes),
+                                        value = status,
+                                        onClick = { openPage(destination) },
+                                        compact = true,
+                                    )
+                                }
+                                if (section == SettingsHomeSection.SYSTEM) {
+                                    AppSettingsDivider()
+                                    UpdateCheckSettingsRow(updateStatus, onCheckUpdate)
+                                }
+                            }
                         }
                         Text(
                             "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",

@@ -31,6 +31,21 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.tools.GitHubRepositoryBrowserTest": (
+        "tappingRepoOpensExactlyThatRepository",
+        "selectingFileOpensRepositoryBranchAndEncodedPath",
+        "refreshIsAlwaysAvailableForRetry",
+        "openingDirectoryAndReturningUseNavigationCallbacks",
+    ),
+    "com.labteto.dshmobile.ui.screens.settings.DiagnosticReviewDialogTest": (
+        "frozenPreviewIsShownBeforeAnyExportOrShare",
+        "cancellingReviewSkipsBothSavingAndSharing",
+    ),
+    "com.labteto.dshmobile.ui.screens.settings.SettingsRowIconVisualTest": (
+        "narrowStatusStacksEvenAtNormalFontScale",
+        "largeTextKeepsTheSameOneTapTarget",
+        "settingsIconKeepsAlignmentSlotAndWholeRowRemainsClickable",
+    ),
     "com.labteto.dshmobile.ui.screens.settings.PermissionSetupFlowAndroidTest": (
         "taskAlertRowDistinguishesANotificationGrantFromItsChannel",
         "skippedPermissionReopensFromSummary",
