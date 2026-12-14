@@ -1409,9 +1409,23 @@ internal fun ToolsScreen(
     }
 
     if (showExternalConfig) {
+        val credentialButton: @Composable (McpCredentialAction, Modifier) -> Unit = { action, modifier ->
+            McpCredentialButton(
+                action = action,
+                serverId = serverId,
+                endpoint = endpoint,
+                state = state,
+                permissionPending = pendingLocalNetworkAction != null,
+                withNetworkPermission = connectWithLocalNetworkPermission,
+                onRevoke = viewModel::revokeMcpLogin,
+                onClear = viewModel::clearMcpCredential,
+                modifier = modifier,
+            )
+        }
         SyResponsiveSheet(
             title = stringResource(R.string.tools_external_services),
             subtitle = stringResource(R.string.tools_external_services_hint),
+            scrollable = true,
             onDismiss = {
                 pendingLocalNetworkAction = null
                 viewModel.cancelMcpLogin()
@@ -1561,13 +1575,7 @@ internal fun ToolsScreen(
                 },
                     enabled = !state.loading && serverId.isNotBlank() && endpoint.isNotBlank(),
                     variant = SyButtonVariant.Ghost, modifier = Modifier.weight(1f))
-                SyButton(text = "撤销授权", onClick = {
-                    val id = serverId.trim()
-                    val url = endpoint.trim()
-                    connectWithLocalNetworkPermission(url) { viewModel.revokeMcpLogin(id, url) }
-                },
-                    enabled = !state.loading && serverId.isNotBlank() && endpoint.isNotBlank(),
-                    variant = SyButtonVariant.Ghost, modifier = Modifier.weight(1f))
+                credentialButton(McpCredentialAction.REVOKE, Modifier.weight(1f))
             }
             }
             if (showMcpAdvanced) {
@@ -1598,13 +1606,9 @@ internal fun ToolsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 icon = SyEntryIcons.Connections,
             )
-            if (showMcpAdvanced) SyButton(
-                text = "清除该 MCP 服务的认证信息",
-                onClick = { viewModel.clearMcpCredential(serverId.trim()) },
-                enabled = !state.loading && serverId.isNotBlank(),
-                variant = SyButtonVariant.Ghost,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (showMcpAdvanced) {
+                credentialButton(McpCredentialAction.CLEAR, Modifier.fillMaxWidth())
+            }
             SyButton(
                 text = if (showMcpStdio) "收起本机命令连接" else "通过本机命令连接（高级）",
                 onClick = { showMcpStdio = !showMcpStdio },

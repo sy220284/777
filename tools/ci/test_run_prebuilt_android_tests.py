@@ -380,6 +380,11 @@ class SharedApkDeviceTests(unittest.TestCase):
                 required = tool.REQUIRED_METHODS[name]
                 self.assertTrue(required)
                 self.assertTrue(set(required).issubset(methods))
+                if name.endswith(".PluginInventoryBrowserRegressionTest"):
+                    self.assertCountEqual(
+                        [method for method in methods if method.startswith("mcpCredential")],
+                        [method for method in required if method.startswith("mcpCredential")],
+                    )
                 raw = instrumentation([name] * len(methods), methods)
                 self.assertEqual(len(tool.parse_results(raw, [name])), len(methods))
                 for method in required:

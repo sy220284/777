@@ -303,6 +303,9 @@ JOURNEY_METHODS = {
 REQUIRED_METHODS = {
     **JOURNEY_METHODS,
     "com.labteto.dshmobile.ui.screens.tools.PluginInventoryBrowserRegressionTest": (
+        "mcpCredentialDismissalDoesNotStartAnyOperation",
+        "mcpCredentialReviewIsBoundToTheOriginalService",
+        "mcpCredentialConfirmationCommitsEachActionOnce",
         "capabilityApprovalIsAlwaysANavigationLinkNeverAnEditableToggle",
     ),
     "com.labteto.dshmobile.local.tools.LocalMcpCredentialStoreAndroidTest": (
