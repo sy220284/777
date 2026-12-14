@@ -1,6 +1,12 @@
 package com.labteto.dshmobile.ui.screens.tools
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import com.labteto.dshmobile.local.interaction.LocalApprovalMode
+import com.labteto.dshmobile.ui.screens.settings.SettingsDestination
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -767,5 +773,27 @@ class PluginInventoryBrowserRegressionTest {
         compose.onNodeWithText("使用").assertIsDisplayed()
         compose.onNodeWithTag("plugin-detail-primary-action").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("@skill:research-check\n", usePrompt) }
+    }
+
+    @Test fun capabilityApprovalIsAlwaysANavigationLinkNeverAnEditableToggle() {
+        val mode = mutableStateOf(LocalApprovalMode.DEFAULT)
+        val destinations = mutableListOf<SettingsDestination>()
+        compose.setContent { DshTheme {
+            Column { CapabilityApprovalLink(mode.value) { destinations += it } }
+        } }
+        val labels = mapOf(
+            LocalApprovalMode.DEFAULT to "默认", LocalApprovalMode.MANUAL to "手动批准", LocalApprovalMode.AUTO to "全自动",
+        )
+        labels.forEach { (value, label) ->
+            compose.runOnIdle { mode.value = value }
+            compose.onNodeWithText(label).assertIsDisplayed()
+            compose.onNodeWithText("工具执行审批")
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                .performClick()
+            if (value == LocalApprovalMode.AUTO) compose.onNodeWithTag("auto-approval-warning").assertIsDisplayed()
+            else compose.onNodeWithTag("auto-approval-warning").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(value, mode.value) }
+        }
+        compose.runOnIdle { assertEquals(List(3) { SettingsDestination.PERMISSIONS }, destinations) }
     }
 }

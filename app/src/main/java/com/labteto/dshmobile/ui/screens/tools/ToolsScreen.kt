@@ -87,6 +87,7 @@ import com.labteto.dshmobile.ui.components.StateDot
 import com.labteto.dshmobile.ui.components.StateDotState
 import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import com.labteto.dshmobile.ui.screens.settings.SettingsDestination
+import com.labteto.dshmobile.ui.screens.settings.approvalTitleRes
 import com.labteto.dshmobile.ui.screens.settings.SettingsViewModel
 import com.labteto.dshmobile.ui.screens.settings.LocalAgentSettingsCard
 import com.labteto.dshmobile.ui.theme.SyShapes
@@ -895,12 +896,35 @@ class ToolsViewModel @Inject constructor(
 
 internal enum class CapabilityDestination { OVERVIEW, SKILLS, PLUGINS, GITHUB, MCP, SETTINGS }
 
+/** Do not collapse MANUAL and DEFAULT into an ambiguous off position. */
+@Composable
+internal fun CapabilityApprovalLink(
+    mode: LocalApprovalMode,
+    onOpenSettings: (SettingsDestination) -> Unit,
+) {
+    ToolCapabilityRow(
+        icon = SyEntryIcons.Permissions,
+        title = stringResource(R.string.settings_approval_mode_title),
+        status = stringResource(mode.approvalTitleRes),
+        state = if (mode == LocalApprovalMode.AUTO) StateDotState.Warning else StateDotState.Idle,
+        onClick = { onOpenSettings(SettingsDestination.PERMISSIONS) },
+    )
+    if (mode == LocalApprovalMode.AUTO) {
+        Text(
+            "自动审批已开启：文件修改、命令执行和设备操作等高风险请求可能无需逐次确认。",
+            style = SyType.small13.withReadingWeight(),
+            color = com.shenyan.designsystem.foundation.LocalSyColors.current.warningInk,
+            modifier = Modifier.padding(horizontal = SyMetric.gapMd).testTag("auto-approval-warning"),
+        )
+    }
+}
+
 @Composable
 internal fun ToolsScreen(
     onClose: () -> Unit,
     destination: CapabilityDestination = CapabilityDestination.OVERVIEW,
     onUseCapability: ((String) -> Unit)? = null,
-    onOpenSettings: (SettingsDestination) -> Unit = {},
+    onOpenSettings: (SettingsDestination) -> Unit,
     handleRootSystemBack: Boolean = true,
     viewModel: ToolsViewModel = hiltViewModel(),
 ) {
@@ -946,13 +970,7 @@ internal fun ToolsScreen(
     val deepSeekSearchPreferred by viewModel.deepSeekSearchPreferred.collectAsStateWithLifecycle()
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val approvalMode by settingsViewModel.approvalMode.collectAsStateWithLifecycle()
-    val autoApprovalEnabled = approvalMode == LocalApprovalMode.AUTO
     val pulse = rememberHapticPulse()
-    val reviewApproval = com.labteto.dshmobile.ui.rememberApprovalPolicyPrompt(settingsViewModel.approvalPolicy)
-    val toggleAutoApproval: (Boolean) -> Unit = { enabled ->
-        pulse()
-        reviewApproval(if (enabled) LocalApprovalMode.AUTO else LocalApprovalMode.DEFAULT, null)
-    }
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val toast = rememberSyToast()
     var serverId by remember { mutableStateOf("") }
@@ -1176,34 +1194,7 @@ internal fun ToolsScreen(
                                             color = colors.textSecondary,
                                             modifier = Modifier.padding(horizontal = SyMetric.gapSm),
                                         )
-                                        ToolCapabilityRow(
-                                            icon = SyEntryIcons.Permissions,
-                                            title = stringResource(R.string.cap_center_auto_approval),
-                                            status = stringResource(
-                                                when (approvalMode) {
-                                                    LocalApprovalMode.AUTO -> R.string.common_enabled
-                                                    LocalApprovalMode.MANUAL -> R.string.settings_approval_mode_manual
-                                                    LocalApprovalMode.DEFAULT -> R.string.common_disabled
-                                                },
-                                            ),
-                                            state = if (autoApprovalEnabled) StateDotState.Done else StateDotState.Idle,
-                                            onClick = { toggleAutoApproval(!autoApprovalEnabled) },
-                                            trailing = {
-                                                SySwitchControl(
-                                                    checked = autoApprovalEnabled,
-                                                    onCheckedChange = toggleAutoApproval,
-                                                )
-                                            },
-                                        )
-                                        if (autoApprovalEnabled) {
-                                            Text(
-                                                "自动审批已开启：文件修改、命令执行和设备操作等高风险请求可能无需逐次确认。",
-                                                style = SyType.caption11.withReadingWeight(),
-                                                color = colors.warningInk,
-                                                modifier = Modifier.padding(horizontal = SyMetric.gapMd)
-                                                    .testTag("auto-approval-warning"),
-                                            )
-                                        }
+                                        CapabilityApprovalLink(approvalMode, onOpenSettings)
                                         ToolCapabilityRow(
                                             icon = SyEntryIcons.Advanced,
                                             title = stringResource(R.string.advanced_agent_settings),

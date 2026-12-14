@@ -31,6 +31,10 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.settings.SettingsNavigationStateRestorationTest": (
+        "rotationRetainsTheActualCrossLinkSourceAndBackOrder",
+        "requestingApprovalReviewDoesNotSelectTheModeBeforeThePolicyUpdates",
+    ),
     "com.shenyan.designsystem.components.MobileActionReadabilityTest": (
         "descriptiveActionWrapsCompletelyAtLargeFontAndStillSubmitsOnce",
         "boundedSheetsKeepSaveVisibleWhileTheBodyScrolls",
@@ -116,6 +120,9 @@ JOURNEY_METHODS = {
 
 REQUIRED_METHODS = {
     **JOURNEY_METHODS,
+    "com.labteto.dshmobile.ui.screens.tools.PluginInventoryBrowserRegressionTest": (
+        "capabilityApprovalIsAlwaysANavigationLinkNeverAnEditableToggle",
+    ),
     "com.labteto.dshmobile.local.tools.LocalMcpCredentialStoreAndroidTest": (
         "revocationRequiresTheExactStoredEndpointIncludingQuery",
     ),

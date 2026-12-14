@@ -48,4 +48,22 @@ class SettingsSearchTest {
         assertEquals(setOf(SettingsDestination.PERMISSIONS), matching("设备授权"))
         assertEquals(setOf(SettingsDestination.MODEL_PERFORMANCE), matching("温度"))
     }
+
+    @Test fun formerApprovalShortcutAndAllThreeModesFindTheSameEditor() {
+        listOf("自动审批", "全自动", "默认审批", "手动批准", "执行确认").forEach { alias ->
+            val hit = searchSettingsEntries(alias) { "" }.single()
+            assertEquals(alias, "approval", hit.id)
+            assertEquals(SettingsDestination.PERMISSIONS, hit.destination)
+            assertEquals(com.labteto.dshmobile.R.string.settings_approval_mode_title, hit.anchorTitleRes)
+        }
+    }
+
+    @Test fun previousStorageTitlesAndBackupQueriesFindTheSingleStoragePage() {
+        listOf("会话与存储", "本地会话存储", "会话备份", "备份", "恢复", "导出").forEach { alias ->
+            val hit = searchSettingsEntries(alias) { "" }.single()
+            assertEquals(alias, "storage", hit.id)
+            assertEquals(SettingsDestination.SESSION_STORAGE, hit.destination)
+            assertNull(hit.anchorTitleRes)
+        }
+    }
 }

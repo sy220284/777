@@ -101,7 +101,13 @@ class SettingsPageAuditTest(
             assertTrue("Usage content overlaps its fixed tabs: $tabs / $body", body.top >= tabs.bottom)
         }
         val modelUsageTitle = compose.activity.getString(R.string.settings_page_model_usage)
+        val storageTitle = compose.activity.getString(R.string.settings_local_session_storage)
+        if (destination == SettingsDestination.ADVANCED) {
+            compose.onNodeWithText(storageTitle).assertDoesNotExist()
+            compose.onNodeWithText(compose.activity.getString(R.string.settings_runtime_diagnostics)).assertExists()
+        }
         if (destination == SettingsDestination.ROOT) {
+            assertEquals(1, compose.onAllNodesWithText(storageTitle).fetchSemanticsNodes().size)
             // The home page has no duplicate full-width search row; top-bar search remains usable.
             val searchTitle = compose.activity.getString(R.string.settings_search_title)
             compose.onNodeWithText(searchTitle).assertDoesNotExist()

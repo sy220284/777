@@ -606,7 +606,7 @@ fun SettingsScreen(
                                 onClick = { openPage(SettingsDestination.MEMORY) }, compact = true)
                             AppSettingsDivider()
                             AppSettingsRow(icon = SyEntryIcons.SessionStorage,
-                                title = stringResource(R.string.fluid_settings_session_storage),
+                                title = stringResource(R.string.settings_local_session_storage),
                                 onClick = { openPage(SettingsDestination.SESSION_STORAGE) }, compact = true)
                         }
                         AppSettingsMenuGroup(stringResource(R.string.settings_group_system_maintenance)) {
@@ -886,47 +886,7 @@ fun SettingsScreen(
                     }
 
                     SettingsDestination.PERMISSIONS -> {
-                        SettingsCard(stringResource(R.string.settings_approval_mode_title)) {
-                            Text(
-                                stringResource(R.string.settings_approval_mode_subtitle),
-                                style = SyType.small13.withReadingWeight(),
-                                color = colors.textSecondary,
-                            )
-                            Column(Modifier.selectableGroup()) {
-                                LocalApprovalMode.entries.forEach { mode ->
-                                    val title = when (mode) {
-                                        LocalApprovalMode.DEFAULT -> R.string.settings_approval_mode_default
-                                        LocalApprovalMode.MANUAL -> R.string.settings_approval_mode_manual
-                                        LocalApprovalMode.AUTO -> R.string.settings_approval_mode_auto
-                                    }
-                                    val detail = when (mode) {
-                                        LocalApprovalMode.DEFAULT -> R.string.settings_approval_default_hint
-                                        LocalApprovalMode.MANUAL -> R.string.settings_approval_manual_hint
-                                        LocalApprovalMode.AUTO -> R.string.settings_approval_auto_hint
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth()
-                                            .heightIn(min = SyMetric.touch)
-                                            .clip(RoundedCornerShape(SyMetric.radiusControl))
-                                            .selectable(selected = mode == approvalMode, role = Role.RadioButton,
-                                                onClick = { reviewApproval(mode, null) })
-                                            .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                                    ) {
-                                        SyRadioControl(selected = mode == approvalMode, onClick = null)
-                                        Column(Modifier.weight(1f)) {
-                                            Text(stringResource(title), style = SyType.std14Strong.withReadingWeight(),
-                                                color = colors.text)
-                                            if (mode == approvalMode) {
-                                                Text(stringResource(detail), style = SyType.small13.withReadingWeight(),
-                                                    color = colors.textSecondary)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        ApprovalModeEditor(approvalMode) { mode -> reviewApproval(mode, null) }
                         DeviceCapabilitiesCard(
                             deviceCapabilities, viewModel, requestPostingPermission,
                             onOpenPermissionGuide = { showPermissionSetup = true },
@@ -990,12 +950,6 @@ fun SettingsScreen(
 
                     SettingsDestination.ADVANCED -> {
                         AppSettingsSection {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.SessionStorage,
-                                title = stringResource(R.string.settings_local_session_storage),
-                                onClick = { openPage(SettingsDestination.SESSION_STORAGE) },
-                            )
-                            AppSettingsDivider()
                             AppSettingsRow(
                                 icon = SyEntryIcons.Advanced,
                                 title = stringResource(R.string.settings_runtime_diagnostics),
@@ -1170,6 +1124,44 @@ fun SettingsScreen(
         )
     }
 
+}
+
+/** A tap requests review. Only the observed policy drives the selection. */
+@Composable
+internal fun ApprovalModeEditor(
+    approvalMode: LocalApprovalMode,
+    onReview: (LocalApprovalMode) -> Unit,
+) {
+    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    SettingsCard(stringResource(R.string.settings_approval_mode_title)) {
+        Text(
+            stringResource(R.string.settings_approval_mode_subtitle),
+            style = SyType.small13.withReadingWeight(),
+            color = colors.textSecondary,
+        )
+        Column(Modifier.selectableGroup()) {
+            LocalApprovalMode.entries.forEach { mode ->
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = SyMetric.touch)
+                        .clip(RoundedCornerShape(SyMetric.radiusControl))
+                        .selectable(selected = mode == approvalMode, role = Role.RadioButton,
+                            onClick = { onReview(mode) })
+                        .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                ) {
+                    SyRadioControl(selected = mode == approvalMode, onClick = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(mode.approvalTitleRes),
+                            style = SyType.std14Strong.withReadingWeight(), color = colors.text)
+                        Text(stringResource(mode.approvalHintRes),
+                            style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** The + menu's continuous scene is already behind this page.

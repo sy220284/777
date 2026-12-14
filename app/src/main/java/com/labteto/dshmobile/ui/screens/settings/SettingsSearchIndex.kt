@@ -27,10 +27,13 @@ internal val settingsPageEntries = listOf(
     SettingsSearchEntry("memory", SettingsDestination.MEMORY, R.string.settings_page_memory, listOf("memory", "personalization", "个人偏好")),
     SettingsSearchEntry("memory-settings", SettingsDestination.MEMORY_SETTINGS, R.string.advanced_memory_settings, listOf("记忆规则", "memory settings")),
     SettingsSearchEntry("memory-management", SettingsDestination.MEMORY_MANAGEMENT, R.string.advanced_manage_memory, listOf("记忆内容", "删除记忆", "memory management")),
-    SettingsSearchEntry("permissions", SettingsDestination.PERMISSIONS, R.string.settings_page_permissions, listOf("permission", "授权")),
+    SettingsSearchEntry("permissions", SettingsDestination.PERMISSIONS, R.string.settings_page_permissions, listOf("连接与权限", "permission", "授权")),
     SettingsSearchEntry("notifications", SettingsDestination.NOTIFICATIONS, R.string.settings_page_notifications, listOf("notification", "提醒")),
     SettingsSearchEntry("advanced", SettingsDestination.ADVANCED, R.string.settings_page_advanced, listOf("advanced", "运行策略")),
-    SettingsSearchEntry("storage", SettingsDestination.SESSION_STORAGE, R.string.settings_local_session_storage, listOf("存储", "备份", "恢复", "导入", "导出", "storage", "backup", "restore")),
+    SettingsSearchEntry("storage", SettingsDestination.SESSION_STORAGE, R.string.settings_local_session_storage, listOf(
+        "会话与存储", "本地会话存储", "会话备份", "旧版归档", "存储", "备份", "恢复", "导入", "导出",
+        "storage", "backup", "restore",
+    )),
     SettingsSearchEntry("diagnostics", SettingsDestination.DIAGNOSTICS, R.string.settings_runtime_diagnostics, listOf("诊断", "错误", "网络检测", "日志", "diagnostics")),
 )
 
@@ -47,7 +50,8 @@ internal val settingsSearchEntries = settingsPageEntries + listOf(
     row("motion", SettingsDestination.APPEARANCE, R.string.settings_advanced_motion, "动画", "动效", "animation", "motion", expandAppearance = true),
     row("api-models", SettingsDestination.MODELS, R.string.local_api_models_title, "API Key", "密钥", "接口地址", "base url", "添加模型"),
     row("image-mode", SettingsDestination.MODELS, R.string.local_model_image_mode_title, "视觉", "图片理解", "原生图片", "image input"),
-    row("approval", SettingsDestination.PERMISSIONS, R.string.settings_approval_mode_title, "别问我", "自动执行", "执行确认", "approval"),
+    row("approval", SettingsDestination.PERMISSIONS, R.string.settings_approval_mode_title, "自动审批", "全自动", "默认审批",
+        "手动批准", "工具审批", "别问我", "自动执行", "执行确认", "approval"),
     row("device", SettingsDestination.PERMISSIONS, R.string.advanced_device_capabilities, "手机操控", "设备授权", "device"),
     row("accessibility", SettingsDestination.PERMISSIONS, R.string.advanced_accessibility, "无障碍", "屏幕控制", "accessibility"),
     row("notification-access", SettingsDestination.PERMISSIONS, R.string.advanced_notification_access, "通知读取", "通知使用权", "notification access"),

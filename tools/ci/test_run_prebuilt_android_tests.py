@@ -183,6 +183,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                          "LocalSessionDraftPersistenceAndroidTest", "LocalAttachmentSelectionRegressionTest",
                          "LocalSessionDrawerRapidInteractionTest", "ArchivedSessionReaderAndroidTest",
                          "TaskEmptyStateLayoutTest",
+                         "SettingsNavigationStateRestorationTest",
                          "MobileActionReadabilityTest",
                          "WorkspaceFileReadRaceTest",
                          "AutomationArchiveScreenTest", "LocalSessionBackupScopeAndroidTest"):
@@ -235,6 +236,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.local.BundledCliAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest",
             "com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest",
+            "com.labteto.dshmobile.ui.screens.settings.SettingsNavigationStateRestorationTest",
             "com.shenyan.designsystem.components.MobileActionReadabilityTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceFileReadRaceTest",
             "com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest",
@@ -268,6 +270,7 @@ class SharedApkDeviceTests(unittest.TestCase):
         for name in (
             "com.labteto.dshmobile.local.session.SqliteRestoreCompatibilityAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest",
+            "com.labteto.dshmobile.ui.screens.tools.PluginInventoryBrowserRegressionTest",
             "com.labteto.dshmobile.local.tools.LocalMcpCredentialStoreAndroidTest",
         ):
             with self.subTest(name=name):

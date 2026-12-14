@@ -1,6 +1,14 @@
 package com.labteto.dshmobile.ui.screens.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.performScrollTo
+import com.labteto.dshmobile.local.interaction.LocalApprovalMode
+import org.junit.Assert.assertEquals
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -38,5 +46,26 @@ class SettingsNavigationStateRestorationTest {
         compose.onNodeWithText("back").performClick()
         compose.onNodeWithText(SettingsDestination.USAGE.name).assertIsDisplayed()
         compose.onNodeWithText(SettingsDestination.ROOT.name).assertDoesNotExist()
+    }
+
+    @Test fun requestingApprovalReviewDoesNotSelectTheModeBeforeThePolicyUpdates() {
+        var active by androidx.compose.runtime.mutableStateOf(LocalApprovalMode.MANUAL)
+        val reviews = mutableListOf<LocalApprovalMode>()
+        compose.setContent { DshTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ApprovalModeEditor(active) { reviews += it }
+            }
+        } }
+        compose.onNodeWithText("手动批准").assertIsSelected()
+        compose.onNodeWithText("默认").assertIsNotSelected()
+        compose.onNodeWithText("全自动").assertIsNotSelected().performScrollTo().performClick()
+        compose.onNodeWithText("手动批准").assertIsSelected()
+        compose.onNodeWithText("全自动").assertIsNotSelected()
+        compose.runOnIdle {
+            assertEquals(listOf(LocalApprovalMode.AUTO), reviews)
+            active = LocalApprovalMode.AUTO
+        }
+        compose.onNodeWithText("全自动").assertIsSelected()
+        compose.onNodeWithText("手动批准").assertIsNotSelected()
     }
 }
