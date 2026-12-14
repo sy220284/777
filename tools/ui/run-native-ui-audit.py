@@ -2,16 +2,18 @@
 """Run native UI checks and preserve playable videos of every interaction journey."""
 from html import escape
 from pathlib import Path
-import hashlib,json,os,re,shutil,subprocess,sys,urllib.request
+import json,os,re,shutil,subprocess,sys,urllib.request
 from device_video import DeviceVideoRecorder
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/ci'))
-from run_prebuilt_android_tests import PERFORMANCE, parse_results, performance_samples
+from run_prebuilt_android_tests import APK_FILES, PERFORMANCE, file_sha256, parse_results, performance_samples, verify_apks
 OUT=ROOT/'app/build/outputs/ui-audit';OUT.mkdir(parents=True,exist_ok=True)
 VIDEOS=OUT/'videos';VIDEOS.mkdir(exist_ok=True)
 CLASSES=[
  'com.labteto.dshmobile.local.BundledCliAndroidTest',
+ 'com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest',
+ 'com.labteto.dshmobile.local.BundledNodeRuntimeTest',
  'com.labteto.dshmobile.local.BundledGitRuntimeTest',
  'com.labteto.dshmobile.local.BundledPythonRuntimeTest',
  'com.shenyan.designsystem.components.ShenyanAtlasInteractionTest',
@@ -29,6 +31,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.settings.SettingsNavigationStateRestorationTest',
  'com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest',
  'com.labteto.dshmobile.ui.audit.ContentPagesAuditTest',
+ 'com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest',
  'com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalColdStartupRegressionTest',
  'com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest',
@@ -99,29 +102,15 @@ def checked(argv,timeout=180):
  return p.stdout
 
 # Build failures stop here: no stale APK can satisfy this head's verification.
-debug=ROOT/'app/build/outputs/apk/debug/app-debug.apk'
-test=ROOT/'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
+apk_root=ROOT/'app/build/outputs/apk'
 if os.environ.get('DSH_NATIVE_UI_PREBUILT_APKS') == '1':
- manifest=ROOT/'app/build/outputs/apk/SHA256SUMS'
- if not manifest.is_file():raise RuntimeError('Prebuilt APK checksum manifest missing')
- expected={}
- for line in manifest.read_text(encoding='utf-8').splitlines():
-  digest,separator,relpath=line.partition('  ')
-  if not separator or not re.fullmatch(r'[0-9a-f]{64}',digest) or relpath in expected:
-   raise RuntimeError('Invalid prebuilt APK checksum manifest entry: '+repr(line))
-  expected[relpath]=digest
- required={str(apk.relative_to(ROOT)) for apk in (debug,test)}
- if set(expected)!=required:raise RuntimeError('Prebuilt APK manifest must list exactly the debug and test APKs')
- for apk in (debug,test):
-  if not apk.is_file():raise RuntimeError('Required prebuilt APK missing: '+str(apk))
-  digest=hashlib.sha256(apk.read_bytes()).hexdigest()
-  if digest!=expected[str(apk.relative_to(ROOT))]:raise RuntimeError('Prebuilt APK checksum mismatch: '+str(apk))
+ verified=verify_apks(apk_root)
  print('Verified Android device-test APKs against workflow build manifest',flush=True)
 else:
  subprocess.run(['./gradlew','--max-workers=2',':app:assembleDebug',':app:assembleDebugAndroidTest','--stacktrace','--console=plain'],cwd=ROOT,check=True)
-tested_apks=expected if os.environ.get('DSH_NATIVE_UI_PREBUILT_APKS') == '1' else {
- str(apk.relative_to(ROOT)): hashlib.sha256(apk.read_bytes()).hexdigest() for apk in (debug,test)
-}
+ verified={apk_root/name:file_sha256(apk_root/name) for name in APK_FILES}
+debug,test=verified
+tested_apks={str(path.relative_to(ROOT)):digest for path,digest in verified.items()}
 (OUT/'tested-apks.json').write_text(json.dumps(tested_apks,indent=2),encoding='utf-8')
 for apk in (debug,test):checked(['adb','install','--no-streaming','-r',str(apk)])
 
@@ -208,7 +197,7 @@ def baseline():
    with release.open('wb') as output:shutil.copyfileobj(response,output,length=1024*1024)
   if release.stat().st_size!=size:raise RuntimeError('Release APK size differs from published asset metadata')
   digest=published_digest.removeprefix('sha256:')
-  if hashlib.sha256(release.read_bytes()).hexdigest()!=digest:
+  if file_sha256(release)!=digest:
    raise RuntimeError('Release APK SHA-256 differs from published asset metadata')
   evidence={'tag':tag,'target_commitish':target,'apk_sha256':digest,'size':size,'asset_url':url}
   (OUT/'baseline-release.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')

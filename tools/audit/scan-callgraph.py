@@ -123,7 +123,9 @@ for row in records:
                 candidates |= by_symbol.get(".".join(parts[:n]), set()) - {row["path"]}
         candidates = visible_targets(row, candidates)
         if candidates:
-            import_names[imp.split(".")[-1]] = candidates
+            # Kotlin import X as Y exposes only Y; bare X may be a local declaration.
+            visible_name = row["aliases"].get(imp, imp.rsplit(".", 1)[-1])
+            import_names[visible_name] = candidates
             edges[row["path"]].update(candidates)
         elif imp.startswith("com.labteto.dshmobile."):
             unresolved.append({"path": row["path"], "import": imp, "reason": "静态词法索引未定位"})
@@ -214,7 +216,7 @@ for frm, tos in edges.items():
 result = {
     "schema": "777-static-callgraph-v1",
     "commit": revision,
-    "method": "全 tracked 文件遍历；Kotlin/Java 词法 import、括号调用、方法引用与尾随 lambda 调用候选；非编译器/运行时精确解析",
+    "method": "全 tracked 文件遍历；Kotlin/Java 词法 import（含别名）、括号调用、方法引用与尾随 lambda 调用候选；非编译器/运行时精确解析",
     "counts": counts, "modules": modules,
     "import_edges": sum(map(len, edges.values())),
     "call_candidate_edges": sum(map(len, call_edges.values())),

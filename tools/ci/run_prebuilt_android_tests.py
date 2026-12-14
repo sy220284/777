@@ -25,11 +25,21 @@ STORAGE_LIFECYCLE = (
     "com.labteto.dshmobile.local.model.LocalMediaStudioBackupInstallerAndroidTest",
 )
 VERSION_TESTS = {
+    "com.labteto.dshmobile.local.BundledNodeRuntimeTest": "bundledNodeRunsJavaScriptAndChildProcessOnAndroid16",
     "com.labteto.dshmobile.local.BundledGitRuntimeTest": "bundledGitRunsCoreRepositoryWorkflowOnAndroid16",
     "com.labteto.dshmobile.local.BundledPythonRuntimeTest": "bundledPythonRunsStdlibAndAndroidShellOnAndroid16",
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest": (
+        "legacyRuntimeLayoutIsRemovedAndRebuiltAfterUpgrade",
+    ),
+    "com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest": (
+        "replayedInvalidationChecksCurrentAuthorizationWithoutPublishingAgain",
+        "signedInWithoutPlanScopeStaysSavedAndSkipsModelDiscovery",
+        "refreshScopeDowngradeImmediatelyBecomesSignedInPlanDisabledState",
+        "failedModelProbeKeepsAuthorizationAndRecoversWithoutLogin",
+    ),
     "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest": (
         "startIsIdempotentAndPersistsGeneratedSessionIdentity",
         "startReusesPersistedSessionIdentity",
@@ -66,33 +76,35 @@ JOURNEY_METHODS = {
 }
 
 
+# The target application must be installed before the instrumentation APK.
+APK_FILES = (
+    "debug/app-debug.apk",
+    "androidTest/debug/app-debug-androidTest.apk",
+)
+
+
+def file_sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def verify_apks(directory=APK_ROOT):
-    manifest = directory / "SHA256SUMS"
-    expected_paths = {
-        "app/build/outputs/apk/debug/app-debug.apk",
-        "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
-    }
+    """Return only measured digests in install order, independent of manifest order."""
+    paths = {f"app/build/outputs/apk/{name}": directory / name for name in APK_FILES}
     expected = {}
-    for line in manifest.read_text(encoding="utf-8").splitlines():
-        match = re.fullmatch(r"([a-fA-F0-9]{64})  (app/build/outputs/apk/\S+)", line)
+    for line in (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64})  (app/build/outputs/apk/\S+)", line)
         if not match or match.group(2) in expected:
             raise ValueError(f"APK 摘要清单含无效或重复条目：{line!r}")
-        expected[match.group(2)] = match.group(1).lower()
-    if set(expected) != expected_paths:
+        expected[match.group(2)] = match.group(1)
+    if expected.keys() != paths.keys():
         raise ValueError(f"APK 清单与测试包契约不一致：{sorted(expected)}")
-    # Android 仪表测试包依赖被测应用，必须先安装应用再安装测试包。
-    install_order = [
-        "app/build/outputs/apk/debug/app-debug.apk",
-        "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
-    ]
-    verified = []
-    for relative in install_order:
-        file = ROOT / relative
-        with file.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    verified = {}
+    for relative, path in paths.items():
+        digest = file_sha256(path)
         if digest != expected[relative]:
             raise ValueError(f"APK SHA-256 校验失败：{relative}")
-        verified.append(file)
+        verified[path] = digest
     return verified
 
 
@@ -289,7 +301,10 @@ def main(argv=None):
     try:
         verified = verify_apks()
         report.mkdir(parents=True, exist_ok=True)
-        (report / f"{args.suite}-SHA256SUMS").write_bytes((APK_ROOT / "SHA256SUMS").read_bytes())
+        (report / f"{args.suite}-SHA256SUMS").write_text(
+            "".join(f"{digest}  {path.relative_to(ROOT)}\n" for path, digest in verified.items()),
+            encoding="utf-8",
+        )
         for apk in verified:
             result = subprocess.run(["adb", "install", "--no-streaming", "-r", str(apk)], text=True, capture_output=True, check=True, timeout=180)
             print(result.stdout, flush=True)

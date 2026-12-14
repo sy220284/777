@@ -25,6 +25,14 @@ class CiSelectChecksTest(unittest.TestCase):
         self.assertEqual(tool.select_checks(["app/src/main/java/com/labteto/dshmobile/local/session/SqliteRecord.kt"]),
                          {"ui": True, "market": False, "migration": True})
 
+    def test_bootstrap_and_foreground_restore_exercise_migration_even_in_mixed_pr(self):
+        for owner in ("LocalRuntimeBootstrapComposition", "LocalForegroundSessionLoader"):
+            with self.subTest(owner=owner):
+                paths = [f"app/src/main/java/com/labteto/dshmobile/local/{owner}.kt",
+                         "app/src/test/java/example/NetworkTest.kt"]
+                self.assertEqual(tool.select_checks(paths),
+                                 {"ui": True, "market": False, "migration": True})
+
     def test_shared_change_checks_every_device(self):
         self.assertEqual(tool.select_checks(["harness-core/src/main/kotlin/Agent.kt"]),
                          {"ui": True, "market": True, "migration": True})

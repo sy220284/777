@@ -63,6 +63,8 @@ MARKET = (
 STORAGE = (
     "app/src/main/java/com/labteto/dshmobile/DshApplication.kt",
     "app/src/main/java/com/labteto/dshmobile/local/Local*Session*Composition.kt",
+    "app/src/main/java/com/labteto/dshmobile/local/LocalRuntimeBootstrapComposition.kt",
+    "app/src/main/java/com/labteto/dshmobile/local/LocalForegroundSessionLoader.kt",
     "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalRuntimeKernel.kt",
     "app/src/main/java/com/labteto/dshmobile/local/runtime/LocalHarnessStartup.kt",
     "app/src/main/java/com/labteto/dshmobile/local/persistence/**",

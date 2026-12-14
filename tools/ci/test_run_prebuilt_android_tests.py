@@ -109,6 +109,29 @@ class SharedApkDeviceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "校验失败"):
                     tool.verify_apks(manifest.parent)
 
+    def test_verified_receipt_keeps_install_order_and_rejects_incomplete_sets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "app/build/outputs/apk"
+            files = [directory / "debug/app-debug.apk", directory / "androidTest/debug/app-debug-androidTest.apk"]
+            digests = {}
+            for index, path in enumerate(files):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(bytes([index]))
+                digests[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+            rows = [f"{digest}  {path.relative_to(folder)}\n" for path, digest in digests.items()]
+            manifest = directory / "SHA256SUMS"
+            with patch.object(tool, "ROOT", Path(folder)):
+                manifest.write_text(rows[1] + rows[0])
+                verified = tool.verify_apks(directory)
+                self.assertEqual(list(verified), files)
+                self.assertEqual(verified, digests)
+                valid = "".join(rows)
+                extra = rows[0].replace("app-debug.apk", "extra.apk")
+                for bad in (rows[0], rows[1], valid + rows[0], valid + rows[1], valid + extra):
+                    with self.subTest(bad=bad), self.assertRaises(ValueError):
+                        manifest.write_text(bad)
+                        tool.verify_apks(directory)
+
     def test_invalid_manifest_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             manifest = Path(folder) / "SHA256SUMS"
@@ -162,6 +185,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                          "AutomationArchiveScreenTest", "LocalSessionBackupScopeAndroidTest"):
             self.assertIn(required, [name.split(".")[-1] for name in classes])
         for runtime, method in (("Git", "bundledGitRunsCoreRepositoryWorkflowOnAndroid16"),
+                                ("Node", "bundledNodeRunsJavaScriptAndChildProcessOnAndroid16"),
                                 ("Python", "bundledPythonRunsStdlibAndAndroidShellOnAndroid16")):
             name = "com.labteto.dshmobile.local.Bundled" + runtime + "RuntimeTest"
             self.assertIn(name, classes)
@@ -205,6 +229,8 @@ class SharedApkDeviceTests(unittest.TestCase):
         # Include the startup identity fixture changed after the original coverage audit.
         # Check Kotlin independently of the runner; a stub/renamed test is not a witness.
         for name in (
+            "com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest",
+            "com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest",
             "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest",
             "com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest",
             "com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest",
@@ -235,7 +261,10 @@ class SharedApkDeviceTests(unittest.TestCase):
     def test_green_functional_result_does_not_replace_insufficient_sampling(self):
         self.exercise_runner(insufficient=True)
 
-    def exercise_runner(self, insufficient):
+    def test_prebuilt_journey_installs_the_measured_pair_without_rebuilding(self):
+        self.exercise_runner(insufficient=False, prebuilt=True)
+
+    def exercise_runner(self, insufficient, prebuilt=False):
         """Run the actual command loop with synthetic outputs, no network, video or adb."""
         import contextlib
         import io
@@ -245,7 +274,7 @@ class SharedApkDeviceTests(unittest.TestCase):
         import subprocess
         import sys
         from unittest.mock import Mock
-        invoked, tours = [], []
+        invoked, tours, installed = [], [], []
         streams = performance_fixtures()
         if insufficient:
             streams = {k: v.replace("sample_quality=valid", "sample_quality=insufficient", 1)
@@ -261,6 +290,10 @@ class SharedApkDeviceTests(unittest.TestCase):
         }
 
         def run(argv, **kwargs):
+            if prebuilt:
+                self.assertNotIn("./gradlew", argv)
+            if argv[:2] == ["adb", "install"]:
+                installed.append(Path(argv[-1]))
             if "tools/ui/native-page-audit.py" in argv:
                 tours.append(argv)
                 # Refuse the synthetic APK as a real baseline even after metadata checks.
@@ -292,18 +325,27 @@ class SharedApkDeviceTests(unittest.TestCase):
             for apk in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk"):
                 fake = root / "app/build/outputs/apk" / apk
                 fake.parent.mkdir(parents=True)
-                fake.write_bytes(b"fixture")
+                fake.write_bytes(apk.encode())
+            expected = {f"app/build/outputs/apk/{apk}": hashlib.sha256(apk.encode()).hexdigest()
+                        for apk in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk")}
+            if prebuilt:
+                (root / "app/build/outputs/apk/SHA256SUMS").write_text(
+                    "".join(f"{value}  {key}\n" for key, value in reversed(expected.items()))
+                )
             video = Mock()
             video.DeviceVideoRecorder.return_value.stop.return_value = {"clips": []}
             with patch.dict(sys.modules, {"device_video": video, "run_prebuilt_android_tests": tool}), \
                     patch.object(sys, "path", sys.path.copy()), \
-                    patch.dict(os.environ, {"DSH_NATIVE_UI_PREBUILT_APKS": "0", "GITHUB_TOKEN": ""}), \
+                    patch.dict(os.environ, {"DSH_NATIVE_UI_PREBUILT_APKS": str(int(prebuilt)), "GITHUB_TOKEN": ""}), \
                     patch.object(subprocess, "run", side_effect=run), \
                     patch("urllib.request.urlopen", side_effect=[io.BytesIO(json.dumps(metadata).encode()), io.BytesIO(synthetic)]), \
                     contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as done:
                 runpy.run_path(str(script), run_name="__main__")
             # The blocked baseline must fail the overall job even if every class passed.
             self.assertEqual(done.exception.code, 1)
+            self.assertEqual(installed, [root / path for path in expected])
+            receipt = root / "app/build/outputs/ui-audit/tested-apks.json"
+            self.assertEqual(json.loads(receipt.read_text()), expected)
             steps = json.loads((root / "app/build/outputs/ui-audit/execution.json").read_text())
             expected = ["performance-sample-coverage"] if insufficient else []
             self.assertEqual([s["phase"] for s in steps if not s["passed"]], expected + ["installed-release-page-tour"])
@@ -379,7 +421,7 @@ class SharedApkDeviceTests(unittest.TestCase):
         from contextlib import redirect_stdout
         with tempfile.TemporaryDirectory() as folder, patch.object(tool, "ROOT", Path(folder)), \
                 patch.object(tool, "APK_ROOT", Path(folder)), redirect_stdout(io.StringIO()), \
-                patch.object(tool, "verify_apks", return_value=[]), \
+                patch.object(tool, "verify_apks", return_value={}), \
                 patch.object(tool, "restart_acceptance") as restart, \
                 patch.object(tool.subprocess, "run") as adb:
             (Path(folder) / "SHA256SUMS").write_text("mock manifest")
