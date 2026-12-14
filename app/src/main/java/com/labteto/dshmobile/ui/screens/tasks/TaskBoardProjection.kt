@@ -12,6 +12,26 @@ internal val AutomationTask.occurrenceOwnsPlan: Boolean
     get() = activeExecutionId != null || activeManualRunId != null || activeManualStartedAt != null ||
         pendingApproval != null || status == AutomationStatus.RUNNING || status == AutomationStatus.QUEUED
 
+/** Old terminal plans can point at a different current session than their recorded outcome. */
+internal val AutomationTask.boardSourceSession: String?
+    get() = when {
+        isReadOnlyArchive -> null
+        reviewKey != null -> reviewKey?.sessionId
+        boardSection == TaskBoardSection.HISTORY ->
+            runReceipts.lastOrNull()?.sessionId?.takeIf(String::isNotBlank) ?: workSessionId
+        else -> workSessionId
+    }
+
+/** A manual run may leave the schedule itself paused or scheduled. Label its live occurrence. */
+internal val AutomationTask.boardStatus: AutomationStatus
+    get() = when {
+        isReadOnlyArchive -> status
+        delivery != null -> AutomationStatus.RUNNING
+        activeManualRunId != null -> AutomationStatus.QUEUED
+        reviewKey != null -> AutomationStatus.BLOCKED
+        else -> status
+    }
+
 internal val AutomationTask.boardSection: TaskBoardSection
     get() = when {
         isReadOnlyArchive -> TaskBoardSection.HISTORY

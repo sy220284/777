@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import com.shenyan.designsystem.components.SyFlatSurface
 import com.shenyan.designsystem.components.SySkeletonCard
 import com.shenyan.designsystem.components.SyPullRefresh
@@ -36,19 +34,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.automation.AutomationMode
-import com.labteto.dshmobile.automation.AutomationStatus
 import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.labteto.dshmobile.ui.shenyan.SySegment
-import com.labteto.dshmobile.ui.shenyan.SySegmented
 import com.labteto.dshmobile.ui.shenyan.SyToastHost
 import com.labteto.dshmobile.ui.shenyan.SyTopBar
 import com.shenyan.designsystem.components.SyIconButton
@@ -59,22 +53,10 @@ import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import com.labteto.dshmobile.ui.theme.rootSurface
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import android.text.format.DateFormat
 import androidx.compose.ui.platform.LocalContext
 import java.util.Date
-
-/** Device-side view filter only; never changes the persisted task's real status. */
-internal enum class WorkTaskListFilter { ALL, SCHEDULED, RUNNING, PAUSED }
-
-internal fun workTaskMatchesFilter(status: AutomationStatus, filter: WorkTaskListFilter): Boolean =
-    when (filter) {
-        WorkTaskListFilter.ALL -> true
-        WorkTaskListFilter.SCHEDULED ->
-            status == AutomationStatus.SCHEDULED || status == AutomationStatus.QUEUED
-        WorkTaskListFilter.RUNNING ->
-            status == AutomationStatus.RUNNING || status == AutomationStatus.WAITING_USER
-        WorkTaskListFilter.PAUSED -> status == AutomationStatus.PAUSED
-    }
 
 @Composable
 fun TasksScreen(
@@ -87,9 +69,15 @@ fun TasksScreen(
     entryRequest: Int = 0,
     handleRootSystemBack: Boolean = true,
     viewModel: TasksViewModel = hiltViewModel(),
+    sources: TaskBoardSources = TaskBoardSources(),
+    onOpenEvidence: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val active by viewModel.activeWork.collectAsStateWithLifecycle(initialValue = emptyList())
     WorkTasksScreen(
+        active = active,
+        sources = sources,
+        onOpenEvidence = onOpenEvidence,
         initialMode = initialMode,
         state = state,
         viewModel = viewModel,
@@ -105,6 +93,9 @@ fun TasksScreen(
 
 @Composable
 private fun WorkTasksScreen(
+    active: List<com.labteto.dshmobile.uicontract.UiActiveWork>,
+    sources: TaskBoardSources,
+    onOpenEvidence: (() -> Unit)?,
     initialMode: AutomationMode?,
     state: TasksUiState,
     viewModel: TasksViewModel,
@@ -117,18 +108,19 @@ private fun WorkTasksScreen(
     entryRequest: Int,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val (archived, visibleTasks) = remember(state.tasks) { state.tasks.partition { it.isReadOnlyArchive } }
-    var showArchive by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(
-        initialMode != null && initialMode != AutomationMode.WORK, entryRequest,
+    val rows = remember(state.tasks, active) { taskBoardRows(state.tasks, active) }
+    var chosenSection by com.labteto.dshmobile.ui.components.rememberNavigationEntryState<TaskBoardSection?>(
+        if (initialMode != null && initialMode != AutomationMode.WORK) TaskBoardSection.HISTORY else null,
+        entryRequest,
     )
+    val boardSection = chosenSection ?: rows.minByOrNull { it.section.ordinal }?.section
+        ?: TaskBoardSection.SCHEDULED
     var exportTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val requestedId = exportTaskId
         exportTaskId = null
         if (uri != null && requestedId != null) viewModel.exportArchive(requestedId, uri)
     }
-    var listFilter by rememberSaveable { mutableStateOf(WorkTaskListFilter.ALL) }
-    val filteredTasks = visibleTasks.filter { workTaskMatchesFilter(it.status, listFilter) }
     val chatCreatePrompt = stringResource(R.string.tasks_create_chat_prompt)
     val createFromChat = { if (onCreateViaChat != null) onCreateViaChat(chatCreatePrompt) else Unit }
     val createInvalidMessage = stringResource(R.string.tasks_create_invalid)
@@ -146,14 +138,13 @@ private fun WorkTasksScreen(
     val selectedTask = state.tasks.firstOrNull {
         it.id == selectedTaskId && (reviewReference == null || it.reviewKey?.reference == reviewReference)
     }
-    LaunchedEffect(state.loading, state.listLoadFailed, selectedTask, selectedTaskId, archived.isEmpty()) {
+    LaunchedEffect(state.loading, state.listLoadFailed, selectedTask, selectedTaskId) {
         if (!state.loading && !state.listLoadFailed) {
             if (selectedTaskId != null && selectedTask == null) selectTask(null)
-            if (archived.isEmpty()) showArchive = false
-            else if (selectedTask != null) showArchive = selectedTask.isReadOnlyArchive
+            if (selectedTask != null && chosenSection == null) chosenSection = selectedTask.boardSection
         }
     }
-    var createMenuOpen by rememberSaveable { mutableStateOf(false) }
+    var createMenuOpen by remember(entryRequest) { mutableStateOf(false) }
     val editingTaskIdState = rememberSaveable { mutableStateOf<String?>(null) }
     val editingGenerationState = rememberSaveable { mutableStateOf<Long?>(null) }
     val promptState = rememberSaveable { mutableStateOf("") }
@@ -211,30 +202,15 @@ private fun WorkTasksScreen(
         when {
             showCreate -> resetEditor()
             selectedTaskId != null -> selectTask(null)
-            showArchive -> showArchive = false
             else -> onClose()
         }
     }
-    FeatureBackHandler(enabled = showCreate || selectedTaskId != null || showArchive || handleRootSystemBack) { navigateBack() }
+    FeatureBackHandler(enabled = showCreate || selectedTaskId != null || handleRootSystemBack) { navigateBack() }
 
     val toast = rememberSyToast()
+    val expiredHint = stringResource(R.string.tasks_review_expired)
     val archiveExportFailure = stringResource(R.string.tasks_archive_export_failed)
-    val noticeMessage = state.notice?.let { notice ->
-        stringResource(
-            when (notice) {
-                TasksNotice.EXPORTED -> R.string.tasks_archive_exported
-                TasksNotice.EXPORT_FAILED -> R.string.tasks_archive_export_failed
-                TasksNotice.CANCELLED -> R.string.tasks_cancelled
-                TasksNotice.MISSING -> R.string.tasks_missing
-                TasksNotice.RUN_STARTED -> R.string.tasks_run_started
-                TasksNotice.RUN_FAILED -> R.string.tasks_run_now_failed
-                TasksNotice.PAUSED -> R.string.tasks_paused_notice
-                TasksNotice.RESUMED -> R.string.tasks_resumed_notice
-                TasksNotice.OPERATION_FAILED -> R.string.tasks_operation_failed
-                TasksNotice.OPERATION_REJECTED -> R.string.tasks_operation_rejected
-            },
-        )
-    }
+    val noticeMessage = state.notice?.let { stringResource(it.messageResource()) }
     LaunchedEffect(state.notice, noticeMessage) {
         state.notice?.let { notice ->
             noticeMessage?.let(toast.second)
@@ -255,14 +231,14 @@ private fun WorkTasksScreen(
                             if (showCreate) {
                                 if (editingTaskIdState.value != null) R.string.tasks_edit else R.string.tasks_new
                             } else if (selectedTask != null) R.string.tasks_details
-                            else if (showArchive) R.string.tasks_archive_title else R.string.tasks_title,
+                            else R.string.tasks_title,
                         ),
                         onBack = navigateBack,
                         backContentDescription = stringResource(R.string.common_back),
                         largeTitle = false,
-                        backIcon = if (showCreate || selectedTask != null || showArchive) FeatherIcons.ChevronLeft else FeatherIcons.X,
+                        backIcon = if (showCreate || selectedTask != null) FeatherIcons.ChevronLeft else FeatherIcons.X,
                     )
-                    if (!showCreate && selectedTask == null && !showArchive) {
+                    if (!showCreate && selectedTask == null) {
                         Box(Modifier.align(Alignment.CenterEnd)) {
                             SyIconButton(
                                 icon = FeatherIcons.Plus,
@@ -301,13 +277,6 @@ private fun WorkTasksScreen(
                         state, onRefresh = { viewModel.refresh() }, showNotice = false, showLoading = false,
                         visibleTaskId = if (showCreate) editingTaskIdState.value else selectedTask?.id,
                     )
-                    if (!showCreate && selectedTask == null && !showArchive && archived.isNotEmpty()) {
-                        SyButton(
-                            text = stringResource(R.string.tasks_archive_title) + " · " + archived.size,
-                            onClick = { showArchive = true },
-                            variant = SyButtonVariant.Outline,
-                        )
-                    }
                     when {
                         state.loading && state.tasks.isEmpty() && !showCreate -> {
                             Text(stringResource(R.string.common_loading), style = SyType.small13)
@@ -334,31 +303,25 @@ private fun WorkTasksScreen(
                                 }
                             },
                         )
-                        showArchive && selectedTask == null -> LazyColumn(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                        ) {
-                            items(archived, key = AutomationTask::id) { task ->
-                                TaskSummaryRow(task = task, onClick = { selectTask(task.id) })
-                            }
-                        }
-                        visibleTasks.isEmpty() -> SyPullRefresh(
-                            refreshing = state.loading, onRefresh = { viewModel.refresh() },
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        ) {
-                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                TaskEmptyState(
-                                    onManualCreate = ::startCreate,
-                                    enabled = !state.awaitingCreate,
-                                    onCreateViaChat = onCreateViaChat?.let { createFromChat },
-                                )
-                            }
-                        }
                         selectedTask != null -> Column(
                             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                         ) {
+                            val review = selectedTask.reviewKey
+                            var summary by remember(review) {
+                                mutableStateOf<com.labteto.dshmobile.uicontract.UiTaskApproval?>(null)
+                            }
+                            var checking by remember(review) { mutableStateOf(review != null) }
+                            LaunchedEffect(review) {
+                                if (review != null) {
+                                    summary = viewModel.reviewSummary(review)
+                                    checking = false
+                                }
+                            }
                             TaskCard(
                                 task = selectedTask,
+                                source = sources.record(selectedTask.boardSourceSession),
+                                approval = summary,
+                                checkingApproval = checking,
                                 enabled = !state.busy(selectedTask.id),
                                 onCancel = { viewModel.cancel(selectedTask) },
                                 onPause = { viewModel.pause(selectedTask) },
@@ -367,62 +330,35 @@ private fun WorkTasksScreen(
                                 onEdit = { startEdit(selectedTask) },
                                 onOpenSession = onOpenSession,
                                 onApproveBlocked = { viewModel.approveBlocked(selectedTask) },
+                                onRejectBlocked = { viewModel.rejectBlocked(selectedTask) },
+                                onStopDelivery = { viewModel.stopDelivery(selectedTask) },
+                                onPauseAfter = { viewModel.pauseAfter(selectedTask) },
                             )
                         }
-                        else -> Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
+                        else -> SyPullRefresh(
+                            refreshing = state.loading, onRefresh = { viewModel.refresh() },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
                         ) {
-                            // Screen 19: show the real schedule state in the same glass tab
-                            // language as the work/history pages; never fabricate budget figures.
-                            val statusFilters = WorkTaskListFilter.entries
-                            val titles = listOf(
-                                stringResource(R.string.tasks_filter_all),
-                                stringResource(R.string.tasks_filter_scheduled),
-                                stringResource(R.string.tasks_filter_running),
-                                stringResource(R.string.tasks_filter_paused),
-                            )
-                            SySegmented(
-                                segments = statusFilters.mapIndexed { index, filter ->
-                                    SySegment(filter.name, "${titles[index]} · ${visibleTasks.count { workTaskMatchesFilter(it.status, filter) }}")
+                            TaskBoardContent(
+                                rows = rows,
+                                section = boardSection,
+                                sources = sources,
+                                onSelect = { chosenSection = it },
+                                onOpenPlan = {
+                                    chosenSection = boardSection
+                                    selectTask(it.id)
                                 },
-                                selectedKey = listFilter.name,
-                                onSelect = { key ->
-                                    listFilter = WorkTaskListFilter.entries.firstOrNull { it.name == key }
-                                        ?: WorkTaskListFilter.ALL
+                                onOpenWork = { work ->
+                                    if (viewModel.isCurrentTask(work)) onOpenSession(work.sessionId)
+                                    else toast.second(expiredHint)
                                 },
-                                role = Role.Tab,
-                                stretch = true,
-                                hapticOnChange = true,
-                                modifier = Modifier.fillMaxWidth(),
+                                onOpenSession = onOpenSession,
+                                onOpenEvidence = onOpenEvidence,
+                                onManualCreate = ::startCreate,
+                                onCreateViaChat = onCreateViaChat?.let { createFromChat },
+                                createEnabled = !state.awaitingCreate,
+                                modifier = Modifier.fillMaxSize(),
                             )
-                            SyPullRefresh(
-                                refreshing = state.loading, onRefresh = { viewModel.refresh() },
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                            ) {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = SyMetric.gapLg),
-                                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-                                ) {
-                                    if (filteredTasks.isEmpty()) item(key = "empty-filter") {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(SyMetric.gapSection),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                                        ) {
-                                            Text(stringResource(R.string.tasks_filter_empty),
-                                                style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-                                            SyButton(stringResource(R.string.tasks_filter_all),
-                                                onClick = { listFilter = WorkTaskListFilter.ALL },
-                                                variant = SyButtonVariant.Outline)
-                                        }
-                                    }
-                                    items(filteredTasks, key = AutomationTask::id) { task ->
-                                        TaskSummaryRow(task = task, onClick = { selectTask(task.id) })
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -451,18 +387,24 @@ internal fun TaskEmptyState(
             colorFilter = ColorFilter.tint(colors.textTertiary.copy(alpha = 0.72f)),
             modifier = Modifier.padding(bottom = SyMetric.gapLg),
         )
-        Text(
-            stringResource(R.string.tasks_empty_title),
-            style = SyType.base16Strong.withReadingWeight(),
-            color = colors.text,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            stringResource(R.string.tasks_empty_subtitle),
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textTertiary,
-            textAlign = TextAlign.Center,
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth().wallpaperReadingBand().padding(SyMetric.gapMd),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+        ) {
+            Text(
+                stringResource(R.string.tasks_empty_title),
+                style = SyType.base16Strong.withReadingWeight(),
+                color = colors.text,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                stringResource(R.string.tasks_empty_subtitle),
+                style = SyType.small13.withReadingWeight(),
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
         SyButton(
             text = stringResource(R.string.tasks_create_manual),
             onClick = onManualCreate,

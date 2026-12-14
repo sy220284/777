@@ -27,6 +27,10 @@ class TaskBoardProjectionTest {
             assertEquals(TaskBoardSection.RUNNING, task.boardSection)
             assertTrue(task.occurrenceOwnsPlan)
         }
+        assertEquals(AutomationStatus.QUEUED, occupied.boardStatus)
+        val manual = plan.copy(activeManualRunId = "manual", activeManualStartedAt = 211, activeExecutionId = "run")
+        assertEquals(AutomationStatus.RUNNING, manual.boardStatus)
+        assertEquals(AutomationStatus.SCHEDULED, manual.status)
         val board = taskBoardRows(listOf(blocked), listOf(live, live))
         assertEquals(2, board.size)
         assertEquals(1, board.count { it.section == TaskBoardSection.PENDING })
@@ -48,9 +52,12 @@ class TaskBoardProjectionTest {
         assertEquals(1, taskBoardRows(listOf(scheduled), emptyList()).count { it.section == TaskBoardSection.SCHEDULED })
         val terminal = scheduled.copy(status = AutomationStatus.COMPLETED)
         assertEquals(1, taskBoardRows(listOf(terminal), emptyList()).size)
+        assertEquals("original", terminal.boardSourceSession)
+        assertEquals("current", scheduled.boardSourceSession)
         val archive = terminal.copy(targetSessionId = "old")
         assertTrue(taskBoardRows(listOf(archive), emptyList()).single() is TaskBoardRow.Plan)
         assertEquals(TaskBoardSection.HISTORY, archive.boardSection)
+        assertNull(archive.boardSourceSession)
     }
 
     @Test fun frozenProjectDoesNotFollowReassignmentAndOldRecordsOnlyShowCurrentAssociation() {

@@ -561,8 +561,8 @@
     <string name="chat_view_full">完整</string>
     <string name="tasks_title">任务与自动化</string>
     <string name="tasks_subtitle">查看计划任务、周期任务和最近执行结果</string>
-    <string name="tasks_empty_title">创建定时任务</string>
-    <string name="tasks_empty_subtitle">解放双手，助手按预设时间自动执行任务\n股票变动定时抓取、新闻定时收集、习惯养成提醒</string>
+    <string name="tasks_empty_title">还没有定时任务</string>
+    <string name="tasks_empty_subtitle">设好时间，让助手自动整理周报、收集新闻或提醒你。</string>
     <string name="tasks_empty_or">或</string>
     <string name="tasks_create_manual">手动创建</string>
     <string name="tasks_create_via_chat">通过会话创建</string>
@@ -1720,11 +1720,6 @@
     <string name="local_model_catalog_search">搜索接口模型</string>
     <string name="local_model_catalog_search_hint">为保证菜单流畅，一次展示前 60 条匹配结果；可输入名称查找完整目录。</string>
     <string name="local_run_history_filter_all">全部</string>
-    <string name="tasks_filter_all">全部</string>
-    <string name="tasks_filter_scheduled">待执行</string>
-    <string name="tasks_filter_running">执行中</string>
-    <string name="tasks_filter_paused">已暂停</string>
-    <string name="tasks_filter_empty">此状态下没有任务</string>
     <string name="plugin_transport_all">全部连接</string>
     <string name="plugin_transport_http">HTTP</string>
     <string name="plugin_transport_stdio">stdio</string>

@@ -113,6 +113,12 @@ class MainPagesAuditTourTest {
         compose.waitUntil(10_000) { !drawerVisible() }
         page(R.string.chatlist_workspace_files, "main-workspace")
         page(R.string.tasks_title, "main-tasks-work") {
+            listOf(
+                R.string.tasks_board_pending, R.string.tasks_board_running,
+                R.string.tasks_board_history, R.string.tasks_board_scheduled,
+            ).forEach { tab ->
+                compose.onNodeWithText(text(tab)).performScrollTo().performClick().assertIsSelected()
+            }
             compose.onNodeWithContentDescription(text(R.string.tasks_new)).performClick()
             compose.onNodeWithTag("menu-item:${text(R.string.tasks_create_manual)}").performClick()
             captureUiAudit(compose, "main-task-editor")

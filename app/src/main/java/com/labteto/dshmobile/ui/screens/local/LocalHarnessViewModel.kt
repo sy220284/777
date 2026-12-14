@@ -302,6 +302,9 @@ class LocalHarnessViewModel @Inject constructor(
     internal fun observeWorkspaceFiles(paths: List<String>) =
         filesUi.observeWorkspaceFiles(paths)
     suspend fun conversationFiles(sessionId: String) = filesUi.conversationFiles(sessionId)
+    internal suspend fun relocatedWorkspaceReadPath(sessionId: String, path: String): String? =
+        withContext(Dispatchers.IO) { workProjectUi.relocatedReadPath(sessionId, path) }
+
     suspend fun previewWorkspaceFileForSession(sessionId: String, path: String) =
         filesUi.previewWorkspaceFile(workProjectUi.relocatedReadPath(sessionId, path) ?: path)
     suspend fun previewWorkspaceFilePageForSession(sessionId: String, path: String, offset: Long) =

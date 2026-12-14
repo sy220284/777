@@ -100,6 +100,7 @@ internal data class LocalWorkFeatureUiActions(
     val linkRequirementEvidence: (String, com.labteto.dshmobile.local.presentation.LocalRequirementUiTarget, LocalArtifactUiItem) -> Boolean,
     val eventChanges: (String) -> kotlinx.coroutines.flow.Flow<Long>,
     val artifactFileChanges: (String, List<String>) -> kotlinx.coroutines.flow.Flow<Unit>,
+    val relocatedReadPath: suspend (sessionId: String, historicalPath: String) -> String? = { _, _ -> null },
 )
 
 internal data class LocalAutomationFeatureUiActions(

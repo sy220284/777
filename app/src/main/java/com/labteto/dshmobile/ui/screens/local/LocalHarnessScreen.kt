@@ -236,6 +236,7 @@ fun LocalHarnessScreen(
     var searchedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var composerHandoff by remember(shell.sessionId) { mutableStateOf<List<String>>(emptyList()) }
+    var evidenceOwner by remember(shell.sessionId) { mutableStateOf<SessionOverlaySource?>(null) }
     var showNativeDocuments by remember(shell.sessionId) { mutableStateOf(false) }
     var installedSkillDisplayNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var capabilityDestination by rememberSaveable { mutableStateOf(CapabilityDestination.OVERVIEW) }
@@ -259,6 +260,7 @@ fun LocalHarnessScreen(
         overlays.invalidate()
         newSessionRequest = null
         archiveSessionId = null
+        evidenceOwner = null
         showNativeDocuments = false
         composerHandoff = emptyList()
     }
@@ -544,6 +546,10 @@ fun LocalHarnessScreen(
         toolEvidence = viewModel::toolEvidenceForUi,
         requirementEvidence = viewModel::requirementEvidenceForUi,
         linkRequirementEvidence = viewModel::linkRequirementEvidenceForUi,
+        relocatedReadPath = { owner, path ->
+            if (owner == workspaceOwner && owner.isNotBlank()) viewModel.relocatedWorkspaceReadPath(owner, path)
+            else null
+        },
     )
     val automationActions = LocalAutomationFeatureUiActions(
         switchSession = {
@@ -617,6 +623,12 @@ fun LocalHarnessScreen(
             searchedTaskId = searchedTaskId,
             initialReviewReference = notificationReview,
             entryRequest = taskEntryRequest,
+            sessions = shell.sessions,
+            titleOverrides = sessionTitleOverrides,
+            projectActions = viewModel.projectActions,
+            onOpenEvidence = if (frameSource == null) null else {
+                { if (ownsSource() && featurePage == LocalFeaturePage.TASKS) evidenceOwner = frameSource }
+            },
             onCreateViaChat = ::useCapabilityInConversation,
             actions = automationActions,
             onTaskModeChange = { taskMode = it },
@@ -1041,6 +1053,23 @@ fun LocalHarnessScreen(
                 },
             )
         }
+    }
+
+    evidenceOwner?.takeIf { source ->
+        featurePage == LocalFeaturePage.TASKS && source == frameSource && ownsSource()
+    }?.let { source ->
+        LocalWorkEvidenceSheet(
+            sessionId = source.identity.sessionId,
+            workspacePath = shell.workspacePath,
+            actions = workActions,
+            onOpenOrigin = { origin ->
+                if (source == evidenceOwner && ownsSource() && source.acceptsFile(source.identity.sessionId, origin)) {
+                    evidenceOwner = null
+                    openConversationFile(source.identity.sessionId, origin)
+                }
+            },
+            onDismiss = { if (evidenceOwner == source) evidenceOwner = null },
+        )
     }
 
     if (showNativeDocuments && shell.usageMode == LocalUsageMode.WORK && shell.sessionId.isNotBlank()) {

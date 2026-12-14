@@ -24,6 +24,7 @@ CLASSES=[
  'com.labteto.dshmobile.local.DevicePerformanceBaselineTest',
  'com.shenyan.designsystem.components.MobileActionReadabilityTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceBrowseLayoutTest',
+ 'com.labteto.dshmobile.ui.screens.tasks.TaskBoardInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest',
  'com.labteto.dshmobile.ui.screens.local.LocalTranscriptPagingAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.WorkReplyTimelineVisualTest',

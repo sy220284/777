@@ -19,11 +19,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class TasksNotice { CANCELLED, MISSING, RUN_STARTED, RUN_FAILED, PAUSED, RESUMED, OPERATION_FAILED, OPERATION_REJECTED, EXPORTED, EXPORT_FAILED }
+enum class TasksNotice { PAUSE_AFTER_SET, STOPPED, DECLINED, CANCELLED, MISSING, RUN_STARTED, RUN_FAILED, PAUSED, RESUMED, OPERATION_FAILED, OPERATION_REJECTED, EXPORTED, EXPORT_FAILED }
 enum class TaskManagementAction(val success: TasksNotice?) {
     CREATE(null),
     UPDATE(null),
@@ -32,6 +34,9 @@ enum class TaskManagementAction(val success: TasksNotice?) {
     RESUME(TasksNotice.RESUMED),
     RUN_NOW(TasksNotice.RUN_STARTED),
     APPROVE(TasksNotice.RUN_STARTED),
+    REJECT(TasksNotice.DECLINED),
+    PAUSE_AFTER(TasksNotice.PAUSE_AFTER_SET),
+    STOP(TasksNotice.STOPPED),
 }
 internal enum class AutomationCadence { ONCE, DAILY, WEEKLY, MONTHLY, CUSTOM }
 
@@ -46,6 +51,7 @@ data class TasksUiState(
     val managementError: String? = null,
     val savingEditor: Boolean = false,
     val unrefreshed: Map<String?, TaskManagementAction> = emptyMap(),
+    internal val listRevision: Long = 0L,
 ) {
     val awaitingCreate: Boolean get() = TaskManagementAction.CREATE in unrefreshed.values
     fun busy(id: String) = id in busyIds || id in unrefreshed
@@ -60,6 +66,7 @@ internal fun TasksUiState.afterManagement(
     } else unrefreshed
     return copy(
         tasks = result.tasks ?: tasks,
+        listRevision = if (result.tasks == null) listRevision else listRevision + 1L,
         managementFailed = result.failed,
         managementError = result.failureMessage,
         failedAction = action.takeUnless { result.accepted || editor },
@@ -86,14 +93,30 @@ class TasksViewModel @Inject constructor(
         appServer.workRead.isCurrentTask(task)
 
     /** Read-only notification resolution. A stale token must never select a newer request. */
-    internal suspend fun findReview(sessionId: String, reference: String): String? = withContext(Dispatchers.IO) {
-        try {
-            resolveReviewTask(automation.snapshot().tasks, sessionId, reference)?.id
+    internal suspend fun findReview(sessionId: String, reference: String): String? {
+        // Finish any cold initial read first. Never let that older read erase a resolved first frame.
+        val revision = state.first { !it.loading }.listRevision
+        val matched = try {
+            withContext(Dispatchers.IO) {
+                resolveReviewTask(automation.snapshot().tasks, sessionId, reference)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
+        } ?: return null
+        val settled = mutableState.updateAndGet { current ->
+            if (current.loading || current.listRevision != revision || current.busy(matched.id)) current
+            else {
+                // The observer may still expose yesterday's list. Fill only the proven row, leaving
+                // all unrelated rows, editor state and outstanding refresh receipts untouched.
+                val index = current.tasks.indexOfFirst { it.id == matched.id }
+                val rows = current.tasks.toMutableList()
+                if (index < 0) rows.add(0, matched) else rows[index] = matched
+                current.copy(tasks = rows, listRevision = revision + 1L)
+            }
         }
+        return resolveReviewTask(settled.tasks, sessionId, reference)?.id
     }
 
     internal suspend fun reviewSummary(review: com.labteto.dshmobile.automation.AutomationReviewKey) =
@@ -126,7 +149,8 @@ class TasksViewModel @Inject constructor(
             val snapshot = withContext(Dispatchers.IO) { automation.snapshot() }
             mutableState.update { state ->
                 state.copy(
-                    tasks = snapshot.tasks, loading = false, listLoadFailed = false,
+                    tasks = snapshot.tasks, listRevision = state.listRevision + 1L,
+                    loading = false, listLoadFailed = false,
                     unrefreshed = state.unrefreshed.filterNot { (id, action) -> receivedBeforeRead[id] == action },
                 )
             }
@@ -153,6 +177,18 @@ class TasksViewModel @Inject constructor(
     fun runNow(task: AutomationTask) = manage(task.id, TaskManagementAction.RUN_NOW) {
         AutomationUiCommand.RunNow(task.id, task.scheduleGeneration)
     }
+    fun pauseAfter(task: AutomationTask) {
+        val delivery = task.delivery?.takeIf { task.canPauseAfterRun } ?: return
+        manage(task.id, TaskManagementAction.PAUSE_AFTER) { AutomationUiCommand.PauseAfter(delivery) }
+    }
+    fun stopDelivery(task: AutomationTask) {
+        val delivery = task.delivery ?: return
+        manage(task.id, TaskManagementAction.STOP) { AutomationUiCommand.StopDelivery(delivery) }
+    }
+    fun rejectBlocked(task: AutomationTask) {
+        val review = task.reviewKey ?: return
+        manage(task.id, TaskManagementAction.REJECT) { AutomationUiCommand.RejectBlocked(review) }
+    }
     fun approveBlocked(task: AutomationTask) {
         val review = task.reviewKey ?: return
         manage(task.id, TaskManagementAction.APPROVE) { AutomationUiCommand.ApproveBlocked(review) }
@@ -178,7 +214,7 @@ class TasksViewModel @Inject constructor(
         observation = viewModelScope.launch {
             try {
                 automation.snapshots.collect { snapshot ->
-                    mutableState.update { it.copy(tasks = snapshot.tasks) }
+                    mutableState.update { it.copy(tasks = snapshot.tasks, listRevision = it.listRevision + 1L) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

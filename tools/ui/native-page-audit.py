@@ -33,7 +33,8 @@ PUBLISHED_PAGES = {
 # Candidate destinations may evolve without extending a reviewed release.
 PAGES = {
     'workspace': (*PUBLISHED_PAGES['workspace'], 'local_workspace_tasks'),
-    'tasks-work': PUBLISHED_PAGES['tasks-work'],
+    # These are live selectors, not empty-state copy or text from an archived plan.
+    'tasks-work': (*PUBLISHED_PAGES['tasks-work'], 'tasks_board_pending', 'tasks_board_scheduled'),
     'tools': PUBLISHED_PAGES['tools'],
     'settings-root': PUBLISHED_PAGES['settings-root'],
 }
@@ -155,8 +156,6 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
     if not has('common_back'):
         return None
     matches = [page for page, spec in pages.items() if all(map(has, spec[1:]))]
-    if pages is PAGES and matches == ['tasks-work'] and not (has('tasks_empty_title') or has('tasks_filter_all')):
-        return None
     return matches[0] if len(matches) == 1 else None
 
 

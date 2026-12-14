@@ -205,7 +205,7 @@ class PageEvidenceTest(unittest.TestCase):
         'sidebar': ['会话首页', '项目与文件', '任务与自动化', '管理'],
         'management': ['能力与连接', '设置'],
         'workspace': ['返回', '项目与文件', '刷新', '搜索文件名或路径', '任务文件', '交付成果'],
-        'tasks-work': ['返回', '任务与自动化', '创建定时任务', '新建自动化'],
+        'tasks-work': ['返回', '任务与自动化', '待处理', '运行中', '定时', '历史', '新建自动化'],
         'tools': ['返回', '能力与连接', '刷新能力状态', '发现'],
         'settings-root': ['返回', '设置', '搜索设置', 'API 模型配置'],
     }
@@ -295,6 +295,19 @@ class PageEvidenceTest(unittest.TestCase):
         self.assertIsNone(self.audit.identify(old, self.package))
         self.assertEqual(self.audit.identify(old, self.package, strings=self.audit.UNIFIED_STRINGS,
                                              pages=self.audit.PUBLISHED_PAGES), 'home')
+
+    def test_current_task_board_rejects_an_empty_title_or_partial_set_of_tabs(self):
+        original = self.frame('tasks-work')
+        self.assertEqual(self.audit.identify(original, self.package), 'tasks-work')
+        for label in ('待处理', '定时'):
+            with self.subTest(label=label):
+                tree = self.frame('tasks-work', extra=['全部', '创建定时任务', '还没有定时任务'])
+                selector = next(n for n in tree[0] if n.get('text') == label)
+                selector.set('enabled', 'false')
+                self.assertIsNone(self.audit.identify(tree, self.package))
+                selector.set('enabled', 'true')
+                selector.set('visible-to-user', 'false')
+                self.assertIsNone(self.audit.identify(tree, self.package))
 
     def test_archive_or_shared_label_and_hidden_action_cannot_identify_destination(self):
         for screen in self.candidate:

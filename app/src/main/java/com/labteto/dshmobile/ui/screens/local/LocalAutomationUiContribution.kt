@@ -1,6 +1,12 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.automation.AutomationMode
+import com.labteto.dshmobile.local.session.LocalSessionSummary
+import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSources
 import com.labteto.dshmobile.local.feature.LocalFeatureModuleId
 import com.labteto.dshmobile.ui.screens.tasks.TasksScreen
 
@@ -9,6 +15,10 @@ internal fun localAutomationFeatureUiContribution(
     searchedTaskId: String?,
     initialReviewReference: String?,
     entryRequest: Int,
+    sessions: List<LocalSessionSummary>,
+    titleOverrides: Map<String, String>,
+    projectActions: LocalWorkProjectsUiActions,
+    onOpenEvidence: (() -> Unit)?,
     onCreateViaChat: (String) -> Unit,
     actions: LocalAutomationFeatureUiActions,
     onTaskModeChange: (AutomationMode?) -> Unit,
@@ -28,22 +38,34 @@ internal fun localAutomationFeatureUiContribution(
     restorePage = ::localFeatureRestoreOwnedPage,
 ) { page ->
     check(page == LocalFeaturePage.TASKS) { "Automation received non-TASKS route: $page" }
-    TasksScreen(
-        onClose = {
-            onTaskModeChange(null)
-            onPopFeature()
-        },
-        onOpenSession = { sessionId ->
-            // Keep the task page until the new conversation is actually visible.
-            actions.switchSession(sessionId)
-        },
-        initialMode = taskMode,
-        initialSelectedTaskId = searchedTaskId,
-        initialReviewReference = initialReviewReference,
-        entryRequest = entryRequest,
-        onCreateViaChat = onCreateViaChat,
-        // Inside the editor Back closes the editor; at the task root it must
-        // also return to the calling feature when a system Back press occurs.
-        handleRootSystemBack = false,
-    )
+    val projects by projectActions.snapshots.collectAsStateWithLifecycle()
+    val sources = remember(sessions, titleOverrides, projects) {
+        TaskBoardSources(
+            sessions.associate { it.id to it.title } + titleOverrides,
+            projects.projects.associate { it.id to it.name },
+            projects.sessionProjects,
+        )
+    }
+    // A new drawer entry or notification must not inherit another task editor.
+    key(entryRequest) {
+        TasksScreen(
+            sources = sources,
+            onOpenEvidence = onOpenEvidence,
+            onClose = {
+                onTaskModeChange(null)
+                onPopFeature()
+            },
+            onOpenSession = { sessionId ->
+                // Keep the task page until the new conversation is actually visible.
+                actions.switchSession(sessionId)
+            },
+            initialMode = taskMode,
+            initialSelectedTaskId = searchedTaskId,
+            initialReviewReference = initialReviewReference,
+            entryRequest = entryRequest,
+            onCreateViaChat = onCreateViaChat,
+            // Only task children consume system Back. The root delegates predictive Back to the shell.
+            handleRootSystemBack = false,
+        )
+    }
 }
