@@ -23,6 +23,7 @@ import com.shenyan.designsystem.components.SySkeletonCard
 import com.shenyan.designsystem.components.SyPullRefresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -145,6 +146,9 @@ private fun WorkTasksScreen(
         }
     }
     var createMenuOpen by remember(entryRequest) { mutableStateOf(false) }
+    var editorVisit by remember(entryRequest) { mutableStateOf(TaskEditorVisit()) }
+    val frameVisit = editorVisit
+    DisposableEffect(frameVisit) { onDispose { frameVisit.retire() } }
     val editingTaskIdState = rememberSaveable { mutableStateOf<String?>(null) }
     val editingGenerationState = rememberSaveable { mutableStateOf<Long?>(null) }
     val promptState = rememberSaveable { mutableStateOf("") }
@@ -168,6 +172,7 @@ private fun WorkTasksScreen(
         createError = createErrorState,
     )
     fun resetEditor() {
+        editorVisit.retire()
         showCreate = false
         editingTaskIdState.value = null
         editingGenerationState.value = null
@@ -182,10 +187,13 @@ private fun WorkTasksScreen(
     fun startCreate() {
         if (state.awaitingCreate) return
         resetEditor()
+        editorVisit = TaskEditorVisit()
         showCreate = true
     }
     fun startEdit(task: AutomationTask) {
         if (task.isReadOnlyArchive || state.busy(task.id)) return
+        editorVisit.retire()
+        editorVisit = TaskEditorVisit()
         editingTaskIdState.value = task.id
         editingGenerationState.value = task.scheduleGeneration
         promptState.value = task.prompt
@@ -200,7 +208,7 @@ private fun WorkTasksScreen(
     }
     val navigateBack = {
         when {
-            showCreate -> resetEditor()
+            showCreate -> if (frameVisit === editorVisit) resetEditor() else Unit
             selectedTaskId != null -> selectTask(null)
             else -> onClose()
         }
@@ -273,10 +281,13 @@ private fun WorkTasksScreen(
                         .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapLg),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
                 ) {
-                    TaskManagementFeedback(
-                        state, onRefresh = { viewModel.refresh() }, showNotice = false, showLoading = false,
-                        visibleTaskId = if (showCreate) editingTaskIdState.value else selectedTask?.id,
-                    )
+                    // A late failure from a previous visit must not be attributed to this draft.
+                    if (!showCreate || frameVisit.attempted || (editingTaskIdState.value == null && state.awaitingCreate)) {
+                        TaskManagementFeedback(
+                            state, onRefresh = { viewModel.refresh() }, showNotice = false, showLoading = false,
+                            visibleTaskId = if (showCreate) editingTaskIdState.value else selectedTask?.id,
+                        )
+                    }
                     when {
                         state.loading && state.tasks.isEmpty() && !showCreate -> {
                             Text(stringResource(R.string.common_loading), style = SyType.small13)
@@ -287,8 +298,9 @@ private fun WorkTasksScreen(
                             state = editorState,
                             viewModel = viewModel,
                             createInvalidMessage = createInvalidMessage,
-                            saving = state.savingEditor,
-                            onReset = ::resetEditor,
+                            visit = frameVisit,
+                            saveInProgress = state.savingEditor,
+                            onReset = { if (frameVisit === editorVisit) resetEditor() },
                         )
                         selectedTask?.isReadOnlyArchive == true -> ArchivedTaskDetails(
                             task = selectedTask,

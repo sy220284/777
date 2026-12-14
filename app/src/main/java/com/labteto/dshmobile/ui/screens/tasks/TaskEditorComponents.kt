@@ -63,10 +63,12 @@ internal fun ColumnScope.TaskEditorPane(
     state: TaskEditorStateRefs,
     viewModel: TasksViewModel,
     createInvalidMessage: String,
-    saving: Boolean,
+    visit: TaskEditorVisit,
+    saveInProgress: Boolean,
     onReset: () -> Unit,
 ) {
-    var editingTaskId by state.editingTaskId
+    val saving = saveInProgress && visit.saving
+    val editingTaskId by state.editingTaskId
     var prompt by state.prompt
     var cadence by state.cadence
     var firstRunAt by state.firstRunAt
@@ -89,9 +91,9 @@ internal fun ColumnScope.TaskEditorPane(
             )
             SyTextField(
                 value = prompt,
-                onValueChange = {
-                    prompt = it
-                    createError = null
+                enabled = !saving,
+                onValueChange = { text ->
+                    visit.edit { prompt = text; createError = null }
                 },
                 label = { Text(stringResource(R.string.tasks_prompt_label)) },
                 placeholder = { Text(stringResource(R.string.tasks_prompt_hint)) },
@@ -114,9 +116,9 @@ internal fun ColumnScope.TaskEditorPane(
                 second = AutomationCadence.DAILY,
                 secondLabel = stringResource(R.string.tasks_schedule_daily),
                 selected = cadence,
-                onSelect = {
-                    cadence = it
-                    createError = null
+                enabled = !saving,
+                onSelect = { value ->
+                    visit.edit { cadence = value; createError = null }
                 },
             )
             CadenceRow(
@@ -125,9 +127,9 @@ internal fun ColumnScope.TaskEditorPane(
                 second = AutomationCadence.MONTHLY,
                 secondLabel = stringResource(R.string.tasks_schedule_monthly),
                 selected = cadence,
-                onSelect = {
-                    cadence = it
-                    createError = null
+                enabled = !saving,
+                onSelect = { value ->
+                    visit.edit { cadence = value; createError = null }
                 },
             )
             SyDatePickerField(
@@ -135,9 +137,8 @@ internal fun ColumnScope.TaskEditorPane(
                     if (editingTaskId == null) R.string.tasks_first_run_label else R.string.tasks_next_run_label,
                 ),
                 displayValue = taskDateTime(firstRunAt),
-                onDateSelected = {
-                    firstRunAt = it
-                    createError = null
+                onDateSelected = { time ->
+                    visit.edit { firstRunAt = time; createError = null }
                 },
                 pickerContent = { onSelect, onDismiss ->
                     TaskSchedulePicker(firstRunAt, onSelect, onDismiss)
@@ -147,15 +148,15 @@ internal fun ColumnScope.TaskEditorPane(
             )
             SyButton(
                 text = stringResource(R.string.tasks_schedule_custom),
-                onClick = { cadence = AutomationCadence.CUSTOM },
+                enabled = !saving,
+                onClick = { visit.edit { cadence = AutomationCadence.CUSTOM; createError = null } },
                 variant = if (cadence == AutomationCadence.CUSTOM) SyButtonVariant.Outline else SyButtonVariant.Ghost,
             )
             if (cadence == AutomationCadence.CUSTOM) {
                 SyNumericStepper(
                     value = customMinutes.toIntOrNull() ?: 14,
-                    onValueChange = {
-                        customMinutes = it.toString()
-                        createError = null
+                    onValueChange = { minutes ->
+                        visit.edit { customMinutes = minutes.toString(); createError = null }
                     },
                     minimum = 15,
                     enabled = !saving && (customMinutes.isEmpty() || customMinutes.toIntOrNull() != null),
@@ -163,9 +164,11 @@ internal fun ColumnScope.TaskEditorPane(
                     valueContent = {
                         SyTextField(
                             value = customMinutes,
-                            onValueChange = {
-                                customMinutes = it.filter(Char::isDigit).take(19)
-                                createError = null
+                            onValueChange = { text ->
+                                visit.edit {
+                                    customMinutes = text.filter(Char::isDigit).take(19)
+                                    createError = null
+                                }
                             },
                             label = { Text(stringResource(R.string.tasks_custom_minutes)) },
                             supportingText = { Text(stringResource(R.string.tasks_custom_minutes_hint)) },
@@ -197,7 +200,8 @@ internal fun ColumnScope.TaskEditorPane(
                 }
                 SySwitchControl(
                     checked = notify,
-                    onCheckedChange = { notify = it },
+                    enabled = !saving,
+                    onCheckedChange = { checked -> visit.edit { notify = checked } },
                 )
             }
             createError?.let {
@@ -209,41 +213,47 @@ internal fun ColumnScope.TaskEditorPane(
             }
         }
     }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            ) {
-                SyButton(
-                    text = stringResource(R.string.common_cancel),
-                    onClick = onReset,
-                    enabled = !saving,
-                    variant = SyButtonVariant.Outline,
-                    modifier = Modifier.weight(1f),
-                    size = SyButtonSize.Large,
-
-                )
-                SyButton(
-                    text = stringResource(
-                        if (editingTaskId != null) R.string.tasks_save else R.string.tasks_create,
-                    ),
-                    onClick = {
-                        val recurringMinutes = recurringMinutesForEditor(cadence, customMinutes)
-                        val seed = state.editSchedule.value
-                        val notificationOnly = seed?.isNotificationEdit(prompt, cadence, firstRunAt, recurringMinutes) == true
-                        val scheduleType = when (cadence) {
-                            AutomationCadence.ONCE -> AutomationScheduleType.ONCE
-                            AutomationCadence.DAILY -> AutomationScheduleType.DAILY
-                            AutomationCadence.WEEKLY -> AutomationScheduleType.WEEKLY
-                            AutomationCadence.MONTHLY -> AutomationScheduleType.MONTHLY
-                            AutomationCadence.CUSTOM -> AutomationScheduleType.INTERVAL
-                        }
-                        if (prompt.isBlank() || (editingTaskId == null) != (seed == null) ||
-                            !notificationOnly && !validAutomationCommandSchedule(
-                                AutomationMode.WORK, scheduleType, firstRunAt, recurringMinutes,
-                                System.currentTimeMillis())) {
-                            createError = createInvalidMessage
-                        } else {
-                            createError = null
+    if (saveInProgress) {
+        Text(
+            stringResource(if (saving) R.string.tasks_editor_saving_hint else R.string.tasks_editor_previous_saving),
+            style = SyType.small13.withReadingWeight(), color = colors.textSecondary,
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+    ) {
+        SyButton(
+            text = stringResource(if (saving) R.string.common_close else R.string.common_cancel),
+            onClick = onReset,
+            variant = SyButtonVariant.Outline,
+            modifier = Modifier.weight(1f),
+            size = SyButtonSize.Large,
+        )
+        SyButton(
+            text = stringResource(
+                if (editingTaskId != null) R.string.tasks_save else R.string.tasks_create,
+            ),
+            onClick = {
+                visit.edit {
+                    val recurringMinutes = recurringMinutesForEditor(cadence, customMinutes)
+                    val seed = state.editSchedule.value
+                    val notificationOnly = seed?.isNotificationEdit(prompt, cadence, firstRunAt, recurringMinutes) == true
+                    val scheduleType = when (cadence) {
+                        AutomationCadence.ONCE -> AutomationScheduleType.ONCE
+                        AutomationCadence.DAILY -> AutomationScheduleType.DAILY
+                        AutomationCadence.WEEKLY -> AutomationScheduleType.WEEKLY
+                        AutomationCadence.MONTHLY -> AutomationScheduleType.MONTHLY
+                        AutomationCadence.CUSTOM -> AutomationScheduleType.INTERVAL
+                    }
+                    if (prompt.isBlank() || (editingTaskId == null) != (seed == null) ||
+                        !notificationOnly && !validAutomationCommandSchedule(
+                            AutomationMode.WORK, scheduleType, firstRunAt, recurringMinutes,
+                            System.currentTimeMillis())) {
+                        createError = createInvalidMessage
+                    } else {
+                        createError = null
+                        visit.submit(onReset) { receipt ->
                             viewModel.saveManualWorkTask(
                                 editingId = editingTaskId,
                                 expectedGeneration = state.editingGeneration.value,
@@ -251,18 +261,18 @@ internal fun ColumnScope.TaskEditorPane(
                                 firstRunAt = firstRunAt, recurringMinutes = recurringMinutes,
                                 scheduleType = scheduleType, notify = notify,
                                 expectedNotify = seed?.notify, notificationOnly = notificationOnly,
-                            ) { ok ->
-                                // Owner rejections (including stale edits) already have a precise banner.
-                                if (ok) onReset()
-                            }
+                                onComplete = receipt,
+                            )
                         }
-                    },
-                    modifier = Modifier.weight(1f),
-                    size = SyButtonSize.Large,
-                    enabled = !saving,
-
-                )
-            }
+                    }
+                }
+            },
+            modifier = Modifier.weight(1f),
+            size = SyButtonSize.Large,
+            enabled = !saveInProgress,
+            loading = saving,
+        )
+    }
 }
 
 @Composable
@@ -272,6 +282,7 @@ private fun CadenceRow(
     second: AutomationCadence,
     secondLabel: String,
     selected: AutomationCadence,
+    enabled: Boolean,
     onSelect: (AutomationCadence) -> Unit,
 ) {
     Row(
@@ -280,6 +291,7 @@ private fun CadenceRow(
     ) {
         SyButton(
             text = firstLabel,
+            enabled = enabled,
             onClick = { onSelect(first) },
             modifier = Modifier.weight(1f),
             variant = if (selected == first) SyButtonVariant.Info else SyButtonVariant.Ghost,
@@ -287,6 +299,7 @@ private fun CadenceRow(
         )
         SyButton(
             text = secondLabel,
+            enabled = enabled,
             onClick = { onSelect(second) },
             modifier = Modifier.weight(1f),
             variant = if (selected == second) SyButtonVariant.Info else SyButtonVariant.Ghost,

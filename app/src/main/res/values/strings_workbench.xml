@@ -40,4 +40,6 @@
     <string name="tasks_rejected_once">已拒绝本次操作</string>
     <string name="tasks_queued_note">正在等待执行，开始后可停止本次</string>
     <string name="tasks_unverified_owner">暂时无法核实本次执行，请刷新后再试</string>
+    <string name="tasks_editor_saving_hint">正在保存。现在关闭不会取消本次保存。</string>
+    <string name="tasks_editor_previous_saving">上一项仍在保存。你可以先编辑，稍后再保存。</string>
 </resources>
