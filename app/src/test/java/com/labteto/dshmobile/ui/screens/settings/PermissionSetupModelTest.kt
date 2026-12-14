@@ -5,6 +5,28 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PermissionSetupModelTest {
+    @Test fun homeCountsOnlyBoundAuthorizedServicesAndDeliverableAlerts() {
+        val ready = DeviceCapabilitiesState(
+            accessibility = true, accessibilityGranted = true,
+            notifications = true, notificationAccessGranted = true,
+            postingNotifications = true, taskAlertsEnabled = true,
+        )
+        assertEquals(3, ready.readyPermissionCount)
+        assertEquals(2, ready.copy(taskAlertsEnabled = false).readyPermissionCount)
+        assertEquals(2, ready.copy(postingNotifications = false).readyPermissionCount)
+        assertEquals(1, ready.copy(accessibility = false, notifications = false).readyPermissionCount)
+        assertEquals(1, ready.copy(accessibilityGranted = false, notificationAccessGranted = false).readyPermissionCount)
+        assertEquals(0, DeviceCapabilitiesState(postingNotifications = false, taskAlertsEnabled = false).readyPermissionCount)
+    }
+
+    @Test fun missingAndFailedPermissionProbesDoNotPublishStaleOrZeroCounts() {
+        val state = DeviceCapabilitiesState(postingNotifications = true, taskAlertsEnabled = true)
+        assertNull(state.copy(postingNotifications = null).readyPermissionCount)
+        assertNull(state.copy(taskAlertsEnabled = null).readyPermissionCount)
+        assertNull(state.copy(loading = true).readyPermissionCount)
+        assertNull(state.copy(error = "probe unavailable").readyPermissionCount)
+    }
+
     @Test fun appNotificationGrantDoesNotOverrideABlockedTaskChannel() {
         val blocked = DeviceCapabilitiesState(postingNotifications = true, taskAlertsEnabled = false)
         org.junit.Assert.assertNotEquals(PermissionSetupStatus.READY,

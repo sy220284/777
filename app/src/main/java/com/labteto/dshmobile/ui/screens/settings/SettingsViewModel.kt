@@ -459,6 +459,8 @@ class SettingsViewModel @Inject constructor(
 
     fun openAppNotificationSettings() = deviceCapabilitiesController.openAppNotificationSettings()
 
+    fun openTaskNotificationSettings() = deviceCapabilitiesController.openTaskNotificationSettings()
+
     override fun onCleared() {
         apiModelEditor.close()
         diagnosticDraft.value = null

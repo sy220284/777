@@ -56,6 +56,15 @@ internal fun permissionSetupStatus(
     }
 }
 
+internal val DeviceCapabilitiesState.permissionsProbed: Boolean
+    get() = !loading && error == null && postingNotifications != null && taskAlertsEnabled != null
+
+/** Count the same grant, service and channel states as the setup journey. */
+internal val DeviceCapabilitiesState.readyPermissionCount: Int?
+    get() = if (!permissionsProbed) null else PermissionSetupFeature.entries.count {
+        permissionSetupStatus(it, this) == PermissionSetupStatus.READY
+    }
+
 /** Skip only verifiably ready or explicitly skipped items. Merely visiting Settings is not success. */
 internal fun nextPermissionSetupIndex(
     selected: List<PermissionSetupFeature>,

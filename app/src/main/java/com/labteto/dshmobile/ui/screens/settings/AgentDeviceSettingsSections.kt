@@ -79,21 +79,19 @@ internal fun DeviceCapabilitiesCard(
     onRequestPostingPermission: () -> Unit,
     onOpenPermissionGuide: () -> Unit,
 ) {
-    val enabledCount = listOf(state.accessibility, state.notifications,
-        state.postingNotifications == true).count { it }
+    val enabledCount = state.readyPermissionCount
     val overallState = when {
-        state.loading -> SyStatus.Running
         state.error != null -> SyStatus.Failed
+        enabledCount == null -> SyStatus.Running
         enabledCount == PermissionSetupFeature.entries.size -> SyStatus.Done
         else -> SyStatus.Neutral
     }
-    val overallLabel = if (state.loading || state.error != null || overallState == SyStatus.Done) {
-        stringResource(when {
-            state.loading -> R.string.advanced_device_status_checking
-            state.error != null -> R.string.advanced_device_status_error
-            else -> R.string.advanced_device_status_ready
-        })
-    } else stringResource(R.string.permission_setup_enabled_count, enabledCount)
+    val overallLabel = when {
+        state.error != null -> stringResource(R.string.advanced_device_status_error)
+        enabledCount == null -> stringResource(R.string.advanced_device_status_checking)
+        overallState == SyStatus.Done -> stringResource(R.string.advanced_device_status_ready)
+        else -> stringResource(R.string.permission_setup_enabled_count, enabledCount)
+    }
 
     SettingsCard(stringResource(R.string.advanced_device_capabilities)) {
         SyStatusPill(state = overallState, label = overallLabel)
@@ -105,7 +103,7 @@ internal fun DeviceCapabilitiesCard(
         )
         CapabilityRow(
             label = stringResource(R.string.advanced_accessibility),
-            enabled = state.accessibility,
+            enabled = permissionSetupStatus(PermissionSetupFeature.SCREEN_CONTROL, state) == PermissionSetupStatus.READY,
             hint = if (state.accessibilityGranted && !state.accessibility)
                 stringResource(R.string.permission_setup_reconnect_hint)
             else stringResource(R.string.advanced_accessibility_hint),
@@ -114,7 +112,7 @@ internal fun DeviceCapabilitiesCard(
         )
         CapabilityRow(
             label = stringResource(R.string.advanced_notification_access),
-            enabled = state.notifications,
+            enabled = permissionSetupStatus(PermissionSetupFeature.NOTIFICATION_READ, state) == PermissionSetupStatus.READY,
             hint = if (state.notificationAccessGranted && !state.notifications)
                 stringResource(R.string.permission_setup_reconnect_hint)
             else stringResource(R.string.advanced_notification_access_hint),
@@ -122,15 +120,7 @@ internal fun DeviceCapabilitiesCard(
                 R.string.permission_setup_rebind_notification else R.string.advanced_enable_notifications),
             onAction = viewModel::repairNotificationAccess,
         )
-        state.postingNotifications?.let { enabled ->
-            CapabilityRow(
-                label = stringResource(R.string.settings_notifications_posting_permission),
-                enabled = enabled,
-                hint = stringResource(R.string.settings_notifications_posting_hint),
-                actionLabel = stringResource(R.string.settings_notifications_request),
-                onAction = onRequestPostingPermission,
-            )
-        }
+        TaskNotificationPermissionRow(state, onRequestPostingPermission, viewModel::openTaskNotificationSettings)
         CapabilityRow(
             label = stringResource(R.string.advanced_virtual_display),
             enabled = state.virtualDisplay,
@@ -156,14 +146,8 @@ internal fun NotificationPostingPermissionCard(
     onRequestPostingPermission: () -> Unit,
 ) {
     SettingsCard(stringResource(R.string.settings_notifications_system_group)) {
-        CapabilityRow(
-            label = stringResource(R.string.settings_notifications_posting_permission),
-            enabled = state.postingNotifications == true,
-            hint = stringResource(R.string.settings_notifications_posting_hint),
-            actionLabel = stringResource(R.string.settings_notifications_request),
-            onAction = onRequestPostingPermission,
-        )
-        if (state.postingNotifications != true) {
+        TaskNotificationPermissionRow(state, onRequestPostingPermission, viewModel::openTaskNotificationSettings)
+        if (state.permissionsProbed && state.postingNotifications == false) {
             SyButton(
                 text = stringResource(R.string.settings_notifications_open_system),
                 onClick = viewModel::openAppNotificationSettings,
@@ -178,6 +162,35 @@ internal fun NotificationPostingPermissionCard(
             color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
         )
     }
+}
+
+/** Android's application grant and the local-jobs channel require different remedies. */
+@Composable
+internal fun TaskNotificationPermissionRow(
+    state: DeviceCapabilitiesState,
+    onRequestPostingPermission: () -> Unit,
+    onOpenTaskNotificationSettings: () -> Unit,
+) {
+    if (!state.permissionsProbed) {
+        Text(
+            stringResource(if (state.error == null) R.string.advanced_device_status_checking
+                else R.string.advanced_device_status_error),
+            style = SyType.caption11.withReadingWeight(),
+            color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+        )
+        return
+    }
+    val status = permissionSetupStatus(PermissionSetupFeature.TASK_ALERTS, state)
+    val channelBlocked = status == PermissionSetupStatus.CHANNEL_BLOCKED
+    CapabilityRow(
+        label = stringResource(R.string.settings_notifications_posting_permission),
+        enabled = status == PermissionSetupStatus.READY,
+        hint = stringResource(if (channelBlocked) R.string.permission_setup_task_channel_blocked
+            else R.string.settings_notifications_posting_hint),
+        actionLabel = stringResource(if (channelBlocked) R.string.settings_notifications_open_system
+            else R.string.settings_notifications_request),
+        onAction = if (channelBlocked) onOpenTaskNotificationSettings else onRequestPostingPermission,
+    )
 }
 
 @Composable

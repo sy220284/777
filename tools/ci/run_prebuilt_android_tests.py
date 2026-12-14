@@ -31,6 +31,13 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.settings.PermissionSetupFlowAndroidTest": (
+        "taskAlertRowDistinguishesANotificationGrantFromItsChannel",
+        "skippedPermissionReopensFromSummary",
+        "retryAllRevisitsSkippedPermissions",
+        "firstLaunchCanSkipWithoutOpeningSystemSettings",
+        "selectedPermissionHasExplicitSkipAndAnIncompleteSummary",
+    ),
     "com.labteto.dshmobile.ui.screens.settings.SettingsNavigationStateRestorationTest": (
         "rotationRetainsTheActualCrossLinkSourceAndBackOrder",
         "requestingApprovalReviewDoesNotSelectTheModeBeforeThePolicyUpdates",

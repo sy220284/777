@@ -574,6 +574,7 @@ fun SettingsScreen(
                             AppSettingsRow(
                                 icon = SyEntryIcons.Models,
                                 title = stringResource(settingsPageEntry(SettingsDestination.MODELS)!!.titleRes),
+                                value = localHarness.apiProfileCount?.let { stringResource(R.string.fluid_item_count, it) },
                                 onClick = { openPage(SettingsDestination.MODELS) },
                                 compact = true,
                             )
@@ -613,17 +614,11 @@ fun SettingsScreen(
                             AppSettingsRow(
                                 icon = SyEntryIcons.Permissions,
                                 title = stringResource(settingsPageEntry(SettingsDestination.PERMISSIONS)!!.titleRes),
-                                value = when {
-                                    deviceCapabilities.loading -> stringResource(R.string.common_loading)
-                                    deviceCapabilities.error != null -> stringResource(R.string.settings_permissions_check_failed)
-                                    else -> stringResource(
-                                        R.string.permission_setup_enabled_count,
-                                        listOf(
-                                            deviceCapabilities.accessibility,
-                                            deviceCapabilities.notifications,
-                                            deviceCapabilities.postingNotifications == true,
-                                        ).count { it },
-                                    )
+                                value = when (val ready = deviceCapabilities.readyPermissionCount) {
+                                    null -> stringResource(if (deviceCapabilities.error != null)
+                                        R.string.settings_permissions_check_failed else R.string.common_loading)
+                                    PermissionSetupFeature.entries.size -> stringResource(R.string.advanced_device_status_ready)
+                                    else -> stringResource(R.string.permission_setup_enabled_count, ready)
                                 },
                                 onClick = { openPage(SettingsDestination.PERMISSIONS) },
                                 compact = true,
