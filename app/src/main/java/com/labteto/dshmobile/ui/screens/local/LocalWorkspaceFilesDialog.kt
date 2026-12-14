@@ -155,6 +155,7 @@ internal fun LocalWorkspaceFilesDialog(
     initialFilePath: String? = null,
     entryRequest: Int = 0,
     onInitialFilePathConsumed: (String) -> Unit = {},
+    initialFileOrigin: WorkspaceFileOrigin? = null,
 ) {
     var loading by remember(mode, sessionId) { mutableStateOf(true) }
     var error by remember(mode, sessionId) { mutableStateOf<String?>(null) }
@@ -169,7 +170,13 @@ internal fun LocalWorkspaceFilesDialog(
     var conversation by remember(mode, sessionId) { mutableStateOf(LocalConversationFiles()) }
     var preview by remember(mode, sessionId) { mutableStateOf<LocalWorkspaceFilePreview?>(null) }
     val previewPreviousOffsets = remember(mode, sessionId) { mutableStateListOf<Long>() }
-    var previewPath by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(initialFilePath, entryRequest, mode, sessionId)
+    val targetPath = initialFilePath?.takeIf { path ->
+        initialFileOrigin == null || initialFileOrigin.matches(sessionId, path)
+    }
+    var previewPath by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(targetPath, entryRequest, mode, sessionId)
+    var previewOrigin by rememberSaveable(mode, sessionId, workspacePath, entryRequest, stateSaver = workspaceFileOriginSaver) {
+        mutableStateOf(initialFileOrigin?.takeIf { it.matches(sessionId, targetPath) })
+    }
     var previewLoading by remember(mode, sessionId) { mutableStateOf(false) }
     var previewEpoch by remember(mode, sessionId) { mutableStateOf(0L) }
     var previewJob by remember(mode, sessionId) { mutableStateOf<Job?>(null) }
@@ -535,6 +542,7 @@ internal fun LocalWorkspaceFilesDialog(
         invalidatePreview()
         previewPreviousOffsets.clear()
         val epoch = previewEpoch
+        if (path != previewPath) previewOrigin = null
         previewPath = path
         preview = null
         previewLoading = true
@@ -779,8 +787,9 @@ internal fun LocalWorkspaceFilesDialog(
             withContext(NonCancellable + Dispatchers.IO) { stopSearch(request.query) }
         }
     }
-    LaunchedEffect(mode, sessionId, initialFilePath, entryRequest) {
-        val target = initialFilePath ?: return@LaunchedEffect
+    LaunchedEffect(mode, sessionId, targetPath, entryRequest) {
+        val target = targetPath ?: return@LaunchedEffect
+        previewOrigin = initialFileOrigin
         selecting = false
         selected.clear()
         if (previewPath != target) {
@@ -833,6 +842,7 @@ internal fun LocalWorkspaceFilesDialog(
             preview != null || previewPath != null -> {
                 preview = null
                 previewPath = null
+                previewOrigin = null
                 error = null
             }
             query.isNotBlank() -> changeQuery("")
@@ -891,7 +901,7 @@ internal fun LocalWorkspaceFilesDialog(
                         },
                     ),
                     modifier = Modifier.let { base ->
-                        val selectedPath = previewPath ?: initialFilePath
+                        val selectedPath = previewPath ?: targetPath
                         if (!selectedPath.isNullOrBlank()) {
                             base.localArtifactSharedBounds(workspacePath, selectedPath)
                         } else base
@@ -1106,6 +1116,10 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                     preview != null -> LocalFilePreviewBody(
                         preview = preview!!,
+                        origin = previewOrigin?.takeIf { it.matches(sessionId, previewPath) },
+                        versionAtCreation = workspacePreviewVersion(
+                            sessionId, preview!!.file.path, previewOrigin, conversation.versionsAtCreation,
+                        ),
                         loadingPage = previewLoading || saving || sharing,
                         hasPrevious = previewPreviousOffsets.isNotEmpty(),
                         onPrevious = { previewPreviousOffsets.lastOrNull()?.let { offset -> scope.launch {
@@ -2063,6 +2077,8 @@ private fun LocalFileRow(
 @Composable
 private fun LocalFilePreviewBody(
     preview: LocalWorkspaceFilePreview,
+    origin: WorkspaceFileOrigin?,
+    versionAtCreation: String?,
     loadingPage: Boolean = false,
     hasPrevious: Boolean = false,
     onPrevious: () -> Unit = {},
@@ -2079,6 +2095,16 @@ private fun LocalFilePreviewBody(
                 color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
                 modifier = Modifier.testTag("workspace_preview_full_path"),
             )
+        }
+        workspaceVersionLabel(origin, versionAtCreation)?.let { description ->
+            SelectionContainer {
+                Text(
+                    description,
+                    style = SyType.caption11.withReadingWeight(),
+                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                    modifier = Modifier.testTag("workspace_preview_created_version"),
+                )
+            }
         }
         if (preview.text == null) {
             Text(

@@ -189,12 +189,13 @@ internal fun LocalSessionDrawer(
         }
         return
     }
-    var selectionOpen by remember { mutableStateOf(false) }
+    val overlayEpoch = LocalSessionOverlayEpoch.current
+    var selectionOpen by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
     // Never save a private preview to a Bundle, or scan the draft store on every model delta.
     var drafts by remember(drawerOpen, currentSessionId) { mutableStateOf(emptyList<LocalPendingDraft>()) }
-    var draftToDiscard by remember(drawerOpen, currentSessionId) { mutableStateOf<LocalPendingDraft?>(null) }
-    var draftError by remember { mutableStateOf(false) }
-    var draftBusy by remember { mutableStateOf(false) }
+    var draftToDiscard by remember(drawerOpen, currentSessionId, overlayEpoch) { mutableStateOf<LocalPendingDraft?>(null) }
+    var draftError by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
+    var draftBusy by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
     var draftReload by remember { mutableStateOf(0) }
     LaunchedEffect(drawerOpen, currentSessionId, draftReload) {
         if (drawerOpen) {
@@ -208,13 +209,13 @@ internal fun LocalSessionDrawer(
             }
         }
     }
-    var renameTargetId by remember { mutableStateOf<String?>(null) }
-    var createSectionDialog by remember { mutableStateOf(false) }
-    var renameSectionId by remember { mutableStateOf<String?>(null) }
-    var deleteSectionId by remember { mutableStateOf<String?>(null) }
-    var moveSelectedDialog by remember { mutableStateOf(false) }
-    var sectionError by remember { mutableStateOf<String?>(null) }
-    var deleteCandidateIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var renameTargetId by remember(currentSessionId, overlayEpoch) { mutableStateOf<String?>(null) }
+    var createSectionDialog by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
+    var renameSectionId by remember(currentSessionId, overlayEpoch) { mutableStateOf<String?>(null) }
+    var deleteSectionId by remember(currentSessionId, overlayEpoch) { mutableStateOf<String?>(null) }
+    var moveSelectedDialog by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
+    var sectionError by remember(currentSessionId, overlayEpoch) { mutableStateOf<String?>(null) }
+    var deleteCandidateIds by remember(currentSessionId, overlayEpoch) { mutableStateOf<Set<String>>(emptySet()) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -232,9 +233,9 @@ internal fun LocalSessionDrawer(
         }
     }
 
-    val selectedIds = remember { mutableStateListOf<String>() }
+    val selectedIds = remember(currentSessionId, overlayEpoch) { mutableStateListOf<String>() }
     val deleteScope = rememberCoroutineScope()
-    var deleteInFlight by remember { mutableStateOf(false) }
+    var deleteInFlight by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
     fun requestDelete(ids: Set<String>) {
         if (deleteInFlight || ids.isEmpty()) return
         deleteInFlight = true
@@ -559,7 +560,7 @@ internal fun LocalSessionDrawer(
                 }
                 visibleSectionGroups.forEach { (section, grouped) ->
                     item(key = "section-title:" + section.id) {
-                        var menuOpen by remember(section.id) { mutableStateOf(false) }
+                        var menuOpen by remember(section.id, overlayEpoch) { mutableStateOf(false) }
                         val sectionIndex = sectionCatalog.sections.indexOfFirst { it.id == section.id }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

@@ -17,6 +17,7 @@ import com.labteto.dshmobile.local.send.LocalSendResult
 import com.labteto.dshmobile.local.send.LocalSendRejectReason
 import com.labteto.dshmobile.local.toComposerSendResult
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
+import com.labteto.dshmobile.uicontract.UiCommandReceipt
 import com.labteto.dshmobile.uicontract.WorkConversationUiCommand
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.presentation.LocalSessionSectionUiFacade
@@ -399,10 +400,12 @@ class LocalHarnessViewModel @Inject constructor(
     internal fun answerApproval(command: WorkConversationUiCommand.AnswerApproval) = appServer.work.submit(command)
     fun disableDeviceApprovalLease() = runtime.work.disableDeviceApprovalLease()
     internal fun answerQuestion(command: WorkConversationUiCommand.AnswerQuestion) = appServer.work.submit(command)
-    internal fun stop(identity: UiSessionIdentity?) {
-        identity ?: return
-        appServer.work.submit(WorkConversationUiCommand.Stop(identity))
-    }
+    internal fun isCurrentSource(source: UiSessionIdentity): Boolean =
+        conversationPorts.identityForFrame(state.value) == source
+
+    internal fun stop(identity: UiSessionIdentity?): UiCommandReceipt =
+        submitSessionStop(identity) { appServer.work.submit(it) }
+
     fun newSession() = runtime.session.createSession(LocalConversationMode.INDEPENDENT)
     fun createSession(mode: LocalConversationMode) = runtime.session.createSession(mode)
     fun setPlanMode(enabled: Boolean) = runtime.work.setPlanMode(enabled)

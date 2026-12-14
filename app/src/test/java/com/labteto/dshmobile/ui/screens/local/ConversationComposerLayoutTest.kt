@@ -2,6 +2,8 @@ package com.labteto.dshmobile.ui.screens.local
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.labteto.dshmobile.uicontract.UiCommandRejection
+import com.labteto.dshmobile.uicontract.UiCommandReceipt
 
 class ConversationComposerLayoutTest {
     @Test fun roomyScreenKeepsSixVisibleEditorLines() {
@@ -38,5 +40,18 @@ class ConversationComposerLayoutTest {
         assertEquals(0, actions)
         fresh.ifCurrent { actions++ }
         assertEquals(1, actions)
+    }
+
+    @Test fun stopFeedbackPreservesTheQueueScopeAndDoesNotClaimCompletion() {
+        val accepted = stopScopeFeedback(UiCommandReceipt.Accepted, 3)
+        assertTrue(accepted.contains("已受理") && accepted.contains("3") && accepted.contains("待发"))
+        assertFalse(accepted.contains("已停止"))
+        assertFalse(stopScopeFeedback(UiCommandReceipt.Accepted, 0).contains("待发"))
+        assertTrue(stopScopeFeedback(UiCommandReceipt.Rejected(UiCommandRejection.SESSION_TRANSITION), 3)
+            .startsWith("未受理"))
+        assertTrue(stopScopeFeedback(UiCommandReceipt.NotAdmitted, 1).startsWith("未受理"))
+        assertTrue(stopScopeFeedback(UiCommandReceipt.Failed("private"), 1).startsWith("未能确认"))
+        assertFalse(stopScopeFeedback(UiCommandReceipt.Failed("private"), 1).contains("private"))
+        assertTrue(stopScopeFeedback(UiCommandReceipt.OutcomeUnknown, 1).contains("尚未确认"))
     }
 }

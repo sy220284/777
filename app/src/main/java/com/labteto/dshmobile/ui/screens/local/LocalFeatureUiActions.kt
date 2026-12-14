@@ -36,7 +36,7 @@ internal data class LocalShellFeatureUiActions(
     val loadOlderTranscript: suspend (String) -> Result<Int>,
     val importAttachment: suspend (com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand) ->
         com.labteto.dshmobile.uicontract.UiAttachmentReceipt,
-    val stop: (UiSessionIdentity?) -> Unit,
+    val stop: (UiSessionIdentity?) -> com.labteto.dshmobile.uicontract.UiCommandReceipt,
     val toggleSessionPinned: (String) -> Unit,
     val renameSession: (String, String) -> Boolean,
     val deleteSessions: suspend (Set<String>) -> Int,

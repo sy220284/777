@@ -58,7 +58,8 @@ internal fun rememberConversationActionOwner(
     enabled: Boolean = true,
     queued: Int = 0,
 ): ConversationActionOwner {
-    val owner = remember(sessionId, binding, enabled, queued) { ConversationActionOwner() }
+    val epoch = LocalSessionOverlayEpoch.current
+    val owner = remember(sessionId, binding, enabled, queued, epoch) { ConversationActionOwner() }
     DisposableEffect(owner) { onDispose { owner.retire() } }
     return owner
 }

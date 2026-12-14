@@ -145,7 +145,7 @@ internal fun DrawerManagement(
     compact: Boolean = false,
 ) {
     val label = stringResource(R.string.drawer_management)
-    var expanded by remember(currentPage) { mutableStateOf(false) }
+    var expanded by remember(currentPage, LocalSessionOverlayEpoch.current) { mutableStateOf(false) }
     Box {
         if (compact) {
             DrawerAdaptiveIconButton(SyEntryIcons.Settings, label, { expanded = true }, LocalSyPalette.current.text)
@@ -276,9 +276,9 @@ internal fun LocalSessionDrawerRow(
     archived: Boolean = false,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    var menuOpen by remember(session.id) { mutableStateOf(false) }
-    val pressAnchor = remember(session.id) { ContextMenuPressAnchor() }
-    var menuAnchor by remember(session.id) { mutableStateOf<IntOffset?>(null) }
+    var menuOpen by remember(session.id, LocalSessionOverlayEpoch.current) { mutableStateOf(false) }
+    val pressAnchor = remember(session.id, LocalSessionOverlayEpoch.current) { ContextMenuPressAnchor() }
+    var menuAnchor by remember(session.id, LocalSessionOverlayEpoch.current) { mutableStateOf<IntOffset?>(null) }
     Box(Modifier.fillMaxWidth().clip(SyShapes.row)) {
         Row(
             modifier = pressAnchor.observe(Modifier)

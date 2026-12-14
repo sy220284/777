@@ -61,8 +61,9 @@ internal fun LocalWorkEvidenceSheet(
     sessionId: String,
     workspacePath: String,
     actions: LocalWorkFeatureUiActions,
-    onOpenFile: (String) -> Unit,
+    onOpenFile: (String) -> Unit = {},
     onDismiss: () -> Unit,
+    onOpenOrigin: (WorkspaceFileOrigin) -> Unit = { onOpenFile(it.path) },
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(sessionId, actions) { LocalWorkEvidenceController(scope, sessionId, actions) }
@@ -111,7 +112,7 @@ internal fun LocalWorkEvidenceSheet(
                             Text(if (link.versionNow == link.versionAtLink) link.versionAtLink
                                 else stringResource(R.string.work_evidence_changed), style = SyType.caption11,
                                 color = colors.textSecondary)
-                            SyButton(stringResource(R.string.media_chat_view_entire_file), onClick = { onOpenFile(link.artifactPath) },
+                            SyButton(stringResource(R.string.media_chat_view_entire_file), onClick = { onOpenOrigin(workspaceEvidenceOrigin(sessionId, link)) },
                                 size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
                         }
                     }
@@ -176,11 +177,11 @@ internal fun LocalWorkEvidenceSheet(
                                     else R.string.media_chat_work_output_here,
                                 ), style = SyType.caption11, color = colors.textSecondary)
                                 SyButton(stringResource(R.string.media_chat_view_entire_file),
-                                    onClick = { onOpenFile(artifact.reference) },
+                                    onClick = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) },
                                     size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
                             } else {
                                 LocalWorkArtifactMessageRow(artifact, workspacePath, actions,
-                                    onOpen = { onOpenFile(artifact.reference) })
+                                    onOpen = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) })
                             }
                             if (artifact.category == "file" && artifact.currentlyAvailable == true) {
                                 SyButton(stringResource(R.string.work_evidence_current_version),

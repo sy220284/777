@@ -193,8 +193,12 @@ fun LocalHarnessScreen(
         onboardingPreferences.edit().putBoolean("completed", true).apply()
         presentFirstLaunch = false
     }
-    var showNewSessionMode by rememberSaveable { mutableStateOf(false) }
-    var newSessionOpenedFromDrawer by rememberSaveable { mutableStateOf(false) }
+    val overlays = remember { SessionOverlayOwner() }
+    val frameSource = overlays.capture(conversation.composerIdentity?.takeIf {
+        !shell.loading && conversation.sessionId == shell.sessionId && it.sessionId == shell.sessionId
+    })
+    fun ownsSource() = overlays.owns(frameSource, viewModel::isCurrentSource)
+    var newSessionRequest by remember { mutableStateOf<NewSessionRequest?>(null) }
     var archiveSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var featureStack by rememberSaveable { mutableStateOf(localFeatureHome()) }
     var settledSessionId by rememberSaveable { mutableStateOf("") }
@@ -218,6 +222,9 @@ fun LocalHarnessScreen(
     var filesMode by rememberSaveable { mutableStateOf(LocalFilesMode.WORKSPACE) }
     var filesEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var requestedFilePath by rememberSaveable(shell.sessionId) { mutableStateOf<String?>(null) }
+    var requestedFileOrigin by rememberSaveable(shell.sessionId, stateSaver = workspaceFileOriginSaver) {
+        mutableStateOf<WorkspaceFileOrigin?>(null)
+    }
     var settingsDestination by rememberSaveable { mutableStateOf(SettingsDestination.ROOT) }
     var settingsEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var memorySourceSessionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -225,8 +232,8 @@ fun LocalHarnessScreen(
     var taskMode by rememberSaveable { mutableStateOf<AutomationMode?>(null) }
     var searchedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskEntryRequest by rememberSaveable { mutableIntStateOf(0) }
-    var composerHandoff by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var showNativeDocuments by rememberSaveable(shell.sessionId) { mutableStateOf(false) }
+    var composerHandoff by remember(shell.sessionId) { mutableStateOf<List<String>>(emptyList()) }
+    var showNativeDocuments by remember(shell.sessionId) { mutableStateOf(false) }
     var installedSkillDisplayNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var capabilityDestination by rememberSaveable { mutableStateOf(CapabilityDestination.OVERVIEW) }
     val featurePage = localFeatureCurrent(featureStack)
@@ -243,6 +250,29 @@ fun LocalHarnessScreen(
         if (page == LocalFeaturePage.WORKSPACE) filesEntryRequest++
         // Keep the drawer origin when opening nested feature pages.
         featureStack = localFeaturePush(featureStack, page)
+    }
+
+    fun retireOverlays() {
+        overlays.invalidate()
+        newSessionRequest = null
+        archiveSessionId = null
+        showNativeDocuments = false
+        composerHandoff = emptyList()
+    }
+
+    fun requestNewSession(fromDrawer: Boolean) {
+        val source = frameSource ?: return
+        if (!ownsSource() || newSessionRequest != null) return
+        newSessionRequest = NewSessionRequest(source, fromDrawer)
+        if (fromDrawer) scope.launch { closeDrawerPromptly() }
+    }
+
+    fun openConversationFile(owner: String, origin: WorkspaceFileOrigin?) {
+        if (!ownsSource() || !frameSource.acceptsFile(owner, origin)) return
+        requestedFilePath = origin?.path
+        requestedFileOrigin = origin
+        filesMode = LocalFilesMode.CONVERSATION
+        pushFeature(LocalFeaturePage.WORKSPACE)
     }
 
     val requestedDocumentRoute by viewModel.documentRoute.collectAsStateWithLifecycle()
@@ -336,6 +366,7 @@ fun LocalHarnessScreen(
         // Offering a newer request can synchronously settle the old one.
         pendingSource = null
         if (shell.sessions.firstOrNull { it.id == sessionId }?.isArchivedRecord() == true) {
+            retireOverlays()
             archiveSessionId = sessionId
             scope.launch { closeDrawerPromptly() }
             return true
@@ -346,6 +377,7 @@ fun LocalHarnessScreen(
         } else null
         val accepted = viewModel.switchSession(sessionId, request?.settled)
         if (accepted) {
+            retireOverlays()
             if (fromSource) pendingSource = request
             conversationOpenedFromDrawer = fromDrawer
         }
@@ -367,6 +399,7 @@ fun LocalHarnessScreen(
     LaunchedEffect(shell.sessionId, shell.loading) {
         if (!shell.loading && shell.sessionId.isNotBlank()) {
             if (settledSessionId.isNotBlank() && settledSessionId != shell.sessionId) {
+                retireOverlays()
                 resetFeatureNavigation()
                 memorySourceSessionId = null
                 memorySourceMessageId = null
@@ -374,6 +407,7 @@ fun LocalHarnessScreen(
                 taskMode = null
                 searchedTaskId = null
                 requestedFilePath = null
+                requestedFileOrigin = null
                 filesMode = LocalFilesMode.WORKSPACE
                 composerHandoff = emptyList()
                 if (drawerState.isOpen) closeDrawerPromptly()
@@ -383,10 +417,14 @@ fun LocalHarnessScreen(
     }
 
     suspend fun deleteSessionsAndNavigate(ids: Set<String>): Int {
-        val currentId = shell.sessionId
+        val source = frameSource ?: return 0
+        if (!ownsSource()) return 0
+        val currentId = source.identity.sessionId
         return try {
             val deleted = viewModel.deleteSessions(ids)
+            if (source.epoch != overlays.epoch) return deleted.size
             if (currentId in deleted) {
+                retireOverlays()
                 resetFeatureNavigation()
                 memorySourceSessionId = null
                 memorySourceMessageId = null
@@ -394,10 +432,10 @@ fun LocalHarnessScreen(
                 taskMode = null
                 filesMode = LocalFilesMode.WORKSPACE
                 requestedFilePath = null
+                requestedFileOrigin = null
                 composerHandoff = emptyList()
-                showNewSessionMode = false
                 closeDrawerPromptly()
-            } else if (deleted.isEmpty()) {
+            } else if (deleted.isEmpty() && ownsSource()) {
                 android.widget.Toast.makeText(
                     context, R.string.local_delete_session_failed, android.widget.Toast.LENGTH_SHORT,
                 ).show()
@@ -406,6 +444,7 @@ fun LocalHarnessScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (!ownsSource()) return 0
             android.widget.Toast.makeText(
                 context, R.string.local_delete_session_failed, android.widget.Toast.LENGTH_SHORT,
             ).show()
@@ -414,8 +453,9 @@ fun LocalHarnessScreen(
     }
 
     fun useCapabilityInConversation(prompt: String) {
-        if (shell.loading || shell.sessionId.isBlank()) return
-        composerHandoff = listOf(shell.sessionId, prompt)
+        val source = frameSource ?: return
+        if (!ownsSource()) return
+        composerHandoff = listOf(source.identity.sessionId, prompt)
         taskMode = null
         capabilityDestination = CapabilityDestination.OVERVIEW
         resetFeatureNavigation()
@@ -452,6 +492,7 @@ fun LocalHarnessScreen(
         turnUsage = viewModel::turnUsage,
         requestUsage = viewModel::requestUsage,
     )
+    val workspaceOwner = shell.sessionId
     val workActions = LocalWorkFeatureUiActions(
         workState = viewModel.workState,
         agentAction = viewModel::controlAgent,
@@ -459,12 +500,12 @@ fun LocalHarnessScreen(
         queuedUserPort = viewModel.queuedUserPort,
         workspaceFiles = viewModel::workspaceFiles,
         saveWorkspaceFileToDownloads = { path ->
-            viewModel.saveWorkspaceFileToDownloadsForSession(shell.sessionId, path)
+            viewModel.saveWorkspaceFileToDownloadsForSession(workspaceOwner, path)
         },
         importWorkspaceFile = viewModel::importWorkspaceFile,
         exportWorkspaceArchive = viewModel::exportWorkspaceArchive,
         publishedWorkspaceFile = { path ->
-            viewModel.publishedWorkspaceFileForSession(shell.sessionId, path)
+            viewModel.publishedWorkspaceFileForSession(workspaceOwner, path)
         },
         workspaceDirectory = viewModel::workspaceDirectory,
         workspaceDirectoryPage = viewModel::workspaceDirectoryPage,
@@ -483,9 +524,9 @@ fun LocalHarnessScreen(
         runIndependentSecurityReview = viewModel::runIndependentSecurityReviewForUi,
         approveIndependentSecurityReview = viewModel::approveIndependentSecurityReviewForUi,
         conversationFiles = viewModel::conversationFiles,
-        previewWorkspaceFile = { path -> viewModel.previewWorkspaceFileForSession(shell.sessionId, path) },
+        previewWorkspaceFile = { path -> viewModel.previewWorkspaceFileForSession(workspaceOwner, path) },
         previewWorkspaceFilePage = { path, offset ->
-            viewModel.previewWorkspaceFilePageForSession(shell.sessionId, path, offset)
+            viewModel.previewWorkspaceFilePageForSession(workspaceOwner, path, offset)
         },
         artifactsForUi = viewModel::artifactsForUi,
         eventSequenceForUi = viewModel::eventSequenceForUi,
@@ -521,29 +562,23 @@ fun LocalHarnessScreen(
             actions = shellActions,
             workActions = workActions,
             nativeDocuments = viewModel.nativeDocuments,
-            onOpenWorkArtifact = { path ->
-                requestedFilePath = path
-                filesMode = LocalFilesMode.CONVERSATION
-                pushFeature(LocalFeaturePage.WORKSPACE)
+            ownsFrame = { it != null && it == frameSource?.identity && ownsSource() },
+            onOpenWorkArtifact = { identity, origin ->
+                if (identity != null) openConversationFile(identity.sessionId, origin)
             },
             onConfigureModel = { openLocalModelSettings(::prepareSettingsEntry, ::pushFeature) },
-            onNewSession = {
-                newSessionOpenedFromDrawer = false
-                showNewSessionMode = true
-            },
+            onNewSession = { requestNewSession(fromDrawer = false) },
             onOpenDrawer = { scope.launch { openDrawerPromptly() } },
             onOpenGlobalSearch = {
                 openGlobalSearchRequest++
                 scope.launch { openDrawerPromptly() }
             },
             onOpenNativeDocuments = { showNativeDocuments = true },
-            onOpenWorkspaceFiles = {
-                filesMode = LocalFilesMode.WORKSPACE
-                requestedFilePath = null
-                pushFeature(LocalFeaturePage.WORKSPACE)
+            onOpenWorkspaceFiles = { identity ->
+                if (identity != null) openConversationFile(identity.sessionId, null)
             },
             onLocateMemoryForMessage = { messageId ->
-                memorySourceSessionId = shell.sessionId
+                memorySourceSessionId = workspaceOwner
                 memorySourceMessageId = messageId
                 settingsDestination = SettingsDestination.MEMORY_MANAGEMENT
                 settingsEntryRequest++
@@ -556,8 +591,9 @@ fun LocalHarnessScreen(
         localWorkFeatureUiContribution(
             filesMode = filesMode,
             requestedFilePath = requestedFilePath,
+            requestedFileOrigin = requestedFileOrigin,
             entryRequest = filesEntryRequest,
-            onRequestedFilePathChange = { requestedFilePath = it },
+            onRequestedFilePathChange = { requestedFileOrigin = null; requestedFilePath = it },
             onRequestedFilePathConsumed = { path ->
                 if (requestedFilePath == path) requestedFilePath = null
             },
@@ -640,6 +676,10 @@ fun LocalHarnessScreen(
     LaunchedEffect(requestedSessionId, shell.sessions, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
         if (shell.loading || shell.sessionId.isBlank()) return@LaunchedEffect
+        retireOverlays()
+        pendingDrawer = null
+        pendingSource = null
+        conversationOpenedFromDrawer = false
         val accepted = acceptLocalSessionNavigation(
             currentSessionId = shell.sessionId,
             targetSessionId = target,
@@ -714,6 +754,7 @@ fun LocalHarnessScreen(
     // V5: only the mobile/tablet presentation is modal. At >=1024dp, real
     // sessions and business routes remain reachable through a persistent 258dp rail.
     val syDrawerContent: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalSessionOverlayEpoch provides overlays.epoch) {
             LocalSessionDrawer(
                 currentSessionId = shell.sessionId,
                 sessions = shell.sessions,
@@ -728,11 +769,7 @@ fun LocalHarnessScreen(
                 onMoveSection = viewModel::moveSessionSection,
                 onAssignSessionSection = viewModel::assignSessionSection,
                 running = shell.running,
-                onNewSession = {
-                    scope.launch { closeDrawerPromptly() }
-                    newSessionOpenedFromDrawer = true
-                    showNewSessionMode = true
-                },
+                onNewSession = { requestNewSession(fromDrawer = true) },
                 onSwitchSession = { sessionId ->
                     switchToSessionAndShowConversation(sessionId, fromDrawer = true)
                 },
@@ -740,10 +777,10 @@ fun LocalHarnessScreen(
                 onOpenDraft = { draft ->
                     switchToSessionAndShowConversation(draft.sessionId, fromDrawer = true, draft = draft)
                 },
-                onDiscardDraft = viewModel::discardDraft,
+                onDiscardDraft = { ownsSource() && viewModel.discardDraft(it) },
                 onDeleteSessions = ::deleteSessionsAndNavigate,
-                onRenameSession = viewModel::renameSession,
-                onTogglePinSession = viewModel::toggleSessionPinned,
+                onRenameSession = { id, title -> ownsSource() && viewModel.renameSession(id, title) },
+                onTogglePinSession = { if (ownsSource()) viewModel.toggleSessionPinned(it) },
                 onWorkspaceFiles = { openDrawerEntry(LocalFeatureDrawerEntry.WORKSPACE) },
                 searchTasks = searchTaskState.tasks,
                 searchWorkspaceFiles = viewModel::searchSidebarWorkspacePage,
@@ -757,6 +794,7 @@ fun LocalHarnessScreen(
                     // search target AFTER that action so the workspace preview opens it.
                     openDrawerEntry(LocalFeatureDrawerEntry.WORKSPACE)
                     filesMode = LocalFilesMode.WORKSPACE
+                    requestedFileOrigin = null
                     requestedFilePath = path
                 },
                 currentPage = featurePage,
@@ -774,6 +812,7 @@ fun LocalHarnessScreen(
                 },
                 onSettings = { openDrawerEntry(LocalFeatureDrawerEntry.SETTINGS) },
             )
+        }
     }
     val sySceneContent: @Composable () -> Unit = {
         val waitingForSession = pendingDrawer?.sessionId?.takeIf {
@@ -849,7 +888,9 @@ fun LocalHarnessScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { renderedPage ->
                 featureStateHolder.SaveableStateProvider(renderedPage.name) {
-                    LocalFeaturePageContent(renderedPage, featureContributions)
+                    CompositionLocalProvider(LocalSessionOverlayEpoch provides overlays.epoch) {
+                        LocalFeaturePageContent(renderedPage, featureContributions)
+                    }
                 }
             }
         }
@@ -927,15 +968,9 @@ fun LocalHarnessScreen(
         }
     }
 
-    fun dismissNewSessionMode() {
-        showNewSessionMode = false
-        reopenDrawerWhenModalReturns(newSessionOpenedFromDrawer)
-        newSessionOpenedFromDrawer = false
-    }
-
     archiveSessionId?.let { id ->
         fun closeArchive() {
-            if (archiveSessionId != id) return
+            if (archiveSessionId != id || overlays.epoch != frameSource?.epoch) return
             archiveSessionId = null
         }
         val record = shell.sessions.firstOrNull { it.id == id && it.isArchivedRecord() }
@@ -946,8 +981,9 @@ fun LocalHarnessScreen(
                 read = viewModel::archivedPage,
                 onDismiss = ::closeArchive,
                 onNewSession = {
-                    if (viewModel.createSession(LocalConversationMode.INDEPENDENT)) {
-                        closeArchive()
+                    if (archiveSessionId == id && ownsSource() &&
+                        viewModel.createSession(LocalConversationMode.INDEPENDENT)) {
+                        retireOverlays()
                         resetFeatureNavigation()
                     }
                 },
@@ -958,17 +994,26 @@ fun LocalHarnessScreen(
             }
         }
     }
-    if (showNewSessionMode) {
-        NewSessionModeDialog(
-            onDismiss = ::dismissNewSessionMode,
-            onSelect = { mode ->
-                if (viewModel.createSession(mode)) {
-                    showNewSessionMode = false
-                    conversationOpenedFromDrawer = newSessionOpenedFromDrawer
-                    newSessionOpenedFromDrawer = false
-                }
-            },
-        )
+    newSessionRequest?.let { request ->
+        fun active() = newSessionRequest === request && overlays.owns(request.source, viewModel::isCurrentSource)
+        if (request.source != frameSource) {
+            LaunchedEffect(request) { if (newSessionRequest === request) newSessionRequest = null }
+        } else {
+            NewSessionModeDialog(
+                onDismiss = {
+                    if (active()) {
+                        newSessionRequest = null
+                        reopenDrawerWhenModalReturns(request.fromDrawer)
+                    }
+                },
+                onSelect = { mode ->
+                    if (active() && viewModel.createSession(mode)) {
+                        retireOverlays()
+                        conversationOpenedFromDrawer = request.fromDrawer
+                    }
+                },
+            )
+        }
     }
 
     if (showNativeDocuments && shell.usageMode == LocalUsageMode.WORK && shell.sessionId.isNotBlank()) {
@@ -980,12 +1025,13 @@ fun LocalHarnessScreen(
             currentMessageId = viewModel::activeDocumentMessageId,
             workMode = shell.usageMode == LocalUsageMode.WORK,
             onPreparedDraft = {
-                viewModel.consumePreparedDocumentDraft(shell.sessionId)?.let { text ->
-                    composerHandoff = listOf(shell.sessionId, text)
+                if (!ownsSource()) return@NativeV6DocumentsSheet
+                viewModel.consumePreparedDocumentDraft(workspaceOwner)?.let { text ->
+                    composerHandoff = listOf(workspaceOwner, text)
                 }
                 showNativeDocuments = false
             },
-            onDismiss = { showNativeDocuments = false },
+            onDismiss = { if (ownsSource()) showNativeDocuments = false },
         )
     }
 

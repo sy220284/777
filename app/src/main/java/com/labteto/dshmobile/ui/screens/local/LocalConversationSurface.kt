@@ -44,6 +44,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import com.labteto.dshmobile.uicontract.UiCommandReceipt
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -146,7 +147,7 @@ internal class LocalConversationSurfaceArgs(
     val workActions: LocalWorkFeatureUiActions?,
     val queuedUserPort: com.labteto.dshmobile.uicontract.UiQueuedUserPort?,
     val nativeDocuments: NativeV6Documents?,
-    val onOpenWorkArtifact: (String) -> Unit,
+    val onOpenWorkArtifact: (WorkspaceFileOrigin) -> Unit,
     val activeModelProfile: LocalModelProfile?,
     val sendFeedback: LocalSendFeedbackState,
     val streamingState: StateFlow<LocalHarnessStreamingState>,
@@ -167,7 +168,7 @@ internal class LocalConversationSurfaceArgs(
     val searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     val onLoadOlderTranscript: suspend (String) -> Result<Int>,
     val onImportAttachment: suspend (com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand) -> com.labteto.dshmobile.uicontract.UiAttachmentReceipt,
-    val onStop: () -> Unit,
+    val onStop: () -> UiCommandReceipt,
     val onNewSession: () -> Unit,
     val sessionTitle: String,
     val sessionPinned: Boolean,
@@ -200,7 +201,7 @@ internal fun LocalConversationSurface(
     workActions: LocalWorkFeatureUiActions? = null,
     queuedUserPort: com.labteto.dshmobile.uicontract.UiQueuedUserPort? = null,
     nativeDocuments: NativeV6Documents? = null,
-    onOpenWorkArtifact: (String) -> Unit = {},
+    onOpenWorkArtifact: (WorkspaceFileOrigin) -> Unit = {},
     activeModelProfile: LocalModelProfile?,
     sendFeedback: LocalSendFeedbackState,
     streamingState: StateFlow<LocalHarnessStreamingState>,
@@ -221,7 +222,7 @@ internal fun LocalConversationSurface(
     searchTranscript: suspend (String, String, com.labteto.dshmobile.uicontract.UiMessageSearchCursor?) -> com.labteto.dshmobile.uicontract.UiMessageSearchReceipt,
     onLoadOlderTranscript: suspend (String) -> Result<Int>,
     onImportAttachment: suspend (com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand) -> com.labteto.dshmobile.uicontract.UiAttachmentReceipt,
-    onStop: () -> Unit,
+    onStop: () -> UiCommandReceipt,
     onNewSession: () -> Unit,
     sessionTitle: String,
     sessionPinned: Boolean,
@@ -306,9 +307,10 @@ internal fun LocalConversationSurface(
 @Composable
 private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val state = args.state
+    val source = rememberConversationActionOwner(state.sessionId, state.composerIdentity)
     val workActions = args.workActions
     val queuedUserPort = args.queuedUserPort
-    var queuedMessagesOpen by rememberSaveable(state.sessionId) { mutableStateOf(false) }
+    var queuedMessagesOpen by remember(source) { mutableStateOf(false) }
     val nativeDocuments = args.nativeDocuments
     val nativeDocumentSnapshot by (nativeDocuments?.snapshots ?: kotlinx.coroutines.flow.flowOf(
         com.labteto.dshmobile.uicontract.UiDocumentsSceneSnapshot(null, emptyList(), false, null)
@@ -415,12 +417,12 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     var teamLaunchSawRunning by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var showTeamPanel by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var teamCardDismissed by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    var showModelPicker by remember(source) { mutableStateOf(false) }
     val loadedSearchState = rememberV6LoadedConversationSearchState(state.sessionId)
-    var showWorkEvidence by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var showSessionSample by rememberSaveable(state.sessionId) { mutableStateOf(false) }
-    var editingUserMessage by remember { mutableStateOf<LocalHarnessMessage?>(null) }
-    var renameSessionOpen by rememberSaveable(state.sessionId) { mutableStateOf(false) }
+    var showWorkEvidence by remember(source) { mutableStateOf(false) }
+    var showSessionSample by remember(source) { mutableStateOf(false) }
+    var editingUserMessage by remember(source) { mutableStateOf<LocalHarnessMessage?>(null) }
+    var renameSessionOpen by remember(source) { mutableStateOf(false) }
     val attachmentDrafts = rememberSaveable(
         saver = listSaver(
             save = { cache: LocalSessionAttachmentDraftCache -> cache.save() },
@@ -778,7 +780,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         isReaderPaused = workReaderPaused,
     )
 
-    val toastFeedback = com.labteto.dshmobile.ui.shenyan.rememberSyToast()
+    val toastFeedback = androidx.compose.runtime.key(source) {
+        com.labteto.dshmobile.ui.shenyan.rememberSyToast()
+    }
     val pageHeader: @Composable () -> Unit = {
         SyMaterialSurface(
             modifier = Modifier.fillMaxWidth()
@@ -800,6 +804,11 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 )
                 Column(Modifier.weight(1f)) {
                     WorkSurfaceHeader(
+                        sessionId = state.sessionId,
+                        sessionBinding = state.composerIdentity,
+                        onOpenWorkspaceFiles = onOpenWorkspaceFiles.takeIf {
+                            state.sessionId.isNotBlank() && !state.loading
+                        },
                         sessionTitle = sessionTitle,
                         statusText = when {
                             state.pendingApproval != null -> "等待工具授权"
@@ -1079,7 +1088,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                             inline = transcriptItem.attachedTo != null,
                             workspacePath = state.workspacePath,
                             actions = workActions,
-                            onOpen = { onOpenWorkArtifact(transcriptItem.artifact.reference) },
+                            onOpen = {
+                                onOpenWorkArtifact(workspaceArtifactOrigin(state.sessionId, transcriptItem.artifact))
+                            },
                             sessionId = state.sessionId,
                         )
                         is LocalTranscriptItem.Thinking -> ChatThinkingRow(transcriptItem.messages)
@@ -1264,7 +1275,12 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             },
             teamDispatchSelected = teamDispatchSelected,
             onTeamDispatchChange = { teamDispatchSelected = it },
-            onStop = onStop,
+            onStop = {
+                source.ifCurrent {
+                    val receipt = onStop()
+                    toastFeedback.second(stopScopeFeedback(receipt, state.queuedInputCount))
+                }
+            },
             reasoningMode = reasoningMode,
             temperatureLevel = workTemperatureLevel,
             temperatureEnabled = !state.loading && !state.running,
@@ -1367,7 +1383,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             title = stringResource(R.string.chatlist_session_rename),
             onDismiss = { renameSessionOpen = false },
             onConfirm = { title ->
-                if (onRenameSession(title)) renameSessionOpen = false
+                source.ifCurrent {
+                    if (renameSessionOpen && onRenameSession(title)) renameSessionOpen = false
+                }
             },
         )
     }
@@ -1478,7 +1496,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val teamPanelResources = androidx.compose.ui.platform.LocalResources.current
     if (showWorkEvidence && workActions != null && state.usageMode == LocalUsageMode.WORK) {
         LocalWorkEvidenceSheet(state.sessionId, state.workspacePath, workActions,
-            onOpenFile = { path -> showWorkEvidence = false; onOpenWorkArtifact(path) },
+            onOpenOrigin = { origin -> showWorkEvidence = false; onOpenWorkArtifact(origin) },
             onDismiss = { showWorkEvidence = false })
     }
     if (showTeamPanel && !state.team.visible) {

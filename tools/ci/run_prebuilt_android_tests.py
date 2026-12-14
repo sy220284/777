@@ -31,6 +31,20 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.WorkspaceFileOriginUiTest": (
+        "restoredHistoricalSelectionKeepsOldDigestWhileOpeningCurrentBytes",
+        "similarPathFromAnotherConversationCannotOpenAPreview",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest": (
+        "archivedGroupDisplaysOldSpeakersButCannotSendOrResume",
+        "renamePinAndDeleteConfirmationRemainUsable",
+        "sessionSampleMenuOpensTheRealFeatureAction",
+        "unifiedActionSheetKeepsAllConversationActionsReachable",
+        "modelConfigurationEntryClosesPickerThenOpensSettings",
+        "loadedConversationSearchEntryReachesFullSearch",
+        "conversationSearchFindsArchivedMessageOutsideLoadedRows",
+        "leavingAConversationRetiresItsMenuAndDeleteConfirmationEvenAfterReturning",
+    ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceGitScopeUiTest": (
         "changingRepositoryOrReopeningStartsTrackedOnlyAndNeverAutomaticallyReviews",
     ),

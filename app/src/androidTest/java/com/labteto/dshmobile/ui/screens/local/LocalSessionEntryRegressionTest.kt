@@ -2,6 +2,8 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -214,4 +216,42 @@ class LocalSessionEntryRegressionTest {
         compose.runOnIdle { assertEquals("archive-id", openedId) }
     }
 
+    @Test fun leavingAConversationRetiresItsMenuAndDeleteConfirmationEvenAfterReturning() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val session = mutableStateOf("A")
+        val epoch = mutableStateOf(0)
+        val deleted = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalSessionOverlayEpoch provides epoch.value) {
+                    val id = session.value
+                    WorkSurfaceHeader(
+                        sessionId = id, sessionTitle = id, statusText = "", sessionPinned = false,
+                        onNewSession = {}, onTogglePin = {}, onRenameSession = {},
+                        onDeleteSession = { deleted.add(id) },
+                    )
+                }
+            }
+        }
+        fun open() = compose.onNodeWithContentDescription(ctx.getString(R.string.local_session_actions)).performClick()
+        open()
+        compose.onNodeWithTag("sy-action:delete").assertExists()
+        compose.runOnIdle { epoch.value++ }
+        compose.onNodeWithTag("sy-action:delete").assertDoesNotExist()
+        open()
+        compose.onNodeWithTag("sy-action:delete").performScrollTo().performClick()
+        val prompt = ctx.getString(R.string.local_delete_session_confirm_message)
+        compose.onNodeWithText(prompt).assertExists()
+        val stale = checkNotNull(compose.onAllNodesWithText(ctx.getString(R.string.local_delete_session))
+            .onLast().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { session.value = "B" }
+        compose.onNodeWithText(prompt).assertDoesNotExist()
+        compose.runOnIdle { session.value = "A" }
+        compose.onNodeWithText(prompt).assertDoesNotExist()
+        compose.runOnIdle { stale(); assertEquals(emptyList<String>(), deleted) }
+        open()
+        compose.onNodeWithTag("sy-action:delete").performScrollTo().performClick()
+        compose.onAllNodesWithText(ctx.getString(R.string.local_delete_session)).onLast().performClick()
+        compose.runOnIdle { assertEquals(listOf("A"), deleted) }
+    }
 }

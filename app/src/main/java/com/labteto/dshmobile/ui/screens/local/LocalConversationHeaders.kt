@@ -53,6 +53,9 @@ internal fun WorkSurfaceHeader(
     onOpenDocuments: (() -> Unit)? = null,
     onOpenSample: (() -> Unit)? = null,
     onSearchMessages: (() -> Unit)? = null,
+    sessionId: String = "",
+    sessionBinding: com.labteto.dshmobile.uicontract.UiSessionIdentity? = null,
+    onOpenWorkspaceFiles: (() -> Unit)? = null,
 ) {
     val colors = LocalSyColors.current
     val title = sessionTitle.ifBlank { "新会话" }
@@ -139,6 +142,9 @@ internal fun WorkSurfaceHeader(
                 onClick = onNewSession, tint = colors.text, bare = true,
             )
             ConversationActionsMenu(
+                sessionId = sessionId,
+                sessionBinding = sessionBinding,
+                onOpenWorkspaceFiles = onOpenWorkspaceFiles,
                 pinned = sessionPinned,
                 onTogglePin = onTogglePin,
                 onRename = onRenameSession,
