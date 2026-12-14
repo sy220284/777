@@ -1,6 +1,7 @@
 package com.labteto.dshmobile.interop.mcp
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import com.labteto.dshmobile.harness.plugin.PluginRegistry
 import com.labteto.dshmobile.harness.tools.ToolContext
 import kotlinx.coroutines.CoroutineStart
@@ -8,7 +9,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -341,8 +341,9 @@ class McpToolBridgePluginTest {
     @Test
     fun unsolicitedTransportExitRevokesOnlyThatServerWithoutReplayingItsTool() = runBlocking {
         val termination = MutableSharedFlow<Throwable>(replay = 1)
-        var remoteCalls = 0
-        var closed = 0
+        val remoteCalls = AtomicInteger()
+        val closeCount = AtomicInteger()
+        val transportClosed = CompletableDeferred<Unit>()
         val plugin = McpToolBridgePlugin(
             http = OkHttpClient(), json = Json,
             transportFactory = { endpoint ->
@@ -360,12 +361,15 @@ class McpToolBridgePluginTest {
                             })
                         }
                         "tools/call" -> {
-                            remoteCalls++
+                            remoteCalls.incrementAndGet()
                             buildJsonObject { put("result", buildJsonObject { put("isError", false) }) }
                         }
                         else -> error("unexpected call: $method")
                     }
-                    override fun close() { closed++ }
+                    override fun close() {
+                        closeCount.incrementAndGet()
+                        transportClosed.complete(Unit)
+                    }
                 }
             },
         )
@@ -378,11 +382,12 @@ class McpToolBridgePluginTest {
         val revision = plugin.lifecycleRevisions.value
         termination.emit(java.io.IOException("stream ended without a request"))
         withTimeout(5_000) {
-            while (plugin.lifecycleSnapshots().singleOrNull()?.lifecycle != McpServerLifecycle.FAILED) delay(10)
+            plugin.lifecycleRevisions.first { it > revision }
+            registered.forEach { assertNull(registry.context.tools.get(it)) }
+            assertEquals(McpServerLifecycle.FAILED, plugin.lifecycleSnapshots().single().lifecycle)
+            // FAILED revokes the tools under the owner lock. Draining and close run outside it.
+            transportClosed.await()
         }
-        assertTrue(plugin.lifecycleRevisions.value > revision)
-        registered.forEach { assertNull(registry.context.tools.get(it)) }
-        assertEquals(McpServerLifecycle.FAILED, plugin.lifecycleSnapshots().single().lifecycle)
         val changes = plugin.lifecycleEventsSince(null, -1L)
         assertEquals(listOf(
             McpServerLifecycle.CONNECTING,
@@ -394,9 +399,11 @@ class McpToolBridgePluginTest {
         })
         assertTrue(plugin.lifecycleEventsSince("previous-process", changes.latestSequence)
             .requiresSnapshot)
-        assertEquals(0, remoteCalls)
-        assertEquals(1, closed)
+        assertEquals(0, remoteCalls.get())
+        assertEquals(1, closeCount.get())
         plugin.uninstall(registry.context)
+        assertEquals(1, closeCount.get())
+        assertEquals(0, remoteCalls.get())
     }
 
     @Test
