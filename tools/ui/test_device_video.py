@@ -338,12 +338,17 @@ class PageEvidenceTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             tour.installed_path(digest)
 
-    def legacy_walk(self, first_mode, out, *, stuck=False, version='0.12.0-777.424'):
+    def legacy_walk(self, first_mode, out, *, stuck=False, version='0.12.0-777.424',
+                    abis='arm64-v8a', lose_tools=False):
         from unittest.mock import patch
+        from zipfile import ZipFile
 
         package = self.audit.PACKAGES[0]
         apk = out / 'formal.apk'
-        apk.write_bytes(b'legacy fixture')
+        with ZipFile(apk, 'w') as archive:
+            for runtime in ('git', 'node', 'python'):
+                archive.writestr(f'assets/runtime/{runtime}/arm64-v8a/libraries.tsv', b'fixture')
+            archive.writestr('assets/runtime/git/x86_64/libraries.tsv.bak', b'not a manifest')
         digest = hashlib.sha256(apk.read_bytes()).hexdigest()
         tag = 'v0.12.0-777.424'
         sha = '15437765368eecfbdbee7d9e372a74195efff0e4'
@@ -360,6 +365,8 @@ class PageEvidenceTest(unittest.TestCase):
                    '能力中心': 'tools', '人设图集': 'personas', '人物手记': 'diary', '定时互动': 'tasks-chat'}
 
         def frame():
+            if screen == 'tools' and lose_tools:
+                return self.frame('tools', 'foreign.launcher', extra=['private foreign text'])
             if screen == 'home':
                 with patch.dict(self.screens, {'home': frames['home-' + mode]}):
                     return self.frame('home', package)
@@ -392,7 +399,7 @@ class PageEvidenceTest(unittest.TestCase):
 
         with patch.dict(self.screens, frames), \
                 patch.dict(self.audit.LEGACY_RELEASES, {tag: (sha, digest)}), \
-                patch.object(self.audit.Tour, 'install', return_value={'version': version}), \
+                patch.object(self.audit.Tour, 'install', return_value={'version': version, 'abis': abis}), \
                 patch.object(self.audit.Tour, 'launch'), patch.object(self.audit.Tour, 'adb', side_effect=adb), \
                 patch.object(self.audit.Tour, 'tree', side_effect=frame), patch.object(self.audit.time, 'sleep'), \
                 patch.object(self.audit.time, 'monotonic', side_effect=range(1000)):
@@ -413,6 +420,26 @@ class PageEvidenceTest(unittest.TestCase):
                 for route in (*self.audit.PAGES, 'tasks-chat'):
                     self.assertEqual(result['routes'][route]['observed'], route)
                     self.assertEqual(result['routes'][route]['returned_to'], 'home')
+
+    def test_legacy_foreground_failure_keeps_target_and_reports_only_manifest_evidence(self):
+        for first_abi in ('x86_64', 'arm64-v8a'):
+            with self.subTest(first_abi=first_abi), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                abis = 'x86_64,arm64-v8a' if first_abi == 'x86_64' else 'arm64-v8a,x86_64'
+                with self.assertRaisesRegex(RuntimeError, 'Foreground window') as caught:
+                    self.legacy_walk('work', out, abis=abis, lose_tools=True)
+                receipt = json.loads((out/'failure.json').read_text())
+                self.assertEqual(receipt['target_route'], 'tools')
+                probe = receipt['runtime_manifests']
+                self.assertEqual(probe['device_choice'], first_abi)
+                self.assertEqual(probe['packaged'], {k: ['arm64-v8a'] for k in ('git', 'node', 'python')})
+                self.assertEqual(probe['missing'], [
+                    f'assets/runtime/{k}/x86_64/libraries.tsv' for k in ('git', 'node', 'python')
+                ] if first_abi == 'x86_64' else [])
+                self.assertIn('tools', ' '.join(caught.exception.__notes__))
+                self.assertNotIn('private foreign text', json.dumps(receipt))
+                self.assertFalse((out/'coverage.json').exists())
+                self.assertFalse(list(out.glob('*.png')))
 
     def test_release_rejects_mixed_drawers_and_candidate_cannot_use_legacy_home(self):
         from unittest.mock import patch

@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -193,6 +194,8 @@ internal fun PersonaGalleryScreen(
 
     val saveFailedText = stringResource(R.string.persona_gallery_save_failed)
     val inspectFailedText = stringResource(R.string.persona_gallery_inspect_failed)
+    val inspectionChangedText by rememberUpdatedState(stringResource(R.string.persona_gallery_inspection_changed))
+    val archiveReadFailedText = stringResource(R.string.local_archived_session_failure)
     val appendFailedText = stringResource(R.string.persona_gallery_append_failed)
     val updateFailedText = stringResource(R.string.persona_gallery_update_failed)
     val deleteFailedText = stringResource(R.string.persona_gallery_delete_failed)
@@ -546,7 +549,7 @@ internal fun PersonaGalleryScreen(
                             onInspect(selected.id, story.id)
                                 .onSuccess { result ->
                                     if (result.matchesArchive(selected)) inspection = result
-                                    else error = context.getString(R.string.persona_gallery_inspection_changed)
+                                    else error = inspectionChangedText
                                 }
                                 .onFailure { error = it.message ?: inspectFailedText }
                             inspecting = false
@@ -819,7 +822,7 @@ internal fun PersonaGalleryScreen(
                                 {
                                     if (hasLocalStoryEdits) error = saveEditsBeforeSwitchText
                                     else if (!onOpenArchive(source)) {
-                                        error = context.getString(R.string.local_archived_session_failure)
+                                        error = archiveReadFailedText
                                     }
                                 }
                             },

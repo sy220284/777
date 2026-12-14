@@ -12,6 +12,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 import zlib
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS = {
@@ -314,6 +315,26 @@ class LegacyReleaseTour(Tour):
     """Only for verified, fresh dual-mode releases. Never used by Debug or optimized."""
     strings = LEGACY_STRINGS
     mode = None
+    target_route = None
+
+    def install(self, apk, digest):
+        installed = super().install(apk, digest)
+        # The reviewed releases use the first supported device ABI, not the first one
+        # packaged. Inspect only known manifest paths. This never substitutes for a tour.
+        supported = ('arm64-v8a', 'x86_64')
+        choice = next((abi for abi in installed['abis'].split(',') if abi in supported), None)
+        with ZipFile(apk) as archive:
+            names = set(archive.namelist())
+        packaged = {
+            runtime: [abi for abi in supported if f'assets/runtime/{runtime}/{abi}/libraries.tsv' in names]
+            for runtime in ('git', 'node', 'python')
+        }
+        installed['runtime_manifests'] = {
+            'device_choice': choice, 'packaged': packaged,
+            'missing': [f'assets/runtime/{runtime}/{choice}/libraries.tsv'
+                        for runtime, abis in packaged.items() if choice and choice not in abis],
+        }
+        return installed
 
     def route(self, tree):
         nodes = visible(tree, self.package)
@@ -366,7 +387,9 @@ class LegacyReleaseTour(Tour):
             self.back_home()
             home = self.capture('home-' + mode, 'home')
             for route in routes:
+                self.target_route = route
                 home = self.visit(home, route, LEGACY_PAGES[route][0])
+                self.target_route = None
                 self.visited[route]['drawer'] = mode
         self.adb('shell', '-n', 'am', 'force-stop', self.package)
         if any(self.visited.get(route, {}).get('returned_to') != 'home' for route in LEGACY_PAGES):
@@ -519,6 +542,10 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
             receipt.replace(out/receipt.name)
             return evidence
         except Exception as exc:
+            if release and tour.target_route is not None:
+                receipt_info['target_route'] = tour.target_route
+                exc.add_note(f"Published page visit: target={tour.target_route}; "
+                             f"runtime_manifests={receipt_info['runtime_manifests']}")
             if tour.last is not None:
                 ET.ElementTree(tour.last).write(out/'failure.xml', encoding='utf-8')
             (out/'failure.json').write_text(json.dumps({**receipt_info, 'error': str(exc)}, ensure_ascii=False))
