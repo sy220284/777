@@ -24,6 +24,9 @@ import com.labteto.dshmobile.uicontract.UiMessageSearchReceipt
 import com.labteto.dshmobile.uicontract.UiMessageSnapshot
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.local.model.LocalModelAuthKind
+import com.labteto.dshmobile.local.model.LocalModelProfile
+import androidx.compose.ui.test.assertIsSelected
 import com.labteto.dshmobile.local.session.ArchivedPage
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.ui.theme.DshTheme
@@ -123,15 +126,17 @@ class LocalSessionEntryRegressionTest {
 
     @Test fun unifiedActionSheetKeepsAllConversationActionsReachable() {
         var searched = 0
+        var records = 0
+        var files = 0
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         compose.setContent {
             DshTheme {
-                ConversationActionsMenu(
-                    pinned = false,
-                    onTogglePin = {},
-                    onRename = {},
-                    onDelete = {},
-                    onOpenWorkEvidence = {},
+                WorkSurfaceHeader(
+                    sessionTitle = "测试会话", sessionId = "current",
+                    statusText = "就绪", onNewSession = {}, sessionPinned = false,
+                    onTogglePin = {}, onRenameSession = {}, onDeleteSession = {},
+                    onOpenWorkspaceFiles = { files++ },
+                    onOpenWorkEvidence = { records++ },
                     onOpenDocuments = {},
                     onOpenSample = {},
                     onSearchMessages = { searched++ },
@@ -140,16 +145,24 @@ class LocalSessionEntryRegressionTest {
         }
         compose.onNodeWithContentDescription(ctx.getString(R.string.local_session_actions)).performClick()
         compose.onNodeWithTag("sy-action:search").assertIsDisplayed()
+        compose.onNodeWithTag("sy-action:evidence").assertDoesNotExist()
         captureUiAudit(compose, "conversation-header-action-sheet", "sy-modal-sheet-surface")
         val search = compose.onNodeWithTag("sy-action:search").getUnclippedBoundsInRoot()
-        val evidence = compose.onNodeWithTag("sy-action:evidence").getUnclippedBoundsInRoot()
+        val fileEntry = compose.onNodeWithTag("sy-action:files").getUnclippedBoundsInRoot()
         val documents = compose.onNodeWithTag("sy-action:documents").getUnclippedBoundsInRoot()
         org.junit.Assert.assertTrue("The shared action sheet has accessible stacked rows",
-            evidence.top > search.top && documents.top > evidence.top)
+            fileEntry.top > search.top && documents.top > fileEntry.top)
         org.junit.Assert.assertTrue("Action surfaces have a substantial touch width",
             search.right - search.left >= 160.dp)
         compose.onNodeWithTag("sy-action:search").performClick()
-        compose.runOnIdle { assertEquals(1, searched) }
+        compose.onNodeWithTag("work-status-summary").performClick()
+        compose.onNodeWithContentDescription(ctx.getString(R.string.local_session_actions)).performClick()
+        compose.onNodeWithTag("sy-action:files").performClick()
+        compose.runOnIdle {
+            assertEquals(1, searched)
+            assertEquals(1, records)
+            assertEquals(1, files)
+        }
     }
 
 
@@ -253,5 +266,26 @@ class LocalSessionEntryRegressionTest {
         compose.onNodeWithTag("sy-action:delete").performScrollTo().performClick()
         compose.onAllNodesWithText(ctx.getString(R.string.local_delete_session)).onLast().performClick()
         compose.runOnIdle { assertEquals(listOf("A"), deleted) }
+    }
+
+    @Test fun sameNamedProfilesAreSelectedBySourceAndStableIdentity() {
+        val api = LocalModelProfile("api-ID", "model", "https://example.test",
+            provider = "Maker", displayName = "速写")
+        val plan = api.copy(id = "plan-ID", authKind = LocalModelAuthKind.CHATGPT_PLAN)
+        val events = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                LocalModelPickerSheet(
+                    profiles = listOf(api, plan), activeProfileId = plan.id,
+                    onSelect = { events += it }, onConfigure = { events += "configure" },
+                    onDismiss = { events += "close" },
+                )
+            }
+        }
+        compose.onNodeWithText("ChatGPT 套餐", substring = true).assertIsSelected()
+        compose.onNode(hasSetTextAction()).performTextInput("maker 速写")
+        compose.onNodeWithText("ChatGPT 套餐", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Maker", substring = true).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("api-ID", "close"), events) }
     }
 }

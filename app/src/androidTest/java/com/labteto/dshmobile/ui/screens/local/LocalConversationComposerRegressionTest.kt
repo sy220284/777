@@ -933,4 +933,80 @@ class LocalConversationComposerRegressionTest {
         compose.onNodeWithTag("composer-stop").performClick()
         compose.runOnIdle { assertEquals(listOf("A", "A"), stops) }
     }
+
+    @Test fun executionOptionsAreScopedToOneDraftAndNeverUpgradeOrdinarySend() {
+        val draft = mutableStateOf("")
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    Box(Modifier.width(320.dp)) {
+                        LocalConversationComposer(
+                            state = LocalConversationSurfaceState(loading = false, configured = true, sessionId = "team"),
+                            activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                            onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                            onOpenAttachmentPicker = {}, onClearAttachments = {},
+                            onSend = { text, _ -> sent += "send:$text"; LocalSendResult.Started },
+                            onSendTask = { text, _ -> sent += "task:$text"; LocalSendResult.Started },
+                            onSendTeam = { text, _ -> sent += "team:$text"; LocalSendResult.Started },
+                            onStop = {}, onPlanModeChange = {},
+                        )
+                    }
+                }
+            }
+        }
+        val options = context.getString(R.string.local_execution_options)
+        fun open() = compose.onNodeWithContentDescription(options).assertWidthIsAtLeast(48.dp).performClick()
+        open()
+        compose.onNodeWithTag("composer-execute-team").assertIsNotEnabled()
+        compose.onNodeWithTag("composer-execute-task").assertIsNotEnabled()
+        compose.runOnIdle { draft.value = "第一份" }
+        compose.onNodeWithTag("composer-execute-team").assertDoesNotExist()
+        open()
+        compose.onNodeWithText(context.getString(R.string.local_execute_team_hint)).assertExists()
+        val stale = checkNotNull(compose.onNodeWithTag("composer-execute-team")
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { draft.value = "改写" }
+        compose.onNodeWithTag("composer-execute-team").assertDoesNotExist()
+        compose.runOnIdle { stale(); assertTrue(sent.isEmpty()) }
+        open()
+        compose.onNodeWithTag("composer-execute-team").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("", draft.value); draft.value = "下一份" }
+        compose.onNodeWithTag("composer-send").performClick()
+        compose.runOnIdle { assertEquals(listOf("team:改写", "send:下一份"), sent) }
+    }
+
+    @Test fun modelPickerReleasesTheEditorWithoutDiscardingItsText() {
+        var opened = 0
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(loading = false, configured = true, sessionId = "model"),
+                    activeModelProfile = null, input = "新模型也需要这段文字", attachments = emptyList(),
+                    onInputChange = {}, onRemoveAttachment = {}, onOpenAttachmentPicker = {},
+                    onOpenModelPicker = { opened++ }, onClearAttachments = {},
+                    onSend = { _, _ -> error("不应发送") }, onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG).performClick().assertIsFocused()
+        compose.onNodeWithTag("composer-model-selection").performScrollTo().performClick()
+        compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG).assertIsNotFocused().assertTextContains("新模型也需要这段文字")
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test fun planSwitchAnnouncesCurrentStateRatherThanTheNextAction() {
+        val enabled = mutableStateOf(false)
+        compose.setContent {
+            DshTheme {
+                LocalComposerPlanAction(
+                    selected = enabled.value, enabled = true, waitingForApproval = false,
+                    onToggle = { enabled.value = !enabled.value },
+                )
+            }
+        }
+        val control = compose.onNodeWithTag("local-composer-plan-toggle")
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已关闭")).performClick()
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已启用"))
+    }
 }

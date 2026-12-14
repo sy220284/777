@@ -219,13 +219,21 @@ class LocalWorkToolDisclosureTest {
             callId = "recent", name = "edit", phase = LocalToolUiPhase.DECLARED,
         ))
         val full = listOf(initial, error, settled, other)
-        assertEquals(listOf(other.key, initial.key),
+        assertEquals(listOf(initial.key),
             visibleWorkToolOperations(full, WorkToolListFilter.RUNNING).map { it.key })
+        assertEquals(listOf(other.key),
+            visibleWorkToolOperations(full, WorkToolListFilter.WAITING).map { it.key })
         assertEquals(listOf(error.key),
             visibleWorkToolOperations(full, WorkToolListFilter.ISSUES).map { it.key })
         assertEquals(listOf(other.key, settled.key, error.key, initial.key),
             visibleWorkToolOperations(full, WorkToolListFilter.ALL).map { it.key })
-        assertEquals("edit", latestRunningWorkTool(full)?.name)
+        assertEquals("read", latestActiveWorkTool(full)?.name)
+        assertEquals("edit", latestWorkTool(full)?.name)
+        val counts = workToolDisclosureCounts(full)
+        assertEquals(1, counts.running)
+        assertEquals(1, counts.declared)
+        assertEquals(1, counts.completed)
+        assertTrue(counts.summary.contains("执行中 1") && counts.summary.contains("等待执行 1"))
     }
 
     @Test fun latestSummaryChangesAsPendingCallReceivesDurableReceipt() {
@@ -237,6 +245,19 @@ class LocalWorkToolDisclosureTest {
         ))
         assertEquals(LocalToolUiPhase.RUNNING, latestWorkTool(listOf(active))?.phase)
         assertEquals(LocalToolUiPhase.COMPLETED, latestWorkTool(listOf(done))?.phase)
-        assertEquals(null, latestRunningWorkTool(listOf(done)))
+        assertEquals(null, latestActiveWorkTool(listOf(done)))
+    }
+
+    @Test fun waitingIsNeitherStartedNorCompletedEvenWithMultipleDeclarations() {
+        val entries = listOf("read", "edit").map {
+            LocalTranscriptItem.WorkPendingTool(LocalToolActivityUiItem(it, it, LocalToolUiPhase.DECLARED))
+        }
+        val counts = workToolDisclosureCounts(entries)
+        assertEquals("等待执行 2", counts.summary)
+        assertEquals(0, counts.completed)
+        assertEquals(0, counts.running)
+        assertEquals(LocalToolUiPhase.DECLARED, latestActiveWorkTool(entries)?.phase)
+        assertEquals("edit", latestActiveWorkTool(entries)?.name)
+        assertTrue(visibleWorkToolOperations(entries, WorkToolListFilter.RUNNING).isEmpty())
     }
 }

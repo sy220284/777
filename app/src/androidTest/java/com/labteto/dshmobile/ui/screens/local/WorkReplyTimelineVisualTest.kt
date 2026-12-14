@@ -4,6 +4,12 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.labteto.dshmobile.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
@@ -13,6 +19,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.local.presentation.LocalToolActivityUiItem
 import com.labteto.dshmobile.local.presentation.LocalToolUiPhase
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
+import com.labteto.dshmobile.ui.components.LocalFileOpener
+import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.theme.ThemePreference
 import com.shenyan.designsystem.foundation.LocalSyColors
@@ -164,5 +172,113 @@ class WorkReplyTimelineVisualTest {
         File(directory, "$name.png").outputStream().use {
             check(compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
         }
+    }
+
+    @Test fun longPlanOpensAtItsTitleAndBothDecisionsStayReachableAt320Dp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val decisions = mutableListOf<String>()
+        val review = LocalPlanReview(
+            plan = (1..24).joinToString("\n\n") { "步骤 $it：检查原始资料，记录需要核实的内容。" },
+            approve = "yes", decline = "no", regenerate = "again",
+        )
+        val frame = LocalTranscriptFrame(reviewRequestId = "review-7")
+        val key = frame.tailKey("session", "history")
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    val list = rememberLazyListState()
+                    LocalTranscriptInitialPositioner(
+                        "session", frame.lastIndex(72), key, true,
+                        onPosition = { index -> list.positionConversationTail(index, frame.reviewRequestId != null) },
+                        onReady = {},
+                    )
+                    LazyColumn(modifier = Modifier.size(320.dp, 340.dp), state = list) {
+                        items(72) { androidx.compose.material3.Text("历史内容 $it", Modifier.height(48.dp)) }
+                        item(key = key) {
+                            LocalPlanReviewCard(
+                                review, busy = false, onApprove = { decisions += "approve" },
+                                onDecline = { decisions += "decline" }, onRegenerate = { decisions += "again" },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.plan_review_title)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.local_plan_review_copy)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.local_plan_review_decline))
+            .performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.local_plan_review_regenerate))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText(context.getString(R.string.local_plan_review_confirm))
+            .performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf("decline", "again", "approve"), decisions) }
+    }
+
+    @Test fun waitingForUserDoesNotAnnounceAnIndeterminateOperation() {
+        compose.setContent {
+            DshTheme {
+                LocalStreamingWorkPreview(
+                    sessionId = "waiting", waitingForUser = true,
+                    streamingState = kotlinx.coroutines.flow.MutableStateFlow(
+                        com.labteto.dshmobile.local.model.LocalHarnessStreamingState()),
+                )
+            }
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(context.getString(R.string.local_work_waiting_for_user)).assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo,
+        )).assertCountEquals(0)
+    }
+
+    @Test fun markdownOffersHeadingAndIndividualLinkWithoutMakingPlainProseClickable() {
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(
+                    LocalFileOpener provides { path -> opened += path },
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    MarkdownText(
+                        "## 核查结果\n\n普通段落\n\n[查看资料](report.md#part) 和 [说明](custom:opaque)",
+                        modifier = Modifier.width(320.dp),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("核查结果").assert(SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.Heading,
+        ))
+        compose.onNodeWithText("普通段落").assertHasNoClickAction()
+        compose.onNodeWithText("查看资料 和 说明").performFirstLinkClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf("report.md"), opened) }
+    }
+
+    @Test fun historicalReplyKeepsImageCreationInOverflowUsingOnlyTheVisibleAnswer() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val created = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                LocalMessageRow(
+                    message = LocalHarnessMessage("historical", "assistant", "旧投影", createdAt = 1L,
+                        blocks = listOf(com.labteto.dshmobile.local.session.LocalMessageBlock.Text(
+                            "<think>不显示</think>## 公开标题\n\n正文",
+                        ))),
+                    canEdit = false, canRegenerate = false, onEdit = {}, onRegenerate = { false },
+                    onCreateMedia = { source, kind -> created += "${kind.name}:${source.content}" },
+                    showCreationShortcut = false,
+                )
+            }
+        }
+        compose.onNodeWithTag("messageActionSurface:historical").assertHasNoClickAction()
+        compose.onNodeWithText("公开标题").assert(SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.Heading,
+        ))
+        compose.onNodeWithTag("messageCreate:historical").assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_copy_answer)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.fluid_message_actions)).performClick()
+        compose.onNodeWithText(context.getString(R.string.fluid_message_media_image)).performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf("IMAGE:## 公开标题\n\n正文"), created) }
     }
 }

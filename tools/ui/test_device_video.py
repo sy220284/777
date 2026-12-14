@@ -201,6 +201,7 @@ class PageEvidenceTest(unittest.TestCase):
 
     # Only development builds use the new labels. Published snapshots are immutable.
     candidate = {
+        'home': ['打开侧栏', '对话操作', '执行选项', '发送消息'],
         'sidebar': ['会话首页', '项目与文件', '任务与自动化', '管理'],
         'management': ['能力与连接', '设置'],
         'workspace': ['返回', '项目与文件', '刷新', '搜索文件名或路径', '任务文件', '交付成果'],
@@ -222,7 +223,7 @@ class PageEvidenceTest(unittest.TestCase):
         app = ET.SubElement(root, 'node', package=package or self.package, bounds='[0,0][320,640]')
         labels = self.screens if package == self.audit.PACKAGES[0] else {**self.screens, **self.candidate}
         for i, text in enumerate(labels[screen] + list(extra)):
-            desc = text in ('打开侧栏', '新建会话', '对话操作', '返回', '刷新', '新建自动化', '搜索设置', '刷新能力状态')
+            desc = text in ('打开侧栏', '新建会话', '对话操作', '返回', '刷新', '新建自动化', '搜索设置', '刷新能力状态', '执行选项', '发送消息')
             top = 10 + 50*i + offset
             ET.SubElement(app, 'node', {
                 'package': package or self.package, 'content-desc' if desc else 'text': text,
@@ -242,7 +243,7 @@ class PageEvidenceTest(unittest.TestCase):
                 chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
 
     def test_route_anchors_distinguish_each_screen_from_the_drawer_and_all_others(self):
-        for screen in ('home', *self.candidate):
+        for screen in self.candidate:
             with self.subTest(screen=screen):
                 self.assertEqual(self.audit.identify(self.frame(screen), self.package), screen)
         for bad in (self.frame('sidebar', extra=['返回', '新建自动化']),
@@ -274,8 +275,29 @@ class PageEvidenceTest(unittest.TestCase):
                                              strings=self.audit.UNIFIED_STRINGS,
                                              pages=self.audit.PUBLISHED_PAGES), 'settings-root')
 
+    def test_current_home_accepts_disabled_draft_actions_not_labels_or_legacy_controls(self):
+        tree = self.frame('home')
+        for desc in ('执行选项', '发送消息'):
+            icon = next(n for n in tree[0] if n.get('content-desc') == desc)
+            icon.set('enabled', 'false')
+            self.assertEqual(self.audit.identify(tree, self.package), 'home')
+            icon.set('visible-to-user', 'false')
+            self.assertIsNone(self.audit.identify(tree, self.package))
+            icon.set('visible-to-user', 'true')
+            icon.attrib.pop('content-desc')
+            icon.set('text', desc)
+            self.assertIsNone(self.audit.identify(tree, self.package))
+            icon.set('content-desc', desc)
+            icon.attrib.pop('text')
+        old = self.frame('home', self.audit.PACKAGES[0])
+        for node in old.iter('node'):
+            node.set('package', self.package)
+        self.assertIsNone(self.audit.identify(old, self.package))
+        self.assertEqual(self.audit.identify(old, self.package, strings=self.audit.UNIFIED_STRINGS,
+                                             pages=self.audit.PUBLISHED_PAGES), 'home')
+
     def test_archive_or_shared_label_and_hidden_action_cannot_identify_destination(self):
-        for screen in ('home', *self.candidate):
+        for screen in self.candidate:
             tree = self.frame(screen)
             tree[0][-1].set('visible-to-user', 'false')
             if screen in ('home', 'tasks-work', 'sidebar', 'management', 'settings-root', 'tools'):
@@ -569,7 +591,7 @@ class PageEvidenceTest(unittest.TestCase):
                 for side in ('work', 'chat'):
                     for name in ('home', 'sidebar'):
                         self.assertEqual(result['routes'][name + '-' + side]['observed'], name)
-                for route in (*self.audit.PAGES, 'tasks-chat'):
+                for route in self.audit.LEGACY_PAGES:
                     self.assertEqual(result['routes'][route]['observed'], route)
                     self.assertEqual(result['routes'][route]['returned_to'], 'home')
 
@@ -605,7 +627,8 @@ class PageEvidenceTest(unittest.TestCase):
             self.assertIsNone(tour.route(self.frame('wrong', package)))
             self.assertIsNone(tour.route(self.frame('partial', package)))
             self.assertEqual(tour.route(self.frame('home', package)), 'home')
-            self.assertIsNone(self.audit.identify(self.frame('home'), self.package))
+            with patch.dict(self.candidate, {'home': self.screens['home']}):
+                self.assertIsNone(self.audit.identify(self.frame('home'), self.package))
             tour.mode = 'work'
             self.assertIsNone(tour.route(self.frame('home', package)))
             with self.assertRaises(RuntimeError):

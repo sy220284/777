@@ -63,9 +63,8 @@ internal fun LocalWorkEvidenceSheet(
     sessionId: String,
     workspacePath: String,
     actions: LocalWorkFeatureUiActions,
-    onOpenFile: (String) -> Unit = {},
+    onOpenOrigin: (WorkspaceFileOrigin) -> Unit,
     onDismiss: () -> Unit,
-    onOpenOrigin: (WorkspaceFileOrigin) -> Unit = { onOpenFile(it.path) },
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(sessionId, actions) { LocalWorkEvidenceController(scope, sessionId, actions) }

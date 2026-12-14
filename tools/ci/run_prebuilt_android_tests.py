@@ -31,6 +31,32 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest": (
+        "documentsListRemainsReachableFromSessionMenu",
+        "openingHistoryDoesNotStartHistoricalFilePreviews",
+        "concurrentCallsWithSharedExecutionIdHaveDistinctRows",
+        "olderPageIsReachableAndUnknownOutcomeKeepsItsMeaning",
+        "modelSecurityVerdictAndUserApprovalAreSeparateVisibleRows",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalTranscriptPagingAndroidTest": (
+        "dragAtUnscrollableTopLoadsAndLoadingStateDoesNotCancelRequest",
+        "visibleTopOfTallFinalReplyIsNotTheBottomWhenOpeningTheKeyboard",
+        "keyboardResizeAndStreamGrowthFollowOnceWithoutMovingAPausedReader",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.WorkReplyTimelineVisualTest": (
+        "waitingForNextModelStepRemainsVisibleAfterToolProgress",
+        "narrowTimelineKeepsMarkdownStatusAndOnDemandDetails",
+        "commandToolShowsNaturalActionWithReceiptAvailable",
+        "chatStyleTimelineSeparatesNarrationAndSemanticActions",
+        "groupedActionsShowOneReadableRowWithEveryOriginalReceiptInDetails",
+        "darkLargeTextKeepsFailureAndRunningStatusReadable",
+        "artifactReadFailureClearlyExplainsRestorationWithoutHidingOldResults",
+        "statusFailureExplainsAutomaticRecoveryWithoutManualAction",
+        "longPlanOpensAtItsTitleAndBothDecisionsStayReachableAt320Dp",
+        "waitingForUserDoesNotAnnounceAnIndeterminateOperation",
+        "markdownOffersHeadingAndIndividualLinkWithoutMakingPlainProseClickable",
+        "historicalReplyKeepsImageCreationInOverflowUsingOnlyTheVisibleAnswer",
+    ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceProjectActionsUiTest": (
         "narrowProjectActionsWrapWithoutClippingOrCoveringEachOther",
         "unlinkOnlyChangesAssociationAndRemovingTheRegistrationStillRequiresConfirmation",
@@ -63,6 +89,7 @@ JOURNEY_METHODS = {
         "loadedConversationSearchEntryReachesFullSearch",
         "conversationSearchFindsArchivedMessageOutsideLoadedRows",
         "leavingAConversationRetiresItsMenuAndDeleteConfirmationEvenAfterReturning",
+        "sameNamedProfilesAreSelectedBySourceAndStableIdentity",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceGitScopeUiTest": (
         "changingRepositoryOrReopeningStartsTrackedOnlyAndNeverAutomaticallyReviews",
@@ -196,6 +223,9 @@ JOURNEY_METHODS = {
         "composerRestoresSendAfterStopWithoutExtraAction",
         "modelAndReasoningAreVisibleBeforeSending",
         "shortConversationPageKeepsRevokeAndStopReachableWithQueueAndDoubleText",
+        "executionOptionsAreScopedToOneDraftAndNeverUpgradeOrdinarySend",
+        "modelPickerReleasesTheEditorWithoutDiscardingItsText",
+        "planSwitchAnnouncesCurrentStateRatherThanTheNextAction",
     ),
     SESSION + "SqliteRestoreCompatibilityAndroidTest": (
         "admissionRequiresContiguousEventsEvenIfTheSnapshotCursorIsInRange",

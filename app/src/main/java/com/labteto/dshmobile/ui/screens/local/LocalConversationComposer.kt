@@ -1,7 +1,7 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
+import com.labteto.dshmobile.ui.shenyan.SyMenuRow
+import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 import com.shenyan.designsystem.foundation.SyMetric
 
 import androidx.compose.foundation.Image
@@ -98,6 +98,8 @@ internal fun v6ConversationComposerSurface(background: AppBackgroundState, palet
         )
     }
 
+private enum class ComposerDelivery { ORDINARY, TASK, TEAM, ADJUST }
+
 @Composable
 internal fun LocalConversationComposer(
     state: LocalConversationSurfaceState,
@@ -114,9 +116,7 @@ internal fun LocalConversationComposer(
     onOpenModelPicker: () -> Unit = {},
     onSendTask: (suspend (String, List<LocalImportedAttachment>) -> LocalSendResult)? = null,
     onSend: suspend (String, List<LocalImportedAttachment>) -> LocalSendResult,
-    onSendTeam: suspend (String, List<LocalImportedAttachment>) -> LocalSendResult = onSend,
-    teamDispatchSelected: Boolean = false,
-    onTeamDispatchChange: (Boolean) -> Unit = {},
+    onSendTeam: (suspend (String, List<LocalImportedAttachment>) -> LocalSendResult)? = null,
     onStop: () -> Unit,
     reasoningMode: LocalReasoningUiMode = LocalReasoningUiMode.DEFAULT,
     onReasoningModeChange: (LocalReasoningUiMode) -> Unit = {},
@@ -132,8 +132,8 @@ internal fun LocalConversationComposer(
     onCancelAttachmentImport: (() -> Unit)? = null,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val skillCallTransformation = remember(colors.primary, skillDisplayNames) {
-        LocalSkillCallVisualTransformation(colors.primary, skillDisplayNames)
+    val skillCallTransformation = remember(colors.linkInk, skillDisplayNames) {
+        LocalSkillCallVisualTransformation(colors.linkInk, skillDisplayNames)
     }
     val backgroundState = LocalAppBackgroundState.current
     val scope = rememberCoroutineScope()
@@ -150,10 +150,16 @@ internal fun LocalConversationComposer(
     var submissionPending by submission
     var submissionUnconfirmed by remember(state.sessionId) { mutableStateOf(false) }
     var capabilityPanel by remember(state.sessionId) { mutableStateOf<String?>(null) }
+    val options = remember(
+        state.sessionId, state.composerIdentity, LocalSessionOverlayEpoch.current, state.running,
+        input, renderedAttachments, composerBound, state.loading, attachmentImportProgress != null,
+    ) { mutableStateOf(false) }
+    val currentOptions by rememberUpdatedState(options)
+    var optionsOpen by options
     // Expanding the explanation never changes the normal queue action. A task update is a
     // separate one-off submission, scoped to the draft and binding that displayed its terms.
     var reviewAdjustment by remember(
-        state.sessionId, state.composerIdentity, state.running, input, renderedAttachments, teamDispatchSelected,
+        state.sessionId, state.composerIdentity, state.running, input, renderedAttachments,
     ) { mutableStateOf(false) }
     var steeringChoiceDismissed by remember(state.sessionId) { mutableStateOf(false) }
     LaunchedEffect(state.running, input.isBlank()) {
@@ -169,41 +175,40 @@ internal fun LocalConversationComposer(
     val showAdjustment = onSendTask != null && composerBound && shouldShowWorkSteeringChoice(
         mode = state.usageMode,
         running = state.running,
-        teamDispatchSelected = teamDispatchSelected,
         hasDraft = input.isNotBlank(),
         dismissed = steeringChoiceDismissed,
     )
-    val withTools = teamDispatchSelected
+    // The model chip describes ordinary Send. A team action never latches a different mode.
+    val withTools = false
     val modes = LocalReasoningControls.availableModes(activeModelProfile, withTools, modelLimits.reasoningCeiling)
     val reasoningLabel = stringResource(composerReasoningLabel(reasoningMode, modes,
         LocalReasoningControls.requiresBasicReasoning(activeModelProfile, withTools)))
-    val modelLabel = activeModelProfile?.let { it.displayName?.takeIf(String::isNotBlank) ?: it.model }
+    val modelLabel = activeModelProfile?.pickerTitle
         ?: stringResource(R.string.models_title)
     val canSend = composerBound && !submissionPending && !state.loading && attachmentImportProgress == null &&
         (input.isNotBlank() || attachments.isNotEmpty())
     val moreActionsLabel = stringResource(R.string.local_composer_more_actions)
     // This argument belongs to this click alone, never a remembered mode or a slash-command guess.
-    fun submit(explicitTask: Boolean = false, adjustTask: Boolean = false) {
-        if (!canSend || submissionPending || currentSubmission !== submission) return
-        if (adjustTask && (!showAdjustment || !reviewAdjustment || currentInput != input ||
-                currentAttachments != renderedAttachments || currentBinding != state.composerIdentity)) return
+    fun submit(delivery: ComposerDelivery = ComposerDelivery.ORDINARY) {
+        if (!canSend || submissionPending || currentSubmission !== submission || currentOptions !== options) return
+        if (currentInput != input || currentAttachments != renderedAttachments || currentBinding != state.composerIdentity) return
+        if (delivery == ComposerDelivery.ADJUST && (!showAdjustment || !reviewAdjustment)) return
         // Capture the draft and send intent before suspending. A late receipt must never
         // clear a different session or a draft the user edited while this send was pending.
         val submittedSessionId = state.sessionId
         val submittedInput = input
         val submittedAttachments = attachments.toList()
-        val sendTeam = teamDispatchSelected
-        val taskAction = if (!sendTeam && (adjustTask || explicitTask)) onSendTask ?: return else null
-        val text = if (adjustTask) "/steer " + submittedInput else submittedInput
+        val submitAction = when (delivery) {
+            ComposerDelivery.TEAM -> onSendTeam?.takeUnless { state.running } ?: return
+            ComposerDelivery.ADJUST, ComposerDelivery.TASK -> onSendTask ?: return
+            ComposerDelivery.ORDINARY -> onSend
+        }
+        val text = if (delivery == ComposerDelivery.ADJUST) "/steer " + submittedInput else submittedInput
         submissionPending = true
         submissionUnconfirmed = false
         scope.launch {
             val result = try {
-                when {
-                    sendTeam -> onSendTeam(text, submittedAttachments)
-                    taskAction != null -> taskAction(text, submittedAttachments)
-                    else -> onSend(text, submittedAttachments)
-                }
+                submitAction(text, submittedAttachments)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -216,7 +221,6 @@ internal fun LocalConversationComposer(
             // A confirmed action is consumed even if a new draft arrived during submission.
             // The in-flight action choices remain frozen; only unchanged content is cleared.
             reviewAdjustment = false
-            onTeamDispatchChange(false)
             if (currentInput != submittedInput || currentAttachments != submittedAttachments) return@launch
             capabilityPanel = null
             onInputChange("")
@@ -249,7 +253,12 @@ internal fun LocalConversationComposer(
     @Composable
     fun ModelControl() {
         SyMaterialSurface(
-            onClick = onOpenModelPicker,
+            onClick = {
+                capabilityPanel = null
+                keyboardController?.hide()
+                focusManager.clearFocus(force = true)
+                onOpenModelPicker()
+            },
             enabled = !state.loading,
             tier = SyMaterialTier.L3_CARD,
             // The model chip is nested inside the composer lens. Supply an aligned
@@ -263,28 +272,68 @@ internal fun LocalConversationComposer(
             modifier = Modifier.fillMaxWidth().heightIn(min = SyMetric.touch)
                 .testTag("composer-model-selection"),
         ) {
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.Center) {
-                Text(modelLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = SyType.small13Strong.withReadingWeight(), color = colors.text)
-                Text(reasoningLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(modelLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = SyType.small13Strong.withReadingWeight(), color = colors.text)
+                    Text("思考 · $reasoningLabel", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+                }
+                Icon(FeatherIcons.ChevronDown, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
             }
         }
     }
 
     @Composable
     fun TaskControl() {
-        if (onSendTask == null || teamDispatchSelected || reviewAdjustment) return
-        SyButton(
-            text = stringResource(R.string.local_execute_once),
-            variant = SyButtonVariant.Outline,
-            enabled = canSend,
-            onClick = { submit(explicitTask = true) },
-            size = SyButtonSize.Small,
-            modifier = Modifier.testTag("composer-execute-once"),
-        )
+        if (onSendTask == null || reviewAdjustment) return
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SyButton(
+                text = stringResource(R.string.local_execute_once),
+                variant = SyButtonVariant.Outline, enabled = canSend,
+                onClick = { submit(ComposerDelivery.TASK) },
+                size = SyButtonSize.Small,
+                modifier = Modifier.weight(1f, fill = false).testTag("composer-execute-once"),
+            )
+            if (!state.running && onSendTeam != null) {
+                val pulse = rememberHapticPulse()
+                Box {
+                    SyIconButton(
+                        icon = FeatherIcons.ChevronDown,
+                        contentDescription = stringResource(R.string.local_execution_options),
+                        enabled = composerBound && !state.loading && !submissionPending,
+                        onClick = {
+                            pulse()
+                            keyboardController?.hide()
+                            optionsOpen = true
+                        },
+                        tint = colors.text, bare = true,
+                    )
+                    SyPopupMenu(expanded = optionsOpen, onDismiss = { optionsOpen = false }) {
+                        SyMenuRow(
+                            text = stringResource(R.string.local_execute_once),
+                            subtitle = stringResource(R.string.local_execute_task_hint),
+                            modifier = Modifier.testTag("composer-execute-task"),
+                            enabled = canSend,
+                            onClick = { if (optionsOpen) { optionsOpen = false; submit(ComposerDelivery.TASK) } },
+                        )
+                        SyMenuRow(
+                            text = stringResource(R.string.local_execute_team),
+                            subtitle = stringResource(R.string.local_execute_team_hint),
+                            modifier = Modifier.testTag("composer-execute-team"),
+                            enabled = canSend,
+                            onClick = { if (optionsOpen) { optionsOpen = false; submit(ComposerDelivery.TEAM) } },
+                        )
+                    }
+                }
+            }
+        }
     }
+
     // Changes to the queue, binding or session invalidate the previous confirmation.
     val stopSource = rememberConversationActionOwner(
         state.sessionId, state.composerIdentity, state.running && composerBound, state.queuedInputCount,
@@ -366,7 +415,7 @@ internal fun LocalConversationComposer(
         if (state.planMode) {
             Text(stringResource(R.string.composer_plan_active),
                 modifier = Modifier.testTag("composer-plan-state"),
-                style = SyType.caption11.withReadingWeight(), color = colors.primaryPressed)
+                style = SyType.caption11.withReadingWeight(), color = colors.linkInk)
         }
         if (!submissionPending && state.running &&
             (input.isNotBlank() || attachments.isNotEmpty())) {
@@ -376,7 +425,7 @@ internal fun LocalConversationComposer(
                 onToggle = { reviewAdjustment = !reviewAdjustment },
                 onSubmit = if (canSend) { { submit() } } else null,
                 onSubmitTask = if (canSend && showAdjustment && reviewAdjustment) {
-                    { submit(adjustTask = true) }
+                    { submit(ComposerDelivery.ADJUST) }
                 } else null,
                 onDismiss = {
                     reviewAdjustment = false
@@ -447,42 +496,16 @@ internal fun LocalConversationComposer(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-        ) {
-            SyComposerField(
-                value = input,
-                onValueChange = onInputChange,
-                visualTransformation = skillCallTransformation,
-                placeholder = stringResource(if (teamDispatchSelected) R.string.local_team_input_hint
-                    else R.string.local_message_hint),
-                modifier = Modifier.weight(1f),
-                maxLines = editorMaxLines,
-                onFocusedChange = onFocusChanged,
-            )
-            if (!state.running) {
-                val modeLabel = stringResource(
-                    if (teamDispatchSelected) R.string.local_team_selected_hint else R.string.local_team_mode_single,
-                )
-                val pulse = rememberHapticPulse()
-                SyButton(
-                    text = stringResource(R.string.local_team_mode_short),
-                    icon = if (teamDispatchSelected) FeatherIcons.Check else FeatherIcons.Users,
-                    onClick = { pulse(); onTeamDispatchChange(!teamDispatchSelected) },
-                    enabled = !state.running && !submissionPending,
-                    variant = if (teamDispatchSelected) SyButtonVariant.Outline else SyButtonVariant.Ghost,
-                    size = SyButtonSize.Small,
-                    modifier = Modifier.testTag("composer-team-toggle").semantics {
-                        selected = teamDispatchSelected
-                        stateDescription = modeLabel
-                    },
-                )
-            }
-        }
-
         LocalConversationComposerActions(
+            editorControl = {
+                SyComposerField(
+                    value = input, onValueChange = onInputChange,
+                    visualTransformation = skillCallTransformation,
+                    placeholder = stringResource(R.string.local_message_hint),
+                    modifier = Modifier.fillMaxWidth(), maxLines = editorMaxLines,
+                    onFocusedChange = onFocusChanged,
+                )
+            },
             menuControl = { AttachmentControl() },
             modelControl = { ModelControl() },
             taskControl = { TaskControl() },

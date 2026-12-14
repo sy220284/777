@@ -143,6 +143,14 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
     if has('app_open_navigation'):
         editor = any(n.get('class') == 'android.widget.EditText' and n.get('enabled') == 'true'
                      for n in nodes)
+        if pages is PAGES:
+            # A new draft can have disabled controls, but both real icons must be
+            # visible to accessibility. A message containing either label is not an action.
+            controls = ('chat_composer_send', 'local_execution_options')
+            actions = all(any(n.get('content-desc') == strings[key] for n in nodes)
+                          for key in controls)
+            return 'home' if (editor and has('local_session_actions') and actions
+                              and not has('common_back')) else None
         return 'home' if editor and all(map(has, HOME)) and not has('common_back') else None
     if not has('common_back'):
         return None

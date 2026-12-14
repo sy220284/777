@@ -42,10 +42,11 @@ internal fun ConversationActionsMenu(
         val entries = buildList {
             if (onSearchMessages != null) add(SyActionEntry("search",
                 stringResource(R.string.sy_v6_search_messages), icon = FeatherIcons.Search))
-            if (onOpenWorkEvidence != null) add(SyActionEntry("evidence",
-                stringResource(R.string.work_evidence_title), icon = ConversationMenuIcons.WorkEvidence))
+            // The title already opens the execution record; keep it here only as a fallback.
             if (onOpenWorkspaceFiles != null) add(SyActionEntry("files",
                 stringResource(R.string.local_files_conversation_title), icon = FeatherIcons.Folder))
+            else if (onOpenWorkEvidence != null) add(SyActionEntry("evidence",
+                stringResource(R.string.work_evidence_title), icon = ConversationMenuIcons.WorkEvidence))
             if (onOpenDocuments != null) add(SyActionEntry("documents",
                 stringResource(R.string.local_session_documents), icon = ConversationMenuIcons.InteractiveDocument))
             if (onOpenSample != null) add(SyActionEntry("sample",

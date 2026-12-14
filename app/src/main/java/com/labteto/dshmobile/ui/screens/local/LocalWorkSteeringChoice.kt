@@ -2,7 +2,8 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -25,16 +26,16 @@ import com.shenyan.designsystem.foundation.LocalSyColors
 internal fun shouldShowWorkSteeringChoice(
     mode: LocalUsageMode,
     running: Boolean,
-    teamDispatchSelected: Boolean,
     hasDraft: Boolean,
     dismissed: Boolean,
-): Boolean = mode == LocalUsageMode.WORK && running && !teamDispatchSelected &&
+): Boolean = mode == LocalUsageMode.WORK && running &&
     hasDraft && !dismissed
 
 /**
  * Never put a long warning into the same row as the action: on 393dp phones it becomes
  * a one-character column that expands the entire composer to most of the viewport.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalWorkSteeringChoice(
     selected: Boolean,
@@ -46,10 +47,10 @@ internal fun LocalWorkSteeringChoice(
 ) {
     val colors = LocalSyColors.current
     Column(Modifier.fillMaxWidth().testTag("work-steering-choice")) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (showSteering) {
                 SyPill(

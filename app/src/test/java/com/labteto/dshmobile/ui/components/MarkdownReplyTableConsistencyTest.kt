@@ -63,4 +63,15 @@ class MarkdownReplyTableConsistencyTest {
         assertEquals(1, parseMarkdown(text).size)
         assertEquals(1, parseUiMarkdown(text).size)
     }
+
+    @Test fun inlineNavigationLimitsActionsToWebAndExistingPreviewRoutes() {
+        assertEquals(MarkdownLinkTarget("https://example.test/a", true),
+            markdownLinkTarget("https://example.test/a"))
+        assertEquals(MarkdownLinkTarget("report.md", false), markdownLinkTarget("report.md#intro"))
+        assertEquals(MarkdownLinkTarget("/work/my notes.md", false),
+            markdownLinkTarget("file:///work/my%20notes.md"))
+        for (value in listOf("", "#intro", "intent://activity", "data:text/plain,abc", "custom:opaque")) {
+            assertEquals(null, markdownLinkTarget(value))
+        }
+    }
 }

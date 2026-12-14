@@ -316,13 +316,11 @@ internal fun LocalComposerPlanAction(
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val pulse = rememberHapticPulse()
-    val label = stringResource(
-        when {
-            waitingForApproval -> R.string.local_composer_plan_waiting_approval
-            selected -> R.string.local_composer_plan_start
-            else -> R.string.local_composer_plan_off
-        },
-    )
+    val label = when {
+        waitingForApproval -> stringResource(R.string.local_composer_plan_waiting_approval)
+        selected -> "已启用"
+        else -> "已关闭"
+    }
     SyComposerAction(
         icon = if (selected) FeatherIcons.CheckSquare else FeatherIcons.List,
         iconSize = 20.dp,
@@ -332,9 +330,9 @@ internal fun LocalComposerPlanAction(
         contentDescription = stringResource(R.string.local_composer_plan_title) + " · " + label,
         onClick = { pulse(); onToggle() },
         enabled = enabled && !waitingForApproval,
-        tint = colors.primaryPressed,
+        tint = colors.linkInk,
         containerColor = colors.primary.copy(alpha = if (selected) 0.26f else 0.18f),
-        disabledTint = colors.primaryPressed,
+        disabledTint = colors.linkInk,
         disabledContainerColor = colors.primary.copy(alpha = if (selected) 0.26f else 0.18f),
     )
 }

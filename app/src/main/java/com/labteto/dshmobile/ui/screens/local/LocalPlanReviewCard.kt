@@ -12,7 +12,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -58,6 +61,7 @@ internal fun localPlanReviewOf(question: LocalQuestion): LocalPlanReview? {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalPlanReviewCard(
     review: LocalPlanReview,
@@ -82,16 +86,27 @@ internal fun LocalPlanReviewCard(
             modifier = Modifier.padding(SyMetric.gapLg),
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
         ) {
-            Text(
-                stringResource(R.string.plan_review_title),
-                style = SyType.small13Strong.withReadingWeight(),
-                color = colors.text,
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.plan_review_title),
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = SyType.std14Strong.withReadingWeight(), color = colors.text,
+                )
+                CompactMessageAction(
+                    icon = FeatherIcons.Copy,
+                    contentDescription = stringResource(R.string.local_plan_review_copy),
+                    onClick = {
+                        clipboard.setText(AnnotatedString(review.plan))
+                        Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = !busy,
+                )
+            }
             MarkdownText(review.plan)
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+                verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
             ) {
                 SyButton(
                     text = stringResource(R.string.local_plan_review_confirm),
@@ -109,16 +124,6 @@ internal fun LocalPlanReviewCard(
                         size = SyButtonSize.Small,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                CompactMessageAction(
-                    icon = FeatherIcons.Copy,
-                    contentDescription = stringResource(R.string.local_plan_review_copy),
-                    onClick = {
-                        clipboard.setText(AnnotatedString(review.plan))
-                        Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
-                    },
-                    enabled = !busy,
-                )
                 CompactMessageAction(
                     icon = FeatherIcons.RefreshCw,
                     contentDescription = stringResource(R.string.local_plan_review_regenerate),

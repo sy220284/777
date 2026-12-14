@@ -54,4 +54,11 @@ class ConversationComposerLayoutTest {
         assertFalse(stopScopeFeedback(UiCommandReceipt.Failed("private"), 1).contains("private"))
         assertTrue(stopScopeFeedback(UiCommandReceipt.OutcomeUnknown, 1).contains("尚未确认"))
     }
+
+    @Test fun keepOneActionRowOnlyWhenTheModelLabelWillFit() {
+        assertEquals(ComposerArrangement.INLINE, composerArrangement(80, 52, 80))
+        assertEquals(ComposerArrangement.MENU_WITH_EDITOR, composerArrangement(28, 52, 80))
+        assertEquals(ComposerArrangement.STACKED, composerArrangement(27, 52, 80))
+        assertEquals(ComposerArrangement.STACKED, composerArrangement(-25, 0, 80))
+    }
 }

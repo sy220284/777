@@ -54,11 +54,13 @@ internal data class WorkToolDisclosureCounts(
     val failed: Int,
     val cancelled: Int,
     val uncertain: Int,
+    val declared: Int = 0,
 ) {
-    val completed: Int get() = total - running - failed - cancelled - uncertain
+    val completed: Int get() = total - running - declared - failed - cancelled - uncertain
 
     val summary: String get() = buildList {
         if (running > 0) add("执行中 $running")
+        if (declared > 0) add("等待执行 $declared")
         if (failed > 0) add("失败 $failed")
         if (uncertain > 0) add("待确认 $uncertain")
         if (cancelled > 0) add("已中断 $cancelled")
@@ -69,13 +71,15 @@ internal data class WorkToolDisclosureCounts(
 internal fun workToolDisclosureCounts(operations: List<LocalTranscriptItem>): WorkToolDisclosureCounts {
     var total = 0
     var running = 0
+    var declared = 0
     var failed = 0
     var cancelled = 0
     var uncertain = 0
     fun count(phase: LocalToolUiPhase) {
         total++
         when (phase) {
-            LocalToolUiPhase.DECLARED, LocalToolUiPhase.RUNNING -> running++
+            LocalToolUiPhase.DECLARED -> declared++
+            LocalToolUiPhase.RUNNING -> running++
             LocalToolUiPhase.FAILED -> failed++
             LocalToolUiPhase.CANCELLED -> cancelled++
             LocalToolUiPhase.OUTCOME_UNKNOWN -> uncertain++
@@ -92,11 +96,11 @@ internal fun workToolDisclosureCounts(operations: List<LocalTranscriptItem>): Wo
             else -> error("工具折叠区包含非工具消息：${item.key}")
         }
     }
-    return WorkToolDisclosureCounts(total, running, failed, cancelled, uncertain)
+    return WorkToolDisclosureCounts(total, running, failed, cancelled, uncertain, declared)
 }
 
 /** A single source of ordering/filtering for the compact, virtualized operation list. */
-internal enum class WorkToolListFilter { ALL, RUNNING, ISSUES }
+internal enum class WorkToolListFilter { ALL, RUNNING, WAITING, ISSUES }
 
 internal data class WorkToolLatest(
     val name: String?,
@@ -126,12 +130,13 @@ internal fun latestWorkTool(operations: List<LocalTranscriptItem>): WorkToolLate
         else -> error("工具列表包含非工具消息：${newest.key}")
     }
 
-/** Find the latest still-active call for the persistent, low-profile composer status. */
-internal fun latestRunningWorkTool(operations: List<LocalTranscriptItem>): WorkToolLatest? =
-    latestWorkTool(operations.filter { item ->
-        workToolPhase(item) == LocalToolUiPhase.RUNNING ||
-            workToolPhase(item) == LocalToolUiPhase.DECLARED
-    })
+/** Do not replace a running action in the header with a later declaration that has not started. */
+internal fun latestActiveWorkTool(operations: List<LocalTranscriptItem>): WorkToolLatest? {
+    val active = operations.lastOrNull { workToolPhase(it) == LocalToolUiPhase.RUNNING }
+        ?: operations.lastOrNull { workToolPhase(it) == LocalToolUiPhase.DECLARED }
+        ?: return null
+    return latestWorkTool(listOf(active))
+}
 
 internal fun visibleWorkToolOperations(
     operations: List<LocalTranscriptItem>,
@@ -139,8 +144,8 @@ internal fun visibleWorkToolOperations(
 ): List<LocalTranscriptItem> = operations.asReversed().filter { item ->
     when (filter) {
         WorkToolListFilter.ALL -> true
-        WorkToolListFilter.RUNNING -> workToolPhase(item) in
-            setOf(LocalToolUiPhase.DECLARED, LocalToolUiPhase.RUNNING)
+        WorkToolListFilter.RUNNING -> workToolPhase(item) == LocalToolUiPhase.RUNNING
+        WorkToolListFilter.WAITING -> workToolPhase(item) == LocalToolUiPhase.DECLARED
         WorkToolListFilter.ISSUES -> workToolPhase(item) in
             setOf(LocalToolUiPhase.FAILED, LocalToolUiPhase.CANCELLED, LocalToolUiPhase.OUTCOME_UNKNOWN)
     }
@@ -235,14 +240,13 @@ internal fun LocalWorkToolDisclosureRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (counts.running > 0 || issues > 0) {
+                if (counts.running > 0 || counts.declared > 0 || issues > 0) {
                     Text(
                         counts.summary,
                         style = SyType.small13.withReadingWeight(),
                         color = if (counts.failed > 0) colors.dangerInk
                             else if (counts.uncertain > 0) colors.warningInk
                             else colors.textSecondary,
-                        maxLines = 2,
                     )
                 }
             }
@@ -276,6 +280,17 @@ internal fun LocalWorkToolDisclosureRow(
                                 SyButtonVariant.Outline else SyButtonVariant.Ghost,
                         )
                     }
+                    if (counts.declared > 0 || filter == WorkToolListFilter.WAITING) {
+                        SyButton(
+                            text = "等待执行 ${counts.declared}",
+                            modifier = Modifier.testTag("work-tool-filter:waiting")
+                                .semantics { selected = filter == WorkToolListFilter.WAITING },
+                            onClick = { filter = WorkToolListFilter.WAITING },
+                            size = SyButtonSize.Small,
+                            variant = if (filter == WorkToolListFilter.WAITING)
+                                SyButtonVariant.Outline else SyButtonVariant.Ghost,
+                        )
+                    }
                     if (issues > 0 || filter == WorkToolListFilter.ISSUES) {
                         SyButton(
                             text = "异常 $issues",
@@ -290,8 +305,12 @@ internal fun LocalWorkToolDisclosureRow(
                 }
                 if (display.isEmpty()) {
                     Text(
-                        if (filter == WorkToolListFilter.RUNNING) "当前没有执行中的操作"
-                        else "当前没有异常操作",
+                        when (filter) {
+                            WorkToolListFilter.RUNNING -> "当前没有执行中的操作"
+                            WorkToolListFilter.WAITING -> "当前没有等待执行的操作"
+                            WorkToolListFilter.ISSUES -> "当前没有异常操作"
+                            WorkToolListFilter.ALL -> "当前没有操作"
+                        },
                         style = SyType.small13.withReadingWeight(),
                         color = colors.textSecondary,
                     )

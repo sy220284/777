@@ -38,3 +38,16 @@ internal fun stopScopeFeedback(receipt: UiCommandReceipt, queued: Int): String {
         else -> "已发请求：$scope。结果尚未确认"
     }
 }
+
+internal enum class ComposerArrangement { INLINE, MENU_WITH_EDITOR, STACKED }
+
+/** Reclaim the attachment slot before adding a third row. */
+internal fun composerArrangement(
+    inlineModelWidth: Int,
+    menuSpace: Int,
+    minimumLabelWidth: Int,
+): ComposerArrangement = when {
+    inlineModelWidth >= minimumLabelWidth -> ComposerArrangement.INLINE
+    inlineModelWidth + menuSpace >= minimumLabelWidth -> ComposerArrangement.MENU_WITH_EDITOR
+    else -> ComposerArrangement.STACKED
+}

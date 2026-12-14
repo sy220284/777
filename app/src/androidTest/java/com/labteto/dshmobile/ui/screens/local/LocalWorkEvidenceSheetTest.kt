@@ -7,7 +7,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.presentation.LocalArtifactUiItem
@@ -48,7 +50,8 @@ class LocalWorkEvidenceSheetTest {
         val previewReads = AtomicInteger(0)
         val artifact = LocalArtifactUiItem(
             reference = "reports/result.md", category = "file", sourceCallId = "write-1",
-            asOfSequence = 101L, currentlyAvailable = true,
+            asOfSequence = 101L, currentlyAvailable = true, sourceExecutionId = "run-1",
+            versionAtCreation = "a".repeat(64), versionNow = "b".repeat(64),
         )
         val actions = actions(
             records = listOf(LocalWorkHistoryRecord(
@@ -57,12 +60,22 @@ class LocalWorkEvidenceSheetTest {
             )),
             previewReads = previewReads,
         )
-        openFromMenu(actions)
+        var selected: WorkspaceFileOrigin? = null
+        openFromMenu(actions) { selected = it }
         compose.onNodeWithTag("work_evidence_records").assertExists()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("reports/result.md").fetchSemanticsNodes().isNotEmpty()
         }
         compose.runOnIdle { assertEquals(0, previewReads.get()) }
+        val label = InstrumentationRegistry.getInstrumentation().targetContext
+            .getString(R.string.media_chat_view_entire_file)
+        compose.onNodeWithTag("work_evidence_records").performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).performClick()
+        compose.runOnIdle {
+            assertEquals(WorkspaceFileOrigin("work-1", "reports/result.md", 101L, "write-1",
+                "a".repeat(64), sourceExecutionId = "run-1"), selected)
+            assertEquals(0, previewReads.get())
+        }
     }
 
     @Test fun concurrentCallsWithSharedExecutionIdHaveDistinctRows() {
@@ -135,7 +148,10 @@ class LocalWorkEvidenceSheetTest {
         compose.onNodeWithText("独立代码审查").assertExists()
     }
 
-    private fun openFromMenu(actions: LocalWorkFeatureUiActions) {
+    private fun openFromMenu(
+        actions: LocalWorkFeatureUiActions,
+        onOpenOrigin: (WorkspaceFileOrigin) -> Unit = {},
+    ) {
         val opened = mutableStateOf(false)
         compose.setContent {
             DshTheme {
@@ -146,7 +162,7 @@ class LocalWorkEvidenceSheetTest {
                 if (opened.value) {
                     LocalWorkEvidenceSheet(
                         sessionId = "work-1", workspacePath = "/tmp/work-1",
-                        actions = actions, onOpenFile = {},
+                        actions = actions, onOpenOrigin = onOpenOrigin,
                         onDismiss = { opened.value = false },
                     )
                 }

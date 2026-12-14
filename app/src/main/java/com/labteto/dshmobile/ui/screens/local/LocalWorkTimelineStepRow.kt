@@ -284,7 +284,8 @@ private fun WorkToolStatusRow(
     val tint = when (phase) {
         LocalToolUiPhase.FAILED -> colors.dangerInk
         LocalToolUiPhase.OUTCOME_UNKNOWN -> colors.warningInk
-        LocalToolUiPhase.RUNNING, LocalToolUiPhase.DECLARED -> colors.successInk
+        LocalToolUiPhase.RUNNING -> colors.successInk
+        LocalToolUiPhase.DECLARED -> colors.warningInk
         else -> colors.textSecondary
     }
     val clickable = if (onClick != null) Modifier.clickable(role = Role.Button,

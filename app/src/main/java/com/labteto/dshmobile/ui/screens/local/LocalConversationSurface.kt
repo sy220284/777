@@ -82,7 +82,6 @@ import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
 import com.labteto.dshmobile.local.model.LocalHarnessStreamingState
 import com.labteto.dshmobile.local.model.LocalMediaRevisionDraft
-import com.labteto.dshmobile.local.model.visibleAssistantText
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.LocalModelPresets
 import com.labteto.dshmobile.local.presentation.LocalWorkTemperatureControls
@@ -119,6 +118,7 @@ import com.labteto.dshmobile.ui.theme.LocalAppBackgroundState
 import com.labteto.dshmobile.ui.shenyan.LocalSyPalette
 import com.labteto.dshmobile.ui.theme.rootSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -385,9 +385,8 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         LocalReasoningControls.attach(appContext)
         mutableStateOf(LocalReasoningControls.mode(state.sessionId))
     }
-    var teamDispatchSelected by rememberSaveable(state.sessionId) { mutableStateOf(false) }
     val temperatureUi = localConversationTemperatureUi(
-        activeModelProfile, reasoningMode == LocalReasoningUiMode.FAST, withTools = teamDispatchSelected,
+        activeModelProfile, reasoningMode == LocalReasoningUiMode.FAST, withTools = false,
     )
     val workTemperatureRange = temperatureUi.range
     var workTemperatureLevel by remember(state.sessionId, activeModelProfile?.id, workTemperatureRange, performanceCeiling) {
@@ -626,6 +625,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         if (state.usageMode == LocalUsageMode.WORK) foldWorkToolsToTurnStart(withReplyAttachments)
         else withReplyAttachments
     }
+    val lastMessageKey = remember(transcriptItems) {
+        transcriptItems.lastOrNull { it is LocalTranscriptItem.Message }?.key
+    }
     // The running summary follows the current user turn only, not a prior turn's
     // still-cached tool receipts. The tool events remain the single source of truth.
     val currentWorkDisclosure = remember(transcriptItems, transcriptMessages, state.usageMode) {
@@ -635,8 +637,8 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 .lastOrNull { it.turnId == currentUserTurn }
         else null
     }
-    val currentRunningTool = remember(currentWorkDisclosure?.operations) {
-        currentWorkDisclosure?.operations?.let(::latestRunningWorkTool)
+    val currentActiveTool = remember(currentWorkDisclosure?.operations) {
+        currentWorkDisclosure?.operations?.let(::latestActiveWorkTool)
     }
     val currentRunningCount = remember(currentWorkDisclosure?.operations) {
         currentWorkDisclosure?.operations?.let(::workToolDisclosureCounts)?.running ?: 0
@@ -651,11 +653,37 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val planReview = state.pendingQuestion
         ?.takeIf { state.usageMode == LocalUsageMode.WORK }
         ?.let(::localPlanReviewOf)
+    val showEmptyWorkbench = shouldShowEmptyLocalHarness(
+        usageMode = state.usageMode,
+        transcriptEmpty = transcriptItems.isEmpty(),
+    )
+    val showStreamingTail = shouldShowWorkStreamingTail(
+        running = state.running,
+        usageMode = state.usageMode,
+        lastItem = localReplyStreamingBoundary(transcriptItems),
+    )
+    val showConnectGuide = !state.configured && !state.loading && transcriptItems.isEmpty()
+    val reviewRequestId = state.pendingQuestion?.takeIf { planReview != null }?.let {
+        it.requestId?.takeIf(String::isNotBlank) ?: it.callId
+    }
+    val reviewOwner = androidx.compose.runtime.key(reviewRequestId) {
+        rememberConversationActionOwner(state.sessionId, state.composerIdentity)
+    }
+    val frame = LocalTranscriptFrame(
+        mediaUnavailable = mediaPage.unavailable, olderMedia = mediaPage.hasMore,
+        paging = showTranscriptPagingRow, emptyGuide = showEmptyWorkbench || showConnectGuide,
+        reviewRequestId = reviewRequestId,
+        toolReadError = shouldShowWorkToolReadFailure(workToolReadFailures, state.running || transcriptMessages.isNotEmpty()),
+        artifactReadError = state.usageMode == LocalUsageMode.WORK && workArtifactReadFailures > 0,
+        streaming = showStreamingTail,
+    )
+    val transcriptLastListIndex = frame.lastIndex(transcriptItems.size)
+    val transcriptTailKey = frame.tailKey(state.sessionId, transcriptItems.lastOrNull()?.key.orEmpty())
     // A search hit may be in cold historical pages. Advance one durable page at a time
     // until the message is present, then scroll to the exact LazyColumn row.
     val locatingSearchResult = transcriptJumpTarget?.sessionId == state.sessionId &&
         !transcriptJumpTarget.messageId.isBlank()
-    LaunchedEffect(transcriptJumpTarget, state.sessionId, transcriptItems, hasOlderTranscript,
+    LaunchedEffect(transcriptJumpTarget, state.sessionId, transcriptItems, frame.firstMessageIndex, hasOlderTranscript,
         loadingOlderTranscript, transcriptHistoryError) {
         val target = transcriptJumpTarget?.takeIf { it.sessionId == state.sessionId }
             ?: return@LaunchedEffect
@@ -665,10 +693,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         }
         when {
             messageIndex >= 0 -> {
-                val leading = listOf(mediaPage.unavailable, mediaPage.hasMore,
-                    showTranscriptPagingRow, planReview != null).count { it }
-                // Empty-state rows cannot coexist with found messages.
-                listState.scrollToItem(leading + messageIndex)
+                listState.scrollToItem(frame.firstMessageIndex + messageIndex)
                 transcriptInitialPositionReady = true
                 if (searchJumpTarget == target) searchJumpTarget = null
             }
@@ -684,23 +709,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             }
         }
     }
-    val showEmptyWorkbench = shouldShowEmptyLocalHarness(
-        usageMode = state.usageMode,
-        transcriptEmpty = transcriptItems.isEmpty(),
-    )
-    val showStreamingTail = shouldShowWorkStreamingTail(
-        running = state.running,
-        usageMode = state.usageMode,
-        lastItem = localReplyStreamingBoundary(transcriptItems),
-    )
-    val transcriptLastListIndex = localTranscriptLastListIndex(
-        transcriptItemCount = transcriptItems.size,
-        showPagingRow = showTranscriptPagingRow,
-        showEmptyWorkbench = showEmptyWorkbench,
-        showEmptyGroupSetup = false,
-        showPlanReview = planReview != null,
-        showStreamingTail = showStreamingTail,
-    )
     val messageEditingEnabled = true
     val messageActionsEnabled =
         state.configured &&
@@ -710,7 +718,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     LaunchedEffect(state.sessionId, state.usageMode) {
         showSessionSample = false
         editingUserMessage = null
-        teamDispatchSelected = false
         teamLaunchPending = false
         teamLaunchSawRunning = false
         showTeamPanel = false
@@ -742,11 +749,10 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     LocalTranscriptInitialPositioner(
         sessionId = state.sessionId,
         tailIndex = transcriptLastListIndex,
-        tailKey = transcriptItems.lastOrNull()?.key.orEmpty(),
+        tailKey = transcriptTailKey,
         enabled = !transcriptInitialPositionReady && !locatingSearchResult && !workReaderPaused.value,
         onPosition = { index ->
-            listState.scrollToItem(index)
-            if (state.usageMode == LocalUsageMode.WORK) listState.alignWorkTimelineTailAfterScroll(index)
+            listState.positionConversationTail(index, startAtTitle = planReview != null)
         },
         onReady = { transcriptInitialPositionReady = true },
     )
@@ -760,21 +766,22 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             transcriptHistoryError == null,
         onLoadOlder = onLoadOlderTranscript,
     )
-    LocalComposerTailFollower(
+    val readingElsewhere = planReview != null || locatingSearchResult || workReaderPaused.value
+    LaunchedEffect(readingElsewhere) {
+        if (readingElsewhere) composerTailViewportAnchor = null
+    }
+    LocalTranscriptTailFollower(
         listState = listState,
+        enabled = transcriptInitialPositionReady && !readingElsewhere && !workTailFollowing.value,
+        streaming = showStreamingTail,
         anchoredViewportExtent = composerTailViewportAnchor,
-    )
-    LocalWorkStreamingTailFollower(
-        listState = listState,
-        enabled = showStreamingTail && !workTailFollowing.value &&
-            !workReaderPaused.value,
     )
     LocalWorkTimelineAutoScroller(
         listState = listState,
         sessionId = state.sessionId,
         tailIndex = transcriptLastListIndex,
-        tailKey = if (showStreamingTail) "work-streaming:${state.sessionId}"
-            else transcriptItems.lastOrNull()?.key.orEmpty(),
+        tailKey = transcriptTailKey,
+        startAtTitle = planReview != null,
         isReady = transcriptInitialPositionReady,
         isCatchingUp = workTailFollowing,
         isReaderPaused = workReaderPaused,
@@ -814,11 +821,14 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                             state.pendingApproval != null -> "等待工具授权"
                             state.pendingQuestion != null -> "等待确认"
                             workToolReadFailures > 0 -> "执行状态读取异常"
-                            state.running && currentRunningTool != null -> {
+                            state.running && currentActiveTool != null -> {
                                 val action = workToolActionLabel(
-                                    currentRunningTool.name, currentRunningTool.argumentsPreview,
+                                    currentActiveTool.name, currentActiveTool.argumentsPreview,
                                 )
-                                if (currentRunningCount > 1) stringResource(
+                                if (currentActiveTool.phase ==
+                                    com.labteto.dshmobile.local.presentation.LocalToolUiPhase.DECLARED
+                                ) "等待执行 · $action"
+                                else if (currentRunningCount > 1) stringResource(
                                     R.string.work_header_running_count, currentRunningCount, action,
                                 ) else stringResource(R.string.work_header_running_action, action)
                             }
@@ -860,7 +870,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         }
     }
     val pageTranscript: @Composable () -> Unit = {
-        Box(Modifier.fillMaxSize().nestedScroll(scrollConnection)) {
+        Box(Modifier.fillMaxSize().wallpaperReadingBand().nestedScroll(scrollConnection)) {
             val transcriptBody: @Composable () -> Unit = {
             LazyColumn(
                 state = listState,
@@ -899,7 +909,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                         )
                     }
                 }
-                if (!state.configured && !state.loading && transcriptItems.isEmpty()) {
+                if (showConnectGuide) {
                     item(key = "connect-conversation-model") {
                         Column(
                             modifier = Modifier.fillParentMaxSize().padding(horizontal = SyMetric.gapLg),
@@ -927,26 +937,14 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                         }
                     }
                 }
-                planReview?.let { review ->
-                    item(key = "pending-plan-review") {
-                        LocalPlanReviewCard(
-                            review = review,
-                            busy = questionBusy,
-                            onApprove = { choose(review.approve) },
-                            onDecline = { review.decline?.let { choose(it) } },
-                            onRegenerate = { choose(review.regenerate) },
-                        )
-                    }
-                }
                 items(transcriptItems, key = { it.key }) { transcriptItem ->
                     when (transcriptItem) {
                         is LocalTranscriptItem.Message -> Column(
                             modifier = Modifier.padding(vertical = SyMetric.gapMd),
                         ) {
                             LocalMessageRow(
-                                message = if (transcriptItem.message.role == "assistant")
-                                    transcriptItem.message.copy(content = visibleAssistantText(transcriptItem.message.content))
-                                else transcriptItem.message,
+                                message = transcriptItem.message,
+                                showCreationShortcut = transcriptItem.key == lastMessageKey,
                                 workspacePath = state.workspacePath,
                                 onFeedback = toastFeedback.second,
                                 skillDisplayNames = skillDisplayNames,
@@ -1135,13 +1133,12 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                         }
                     }
                 }
-                if (shouldShowWorkToolReadFailure(workToolReadFailures,
-                        state.running || transcriptMessages.isNotEmpty())) {
+                if (frame.toolReadError) {
                     item(key = "work-tool-read-error:${state.sessionId}") {
                         WorkToolStatusNotice()
                     }
                 }
-                if (state.usageMode == LocalUsageMode.WORK && workArtifactReadFailures > 0) {
+                if (frame.artifactReadError) {
                     item(key = "work-artifact-read-error:${state.sessionId}") {
                         WorkToolStatusNotice("成果文件状态读取失败，正在尝试恢复；已保存的成果列表仍可查看")
                     }
@@ -1155,6 +1152,17 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                                 lastDurableNarrative = latestDurableWorkNarrativeInCurrentTurn(transcriptMessages),
                             )
                         }
+                }
+                planReview?.let { review ->
+                    item(key = transcriptTailKey) {
+                        LocalPlanReviewCard(
+                            review = review,
+                            busy = questionBusy,
+                            onApprove = { reviewOwner.ifCurrent { choose(review.approve) } },
+                            onDecline = { reviewOwner.ifCurrent { review.decline?.let { choose(it) } } },
+                            onRegenerate = { reviewOwner.ifCurrent { choose(review.regenerate) } },
+                        )
+                    }
                 }
             }
             }
@@ -1174,7 +1182,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                         listState.animateScrollToItem(targetIndex)
                         // A long final reply can fill more than one viewport.
                         if (target == ConversationScrollTarget.LATEST && state.usageMode == LocalUsageMode.WORK) {
-                            listState.alignWorkTimelineTailAfterScroll(targetIndex)
+                            if (planReview == null) listState.alignWorkTimelineTailAfterScroll(targetIndex)
                             workReaderPaused.value = false
                         }
                     }
@@ -1214,6 +1222,20 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             )
         }
 
+        if (planReview != null && workReaderPaused.value && !locatingSearchResult) {
+            SyButton(
+                "查看待审方案", variant = SyButtonVariant.Outline,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
+                onClick = {
+                    reviewOwner.ifCurrent {
+                        scope.launch {
+                            listState.scrollToItem(transcriptLastListIndex)
+                            workReaderPaused.value = false
+                        }
+                    }
+                },
+            )
+        }
         LocalAgentTeamStatusBar(
             team = state.team,
             launchPending = teamLaunchPending,
@@ -1266,15 +1288,13 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             },
             onSendTeam = { text, files ->
                 withContext(Dispatchers.IO) { onSendTeam(text, files) }.also { result ->
-                    if (result.accepted) {
+                    if (result.accepted) source.ifCurrent {
                         teamLaunchPending = true
                         teamCardDismissed = false
                         teamLaunchSawRunning = false
                     }
                 }
             },
-            teamDispatchSelected = teamDispatchSelected,
-            onTeamDispatchChange = { teamDispatchSelected = it },
             onStop = {
                 source.ifCurrent {
                     val receipt = onStop()
@@ -1294,7 +1314,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             },
             onPlanModeChange = onPlanModeChange,
             onFocusChanged = { focused ->
-                composerTailViewportAnchor = if (focused && listState.isConversationTailVisible()) {
+                composerTailViewportAnchor = if (focused && !readingElsewhere && listState.isConversationTailVisible()) {
                     listState.conversationViewportExtent().takeIf { it > 0 }
                 } else {
                     null
@@ -1524,7 +1544,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 )
                 val previous = drafts[state.sessionId].orEmpty()
                 drafts.putLocalDraft(state.sessionId, listOf(request, previous).filter(String::isNotBlank).joinToString("\n\n"))
-                teamDispatchSelected = true
+                toastFeedback.second("已放入草稿。需要团队协作时，请从「执行选项」提交。")
                 showTeamPanel = false
             },
             onDismiss = {

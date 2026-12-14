@@ -11,6 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.dp
+import com.labteto.dshmobile.ui.theme.SyType
 import com.shenyan.designsystem.foundation.LocalSyMotionTempo
 import com.shenyan.designsystem.foundation.LocalSyReduceMotion
 import com.shenyan.designsystem.foundation.SyMetric
@@ -22,6 +24,7 @@ import com.shenyan.designsystem.foundation.SyMotion
  */
 @Composable
 internal fun LocalConversationComposerActions(
+    editorControl: @Composable () -> Unit,
     menuControl: @Composable () -> Unit,
     modelControl: @Composable () -> Unit,
     taskControl: @Composable () -> Unit,
@@ -29,6 +32,7 @@ internal fun LocalConversationComposerActions(
     capabilityControls: @Composable () -> Unit,
     primaryAction: @Composable () -> Unit,
 ) {
+    val modelFont = SyType.small13Strong.fontSize
     val duration = SyMotion.duration(SyMotion.composerRevealMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current)
     Layout(
         modifier = Modifier.fillMaxWidth().animateContentSize(
@@ -36,6 +40,7 @@ internal fun LocalConversationComposerActions(
             alignment = Alignment.BottomEnd,
         ),
         content = {
+            Box { editorControl() }
             Box { menuControl() }
             Box { modelControl() }
             Row(
@@ -48,7 +53,9 @@ internal fun LocalConversationComposerActions(
             Box { taskControl() }
             Box { primaryAction() }
         },
-    ) { (menuSlot, modelSlot, optionsSlot, taskSlot, primarySlot), constraints ->
+    ) { slots, constraints ->
+        val (editorSlot, menuSlot, modelSlot, optionsSlot, taskSlot) = slots
+        val primarySlot = slots.last()
         val width = constraints.maxWidth
         val gap = SyMetric.gapXs.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -56,26 +63,36 @@ internal fun LocalConversationComposerActions(
         val menu = menuSlot.measure(loose)
         val options = optionsSlot.measure(loose)
         val primaryX = width - primary.width
-        val task = taskSlot.measure(loose.copy(maxWidth = (primaryX - menu.width - 2 * gap).coerceAtLeast(0)))
+        val task = taskSlot.measure(loose.copy(maxWidth = (primaryX - gap).coerceAtLeast(0)))
         val taskX = primaryX - if (task.width > 0) task.width + gap else 0
         val menuSpace = if (menu.width > 0) menu.width + gap else 0
         val inlineWidth = taskX - menuSpace - options.width - 2 * gap
-        val stacked = inlineWidth < SyMetric.touch.roundToPx()
+        val placement = composerArrangement(
+            inlineWidth, menuSpace,
+            (modelFont.toPx() * 4).toInt() + 20.dp.roundToPx() + 16.dp.roundToPx() + gap,
+        )
+        val stacked = placement == ComposerArrangement.STACKED
+        val menuWithEditor = placement != ComposerArrangement.INLINE
+        val editorX = if (menuWithEditor) menuSpace else 0
+        val editorWidth = (width - editorX).coerceAtLeast(0)
+        val editor = editorSlot.measure(loose.copy(minWidth = editorWidth, maxWidth = editorWidth))
+        val editorHeight = maxOf(editor.height, if (menuWithEditor) menu.height else 0)
         val optionsX = (if (stacked) width else taskX - gap) - options.width
-        val modelX = if (stacked) 0 else menuSpace
+        val modelX = if (menuWithEditor) 0 else menuSpace
         val modelWidth = (optionsX - gap - modelX).coerceAtLeast(0)
         val model = modelSlot.measure(loose.copy(minWidth = modelWidth, maxWidth = modelWidth))
-        val configHeight = maxOf(model.height, options.height)
-        val submitHeight = maxOf(menu.height, task.height, primary.height)
-        val height = constraints.constrainHeight(
-            if (stacked) configHeight + gap + submitHeight else maxOf(configHeight, submitHeight),
-        )
+        val configHeight = maxOf(model.height, options.height, if (menuWithEditor) 0 else menu.height)
+        val submitHeight = maxOf(task.height, primary.height)
+        val separate = stacked && submitHeight > 0
+        val controlsHeight = if (separate) configHeight + gap + submitHeight else maxOf(configHeight, submitHeight)
+        val height = constraints.constrainHeight(editorHeight + gap + controlsHeight)
         layout(width, height) {
-            val configY = if (stacked) configHeight / 2 else height / 2
-            val submitY = if (stacked) height - (submitHeight + 1) / 2 else height / 2
+            val configY = editorHeight + gap + (if (separate) configHeight else controlsHeight) / 2
+            val submitY = if (separate) height - (submitHeight + 1) / 2 else configY
+            editor.placeRelative(editorX, editorHeight - editor.height)
+            menu.placeRelative(0, if (menuWithEditor) editorHeight - menu.height else configY - menu.height / 2)
             model.placeRelative(modelX, configY - model.height / 2)
             options.placeRelative(optionsX, configY - options.height / 2)
-            menu.placeRelative(0, submitY - menu.height / 2)
             task.placeRelative(taskX, submitY - task.height / 2)
             primary.placeRelative(primaryX, submitY - primary.height / 2)
         }
