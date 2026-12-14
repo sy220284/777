@@ -94,7 +94,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 
-internal enum class LocalFilesMode { WORKSPACE, CONVERSATION }
+private data class WorkspaceFirstPage(
+    val directory: LocalWorkspaceDirectoryPage? = null,
+    val search: LocalWorkspaceSearchPage? = null,
+    val conversation: LocalConversationFiles? = null,
+)
 
 private class FileSelectionUi(
     val active: Boolean,
@@ -155,16 +159,13 @@ internal fun LocalWorkspaceFilesDialog(
     var nextDirectoryOffset by remember(mode, sessionId) { mutableStateOf<Int?>(null) }
     var loadingNextPage by remember(mode, sessionId) { mutableStateOf(false) }
     var pageReadError by remember(mode, sessionId) { mutableStateOf<String?>(null) }
-    var loadEpoch by remember(mode, sessionId) { mutableStateOf(0) }
-    var lastLoadedSearch by remember(mode, sessionId) { mutableStateOf("") }
     var nextSearchOffset by remember(mode, sessionId) { mutableStateOf<Int?>(null) }
     var loadingNextSearchPage by remember(mode, sessionId) { mutableStateOf(false) }
     var searchPageError by remember(mode, sessionId) { mutableStateOf<String?>(null) }
     var conversation by remember(mode, sessionId) { mutableStateOf(LocalConversationFiles()) }
     var preview by remember(mode, sessionId) { mutableStateOf<LocalWorkspaceFilePreview?>(null) }
     val previewPreviousOffsets = remember(mode, sessionId) { mutableStateListOf<Long>() }
-    var previewPath by com.labteto.dshmobile.ui.components.rememberNavigationEntryState<String?>(null, entryRequest, mode, sessionId)
-    var loadedForEntry by remember(mode, sessionId, entryRequest) { mutableStateOf(false) }
+    var previewPath by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(initialFilePath, entryRequest, mode, sessionId)
     var previewLoading by remember(mode, sessionId) { mutableStateOf(false) }
     var previewEpoch by remember(mode, sessionId) { mutableStateOf(0L) }
     var previewJob by remember(mode, sessionId) { mutableStateOf<Job?>(null) }
@@ -180,6 +181,10 @@ internal fun LocalWorkspaceFilesDialog(
         if (mode == LocalFilesMode.WORKSPACE) -1 else 1, entryRequest, mode, sessionId,
     )
     var query by com.labteto.dshmobile.ui.components.rememberNavigationEntryState("", entryRequest, mode, sessionId)
+    val readGate = remember(mode, sessionId, workspacePath, entryRequest) { WorkspaceReadGate() }
+    var activeRead by remember(readGate) {
+        mutableStateOf(readGate.request(mode, sessionId, directory, section, query))
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -250,7 +255,7 @@ internal fun LocalWorkspaceFilesDialog(
         else shareError = limitText
     }
 
-    fun share(paths: List<String>) {
+    fun share(paths: List<String>, expectedPreview: Long? = null) {
         if (sharing || paths.isEmpty()) return
         sharing = true
         shareError = null
@@ -259,6 +264,7 @@ internal fun LocalWorkspaceFilesDialog(
                 val intent = withContext(Dispatchers.IO) {
                     createLocalWorkspaceShareIntent(context, workspacePath, paths)
                 }
+                if (expectedPreview != null && expectedPreview != previewEpoch) return@launch
                 context.startActivity(Intent.createChooser(intent, chooserTitle))
                 selected.clear()
                 selecting = false
@@ -272,7 +278,7 @@ internal fun LocalWorkspaceFilesDialog(
         }
     }
 
-    fun save(paths: List<String>) {
+    fun save(paths: List<String>, expectedPreview: Long? = null) {
         if (saving || paths.isEmpty()) return
         saving = true
         shareError = null
@@ -280,6 +286,7 @@ internal fun LocalWorkspaceFilesDialog(
         scope.launch {
             val exported = mutableListOf<String>()
             try {
+                if (expectedPreview != null && expectedPreview != previewEpoch) return@launch
                 for (path in paths.distinct()) exported += saveToDownloads(path)
                 savedLocation = if (exported.size == 1) {
                     "已保存：${exported.single()}"
@@ -492,30 +499,69 @@ internal fun LocalWorkspaceFilesDialog(
     val readFilesFailed = stringResource(R.string.local_files_read_failed)
     val previewFailed = stringResource(R.string.local_files_preview_failed)
 
-    suspend fun openPreview(path: String) {
+    val changedFile = "文件已发生变化，请重新读取当前文件。"
+
+    fun previewUnavailable(reason: String) {
+        // Keep the selected path for Retry, but retire the old bytes and every transfer action.
+        preview = null
+        previewPreviousOffsets.clear()
+        error = reason
+    }
+
+    fun openPreview(path: String) {
         invalidatePreview()
         previewPreviousOffsets.clear()
         val epoch = previewEpoch
-        previewJob = currentCoroutineContext()[Job]
         previewPath = path
         preview = null
         previewLoading = true
         error = null
-        try {
-            val loaded = loadPreview(path)
-            if (previewEpoch == epoch) preview = loaded
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            if (previewEpoch == epoch) {
-                error = failure.message ?: previewFailed
-                preview = null
-                previewPath = null
+        // The initiating row leaves composition on open. Its coroutine must not own the read.
+        previewJob = scope.launch {
+            try {
+                val loaded = loadPreview(path)
+                if (previewEpoch == epoch) {
+                    require(loaded.file.path == path && loaded.offset == 0L) { changedFile }
+                    preview = loaded
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (previewEpoch == epoch) previewUnavailable(failure.message ?: previewFailed)
+            } finally {
+                if (previewEpoch == epoch) {
+                    previewLoading = false
+                    previewJob = null
+                }
             }
-        } finally {
-            if (previewEpoch == epoch) {
-                previewLoading = false
-                previewJob = null
+        }
+    }
+
+    fun transferPreview(download: Boolean) {
+        val expected = preview ?: return
+        if (sharing || saving || !isShareableWorkspacePath(expected.file.path) ||
+            !workspaceCanTransferPreview(previewPath, expected, loading, previewLoading, error)) return
+        val epoch = previewEpoch
+        previewLoading = true
+        previewJob = scope.launch {
+            try {
+                val same = workspacePreviewMatches(expected, loadPreviewPage)
+                if (epoch != previewEpoch || preview !== expected) return@launch
+                if (!same) {
+                    previewUnavailable(changedFile)
+                    return@launch
+                }
+                val paths = listOf(expected.file.path)
+                if (download) save(paths, epoch) else share(paths, epoch)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (epoch == previewEpoch) previewUnavailable(failure.message ?: previewFailed)
+            } finally {
+                if (epoch == previewEpoch) {
+                    previewLoading = false
+                    previewJob = null
+                }
             }
         }
     }
@@ -523,6 +569,7 @@ internal fun LocalWorkspaceFilesDialog(
     suspend fun pagePreview(offset: Long, backward: Boolean) {
         val path = previewPath ?: return
         val previous = preview ?: return
+        if (previewLoading || sharing || saving || error != null) return
         invalidatePreview()
         val epoch = previewEpoch
         previewJob = currentCoroutineContext()[Job]
@@ -544,7 +591,7 @@ internal fun LocalWorkspaceFilesDialog(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (previewEpoch == epoch) error = failure.message ?: previewFailed
+            if (previewEpoch == epoch) previewUnavailable(failure.message ?: previewFailed)
         } finally {
             if (previewEpoch == epoch) {
                 previewLoading = false
@@ -553,55 +600,55 @@ internal fun LocalWorkspaceFilesDialog(
         }
     }
 
-    suspend fun reload() {
-        invalidatePreview()
-        val epoch = loadEpoch + 1
-        loadEpoch = epoch
-        val pageDirectory = directory
-        val currentQuery = query.trim()
-        val currentSection = section
-        fun stillCurrent(): Boolean =
-            loadEpoch == epoch && directory == pageDirectory && section == currentSection &&
-                query.trim() == currentQuery
-        // Refresh retains the current selection. Only a complete Owner snapshot can
-        // remove missing files; partial directory/search pages must keep offscreen items.
+    fun requestFiles(force: Boolean = true) {
+        val next = readGate.request(mode, sessionId, directory, section, query, force)
+        if (next === activeRead) return
+        // Invalidate immediately, before any debounce, so A -> B -> A cannot publish the first A.
+        activeRead = next
         loading = true
+        invalidatePreview()
+        preview = null
+        error = null
+    }
+
+    fun changeQuery(text: String) {
+        query = text
+        if (mode == LocalFilesMode.WORKSPACE) requestFiles(force = false)
+    }
+
+    // Exactly one producer for the initial snapshot, folder entry, debounced search and refresh.
+    val request = activeRead
+    LaunchedEffect(readGate, request) {
         loadingNextPage = false
         loadingNextSearchPage = false
         nextSearchOffset = null
+        nextDirectoryOffset = null
         pageReadError = null
         searchPageError = null
-        error = null
-        preview = null
-        try {
-            when (mode) {
-                LocalFilesMode.WORKSPACE -> {
-                    if (currentQuery.isNotEmpty()) {
-                        val page = loadSearchPage(currentQuery, 0)
-                        if (stillCurrent()) {
-                            workspace = page.files
-                            nextSearchOffset = page.nextOffset
-                        }
-                    } else {
-                        val page = if (currentSection == -1) LocalWorkspaceDirectoryPage(emptyList(), null)
-                            else loadDirectoryPage(pageDirectory.ifBlank { "." }, 0)
-                        if (stillCurrent()) {
-                            entries = page.entries
-                            nextDirectoryOffset = page.nextOffset
-                        }
+        readGate.read(
+            request,
+            load = {
+                when {
+                    request.mode == LocalFilesMode.CONVERSATION ->
+                        WorkspaceFirstPage(conversation = loadConversation(request.sessionId))
+                    request.query.isNotEmpty() -> {
+                        delay(280)
+                        WorkspaceFirstPage(search = loadSearchPage(request.query, 0))
                     }
+                    request.section == -1 -> WorkspaceFirstPage()
+                    else -> WorkspaceFirstPage(directory = loadDirectoryPage(request.directory.ifBlank { "." }, 0))
                 }
-                LocalFilesMode.CONVERSATION -> {
-                    val found = loadConversation(sessionId)
-                    if (stillCurrent()) conversation = found
-                }
-            }
-            if (stillCurrent()) {
-                val complete = when (mode) {
-                    LocalFilesMode.WORKSPACE -> currentQuery.isBlank() && nextDirectoryOffset == null
-                    LocalFilesMode.CONVERSATION -> true
-                }
-                val available = when (mode) {
+            },
+            success = { page ->
+                entries = page.directory?.entries.orEmpty()
+                nextDirectoryOffset = page.directory?.nextOffset
+                workspace = page.search?.files.orEmpty()
+                nextSearchOffset = page.search?.nextOffset
+                conversation = page.conversation ?: LocalConversationFiles()
+                // Never discard offscreen selections based on a partial directory/search page.
+                val complete = page.conversation != null ||
+                    (request.query.isBlank() && nextDirectoryOffset == null)
+                val available = when (request.mode) {
                     LocalFilesMode.WORKSPACE -> entries.filterNot { it.isDirectory }.map { it.path }
                     LocalFilesMode.CONVERSATION -> (conversation.artifacts + conversation.involved).map { it.path }
                 }.toSet()
@@ -612,42 +659,33 @@ internal fun LocalWorkspaceFilesDialog(
                     selected.addAll(retained)
                     shareError = "已移除 $removed 个不再可用的已选文件，其余选择已保留"
                 }
-                lastLoadedSearch = currentQuery
-                previewPath?.let { path -> openPreview(path) }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            if (stillCurrent()) {
-                error = failure.message ?: if (previewPath == null) readFilesFailed else previewFailed
-                preview = null
-                previewPath = null
-            }
-        } finally {
-            if (stillCurrent()) loading = false
-        }
+                previewPath?.let(::openPreview)
+            },
+            failure = { failure -> error = failure.message ?: readFilesFailed },
+            settled = { loading = false },
+        )
     }
 
     fun fetchNextDirectoryPage() {
         val offset = nextDirectoryOffset ?: return
         if (loading || loadingNextPage || pageReadError != null || query.isNotBlank() ||
             mode != LocalFilesMode.WORKSPACE || section < 0) return
-        val epoch = loadEpoch
+        val owner = activeRead
         val currentDirectory = directory
         loadingNextPage = true
         scope.launch {
             try {
                 val page = loadDirectoryPage(currentDirectory.ifBlank { "." }, offset)
-                if (loadEpoch == epoch && directory == currentDirectory && query.isBlank()) {
+                if (readGate.owns(owner) && directory == currentDirectory && query.isBlank()) {
                     entries = entries + page.entries
                     nextDirectoryOffset = page.nextOffset
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (loadEpoch == epoch) pageReadError = failure.message ?: readFilesFailed
+                if (readGate.owns(owner)) pageReadError = failure.message ?: readFilesFailed
             } finally {
-                if (loadEpoch == epoch) loadingNextPage = false
+                if (readGate.owns(owner)) loadingNextPage = false
             }
         }
     }
@@ -657,78 +695,76 @@ internal fun LocalWorkspaceFilesDialog(
         val search = query.trim()
         if (loading || loadingNextSearchPage || searchPageError != null || search.isEmpty() ||
             mode != LocalFilesMode.WORKSPACE) return
-        val epoch = loadEpoch
+        val owner = activeRead
         loadingNextSearchPage = true
         scope.launch {
             try {
                 val page = loadSearchPage(search, offset)
-                if (loadEpoch == epoch && query.trim() == search) {
+                if (readGate.owns(owner) && query.trim() == search) {
                     workspace = workspace + page.files
                     nextSearchOffset = page.nextOffset
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (loadEpoch == epoch) searchPageError = failure.message ?: readFilesFailed
+                if (readGate.owns(owner)) searchPageError = failure.message ?: readFilesFailed
             } finally {
-                if (loadEpoch == epoch) loadingNextSearchPage = false
+                if (readGate.owns(owner)) loadingNextSearchPage = false
             }
         }
     }
 
-    // Watch only the selected directory or the bounded paths visible in search results.
-    // Changes trigger a fresh Owner query; the file watcher is never a second file catalog.
-    val observedPaths = if (mode != LocalFilesMode.WORKSPACE || section < 0 && query.isBlank()) {
-        emptyList()
-    } else if (query.isNotBlank()) {
-        listOf(".") + workspace.take(64).map(LocalWorkspaceFile::path)
-    } else {
-        listOf(directory.ifBlank { "." })
+    // A file change invalidates the preview immediately, even when opened from a conversation.
+    val watchedPreview = previewPath
+    val observedPaths = when {
+        watchedPreview != null -> listOf(watchedPreview)
+        mode != LocalFilesMode.WORKSPACE -> emptyList()
+        request.query.isNotBlank() -> listOf(".") + workspace.take(64).map(LocalWorkspaceFile::path)
+        section < 0 -> emptyList()
+        else -> listOf(directory.ifBlank { "." })
     }
-    LaunchedEffect(mode, sessionId, directory, query, observedPaths) {
+    LaunchedEffect(readGate, request, watchedPreview, observedPaths) {
         if (observedPaths.isEmpty()) return@LaunchedEffect
         try {
-            observeChanges(observedPaths).collectLatest {
-                delay(300)
-                if (previewPath == null && !loading) reload()
+            observeChanges(observedPaths).collectLatest { change ->
+                if (!readGate.owns(request)) return@collectLatest
+                if (watchedPreview != null) {
+                    if (watchedPreview == previewPath && workspaceChangeAffectsPreview(change.path, watchedPreview)) {
+                        invalidatePreview()
+                        previewUnavailable(changedFile)
+                    }
+                } else {
+                    delay(300)
+                    if (readGate.owns(request) && previewPath == null && !loading) requestFiles()
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (mode == LocalFilesMode.WORKSPACE) {
+            if (readGate.owns(request) && mode == LocalFilesMode.WORKSPACE) {
                 pageReadError = failure.message ?: "文件变化监听失败，请手动刷新"
             }
         }
     }
 
-    // Search is debounced and its ranked snapshot belongs to this exact visible query.
-    // Cancelling the effect on query change or closing the dialog releases that snapshot.
-    LaunchedEffect(mode, sessionId, query) {
-        val activeQuery = query.trim()
+    // Cursor cleanup never starts a read and never restarts on a local conversation filter.
+    LaunchedEffect(readGate, request.query) {
+        if (request.query.isBlank()) return@LaunchedEffect
         try {
-            if (mode == LocalFilesMode.WORKSPACE && loadedForEntry &&
-                activeQuery != lastLoadedSearch) {
-                if (activeQuery.isNotEmpty()) kotlinx.coroutines.delay(280)
-                reload()
-            }
-            if (mode == LocalFilesMode.WORKSPACE && activeQuery.isNotEmpty()) awaitCancellation()
+            awaitCancellation()
         } finally {
-            if (mode == LocalFilesMode.WORKSPACE && activeQuery.isNotEmpty()) {
-                withContext(NonCancellable + Dispatchers.IO) { stopSearch(activeQuery) }
-            }
+            withContext(NonCancellable + Dispatchers.IO) { stopSearch(request.query) }
         }
     }
-
     LaunchedEffect(mode, sessionId, initialFilePath, entryRequest) {
-        if (initialFilePath == null && loadedForEntry) return@LaunchedEffect
-        if (initialFilePath != null) {
-            previewPath = initialFilePath
-            selecting = false
-            selected.clear()
+        val target = initialFilePath ?: return@LaunchedEffect
+        selecting = false
+        selected.clear()
+        if (previewPath != target) {
+            previewPath = target
+            requestFiles()
         }
-        reload()
-        loadedForEntry = true
-        initialFilePath?.let(onInitialFilePathConsumed)
+        onInitialFilePathConsumed(target)
     }
 
     val phoneFilePicker = rememberLauncherForActivityResult(
@@ -747,14 +783,14 @@ internal fun LocalWorkspaceFilesDialog(
                         if (firstPath == null) firstPath = path
                         completed++
                     }
-                    reload()
+                    if (completed == 1) previewPath = firstPath
+                    requestFiles()
                     importedLocation = "已将 $completed 个手机文件导入工作区" +
                         if (completed == 1) "：${firstPath.orEmpty()}" else ""
-                    if (completed == 1 && firstPath != null) openPreview(requireNotNull(firstPath))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    if (completed > 0) reload()
+                    if (completed > 0) requestFiles()
                     importedLocation = "已导入 $completed 个文件，其余文件导入失败：${failure.message.orEmpty()}"
                 } finally {
                     importing = false
@@ -776,7 +812,7 @@ internal fun LocalWorkspaceFilesDialog(
                 previewPath = null
                 error = null
             }
-            query.isNotBlank() -> query = ""
+            query.isNotBlank() -> changeQuery("")
             mode == LocalFilesMode.WORKSPACE && section >= 0 -> {
                 if (directory.isNotEmpty() &&
                     directory != "任务" && directory != "交付成果") {
@@ -785,8 +821,7 @@ internal fun LocalWorkspaceFilesDialog(
                     directory = ""
                     section = -1
                 }
-                loading = true
-                scope.launch { reload() }
+                requestFiles()
             }
             else -> onDismiss()
         }
@@ -842,30 +877,25 @@ internal fun LocalWorkspaceFilesDialog(
                         (mode != LocalFilesMode.WORKSPACE || section == -1),
                     actionIcon = FeatherIcons.RefreshCw,
                     actionContentDescription = stringResource(R.string.local_files_refresh),
-                    actionEnabled = !loading && preview == null,
-                    onAction = { scope.launch { reload() } },
+                    actionEnabled = !loading && !previewLoading && !sharing && !saving,
+                    onAction = { requestFiles() },
                 )
 
                 if (mode == LocalFilesMode.WORKSPACE && section >= 0 &&
-                    preview == null && query.isBlank()) {
+                    previewPath == null && query.isBlank()) {
                     LocalWorkspacePathBreadcrumb(directory = directory, section = section) { destination ->
                         if (directory != destination) {
                             directory = destination
-                            loading = true
-                            scope.launch { reload() }
+                            requestFiles()
                         }
                     }
                 }
 
-                if (preview == null) SySearchField(query, {
-                    invalidatePreview()
-                    previewPath = null
-                    query = it
-                },
+                if (previewPath == null) SySearchField(query, ::changeQuery,
                     placeholder = stringResource(R.string.fluid_files_search),
                     modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd))
 
-                if (mode == LocalFilesMode.WORKSPACE && preview == null && !selecting) {
+                if (mode == LocalFilesMode.WORKSPACE && previewPath == null && !selecting) {
                     LocalWorkspaceBrowseToolbar(
                         importing = importing,
                         enabled = !loading,
@@ -890,7 +920,7 @@ internal fun LocalWorkspaceFilesDialog(
                 }
                 if (exportDirectoryArchive != null) WorkspaceDirectoryArchiveAction(
                     sourceDirectory = directory.takeIf {
-                        mode == LocalFilesMode.WORKSPACE && preview == null && query.isBlank() && !selecting
+                        mode == LocalFilesMode.WORKSPACE && previewPath == null && query.isBlank() && !selecting
                     }.orEmpty(),
                     scopeKey = "$sessionId/$workspacePath",
                     enabled = !loading && error == null,
@@ -898,13 +928,13 @@ internal fun LocalWorkspaceFilesDialog(
                     onSaved = { savedLocation = it },
                     onError = { shareError = it },
                 )
-                if (preview == null && query.isNotBlank() && mode == LocalFilesMode.WORKSPACE) {
+                if (previewPath == null && query.isNotBlank() && mode == LocalFilesMode.WORKSPACE) {
                     Text(stringResource(R.string.local_workspace_search_scope),
                         modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapXs),
                         style = SyType.caption11.withReadingWeight(),
                         color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary)
                 }
-                if (preview == null && !loading && error == null && visibleSharePaths.isNotEmpty()) {
+                if (previewPath == null && !loading && error == null && visibleSharePaths.isNotEmpty()) {
                     if (selecting) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
@@ -972,20 +1002,21 @@ internal fun LocalWorkspaceFilesDialog(
                         }
                     }
                 }
-                if (preview != null && isShareableWorkspacePath(preview!!.file.path)) {
+                if (workspaceCanTransferPreview(previewPath, preview, loading, previewLoading, error) &&
+                    previewPath?.let(::isShareableWorkspacePath) == true) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         SyButton(
                             text = stringResource(R.string.local_files_share_one),
-                            onClick = { share(listOf(preview!!.file.path)) },
+                            onClick = { transferPreview(download = false) },
                             enabled = !sharing && !saving,
                             size = SyButtonSize.Small,
                         )
                         SyButton(
                             text = "保存到下载",
-                            onClick = { save(listOf(preview!!.file.path)) },
+                            onClick = { transferPreview(download = true) },
                             enabled = !saving && !sharing,
                             size = SyButtonSize.Small,
                             variant = SyButtonVariant.Outline,
@@ -1033,7 +1064,7 @@ internal fun LocalWorkspaceFilesDialog(
                     ),
                 ) {
                 when {
-                    loading -> {
+                    loading || (previewLoading && preview == null) -> {
                         SyLoadingState(
                             icon = FeatherIcons.Folder,
                             label = stringResource(R.string.local_files_loading),
@@ -1043,16 +1074,16 @@ internal fun LocalWorkspaceFilesDialog(
                     error != null -> {
                         SyEmptyState(
                             icon = FeatherIcons.AlertTriangle,
-                            title = readFilesFailed,
+                            title = if (previewPath != null) previewFailed else readFilesFailed,
                             body = error.orEmpty(),
                             actionText = stringResource(R.string.common_retry),
-                            onAction = { scope.launch { reload() } },
+                            onAction = { requestFiles() },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                     preview != null -> LocalFilePreviewBody(
                         preview = preview!!,
-                        loadingPage = previewLoading,
+                        loadingPage = previewLoading || saving || sharing,
                         hasPrevious = previewPreviousOffsets.isNotEmpty(),
                         onPrevious = { previewPreviousOffsets.lastOrNull()?.let { offset -> scope.launch {
                             pagePreview(offset, backward = true)
@@ -1071,7 +1102,7 @@ internal fun LocalWorkspaceFilesDialog(
                             loadingMore = loadingNextSearchPage,
                             pageError = searchPageError,
                             onPrefetch = ::fetchNextSearchPage,
-                            onRetry = { scope.launch { reload() } },
+                            onRetry = { requestFiles() },
                         ) { file -> openPreview(file.path) }
                     }
                     mode == LocalFilesMode.WORKSPACE -> {
@@ -1083,8 +1114,7 @@ internal fun LocalWorkspaceFilesDialog(
                                     1 -> "交付成果"
                                     else -> ""
                                 }
-                                loading = true
-                                scope.launch { reload() }
+                                requestFiles()
                             }
                         } else {
                             LocalWorkspaceDirectoryList(
@@ -1097,13 +1127,12 @@ internal fun LocalWorkspaceFilesDialog(
                                 loadingMore = loadingNextPage,
                                 pageError = pageReadError,
                                 onPrefetch = ::fetchNextDirectoryPage,
-                                onRetry = { scope.launch { reload() } },
+                                onRetry = { requestFiles() },
                                 section = section,
                                 isCategoryRoot = directory.isEmpty() || directory == "任务" || directory == "交付成果",
                                 onDirectory = {
                                     directory = it
-                                    loading = true
-                                    scope.launch { reload() }
+                                    requestFiles()
                                 },
                             ) { file -> openPreview(file.path) }
                         }
@@ -1119,7 +1148,7 @@ internal fun LocalWorkspaceFilesDialog(
 
                 }
 
-                if (previewLoading) {
+                if (previewLoading && preview != null) {
                     Text(
                         stringResource(R.string.local_files_loading),
                         modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
@@ -1143,8 +1172,7 @@ internal fun LocalWorkspaceFilesDialog(
                     projectRoot == "交付成果" || projectRoot.startsWith("交付成果/") -> 1
                     else -> 2
                 }
-                loading = true
-                scope.launch { reload() }
+                requestFiles()
             },
             onDismiss = { projectsSheetOpen = false },
         )

@@ -183,6 +183,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                          "LocalSessionDraftPersistenceAndroidTest", "LocalAttachmentSelectionRegressionTest",
                          "LocalSessionDrawerRapidInteractionTest", "ArchivedSessionReaderAndroidTest",
                          "TaskEmptyStateLayoutTest",
+                         "WorkspaceFileReadRaceTest",
                          "AutomationArchiveScreenTest", "LocalSessionBackupScopeAndroidTest"):
             self.assertIn(required, [name.split(".")[-1] for name in classes])
         for runtime, method in (("Git", "bundledGitRunsCoreRepositoryWorkflowOnAndroid16"),
@@ -233,6 +234,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.local.BundledCliAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest",
             "com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest",
+            "com.labteto.dshmobile.ui.screens.local.WorkspaceFileReadRaceTest",
             "com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest",
             "com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest",
             "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest",
