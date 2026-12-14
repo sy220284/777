@@ -5,26 +5,39 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import com.labteto.dshmobile.R
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.interaction.LocalQuestion
+import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
 import com.labteto.dshmobile.local.presentation.LocalToolActivityUiItem
 import com.labteto.dshmobile.local.presentation.LocalToolUiPhase
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.ui.components.LocalFileOpener
 import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.theme.DshTheme
+import com.labteto.dshmobile.ui.theme.LocalWallpaperReadingFill
 import com.labteto.dshmobile.ui.theme.ThemePreference
+import com.labteto.dshmobile.ui.theme.controlsAtEmphasis
+import com.labteto.dshmobile.ui.theme.resolveV6ThemePalette
+import com.labteto.dshmobile.ui.theme.wallpaperReadingPlan
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.syInkContrastRatio
 import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -174,13 +187,52 @@ class WorkReplyTimelineVisualTest {
         }
     }
 
+    @Test fun approvalBandProtectsTheExpandedScopeAndLeavesRevokeReachable() {
+        val granted = mutableStateOf(true)
+        val dark = ThemePreference.MATTE_BLACK
+        val base = resolveV6ThemePalette(dark, null, false).controlsAtEmphasis(.5f)
+        val plan = wallpaperReadingPlan(base, hasImage = true, scene = null)
+        compose.setContent {
+            DshTheme(preference = dark, backgroundAdaptiveContrast = false) {
+                CompositionLocalProvider(
+                    LocalWallpaperReadingFill provides plan.fill,
+                    LocalSyColors provides plan.palette,
+                ) {
+                    ConversationPage(
+                        modifier = Modifier.size(320.dp, 480.dp).background(Color.White),
+                        state = LocalConversationSurfaceState(
+                            loading = false, configured = true, sessionId = "approval",
+                            usageMode = LocalUsageMode.WORK, deviceApprovalLease = granted.value,
+                        ),
+                        onRevoke = { granted.value = false }, onOpenQueue = null,
+                        header = {}, transcript = {}, notices = {}, composer = {},
+                    )
+                }
+            }
+        }
+        // Sample the empty start padding, not a glyph or the disclosure's pressed state.
+        fun verifyBackdrop(tag: String, ink: Color) {
+            val pixels = compose.onNodeWithTag(tag).assertIsDisplayed().captureToImage().toPixelMap()
+            val contrast = syInkContrastRatio(ink, pixels[2, pixels.height / 2])
+            assertTrue("$tag contrast: $contrast", contrast >= 4.5f)
+        }
+        verifyBackdrop("conversation-approval-toggle", plan.palette.approvalNoticeInk())
+        compose.onNodeWithTag("conversation-approval-toggle").performClick()
+        verifyBackdrop("conversation-approval-scope", plan.palette.text)
+        compose.onNodeWithTag("conversation-revoke").assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("conversation-approval-scope").assertDoesNotExist()
+        compose.onNodeWithTag("conversation-revoke").assertDoesNotExist()
+    }
+
     @Test fun longPlanOpensAtItsTitleAndBothDecisionsStayReachableAt320Dp() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val decisions = mutableListOf<String>()
-        val review = LocalPlanReview(
-            plan = (1..24).joinToString("\n\n") { "步骤 $it：检查原始资料，记录需要核实的内容。" },
-            approve = "yes", decline = "no", regenerate = "again",
-        )
+        val review = requireNotNull(localPlanReviewOf(LocalQuestion(
+            callId = "plan", requestId = "review-7",
+            question = "Harness 已完成计划，是否批准并进入执行模式？\n\n" +
+                (1..24).joinToString("\n\n") { "步骤 $it：检查原始资料，记录需要核实的内容。" },
+            options = listOf("批准并进入执行模式", "继续规划", "重新生成方案"),
+        )))
         val frame = LocalTranscriptFrame(reviewRequestId = "review-7")
         val key = frame.tailKey("session", "history")
         compose.setContent {
@@ -196,8 +248,9 @@ class WorkReplyTimelineVisualTest {
                         items(72) { androidx.compose.material3.Text("历史内容 $it", Modifier.height(48.dp)) }
                         item(key = key) {
                             LocalPlanReviewCard(
-                                review, busy = false, onApprove = { decisions += "approve" },
-                                onDecline = { decisions += "decline" }, onRegenerate = { decisions += "again" },
+                                review, busy = false, onApprove = { decisions += review.approve },
+                                onDecline = { decisions += requireNotNull(review.decline) },
+                                onRegenerate = { decisions += review.regenerate },
                             )
                         }
                     }
@@ -206,13 +259,14 @@ class WorkReplyTimelineVisualTest {
         }
         compose.onNodeWithText(context.getString(R.string.plan_review_title)).assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(R.string.local_plan_review_copy)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.local_plan_review_decline))
+        assertEquals("退回继续规划", context.getString(R.string.local_plan_review_decline))
+        compose.onNodeWithText("退回继续规划")
             .performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
         compose.onNodeWithContentDescription(context.getString(R.string.local_plan_review_regenerate))
             .performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText(context.getString(R.string.local_plan_review_confirm))
             .performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
-        compose.runOnIdle { org.junit.Assert.assertEquals(listOf("decline", "again", "approve"), decisions) }
+        compose.runOnIdle { assertEquals(listOf("继续规划", "重新生成方案", "批准并进入执行模式"), decisions) }
     }
 
     @Test fun waitingForUserDoesNotAnnounceAnIndeterminateOperation() {

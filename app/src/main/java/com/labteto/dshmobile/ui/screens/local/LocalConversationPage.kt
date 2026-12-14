@@ -26,7 +26,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -45,11 +48,14 @@ import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.shenyan.designsystem.components.SyFlatSurface
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.SyColors
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.foundation.syReadableInk
 
 @Composable
 internal fun rememberConversationActionOwner(
@@ -125,6 +131,14 @@ internal fun ConversationPage(
     }
 }
 
+internal val SyColors.approvalNoticeTint: Color get() = warning.copy(alpha = .16f)
+
+internal fun SyColors.approvalNoticeInk(): Color {
+    // The warm wash sits above the reading band, so its final colour matters for small text.
+    val backing = readingBackdrop ?: return warningInk
+    return syReadableInk(warningInk, approvalNoticeTint.compositeOver(backing), minimumRatio = 4.6f)
+}
+
 @Composable
 private fun DeviceApprovalNotice(
     modifier: Modifier,
@@ -134,12 +148,13 @@ private fun DeviceApprovalNotice(
     onRevoke: () -> Unit,
 ) {
     val colors = LocalSyColors.current
+    val noticeInk = remember(colors) { colors.approvalNoticeInk() }
     val title = stringResource(R.string.local_device_approval_on)
     val scope = stringResource(R.string.local_device_approval_scope)
     val disclosure = stringResource(if (expanded) R.string.local_approval_scope_hide else R.string.local_approval_scope_show)
     SyFlatSurface(
-        color = colors.warning.copy(alpha = .16f), shape = SyShapes.block,
-        modifier = modifier.padding(horizontal = SyMetric.gapLg),
+        color = colors.approvalNoticeTint, shape = SyShapes.block,
+        modifier = modifier.padding(horizontal = SyMetric.gapLg).clip(SyShapes.block).wallpaperReadingBand(),
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(SyMetric.touch), verticalAlignment = Alignment.CenterVertically) {
@@ -153,9 +168,9 @@ private fun DeviceApprovalNotice(
                 ) {
                     Text(
                         if (LocalDensity.current.fontScale > 1.3f) "已授权" else title,
-                        style = SyType.small13Strong.withReadingWeight(), color = colors.warningInk,
+                        style = SyType.small13Strong.withReadingWeight(), color = noticeInk,
                     )
-                    Icon(FeatherIcons.ChevronDown, null, tint = colors.warningInk,
+                    Icon(FeatherIcons.ChevronDown, null, tint = noticeInk,
                         modifier = Modifier.size(16.dp).rotate(if (expanded) 180f else 0f))
                 }
                 SyButton(

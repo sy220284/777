@@ -64,6 +64,7 @@ JOURNEY_METHODS = {
         "keyboardResizeAndStreamGrowthFollowOnceWithoutMovingAPausedReader",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkReplyTimelineVisualTest": (
+        "approvalBandProtectsTheExpandedScopeAndLeavesRevokeReachable",
         "waitingForNextModelStepRemainsVisibleAfterToolProgress",
         "narrowTimelineKeepsMarkdownStatusAndOnDemandDetails",
         "commandToolShowsNaturalActionWithReceiptAvailable",
