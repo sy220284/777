@@ -14,6 +14,8 @@
 
 工具链不再提供一个必须整体下载的超大 build/full 包。
 
+在仓库内运行 `bash tools/dev/setup-toolchain.sh --self-test`，核对应用、Gradle、开发工具链与 Android 能力契约工作流的版本。只解压独立 bootstrap 时没有项目源码，命令会明确提示跳过仓库比对。
+
 先检查本机已有环境，再只下载缺失组件：
 
 ```text

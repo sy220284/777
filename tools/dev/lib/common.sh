@@ -6,16 +6,55 @@ fail() { printf '[777-toolchain] [MISSING] %s\n' "$*" >&2; }
 
 repo_root() {
   local candidate="$SCRIPT_DIR/../.."
-  if [ -f "$candidate/app/build.gradle.kts" ] && [ -f "$candidate/.github/workflows/ci.yml" ]; then
+  # Checkout identity must not depend on the workflow under test. A standalone
+  # bootstrap has tools/dev and docs only, even when invoked from another repo.
+  if [ -f "$candidate/settings.gradle.kts" ] || [ -f "$candidate/app/build.gradle.kts" ] ||
+      [ -d "$candidate/.github/workflows" ]; then
     (cd "$candidate" && pwd)
   fi
 }
 
+# Validate every setup job, not merely the first matching pin in the file.
+check_workflow_inputs() {
+  local workflow="$1" node="$2"
+  [ -f "$workflow" ] || { fail "缺少工具链工作流：$workflow"; return 1; }
+  awk -v java="$BUILD_JDK_MIN_MAJOR" -v node="$node" -v platform="$ANDROID_PLATFORM_PACKAGE" \
+      -v tools="build-tools;$ANDROID_BUILD_TOOLS" '
+    function problem(field) {
+      print FILENAME ": " field " 缺失或与工具链版本清单不一致" > "/dev/stderr"
+      failed = 1
+    }
+    $1 == "java-version:" || $1 == "node-version:" || $1 == "packages:" {
+      field = $1
+      seen[field]++
+      sub(/#.*/, "")
+      gsub(/["\047]/, "")
+      if (field == "packages:") {
+        platform_ok = tools_ok = 0
+        for (i = 2; i <= NF; i++) {
+          if ($i == platform) platform_ok = 1
+          if ($i == tools) tools_ok = 1
+        }
+        if (!platform_ok || !tools_ok) problem(field)
+      } else {
+        expected = (field == "java-version:" ? java : node)
+        if (expected != "" && (NF != 2 || "v" $2 != "v" expected)) problem(field)
+      }
+    }
+    END {
+      if (!seen["java-version:"]) problem("java-version")
+      if (!seen["packages:"]) problem("packages")
+      if (node != "" && !seen["node-version:"]) problem("node-version")
+      exit failed
+    }
+  ' "$workflow"
+}
+
 self_test() {
-  local root
-  root="$(repo_root || true)"
+  local root toolchain
+  root="$(repo_root)"
   if [ -z "$root" ]; then
-    say "版本清单格式通过；当前脚本不在仓库内，跳过仓库基线一致性检查"
+    say "独立 bootstrap 未附带项目源码，跳过仓库基线一致性检查"
     return 0
   fi
 
@@ -24,15 +63,17 @@ self_test() {
   grep -Fq "buildToolsVersion = \"$ANDROID_BUILD_TOOLS\"" "$root/app/build.gradle.kts" || { echo "ANDROID_BUILD_TOOLS 与 app/build.gradle.kts 不一致" >&2; return 1; }
   grep -Fq "buildToolsVersion = \"$ANDROID_BUILD_TOOLS\"" "$root/harness-device-android/build.gradle.kts" || { echo "ANDROID_BUILD_TOOLS 与 harness-device-android/build.gradle.kts 不一致" >&2; return 1; }
   grep -Fq "JavaVersion.VERSION_$JVM_TARGET" "$root/app/build.gradle.kts" || { echo "JVM_TARGET 与 app/build.gradle.kts 不一致" >&2; return 1; }
-  grep -Fq "java-version: $BUILD_JDK_MIN_MAJOR" "$root/.github/workflows/ci.yml" || { echo "BUILD_JDK_MIN_MAJOR 与 CI 不一致" >&2; return 1; }
-  grep -Fq "$ANDROID_PLATFORM_PACKAGE" "$root/.github/workflows/ci.yml" || { echo "Android platform package 与 CI 不一致" >&2; return 1; }
-  grep -Fq "build-tools;$ANDROID_BUILD_TOOLS" "$root/.github/workflows/ci.yml" || { echo "Android build-tools 与 CI 不一致" >&2; return 1; }
   grep -Fq "gradle-$GRADLE_VERSION-bin.zip" "$root/gradle/wrapper/gradle-wrapper.properties" || { echo "Gradle 版本与 Wrapper 不一致" >&2; return 1; }
   grep -Fq "agp = \"$AGP_VERSION\"" "$root/gradle/libs.versions.toml" || { echo "AGP_VERSION 与版本目录不一致" >&2; return 1; }
   grep -Fq "kotlin = \"$KOTLIN_VERSION\"" "$root/gradle/libs.versions.toml" || { echo "KOTLIN_VERSION 与版本目录不一致" >&2; return 1; }
-  grep -Fq "node-version: $NODE_MIN_MAJOR" "$root/.github/workflows/ci.yml" || { echo "NODE_MIN_MAJOR 与 CI 不一致" >&2; return 1; }
-  grep -Fq "VERSION=$ACTIONLINT_VERSION" "$root/.github/workflows/ci.yml" || { echo "actionlint 版本与 CI 不一致" >&2; return 1; }
-  grep -Fq "SHA256=\"$ACTIONLINT_LINUX_X64_SHA256\"" "$root/.github/workflows/ci.yml" || { echo "actionlint SHA-256 与 CI 不一致" >&2; return 1; }
+  toolchain="$root/.github/workflows/dev-toolchain.yml"
+  check_workflow_inputs "$root/.github/workflows/android-capability-contract.yml" "" || return 1
+  check_workflow_inputs "$toolchain" "$NODE_MIN_MAJOR" || return 1
+  # The package job consumes the manifest values directly, not another literal pin.
+  [[ -n "$ACTIONLINT_VERSION" && "$ACTIONLINT_LINUX_X64_SHA256" =~ ^[[:xdigit:]]{64}$ ]] &&
+    grep -Fq 'actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz' "$toolchain" &&
+    grep -F '"$ACTIONLINT_LINUX_X64_SHA256"' "$toolchain" | grep -Fq 'sha256sum -c -' ||
+    { fail "actionlint 版本或 SHA-256 校验未接入 dev-toolchain.yml"; return 1; }
   ok "工具链版本清单与当前 app / CI / Gradle 基线一致"
 }
 

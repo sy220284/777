@@ -109,5 +109,60 @@ class InstallTest(unittest.TestCase):
         self.command_failure("cp")
 
 
+class ToolchainBaselineTest(unittest.TestCase):
+    root = Path(__file__).resolve().parents[2]
+
+    def check(self, root):
+        return subprocess.run(
+            ["bash", str(root / "tools/dev/setup-toolchain.sh"), "--self-test"],
+            cwd=self.root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+
+    def test_checkout_cannot_silently_skip_the_baseline(self):
+        result = self.check(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("app / CI / Gradle", result.stdout)
+
+    def test_bootstrap_is_standalone_even_from_a_checkout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shutil.copytree(self.root / "tools/dev", root / "tools/dev")
+            result = self.check(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("跳过仓库基线一致性检查", result.stdout)
+
+    def test_missing_workflow_or_a_single_drifted_job_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shutil.copytree(self.root / "tools/dev", root / "tools/dev")
+            for name in ("settings.gradle.kts", "app/build.gradle.kts", "harness-device-android/build.gradle.kts",
+                         "gradle/wrapper/gradle-wrapper.properties", "gradle/libs.versions.toml",
+                         ".github/workflows/android-capability-contract.yml", ".github/workflows/dev-toolchain.yml"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(self.root / name, root / name)
+            result = self.check(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            workflows = root / ".github/workflows"
+            for workflow in workflows.glob("*.yml"):
+                with self.subTest(workflow=workflow.name):
+                    text = workflow.read_text()
+                    workflow.unlink()
+                    missing = self.check(root)
+                    self.assertNotEqual(missing.returncode, 0, missing.stdout)
+                    self.assertIn(workflow.name, missing.stdout)
+                    mutations = [("java-version: ", "java-version: 0", "java-version"),
+                                 ("build-tools;", "wrong-tools;", "packages")]
+                    if workflow.name == "dev-toolchain.yml":
+                        mutations += [("node-version: ", "node-version: 0", "node-version"),
+                                      ("$ACTIONLINT_LINUX_X64_SHA256", "unused", "actionlint")]
+                    for before, after, message in mutations:
+                        with self.subTest(field=message):
+                            workflow.write_text(text.replace(before, after, 1))
+                            drifted = self.check(root)
+                            self.assertNotEqual(drifted.returncode, 0, drifted.stdout)
+                            self.assertIn(message, drifted.stdout)
+                    workflow.write_text(text)
+
+
 if __name__ == "__main__":
     unittest.main()
