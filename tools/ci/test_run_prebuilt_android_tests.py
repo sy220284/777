@@ -229,6 +229,7 @@ class SharedApkDeviceTests(unittest.TestCase):
         # Include the startup identity fixture changed after the original coverage audit.
         # Check Kotlin independently of the runner; a stub/renamed test is not a witness.
         for name in (
+            "com.labteto.dshmobile.local.BundledCliAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest",
             "com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest",
             "com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest",
@@ -255,6 +256,27 @@ class SharedApkDeviceTests(unittest.TestCase):
                 for method in methods:
                     with self.assertRaisesRegex(ValueError, method):
                         tool.parse_results(raw.replace("test=" + method, "test=anotherMethod"), [name])
+
+    def test_storage_composer_and_market_cannot_pass_on_unrelated_methods(self):
+        import re
+        for name in (
+            "com.labteto.dshmobile.local.session.SqliteRestoreCompatibilityAndroidTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest",
+            "com.labteto.dshmobile.local.tools.LocalMcpCredentialStoreAndroidTest",
+        ):
+            with self.subTest(name=name):
+                src = SCRIPT.parents[2] / "app/src/androidTest/java" / (name.replace(".", "/") + ".kt")
+                methods = re.findall(r"@Test\s+fun\s+(\w+)\(", src.read_text(encoding="utf-8"))
+                required = tool.REQUIRED_METHODS[name]
+                self.assertTrue(required)
+                self.assertTrue(set(required).issubset(methods))
+                raw = instrumentation([name] * len(methods))
+                for method in methods:
+                    raw = raw.replace("test=works", "test=" + method, 2)
+                self.assertEqual(len(tool.parse_results(raw, [name])), len(methods))
+                for method in required:
+                    with self.assertRaisesRegex(ValueError, method):
+                        tool.parse_results(raw.replace("test=" + method, "test=other"), [name])
 
     def test_ui_script_passes_journeys_to_instrument_and_records_results(self):
         self.exercise_runner(insufficient=False)

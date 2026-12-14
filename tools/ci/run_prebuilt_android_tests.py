@@ -31,6 +31,10 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.local.BundledCliAndroidTest": (
+        "warmStartRepairsIncompleteToolsAndCertificateWithoutAVersionChange",
+        "allFiveCommandsExecuteFromProcessAndWorkspaceShell",
+    ),
     "com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest": (
         "legacyRuntimeLayoutIsRemovedAndRebuiltAfterUpgrade",
     ),
@@ -90,6 +94,13 @@ JOURNEY_METHODS = {
     ),
 }
 
+
+REQUIRED_METHODS = {
+    **JOURNEY_METHODS,
+    "com.labteto.dshmobile.local.tools.LocalMcpCredentialStoreAndroidTest": (
+        "revocationRequiresTheExactStoredEndpointIncludingQuery",
+    ),
+}
 
 # The target application must be installed before the instrumentation APK.
 APK_FILES = (
@@ -155,7 +166,7 @@ def parse_results(output, requested):
         version = VERSION_TESTS.get(cls)
         if version and version not in executed:
             raise ValueError(f"设备版本校验方法未执行：{cls}#{version}")
-        for method in JOURNEY_METHODS.get(cls, ()):
+        for method in REQUIRED_METHODS.get(cls, ()):
             if method not in executed:
                 raise ValueError(f"设备回归方法未执行：{cls}#{method}")
     errors = [f"{cls}.{test}" for cls, test, code, _ in results if code != 0]
