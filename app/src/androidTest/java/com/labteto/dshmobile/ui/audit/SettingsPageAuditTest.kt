@@ -91,6 +91,15 @@ class SettingsPageAuditTest(
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.common_back))
             .assertExists()
         captureScrollableUiAudit(compose, "settings-${destination.name}-${theme.name}-$fontScale-$width", "settings-audit-frame")
+        if (destination in setOf(SettingsDestination.USAGE, SettingsDestination.USAGE_LOG, SettingsDestination.USAGE_DETAIL)) {
+            // Exercise the real page inside SyHierarchyPage, including the scrolled 320dp variants.
+            val tabs = compose.onNodeWithTag("settings-usage-tabs", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val body = compose.onNodeWithTag("settings-usage-viewport", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            assertTrue("Both tabs and content need a visible height", tabs.height > 0f && body.height > 0f)
+            assertTrue("Usage content overlaps its fixed tabs: $tabs / $body", body.top >= tabs.bottom)
+        }
         val modelUsageTitle = compose.activity.getString(R.string.settings_page_model_usage)
         if (destination == SettingsDestination.ROOT) {
             // The home page has no duplicate full-width search row; top-bar search remains usable.

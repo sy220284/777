@@ -508,6 +508,8 @@ fun SettingsScreen(
                 val usageSection = shownPage == SettingsDestination.USAGE ||
                     shownPage == SettingsDestination.USAGE_LOG ||
                     shownPage == SettingsDestination.USAGE_DETAIL
+                // AnimatedContent stacks siblings. Give the tabs and scrolling viewport one vertical layout.
+                Column(Modifier.fillMaxSize()) {
                 if (usageSection) {
                     SySegmented(
                         segments = listOf(
@@ -531,7 +533,8 @@ fun SettingsScreen(
                                 pageStack = parent + destination
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSection),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSection)
+                            .testTag("settings-usage-tabs"),
                         stretch = true,
                     )
                 }
@@ -540,7 +543,8 @@ fun SettingsScreen(
                 CompositionLocalProvider(LocalSettingsSearchFocus provides searchFocus) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth().weight(1f)
+                        .then(if (usageSection) Modifier.testTag("settings-usage-viewport") else Modifier)
                         .then(if (shownPage == SettingsDestination.SEARCH) Modifier
                             else Modifier.verticalScroll(rememberScrollState()))
                         .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapMd),
@@ -1135,6 +1139,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(SyMetric.gapPage))
                 }
                 } // settings search focus
+                } // fixed controls and scrolling viewport
                 }
             }
             SyToastHost(toast, modifier = Modifier.fillMaxWidth())
