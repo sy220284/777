@@ -106,7 +106,8 @@ class LocalModelConfigurationCoordinator @Inject internal constructor(
         onCommitted: (LocalModelConfigurationResult) -> Unit = {},
     ): LocalModelConfigurationResult = LocalModelMutationGate.run {
         transactions.recover()
-        val all = com.labteto.dshmobile.local.model.chatgpt.refreshChatGptPlanProfiles(profiles.read(), accountId, models)
+        val before = profiles.read()
+        val all = com.labteto.dshmobile.local.model.chatgpt.refreshChatGptPlanProfiles(before, accountId, models)
         val selected = if (selectFirst) all.firstOrNull {
             it.authKind == LocalModelAuthKind.CHATGPT_PLAN && it.credentialRef == accountId
         } else null
@@ -115,18 +116,13 @@ class LocalModelConfigurationCoordinator @Inject internal constructor(
         if (selected != null) {
             gateway.requireExecutionPolicy(selected)
             require(gateway.hasCredential(selected)) { credentialError(selected) }
+        } else if (models.isNotEmpty()) {
+            // A late catalog response must not reintroduce an already disconnected account.
+            require(gateway.hasChatGptPlanAuthorization(accountId)) { "ChatGPT 账户授权已变化，请刷新账户" }
         }
         // Foreground gateway activation is session-scoped; the saved default is not.
         // Background catalog refresh must not promote another session's route to default.
-        val storedModel = preferences.getString(
-            LocalModelConfigContract.KEY_MODEL, LocalModelConfigContract.DEFAULT_MODEL,
-        ) ?: LocalModelConfigContract.DEFAULT_MODEL
-        val storedBaseUrl = preferences.getString(
-            LocalModelConfigContract.KEY_BASE_URL, LocalModelConfigContract.DEFAULT_BASE_URL,
-        ) ?: LocalModelConfigContract.DEFAULT_BASE_URL
-        val previous = profiles.active(storedModel, storedBaseUrl, all)
-            ?.takeIf { gateway.hasCredential(it) }
-        val active = selected ?: previous
+        val active = selected ?: profiles.retainedActive(before, all)?.takeIf { gateway.hasCredential(it) }
         val result = configurationResult(all, active)
         persistConfiguration(all, active, onCommitted = { onCommitted(result) })
         result
@@ -147,53 +143,30 @@ class LocalModelConfigurationCoordinator @Inject internal constructor(
 
     internal suspend fun remove(
         id: String,
-        currentModel: String,
-        currentBaseUrl: String,
         onCommitted: (LocalModelConfigurationResult) -> Unit = {},
     ): LocalModelConfigurationResult? = LocalModelMutationGate.run {
         transactions.recover()
         val all = profiles.read()
         val removed = all.firstOrNull { it.id == id } ?: return@run null
-        val activeRemoved = profiles.active(currentModel, currentBaseUrl, all)?.id == id
-        finishRemoval(all.filterNot { it.id == id }, activeRemoved, currentModel, currentBaseUrl,
+        finishRemoval(all, all.filterNot { it.id == id },
             if (removed.authKind == LocalModelAuthKind.API_KEY) mapOf(id to null) else emptyMap(),
             onCommitted = onCommitted)
     }
 
     internal suspend fun removeChatGptAccount(
         accountId: String,
-        currentModel: String,
-        currentBaseUrl: String,
+        onlyIfUnauthorized: Boolean = false,
         onCommitted: (LocalModelConfigurationResult) -> Unit = {},
     ): LocalModelConfigurationResult? = LocalModelMutationGate.run {
         transactions.recover()
         val all = profiles.read()
-        val removed = all.filter {
+        val remaining = all.filterNot {
             it.authKind == LocalModelAuthKind.CHATGPT_PLAN && it.credentialRef == accountId
         }
-        if (removed.isEmpty()) return@run null
-        val activeId = profiles.active(currentModel, currentBaseUrl, all)?.id
-        val removedIds = removed.mapTo(hashSetOf()) { it.id }
-        finishRemoval(
-            all.filterNot { it.id in removedIds },
-            activeId != null && activeId in removedIds,
-            currentModel,
-            currentBaseUrl,
-            onCommitted = onCommitted,
-        )
-    }
-
-    internal suspend fun clearActive(
-        currentModel: String,
-        currentBaseUrl: String,
-        onCommitted: (LocalModelConfigurationResult) -> Unit = {},
-    ): LocalModelConfigurationResult = LocalModelMutationGate.run {
-        transactions.recover()
-        val all = profiles.read()
-        val active = profiles.active(currentModel, currentBaseUrl, all)
-        finishRemoval(all.filterNot { it.id == active?.id }, true, currentModel, currentBaseUrl,
-            if (active?.authKind == LocalModelAuthKind.API_KEY) mapOf(active.id to null) else emptyMap(),
-            onCommitted = onCommitted)
+        if (remaining.size == all.size) return@run null
+        // Replayed invalidations can wait behind a fresh sign-in. Recheck inside the gate.
+        if (onlyIfUnauthorized && gateway.hasChatGptPlanAuthorization(accountId)) return@run null
+        finishRemoval(all, remaining, onCommitted = onCommitted)
     }
 
     internal suspend fun prepareStartup(model: String, baseUrl: String) = LocalModelMutationGate.run {
@@ -255,16 +228,12 @@ class LocalModelConfigurationCoordinator @Inject internal constructor(
         }
 
     private suspend fun finishRemoval(
+        previous: List<LocalModelProfile>,
         remaining: List<LocalModelProfile>,
-        activeRemoved: Boolean,
-        currentModel: String,
-        currentBaseUrl: String,
         credentialChanges: Map<String, String?> = emptyMap(),
         onCommitted: (LocalModelConfigurationResult) -> Unit = {},
     ): LocalModelConfigurationResult {
-        val candidate = if (activeRemoved) remaining.firstOrNull()
-            else profiles.active(currentModel, currentBaseUrl, remaining)
-        val next = candidate?.takeIf { gateway.hasCredential(it) }
+        val next = profiles.retainedActive(previous, remaining)?.takeIf { gateway.hasCredential(it) }
         val result = configurationResult(remaining, next)
         persistConfiguration(remaining, next, credentialChanges, onCommitted = { onCommitted(result) })
         return result

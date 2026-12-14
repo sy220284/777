@@ -172,6 +172,58 @@ class ChatGptAuthRecoveryAndroidTest {
     }
 
     @Test
+    fun removingOrDisconnectingOtherRegistrationsKeepsTheSelectedAccountAndItsCatalog() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = context.cacheDir.resolve("auth-selection-${UUID.randomUUID()}.preferences_pb")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val preferences = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        val accounts = ChatGptAccountStore(preferences, Json)
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.encodedPath) {
+                "/.well-known/openid-configuration" -> """{"revocation_endpoint":"https://example.test/revoke"}"""
+                "/revoke" -> "{}"
+                "/v1/models" -> {
+                    val account = request.header("Authorization")!!.removePrefix("Bearer ")
+                    """{"models":[{"slug":"model-$account","visibility":"list"}]}"""
+                }
+                else -> error("意外的测试请求")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val auth = ChatGptAuthCoordinator(context, accounts, ChatGptHostIdentityStore(preferences),
+            ChatGptOAuthCallbackServer(), ChatGptSessionManager(accounts, http, Json), ChatGptIdTokenVerifier(http, Json))
+        fun record(key: String) = ChatGptAccountRecord(
+            id = ChatGptAccountStore.accountId("client", key), clientId = "client", issuer = CHATGPT_ISSUER,
+            subject = key, hostId = "host", idToken = "id", accessToken = key, refreshToken = "refresh-$key",
+            scopes = setOf(CHATGPT_PLAN_SCOPE, CHATGPT_RESOURCE_INVOKE_SCOPE),
+            accessTokenExpiresAtEpochSeconds = Long.MAX_VALUE, savedAtEpochSeconds = 1,
+        )
+        val first = record("first")
+        val other = record("other")
+        val chosen = record("chosen")
+        try {
+            accounts.put(first)
+            accounts.put(other)
+            accounts.put(chosen)
+            auth.disconnect(other.id)
+            assertEquals(chosen.id, accounts.selectedId())
+            assertEquals("model-chosen", auth.state.value.models.single().slug)
+            auth.remove(other.id)
+            assertEquals(chosen.id, accounts.selectedId())
+            assertEquals(chosen.id, auth.state.value.selectedAccountId)
+            assertEquals("model-chosen", auth.state.value.models.single().slug)
+            auth.remove(chosen.id)
+            assertEquals(first.id, accounts.selectedId())
+            assertEquals("model-first", auth.state.value.models.single().slug)
+        } finally {
+            scope.coroutineContext[Job]!!.cancelAndJoin()
+            file.delete()
+        }
+    }
+
+    @Test
     fun failedModelProbeKeepsAuthorizationAndRecoversWithoutLogin() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = context.cacheDir.resolve("auth-${UUID.randomUUID()}.preferences_pb")

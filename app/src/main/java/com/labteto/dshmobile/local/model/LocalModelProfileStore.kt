@@ -124,9 +124,25 @@ internal class LocalModelProfileStore(
         preferences.getString(LocalModelConfigContract.KEY_ACTIVE_PROFILE_ID, null)?.let { id ->
             return profiles.firstOrNull { it.id == id }
         }
+        // A committed catalog without an active ID means explicitly unconfigured.
+        // URL inference is only for legacy configurations predating transactions.
+        if (transactionId() != null) return null
         return profiles.filter {
             it.model == currentModel && it.baseUrl.trimEnd('/') == currentBaseUrl.trimEnd('/')
         }.singleOrNull()
+    }
+
+    /** Resolve against the old catalog first. Removing an account must never select another. */
+    fun retainedActive(
+        previous: List<LocalModelProfile>,
+        updated: List<LocalModelProfile>,
+    ): LocalModelProfile? {
+        val id = active(
+            preferences.getString(LocalModelConfigContract.KEY_MODEL, null) ?: LocalModelConfigContract.DEFAULT_MODEL,
+            preferences.getString(LocalModelConfigContract.KEY_BASE_URL, null) ?: LocalModelConfigContract.DEFAULT_BASE_URL,
+            previous,
+        )?.id ?: return null
+        return updated.firstOrNull { it.id == id }
     }
 
     fun setActive(profile: LocalModelProfile) {
@@ -134,14 +150,6 @@ internal class LocalModelProfileStore(
             .putString(LocalModelConfigContract.KEY_MODEL, profile.model)
             .putString(LocalModelConfigContract.KEY_BASE_URL, profile.baseUrl)
             .putString(LocalModelConfigContract.KEY_ACTIVE_PROFILE_ID, profile.id)
-            .let(::commit)
-    }
-
-    fun clearActive(model: String, baseUrl: String) {
-        preferences.edit()
-            .remove(LocalModelConfigContract.KEY_ACTIVE_PROFILE_ID)
-            .putString(LocalModelConfigContract.KEY_MODEL, model)
-            .putString(LocalModelConfigContract.KEY_BASE_URL, baseUrl)
             .let(::commit)
     }
 

@@ -468,8 +468,29 @@ class DeepSeekClientTest {
 
     @Test
     fun socketReadResetAfterValidDeltaDoesNotReplayOrLoseErrorClassification() = runBlocking {
+        assertResetAfterFrame(
+            """data: {"choices":[{"delta":{"content":"半截"}}]}""" + "\n\n",
+            com.labteto.dshmobile.local.model.LocalModelCompletionReason.INTERRUPTED,
+        )
+    }
+
+    @Test
+    fun resetAfterAnUndelimitedDeltaRetainsTextAndHonorsOnlyExplicitFinish() = runBlocking {
+        assertResetAfterFrame(
+            """data: {"choices":[{"delta":{"content":"半截"}}]}""" + "\n",
+            com.labteto.dshmobile.local.model.LocalModelCompletionReason.INTERRUPTED,
+        )
+        assertResetAfterFrame(
+            """data: {"choices":[{"delta":{"content":"半截"},"finish_reason":"stop"}]}""" + "\r",
+            com.labteto.dshmobile.local.model.LocalModelCompletionReason.COMPLETED,
+        )
+    }
+
+    private suspend fun assertResetAfterFrame(
+        partial: String,
+        expected: com.labteto.dshmobile.local.model.LocalModelCompletionReason,
+    ) {
         var attempts = 0
-        val partial = """data: {"choices":[{"delta":{"content":"半截"}}]}""" + "\n\n"
         val responseBody = object : okhttp3.ResponseBody() {
             override fun contentType() = "text/event-stream".toMediaType()
             override fun contentLength(): Long = -1L
@@ -501,7 +522,7 @@ class DeepSeekClientTest {
             )
         }
 
-        assertEquals(com.labteto.dshmobile.local.model.LocalModelCompletionReason.INTERRUPTED, reply.completionReason)
+        assertEquals(expected, reply.completionReason)
         assertEquals("半截", reply.content)
         assertEquals(listOf("半截"), observed)
         assertEquals(1, attempts)

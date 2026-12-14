@@ -142,10 +142,12 @@ class LocalModelRuntime @Inject constructor(
     internal fun removeModel(id: String) {
         val originatingSessionId = runtimeStateStore.state.value.sessionId
         scope.launch {
-            if (identityMutationLocked()) return@launch
-            val before = state.value.modelState
+            if (identityMutationLocked()) {
+                state.publishError("请等待初始化完成或结束当前任务后再移除模型配置")
+                return@launch
+            }
             try {
-                configuration.remove(id, before.model, before.baseUrl, onCommitted = {
+                configuration.remove(id, onCommitted = {
                     pendingSelections.remove(originatingSessionId)
                     commit(it)
                 })
@@ -178,24 +180,13 @@ class LocalModelRuntime @Inject constructor(
         settings.configureImageInputMode(mode)
 
     internal fun clearCredential() {
-        val originatingSessionId = runtimeStateStore.state.value.sessionId
-        scope.launch {
-            if (identityMutationLocked()) {
-                state.publishError("请先结束当前任务再清除模型凭据")
-                return@launch
-            }
-            val before = state.value.modelState
-            try {
-                configuration.clearActive(before.model, before.baseUrl, onCommitted = {
-                    pendingSelections.remove(originatingSessionId)
-                    commit(it)
-                })
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                state.publishError(error.message ?: "模型凭据清除失败")
-            }
+        // Clear the visible session's exact profile, not whichever durable default is active later.
+        if (identityMutationLocked()) {
+            state.publishError("请先结束当前任务再清除模型凭据")
+            return
         }
+        val active = state.value.modelState.modelSelection.activeProfile ?: return
+        removeModel(active.id)
     }
 
     internal fun requireChatGptAccountSelectionAllowed() =

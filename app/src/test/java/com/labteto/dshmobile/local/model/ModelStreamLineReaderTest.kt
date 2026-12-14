@@ -33,6 +33,48 @@ class ModelStreamLineReaderTest {
         assertNull(frames.readData())
     }
 
+    @Test fun mixedCrLfCrAndLfKeepExactLineLimitsAndSeparateFrames() {
+        val lines = stream("abc\r\ndef\rghi\n", 3, 12)
+        assertEquals("abc", lines.readLine())
+        assertEquals("def", lines.readLine())
+        assertEquals("ghi", lines.readLine())
+        assertNull(lines.readLine())
+
+        val input = "\uFEFFdata: {\"answer\":\"一\"}\r\r: ping\r\ndata: {\"answer\":\"二\"}\n\ndata: [DONE]\r"
+        val events = ModelSseDataReader(stream(input, 100, 500))
+        assertEquals("""{"answer":"一"}""", events.readData())
+        assertEquals("""{"answer":"二"}""", events.readData())
+        assertEquals("[DONE]", events.readData())
+        assertNull(events.readData())
+    }
+
+    @Test fun completeDeltaIsAvailableWithoutWaitingForAnotherRead() {
+        val frame = """{"choices":[{"delta":{"content":"partial"}}]}"""
+        for (end in listOf("\n", "\r", "\r\n")) {
+            val source = object : StringReader("data: $frame$end") {
+                override fun read(target: CharArray, offset: Int, count: Int): Int {
+                    val size = super.read(target, offset, count)
+                    if (size == -1) throw java.io.IOException("reset after a complete line")
+                    return size
+                }
+            }
+            val events = ModelSseDataReader(ModelStreamLineReader(BufferedReader(source), 100, 500))
+            assertEquals(frame, events.readData())
+            assertTrue(runCatching { events.readData() }.exceptionOrNull() is java.io.IOException)
+        }
+    }
+
+    @Test fun quotedBracesAndEscapesDoNotSplitNestedMultilineEvents() {
+        val first = """{"text":"literal } ] \" { [ and \\","items":["""
+        val middle = """{"item":{"other":"}"}}"""
+        val last = """]}"""
+        val source = "data: $first\ndata: $middle\ndata: $last\ndata:[DONE]\n"
+        val events = ModelSseDataReader(stream(source, 100, 500))
+        assertEquals("$first\n$middle\n$last", events.readData())
+        assertEquals("[DONE]", events.readData())
+        assertNull(events.readData())
+    }
+
     @Test fun nonSseJsonBodyIsAvailableToChatCompletionsFallback() {
         val original = """{"choices":[{"message":{"content":"OK"}}]}"""
         val forwarded = StringBuilder()
