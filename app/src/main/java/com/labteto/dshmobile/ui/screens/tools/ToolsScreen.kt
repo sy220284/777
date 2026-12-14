@@ -101,7 +101,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
@@ -314,25 +316,45 @@ class ToolsViewModel @Inject constructor(
             merge(localTools.skillChanges(), localTools.serverChanges()).collectLatest {
                 // A skill directory can be created before SKILL.md is written.
                 delay(220)
-                operationGate.run {
-                    val servers = localTools.servers()
-                    val skills = localTools.installedSkills()
-                    val presets = localTools.presetSkills()
-                    val plugins = localTools.installedPluginIds()
-                    val githubConfigured = localTools.githubConfigured()
-                    val activeIds = skills.map { it.name }.toSet()
-                    _state.value = _state.value.copy(
-                        servers = servers,
-                        skills = skills,
-                        presets = presets,
-                        localPlugins = plugins,
-                        githubConfigured = githubConfigured,
-                        pendingSkillUpdates = _state.value.pendingSkillUpdates.filterKeys { it in activeIds },
-                        upToDateSkills = _state.value.upToDateSkills.filterTo(mutableSetOf()) { it in activeIds },
-                    )
-                }
+                operationGate.run { refreshObservedInventory() }
             }
         }
+    }
+
+    // Fail one refresh, not the collector. Only publish a complete, still-current snapshot.
+    private suspend fun refreshObservedInventory() {
+        val inventory = try {
+            ToolsUiState(
+                servers = localTools.servers(),
+                skills = localTools.installedSkills(),
+                presets = localTools.presetSkills(),
+                localPlugins = localTools.installedPluginIds(),
+                githubConfigured = localTools.githubConfigured(),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            val current = _state.value
+            if (!current.loadFailed) {
+                _state.value = current.copy(loadFailed = true, notice = current.notice ?: ToolsNotice.LOAD_FAILED)
+            }
+            return
+        }
+        currentCoroutineContext().ensureActive()
+        val current = _state.value
+        val activeIds = inventory.skills.map { it.name }.toSet()
+        _state.value = current.copy(
+            loadFailed = false,
+            notice = current.notice?.takeUnless { it == ToolsNotice.LOAD_FAILED },
+            servers = inventory.servers,
+            skills = inventory.skills,
+            presets = inventory.presets,
+            localPlugins = inventory.localPlugins,
+            githubConfigured = inventory.githubConfigured,
+            pendingSkillUpdates = current.pendingSkillUpdates.filterKeys { it in activeIds },
+            upToDateSkills = current.upToDateSkills.filterTo(mutableSetOf()) { it in activeIds },
+        )
     }
 
     fun acknowledgeNotice(notice: ToolsNotice) {
