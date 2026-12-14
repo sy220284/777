@@ -40,6 +40,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.tasks.AutomationArchiveScreenTest',
  'com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest',
  'com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.GalleryArchiveInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.V6EditingSheetReachabilityTest',

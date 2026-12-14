@@ -229,6 +229,7 @@ class SharedApkDeviceTests(unittest.TestCase):
         # Include the startup identity fixture changed after the original coverage audit.
         # Check Kotlin independently of the runner; a stub/renamed test is not a witness.
         for name in (
+            "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest",
             "com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest",
             "com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest",
             "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest",

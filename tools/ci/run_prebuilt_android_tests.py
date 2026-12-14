@@ -38,7 +38,22 @@ JOURNEY_METHODS = {
         "replayedInvalidationChecksCurrentAuthorizationWithoutPublishingAgain",
         "signedInWithoutPlanScopeStaysSavedAndSkipsModelDiscovery",
         "refreshScopeDowngradeImmediatelyBecomesSignedInPlanDisabledState",
+        "removingOrDisconnectingOtherRegistrationsKeepsTheSelectedAccountAndItsCatalog",
         "failedModelProbeKeepsAuthorizationAndRecoversWithoutLogin",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest": (
+        "diaryDistinguishesFailedGalleryFromEmptyAndReturnsOneLevelPerBack",
+        "sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest": (
+        "narrowPhoneWithLargeTextKeepsModelTaskAndSendTargets",
+        "pendingSubmissionDoesNotLockAnotherSessionOrClearReopenedDraft",
+    ),
+    SESSION + "SqliteRestoreCompatibilityAndroidTest": (
+        "admissionRequiresContiguousEventsEvenIfTheSnapshotCursorIsInRange",
+        "aFutureEventVersionOrMismatchedSnapshotCannotReplaceAnEmptyStore",
+        "twoSurvivingBranchesDoNotShareTheirDeletedParentAcrossDevices",
+        "generatedMediaAliasesNeverOccupyAnotherOriginalsName",
     ),
     "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest": (
         "startIsIdempotentAndPersistsGeneratedSessionIdentity",
