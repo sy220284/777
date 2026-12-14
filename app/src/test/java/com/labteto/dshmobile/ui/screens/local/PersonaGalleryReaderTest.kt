@@ -27,6 +27,7 @@ class PersonaGalleryReaderTest {
         assertTrue(reader.reload().isFailure)
         assertEquals(GalleryReadStatus.FAILED, reader.state.value.status)
         assertFalse(reader.state.value.hasContentOrConfirmedEmpty)
+        assertFalse(reader.state.value.hasSnapshot)
         assertTrue(reader.reload().isSuccess)
         assertEquals(GalleryReadStatus.READY, reader.state.value.status)
         assertTrue(reader.state.value.entries.isEmpty())
@@ -55,6 +56,32 @@ class PersonaGalleryReaderTest {
         assertEquals(GalleryReadStatus.LOADING, reader.state.value.status)
         job.cancelAndJoin()
         assertEquals(previous, reader.state.value)
+    }
+
+    @Test fun firstInstallKeepsTheConfirmedSnapshotAcrossRefreshFailureAndReadOnlyRetry() = runTest {
+        var reads = 0
+        val refresh = CompletableDeferred<List<PersonaGalleryEntry>>()
+        val reader = PersonaGalleryReader {
+            when (++reads) {
+                1 -> emptyList()
+                2 -> refresh.await()
+                else -> cards
+            }
+        }
+        assertFalse(reader.state.value.hasSnapshot)
+        reader.reload().getOrThrow()
+        assertTrue(reader.state.value.hasSnapshot)
+        val pending = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { reader.reload() }
+        assertEquals(GalleryReadStatus.LOADING, reader.state.value.status)
+        assertTrue(reader.state.value.hasSnapshot)
+        assertFalse(reader.state.value.hasContentOrConfirmedEmpty)
+        refresh.completeExceptionally(IllegalStateException("offline"))
+        assertTrue(pending.await().isFailure)
+        assertTrue(reader.state.value.hasSnapshot)
+        assertFalse(reader.state.value.hasContentOrConfirmedEmpty)
+        reader.reload().getOrThrow()
+        assertEquals(cards, reader.state.value.entries)
+        assertEquals(3, reads)
     }
 
     @Test fun aSlowReadCannotOverwriteTheNextRefresh() = runTest {

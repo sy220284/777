@@ -723,10 +723,10 @@ internal fun PersonaGalleryScreen(
                 largeTitle = selected == null,
             )
             GalleryReadFeedback(gallery, onReload)
-            if (!gallery.hasContentOrConfirmedEmpty) return@Column
+            if (!gallery.hasSnapshot) return@Column
             if (selected == null) {
                 PersonaGalleryOverviewV3(
-                    entries = entries,
+                    gallery = gallery,
                     presets = presets,
                     hiddenPresetIds = hiddenPresetIds,
                     busy = busy,

@@ -47,6 +47,8 @@ JOURNEY_METHODS = {
     ),
     "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest": (
         "diaryDistinguishesFailedGalleryFromEmptyAndReturnsOneLevelPerBack",
+        "firstPresetReadFailureKeepsPanelAndRetriesOnlyTheRead",
+        "closingPresetPanelDuringRefreshCannotReopenIt",
         "sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest": (

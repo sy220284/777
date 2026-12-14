@@ -1,10 +1,14 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -16,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
+import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage
 import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
@@ -81,6 +86,90 @@ class LibraryNavigationInteractionTest {
         }
         back()
         compose.runOnIdle { assertEquals(1, rootBack) }
+    }
+
+    private val first = PersonaGalleryEntry("first", PersonaProfile(name = "初次添加", presetId = "panel-test"))
+    private val installs = mutableListOf<String>()
+    private fun label(id: Int) = compose.activity.getString(id)
+
+    private fun openFirstPreset(refresh: CompletableDeferred<List<PersonaGalleryEntry>>) {
+        var reads = 0
+        val reader = PersonaGalleryReader {
+            when (++reads) {
+                1 -> emptyList()
+                2 -> refresh.await()
+                else -> listOf(first)
+            }
+        }
+        // The overview persists ordering and pins. Never reconcile real preferences with this fixture.
+        val isolated = object : ContextWrapper(compose.activity) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("first-install-test-$name", mode)
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides isolated) {
+                DshTheme {
+                    PersonaGalleryScreen(
+                        gallery = reader.state.collectAsState().value,
+                        presets = listOf(PersonaPreset(first.persona.presetId, "测试", "预置", first.persona)),
+                        onReload = reader::reload,
+                        onInstallPreset = { id ->
+                            installs += id
+                            reader.reload() // A committed write may have a failed read-back.
+                            Result.success(Unit)
+                        },
+                        onHistory = { _, _, _ -> error("unexpected history") },
+                        onEditStoryDetails = { _, _, _, _ -> error("unexpected edit") },
+                        onRenameStory = { _, _, _ -> error("unexpected rename") },
+                        onInspect = { _, _ -> error("unexpected inspect") },
+                        onApplySuggestions = { _, _, _ -> error("unexpected edit") },
+                        onDelete = { error("unexpected delete") }, onDeleteStory = { _, _ -> error("unexpected delete") },
+                        onExport = { _, _ -> error("unexpected export") }, onImport = { _, _, _ -> error("unexpected import") },
+                        onSetPortrait = { _, _ -> error("unexpected portrait") },
+                        onRemovePortrait = { error("unexpected portrait") },
+                        onOpenArchive = { false }, onCreate = {}, onDismiss = { error("left gallery") },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(label(R.string.persona_gallery_reading)).assertExists()
+        compose.onNodeWithText(label(R.string.persona_gallery_empty_title)).assertDoesNotExist()
+        runBlocking { reader.reload().getOrThrow() }
+        compose.onNodeWithText(label(R.string.persona_gallery_empty_title)).assertExists()
+        compose.onNodeWithText(label(R.string.persona_gallery_add)).performClick()
+        compose.onNodeWithText(label(R.string.persona_gallery_preset_taken)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.persona_gallery_preset_add)).performClick()
+        // Hold the read across a real composition; a quick disk read can otherwise skip LOADING.
+        compose.onNodeWithText(label(R.string.persona_gallery_reading)).assertExists()
+        compose.onNodeWithText(label(R.string.persona_gallery_add_hint)).assertExists()
+        compose.onNodeWithText(label(R.string.persona_gallery_preset_add)).assertIsNotEnabled()
+    }
+
+    @Test fun firstPresetReadFailureKeepsPanelAndRetriesOnlyTheRead() {
+        val refresh = CompletableDeferred<List<PersonaGalleryEntry>>()
+        openFirstPreset(refresh)
+        compose.runOnIdle { refresh.completeExceptionally(IllegalStateException("read failed")) }
+        compose.onNodeWithText(label(R.string.persona_gallery_preset_taken)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.persona_gallery_preset_add)).assertIsNotEnabled()
+        compose.onNodeWithText(label(R.string.persona_gallery_retry_read)).performClick()
+        compose.onNodeWithText(label(R.string.persona_gallery_preset_taken)).assertExists()
+        back()
+        compose.onNodeWithText(first.persona.name).performClick()
+        compose.onNodeWithText(label(R.string.persona_gallery_detail_title)).assertExists()
+        compose.runOnIdle { assertEquals(listOf(first.persona.presetId), installs) }
+    }
+
+    @Test fun closingPresetPanelDuringRefreshCannotReopenIt() {
+        val refresh = CompletableDeferred<List<PersonaGalleryEntry>>()
+        openFirstPreset(refresh)
+        back()
+        compose.onNodeWithText(label(R.string.persona_gallery_add_hint)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.persona_gallery_empty_title)).assertDoesNotExist()
+        compose.runOnIdle { refresh.complete(listOf(first)) }
+        compose.onNodeWithText(label(R.string.persona_gallery_my_characters)).assertExists()
+        compose.onNodeWithText(first.persona.name).assertExists()
+        compose.onNodeWithText(label(R.string.persona_gallery_add_hint)).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(first.persona.presetId), installs) }
     }
 
     @Test fun sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles() {

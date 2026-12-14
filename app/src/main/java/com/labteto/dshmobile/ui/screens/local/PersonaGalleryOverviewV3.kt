@@ -93,7 +93,7 @@ internal fun personaPresetAddUiState(
 
 @Composable
 internal fun PersonaGalleryOverviewV3(
-    entries: List<PersonaGalleryEntry>,
+    gallery: PersonaGalleryUiState,
     presets: List<PersonaPreset>,
     hiddenPresetIds: Set<String>,
     busy: Boolean,
@@ -107,6 +107,7 @@ internal fun PersonaGalleryOverviewV3(
     animateCards: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val entries = gallery.entries
     val context = LocalContext.current
     val prefs = remember(context) {
         context.getSharedPreferences(PERSONA_GALLERY_V3_PREFS, Context.MODE_PRIVATE)
@@ -238,6 +239,13 @@ internal fun PersonaGalleryOverviewV3(
     }
 
     if (adding) {
+        errorMessage?.takeIf(String::isNotBlank)?.let {
+            Text(
+                it,
+                style = SyType.small13.withReadingWeight(),
+                color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk,
+            )
+        }
         PersonaGalleryAddPanel(
             presets = presets.filter { preset ->
                 personaPresetAddUiState(
@@ -247,7 +255,9 @@ internal fun PersonaGalleryOverviewV3(
                 ).visible
             },
             installedPresetIds = installedPresetIds,
-            busy = busy,
+            // A save may have committed even when the read-back failed. Retry the read,
+            // never the install, until the exact preset IDs are known again.
+            busy = busy || gallery.status != GalleryReadStatus.READY,
             onBack = { adding = false },
             onCreate = onCreate,
             onImport = onImport,
@@ -258,6 +268,7 @@ internal fun PersonaGalleryOverviewV3(
         return
     }
 
+    if (!gallery.hasContentOrConfirmedEmpty) return
     Column(
         modifier = modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),

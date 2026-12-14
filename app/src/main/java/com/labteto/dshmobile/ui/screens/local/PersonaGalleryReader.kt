@@ -14,6 +14,9 @@ internal enum class GalleryReadStatus { LOADING, READY, FAILED }
 internal data class PersonaGalleryUiState(
     val entries: List<PersonaGalleryEntry> = emptyList(),
     val status: GalleryReadStatus = GalleryReadStatus.LOADING,
+    // copy(status = ...) retains the last good snapshot, including a confirmed empty list.
+    // It is safe to keep an open editor mounted, not to claim that a pending read is empty.
+    val hasSnapshot: Boolean = status == GalleryReadStatus.READY || entries.isNotEmpty(),
 ) {
     // Only a successful read can establish that the library is empty. The overview also
     // reconciles saved order and pins, so mounting it with a placeholder would erase them.
