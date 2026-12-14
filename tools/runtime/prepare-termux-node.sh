@@ -18,7 +18,7 @@ NODE_PACKAGE="nodejs"
 # All requested Android ABIs must use one matching package version.
 NODE_PACKAGE_VERSION=""
 NODE_RUNTIME_VERSION=""
-RUNTIME_PACKAGES=(nodejs libc++ openssl c-ares libicu libsqlite zlib libffi)
+RUNTIME_PACKAGES=(nodejs libc++ openssl openssl3 c-ares libicu libsqlite zlib libffi)
 SYSTEM_LIBS=(
   libc.so libdl.so libm.so liblog.so libandroid.so libpthread.so librt.so
 )
