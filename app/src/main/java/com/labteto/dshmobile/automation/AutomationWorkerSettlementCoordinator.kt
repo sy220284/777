@@ -91,7 +91,7 @@ internal class AutomationWorkerSettlementCoordinator(
                         ),
                     ),
                 ),
-            )
+            ).honorPauseAfterRun()
         }
         if (mayEnqueueNextAfterAutomationSettlement(manualRun, updated, committedNext) ||
             (approvalResume && updated?.status == AutomationStatus.SCHEDULED &&
@@ -148,7 +148,7 @@ internal class AutomationWorkerSettlementCoordinator(
                         errorPreview = truncateWithoutSplittingSurrogatePair(detail, 320),
                     ),
                 ),
-            )
+            ).honorPauseAfterRun()
         }
         if (updated != null) {
             maybeNotify(
@@ -226,14 +226,21 @@ internal class AutomationWorkerSettlementCoordinator(
             if (!settings.notifyLocalJobs) return
             val title = context.getString(titleRes)
             val text = context.getString(R.string.tasks_notification_open_result)
+            val review = task.reviewKey?.takeIf {
+                titleRes == R.string.tasks_notification_blocked && it.sessionId == sessionId
+            }
             store.withCurrentGeneration(task.id, task.scheduleGeneration) { current ->
-                if (current.notify) {
+                // Two deliveries of the same schedule share a generation but never a receipt.
+                if (current.notify && current.runReceipts.lastOrNull() == task.runReceipts.lastOrNull() &&
+                    current.workSessionId == task.workSessionId && current.reviewKey == task.reviewKey &&
+                    current.activeExecutionId == null && current.activeManualRunId == null) {
                     notifications.postLocalSession(
                         id = stableNotificationId("automation", task.id),
                         title = title,
                         text = text,
                         sessionId = sessionId,
                         notificationKey = "automation:${task.id}",
+                        reviewReference = review?.reference,
                         settings = settings,
                         kind = when {
                             titleRes == R.string.tasks_notification_failed -> LocalNotificationKind.FAILURE

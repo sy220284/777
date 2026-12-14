@@ -15,6 +15,8 @@ import dagger.hilt.components.SingletonComponent
 import com.labteto.dshmobile.local.runtime.LocalAutomationTrigger
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class HarnessAutomationWorker(
     appContext: Context,
@@ -45,7 +47,7 @@ class HarnessAutomationWorker(
         val preflightTask = store.get(id) ?: return Result.success()
         // An OS-restored periodic request can wake before the scheduler singleton is built.
         // Success alone rearms periodic work, so retire only this request's exact UUID.
-        if (preflightTask.isReadOnlyArchive) {
+        if (preflightTask.isReadOnlyArchive || (!manualRun && preflightTask.status == AutomationStatus.PAUSED)) {
             WorkManager.getInstance(applicationContext).cancelWorkById(this.id)
             return Result.success()
         }
@@ -64,7 +66,7 @@ class HarnessAutomationWorker(
         // the task, keep this WorkManager request pending instead of reporting a false success.
         val lease = AutomationExecutionRegistry.tryAcquire(id) ?: return Result.retry()
         return try {
-            doOwnedWork(id, manualRun, manualExecutionId, entry, requestedGeneration, approvalResume)
+            doOwnedWork(id, manualRun, manualExecutionId, entry, requestedGeneration, approvalResume, lease)
         } finally {
             lease.close()
         }
@@ -77,6 +79,7 @@ class HarnessAutomationWorker(
         entry: WorkerEntryPoint,
         requestedGeneration: Long,
         approvalResume: Boolean,
+        lease: AutomationTaskExecutionLease,
     ): Result {
         val store = entry.automationStore()
         val scheduler = entry.automationScheduler()
@@ -135,12 +138,33 @@ class HarnessAutomationWorker(
                 lastResult = null, lastError = if (approvalResume) it.lastError else null,
             ) } ?: return Result.success()
         }
+        val delivery = task.delivery
+        if (delivery == null) {
+            settlement.settleBlocked(
+                id = id, requestedGeneration = requestedGeneration, task = task,
+                manualRun = manualRun, started = started, manualExecutionId = manualExecutionId,
+                sessionId = task.workSessionId, detail = "旧任务缺少本次执行身份，请先核对结果；已停止自动续跑。",
+            )
+            return Result.success()
+        }
+        return lease.withDelivery(delivery, { store.get(id)?.delivery == delivery }) {
+            executeDelivery(task, delivery, recovering, approvalResume, entry, settlement)
+        } ?: Result.success()
+    }
+
+    private suspend fun executeDelivery(
+        admitted: AutomationTask,
+        delivery: AutomationDelivery,
+        recovering: Boolean,
+        approvalResume: Boolean,
+        entry: WorkerEntryPoint,
+        settlement: AutomationWorkerSettlementCoordinator,
+    ): Result {
+        val (id, requestedGeneration, executionId, started, manualExecutionId) = delivery
+        val manualRun = manualExecutionId != null
+        val store = entry.automationStore()
+        var task = admitted
         return try {
-            if (executionId.isNullOrBlank()) {
-                throw com.labteto.dshmobile.local.runtime.LocalHarnessBlockedException(
-                    "旧任务缺少本次执行身份，请先核对结果；已停止自动续跑。", task.workSessionId,
-                )
-            }
             val approval = task.reviewableApproval
             if (approvalResume && (approval == null || approval.executionId != executionId)) {
                 throw com.labteto.dshmobile.local.runtime.LocalHarnessBlockedException(
@@ -151,6 +175,7 @@ class HarnessAutomationWorker(
                 id, requestedGeneration, executionId, approval?.blockedSequence.takeIf { approvalResume },
             )
             val runtime = entry.localAutomationRuntime()
+            currentCoroutineContext().ensureActive()
             val workSessionId = runtime.prepareWorkSession(
                 text = task.prompt,
                 preferredSessionId = task.workSessionId,
@@ -162,6 +187,7 @@ class HarnessAutomationWorker(
                     ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId, executionId)
                 },
             ) { current -> current.copy(workSessionId = workSessionId) } ?: return Result.success()
+            currentCoroutineContext().ensureActive()
             val run = runtime.runWork(
                 trigger = trigger,
                 text = task.prompt,

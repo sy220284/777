@@ -37,6 +37,10 @@ class LocalWorkRuntime @Inject internal constructor(
     private val planMode: LocalWorkPlanModeCoordinator,
     private val execution: LocalWorkExecutionPort,
 ) : com.labteto.dshmobile.uicontract.WorkReadUiPort {
+    override val activeTasks get() = workRunRegistry.activeTasks
+    override fun isCurrentTask(expected: com.labteto.dshmobile.uicontract.UiActiveWork): Boolean =
+        workRunRegistry.isCurrentTask(expected)
+
     internal fun send(
         text: String,
         attachments: List<com.labteto.dshmobile.local.attachment.LocalImportedAttachment> = emptyList(),

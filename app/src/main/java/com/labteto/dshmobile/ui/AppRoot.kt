@@ -41,6 +41,8 @@ fun AppRoot(
     retryStorage: () -> Unit,
     viewModel: AppViewModel = hiltViewModel(),
     requestedLocalSessionId: String? = null,
+    requestedReviewReference: String? = null,
+    notificationNonce: String? = null,
     onLocalSessionRequestConsumed: () -> Unit = {},
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -70,6 +72,8 @@ fun AppRoot(
         }
         LocalHarnessScreen(
             requestedSessionId = requestedLocalSessionId,
+            requestedReviewReference = requestedReviewReference,
+            notificationNonce = notificationNonce,
             onSessionRequestConsumed = onLocalSessionRequestConsumed,
             onCheckUpdate = { viewModel.checkForUpdate(BuildConfig.VERSION_NAME) },
             updateStatus = updateInstallStatus,

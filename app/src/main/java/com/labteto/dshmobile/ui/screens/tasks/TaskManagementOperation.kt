@@ -14,7 +14,10 @@ internal data class TaskManagementResult(
     val failed: Boolean,
     val tasks: List<AutomationTask>?,
     val failureMessage: String? = null,
-)
+    val taskId: String? = null,
+) {
+    val awaitingRefresh: Boolean get() = accepted && tasks == null
+}
 
 /** A submitted command is never retried to compensate for a lost acknowledgement. */
 internal suspend fun runTaskManagementOperation(
@@ -25,10 +28,10 @@ internal suspend fun runTaskManagementOperation(
     catch (cancelled: CancellationException) { throw cancelled }
     catch (error: Exception) {
         AppLog.failure("TaskScheduling", "manage_task", error)
-        AutomationUiReceipt.Failed(error.message)
+        AutomationUiReceipt.Failed(null)
     }
-    var failed = receipt is AutomationUiReceipt.Failed
-    var message = when (receipt) {
+    val failed = receipt is AutomationUiReceipt.Failed
+    val message = when (receipt) {
         is AutomationUiReceipt.Applied -> null
         is AutomationUiReceipt.Failed -> receipt.message ?: "任务操作失败，请查看诊断信息"
         is AutomationUiReceipt.Rejected -> when (receipt.reason) {
@@ -43,11 +46,8 @@ internal suspend fun runTaskManagementOperation(
     catch (cancelled: CancellationException) { throw cancelled }
     catch (error: Exception) {
         AppLog.failure("TaskScheduling", "refresh_after_management", error)
-        failed = true
-        if (receipt is AutomationUiReceipt.Applied) {
-            message = "任务操作已受理，但列表刷新失败：${error.message ?: "请重试刷新"}"
-        } else if (message == null) message = error.message
         null
     }
-    TaskManagementResult(receipt is AutomationUiReceipt.Applied, failed, tasks, message)
+    TaskManagementResult(receipt is AutomationUiReceipt.Applied, failed, tasks, message,
+        (receipt as? AutomationUiReceipt.Applied)?.taskId)
 }

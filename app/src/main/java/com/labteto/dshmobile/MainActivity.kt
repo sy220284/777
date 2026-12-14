@@ -36,7 +36,10 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var chatGptAccounts: Provider<ChatGptSettingsController>
     @Inject lateinit var notifications: DshNotifications
 
-    private val requestedLocalSession = mutableStateOf<String?>(null)
+    private class NotificationRequest(val sessionId: String, val reviewReference: String?) {
+        val nonce = java.util.UUID.randomUUID().toString()
+    }
+    private val requestedLocalSession = mutableStateOf<NotificationRequest?>(null)
     private var appliedApplicationNightMode: Int? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -45,8 +48,11 @@ class MainActivity : AppCompatActivity() {
         val uiModeManager = getSystemService(UiModeManager::class.java)
         appliedApplicationNightMode =
             DshApplication.applicationNightModeFor(storedTheme, uiModeManager.nightMode)
-        requestedLocalSession.value = savedInstanceState?.getString("pending_local_session")
-            ?: notificationLocalSession(intent)
+        // A saved null means that the original intent has already been consumed.
+        requestedLocalSession.value = if (savedInstanceState?.containsKey("pending_local_session") == true) {
+            notificationRequest(savedInstanceState.getString("pending_local_session"),
+                savedInstanceState.getString("pending_local_review"))
+        } else notificationLocalSession(intent)
         applyWindowBackground(storedTheme)
         enableEdgeToEdge()
         notifications.ensureChannels()
@@ -69,13 +75,19 @@ class MainActivity : AppCompatActivity() {
         }
         setContent {
             val startup by runtimeKernel.startup.collectAsStateWithLifecycle()
+            val request = requestedLocalSession.value
             AppRoot(
                 startup = startup,
                 retryStorage = runtimeKernel::retryStorage,
-                requestedLocalSessionId = requestedLocalSession.value,
+                requestedLocalSessionId = request?.sessionId,
+                requestedReviewReference = request?.reviewReference,
+                notificationNonce = request?.nonce,
                 onLocalSessionRequestConsumed = {
-                    requestedLocalSession.value = null
-                    intent.removeExtra(DshNotifications.EXTRA_LOCAL_SESSION_ID)
+                    if (requestedLocalSession.value === request) {
+                        requestedLocalSession.value = null
+                        intent.removeExtra(DshNotifications.EXTRA_LOCAL_SESSION_ID)
+                        intent.removeExtra(DshNotifications.EXTRA_REVIEW_REFERENCE)
+                    }
                 },
             )
         }
@@ -83,9 +95,15 @@ class MainActivity : AppCompatActivity() {
         // after an explanation, rather than interrupting first launch.
     }
 
-    private fun notificationLocalSession(intent: Intent): String? =
-        intent.getStringExtra(DshNotifications.EXTRA_LOCAL_SESSION_ID)
-            ?.takeIf { it.isNotBlank() && it.length <= 256 && it.none(Char::isISOControl) }
+    private fun notificationRequest(sessionId: String?, review: String?): NotificationRequest? {
+        val id = sessionId?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,128}")) } ?: return null
+        return NotificationRequest(id, review?.takeIf { it.matches(Regex("[a-f0-9]{64}")) })
+    }
+
+    private fun notificationLocalSession(intent: Intent) = notificationRequest(
+        intent.getStringExtra(DshNotifications.EXTRA_LOCAL_SESSION_ID),
+        intent.getStringExtra(DshNotifications.EXTRA_REVIEW_REFERENCE),
+    )
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -94,7 +112,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString("pending_local_session", requestedLocalSession.value)
+        outState.putString("pending_local_session", requestedLocalSession.value?.sessionId)
+        outState.putString("pending_local_review", requestedLocalSession.value?.reviewReference)
         super.onSaveInstanceState(outState)
     }
 

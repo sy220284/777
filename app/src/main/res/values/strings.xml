@@ -965,7 +965,7 @@
     <string name="tasks_edit">编辑</string>
     <string name="tasks_save">保存</string>
     <string name="tasks_try_now">立即试一次</string>
-    <string name="tasks_create_invalid">请填写有效任务和时间；自定义周期与沉默触发至少 1 小时。</string>
+    <string name="tasks_create_invalid">请填写有效任务和时间；自定义间隔至少 15 分钟。</string>
     <string name="tools_external_services_hint">需要时再连接 HTTP 工具服务</string>
     <string name="tools_github_connector">GitHub 连接器</string>
     <string name="tools_github_connector_hint">内置 GitHub REST API；凭据仅在连接器内部注入，不进入模型参数或日志</string>
@@ -1035,8 +1035,9 @@
 <string name="tasks_schedule_window">随机时间窗</string>
 <string name="tasks_schedule_window_value">每天随机 %1$s–%2$s</string>
 <string name="tasks_first_run_label">首次执行</string>
-<string name="tasks_custom_hours">重复间隔（小时）</string>
-<string name="tasks_custom_hours_hint">自定义周期至少 1 小时</string>
+<string name="tasks_next_run_label">下次执行</string>
+<string name="tasks_custom_minutes">重复间隔（分钟）</string>
+<string name="tasks_custom_minutes_hint">自定义间隔至少 15 分钟</string>
 <string name="tasks_every_hours">每 %1$d 小时</string>
 <string name="tools_capability_group_hint">在此管理网络搜索、技能与智能体设置。</string>
 <string name="tools_capability_agent_available">由智能体按需调用</string>

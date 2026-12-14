@@ -8,4 +8,5 @@
     <string name="local_execute_task_hint">只执行本次任务</string>
     <string name="local_execute_team">团队协作执行</string>
     <string name="local_execute_team_hint">多位助手协作，会增加用量</string>
+    <string name="tasks_accepted_refresh_needed">已受理，列表未更新</string>
 </resources>

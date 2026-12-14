@@ -31,6 +31,10 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.notify.NotificationRoutingAndroidTest": (
+        "oneNotificationKeyCannotRetargetAnOlderSessionOrReview",
+        "notificationLaunchesManifestActivityAndKeepsExactLocalSessionRoute",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest": (
         "documentsListRemainsReachableFromSessionMenu",
         "openingHistoryDoesNotStartHistoricalFilePreviews",

@@ -60,8 +60,10 @@ class TaskManagementOperationTest {
         assertEquals(1, writes)
         assertEquals(1, reads)
         assertTrue("任务写入已受理，编辑器可以关闭", result.accepted)
-        assertTrue("列表刷新确实失败，界面需要提示", result.failed)
-        assertTrue(result.failureMessage.orEmpty().contains("已受理"))
+        assertTrue(result.awaitingRefresh)
+        assertFalse("读取失败不是写入失败", result.failed)
+        assertNull(result.failureMessage)
+        assertEquals("created-task", result.taskId)
         assertEquals(null, result.tasks)
     }
 

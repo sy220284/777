@@ -79,6 +79,7 @@ class AutomationStore internal constructor(
             activeManualStartedAt = null,
             activeExecutionId = null,
             pendingApproval = null,
+            pauseAfterRun = false,
         )
         val current = document.tasks.filterNot { it.id == task.id } + admitted
         write(document.copy(tasks = current, generationWatermark = admitted.scheduleGeneration))
@@ -105,6 +106,7 @@ class AutomationStore internal constructor(
         val current = read().tasks.firstOrNull { it.id == id } ?: return null
         if (current.isReadOnlyArchive || current.scheduleGeneration != generation ||
             current.status == AutomationStatus.RUNNING || current.activeManualStartedAt != null) return null
+        if (expectedApproval != null && current.reviewKey == null) return null
         if (current.pendingApproval != expectedApproval || current.reviewableApproval != expectedApproval ||
             (expectedApproval == null && current.status == AutomationStatus.BLOCKED)) return null
         updateIf(id, predicate = { it.scheduleGeneration == generation }) {
@@ -154,13 +156,10 @@ class AutomationStore internal constructor(
         id: String,
         expectedGeneration: Long,
         expectedStatus: AutomationStatus? = null,
+        expectedNotify: Boolean? = null,
         transform: (AutomationTask) -> AutomationTask,
     ): AutomationTask? = updateIf(id, predicate = { current ->
-        current.scheduleGeneration == expectedGeneration &&
-            (expectedStatus == null || current.status == expectedStatus) &&
-            current.status != AutomationStatus.BLOCKED && current.status != AutomationStatus.RUNNING &&
-            current.pendingApproval == null && current.activeExecutionId == null &&
-            current.activeManualRunId == null && current.activeManualStartedAt == null
+        current.canEditSchedule(expectedGeneration, expectedStatus, expectedNotify)
     }) { current ->
         val candidate = transform(current)
         if (candidate == current) current else {
@@ -168,6 +167,22 @@ class AutomationStore internal constructor(
             candidate.copy(scheduleGeneration = expectedGeneration + 1L)
         }
     }
+
+    private fun AutomationTask.canEditSchedule(
+        generation: Long, expectedStatus: AutomationStatus?, expectedNotify: Boolean?,
+    ): Boolean = scheduleGeneration == generation &&
+        (expectedStatus == null || status == expectedStatus) &&
+        (expectedNotify == null || notify == expectedNotify) &&
+        status != AutomationStatus.BLOCKED && status != AutomationStatus.RUNNING &&
+        pendingApproval == null && activeExecutionId == null &&
+        activeManualRunId == null && activeManualStartedAt == null
+
+    /** Notifications are not a new execution schedule. Keep the WorkManager identity and anchor. */
+    internal fun updateNotification(
+        id: String, generation: Long, expectedNotify: Boolean, notify: Boolean,
+    ): AutomationTask? = updateIf(id, predicate = {
+        it.canEditSchedule(generation, null, expectedNotify)
+    }) { it.copy(notify = notify) }
 
     @Synchronized
     fun removeIfGeneration(id: String, generation: Long): Boolean {

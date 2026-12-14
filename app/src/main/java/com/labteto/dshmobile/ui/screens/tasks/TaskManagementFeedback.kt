@@ -13,7 +13,17 @@ internal fun TaskManagementFeedback(
     onRefresh: () -> Unit,
     showNotice: Boolean = true,
     showLoading: Boolean = true,
+    visibleTaskId: String? = null,
 ) {
+    if (state.unrefreshed.isNotEmpty() && (visibleTaskId == null || visibleTaskId in state.unrefreshed)) {
+        SyInlineBanner(
+            message = stringResource(R.string.tasks_accepted_refresh_needed),
+            kind = SyBannerKind.INFO,
+            actionLabel = if (state.loading) null else stringResource(R.string.common_refresh),
+            onAction = if (state.loading) null else onRefresh,
+        )
+        return
+    }
     val refresh = stringResource(R.string.tasks_refresh_list)
     if (state.listLoadFailed) {
         SyInlineBanner(
@@ -31,7 +41,7 @@ internal fun TaskManagementFeedback(
             TaskManagementAction.RESUME -> stringResource(R.string.tasks_resume)
             TaskManagementAction.RUN_NOW -> stringResource(R.string.tasks_run_now_action)
             TaskManagementAction.APPROVE -> stringResource(R.string.tasks_approve_resume)
-            null -> null
+            TaskManagementAction.CREATE, TaskManagementAction.UPDATE, null -> null
         }
         val actionMessage = actionLabel?.let {
             stringResource(R.string.tasks_named_action_not_confirmed, it)

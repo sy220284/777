@@ -136,6 +136,8 @@ internal fun localSendRejectMessage(reason: LocalSendRejectReason, limit: Int?):
 @Composable
 fun LocalHarnessScreen(
     requestedSessionId: String? = null,
+    requestedReviewReference: String? = null,
+    notificationNonce: String? = null,
     onSessionRequestConsumed: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     updateStatus: String? = null,
@@ -230,6 +232,7 @@ fun LocalHarnessScreen(
     var memorySourceSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var memorySourceMessageId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskMode by rememberSaveable { mutableStateOf<AutomationMode?>(null) }
+    var notificationReview by rememberSaveable { mutableStateOf<String?>(null) }
     var searchedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var composerHandoff by remember(shell.sessionId) { mutableStateOf<List<String>>(emptyList()) }
@@ -406,6 +409,7 @@ fun LocalHarnessScreen(
                 settingsDestination = SettingsDestination.ROOT
                 taskMode = null
                 searchedTaskId = null
+                notificationReview = null
                 requestedFilePath = null
                 requestedFileOrigin = null
                 filesMode = LocalFilesMode.WORKSPACE
@@ -611,6 +615,7 @@ fun LocalHarnessScreen(
         localAutomationFeatureUiContribution(
             taskMode = taskMode,
             searchedTaskId = searchedTaskId,
+            initialReviewReference = notificationReview,
             entryRequest = taskEntryRequest,
             onCreateViaChat = ::useCapabilityInConversation,
             actions = automationActions,
@@ -645,6 +650,7 @@ fun LocalHarnessScreen(
     fun openDrawerEntry(entry: LocalFeatureDrawerEntry) {
         if (entry == LocalFeatureDrawerEntry.TASKS) {
             searchedTaskId = null
+            notificationReview = null
             taskEntryRequest++
         }
         val action = localFeatureDrawerAction(entry, featureContributions)
@@ -673,13 +679,33 @@ fun LocalHarnessScreen(
     val drawerVisible = drawerState.targetValue == DrawerValue.Open || drawerState.isOpen
     val coveredByDrawer = !syWideViewport && drawerVisible
 
-    LaunchedEffect(requestedSessionId, shell.sessions, shell.loading, shell.sessionId) {
+    LaunchedEffect(notificationNonce, requestedSessionId, requestedReviewReference, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
-        if (shell.loading || shell.sessionId.isBlank()) return@LaunchedEffect
         retireOverlays()
         pendingDrawer = null
         pendingSource = null
         conversationOpenedFromDrawer = false
+        if (shell.loading || shell.sessionId.isBlank()) return@LaunchedEffect
+        val epoch = overlays.epoch
+        if (requestedReviewReference != null) {
+            val taskId = searchTaskViewModel.findReview(target, requestedReviewReference)
+            if (epoch != overlays.epoch) {
+                onSessionRequestConsumed()
+                return@LaunchedEffect
+            }
+            if (taskId != null) {
+                onSessionRequestConsumed()
+                resetFeatureNavigation()
+                notificationReview = requestedReviewReference
+                searchedTaskId = taskId
+                taskMode = AutomationMode.WORK
+                taskEntryRequest++
+                pushFeature(LocalFeaturePage.TASKS)
+                if (drawerVisible) scope.launch { closeDrawerPromptly() }
+                return@LaunchedEffect
+            }
+            // Expired approvals are context links, not permission to act on a replacement.
+        }
         val accepted = acceptLocalSessionNavigation(
             currentSessionId = shell.sessionId,
             targetSessionId = target,
@@ -690,7 +716,8 @@ fun LocalHarnessScreen(
                 if (drawerState.isOpen) scope.launch { closeDrawerPromptly() }
             },
             onConsumed = onSessionRequestConsumed,
-            switchSession = { switchToSessionAndShowConversation(it) },
+            resolveUnlistedSource = true,
+            switchSession = { switchToSessionAndShowConversation(it, fromSource = true) },
         )
         if (!accepted) {
             android.widget.Toast.makeText(

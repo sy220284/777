@@ -52,7 +52,8 @@ internal data class TaskEditorStateRefs(
     val prompt: MutableState<String>,
     val cadence: MutableState<AutomationCadence>,
     val firstRunAt: MutableState<Long>,
-    val customHours: MutableState<String>,
+    val editSchedule: MutableState<TaskEditSchedule?>,
+    val customMinutes: MutableState<String>,
     val notify: MutableState<Boolean>,
     val createError: MutableState<String?>,
 )
@@ -69,7 +70,7 @@ internal fun ColumnScope.TaskEditorPane(
     var prompt by state.prompt
     var cadence by state.cadence
     var firstRunAt by state.firstRunAt
-    var customHours by state.customHours
+    var customMinutes by state.customMinutes
     var notify by state.notify
     var createError by state.createError
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
@@ -130,7 +131,9 @@ internal fun ColumnScope.TaskEditorPane(
                 },
             )
             SyDatePickerField(
-                label = stringResource(R.string.tasks_first_run_label),
+                label = stringResource(
+                    if (editingTaskId == null) R.string.tasks_first_run_label else R.string.tasks_next_run_label,
+                ),
                 displayValue = taskDateTime(firstRunAt),
                 onDateSelected = {
                     firstRunAt = it
@@ -149,24 +152,23 @@ internal fun ColumnScope.TaskEditorPane(
             )
             if (cadence == AutomationCadence.CUSTOM) {
                 SyNumericStepper(
-                    value = customHours.toIntOrNull() ?: 0,
+                    value = customMinutes.toIntOrNull() ?: 14,
                     onValueChange = {
-                        customHours = it.toString()
+                        customMinutes = it.toString()
                         createError = null
                     },
-                    minimum = 1,
-                    maximum = 99_999,
-                    enabled = !saving,
+                    minimum = 15,
+                    enabled = !saving && (customMinutes.isEmpty() || customMinutes.toIntOrNull() != null),
                     modifier = Modifier.fillMaxWidth(),
                     valueContent = {
                         SyTextField(
-                            value = customHours,
+                            value = customMinutes,
                             onValueChange = {
-                                customHours = it.filter(Char::isDigit).take(5)
+                                customMinutes = it.filter(Char::isDigit).take(19)
                                 createError = null
                             },
-                            label = { Text(stringResource(R.string.tasks_custom_hours)) },
-                            supportingText = { Text(stringResource(R.string.tasks_custom_hours_hint)) },
+                            label = { Text(stringResource(R.string.tasks_custom_minutes)) },
+                            supportingText = { Text(stringResource(R.string.tasks_custom_minutes_hint)) },
                             modifier = Modifier.weight(1f),
                             enabled = !saving,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -225,13 +227,9 @@ internal fun ColumnScope.TaskEditorPane(
                         if (editingTaskId != null) R.string.tasks_save else R.string.tasks_create,
                     ),
                     onClick = {
-                        val recurringMinutes = when (cadence) {
-                            AutomationCadence.ONCE -> null
-                            AutomationCadence.DAILY -> 24L * 60L
-                            AutomationCadence.WEEKLY -> 7L * 24L * 60L
-                            AutomationCadence.MONTHLY -> 30L * 24L * 60L
-                            AutomationCadence.CUSTOM -> customHours.toLongOrNull()?.times(60L)
-                        }
+                        val recurringMinutes = recurringMinutesForEditor(cadence, customMinutes)
+                        val seed = state.editSchedule.value
+                        val notificationOnly = seed?.isNotificationEdit(prompt, cadence, firstRunAt, recurringMinutes) == true
                         val scheduleType = when (cadence) {
                             AutomationCadence.ONCE -> AutomationScheduleType.ONCE
                             AutomationCadence.DAILY -> AutomationScheduleType.DAILY
@@ -239,7 +237,8 @@ internal fun ColumnScope.TaskEditorPane(
                             AutomationCadence.MONTHLY -> AutomationScheduleType.MONTHLY
                             AutomationCadence.CUSTOM -> AutomationScheduleType.INTERVAL
                         }
-                        if (!validAutomationCommandSchedule(
+                        if (prompt.isBlank() || (editingTaskId == null) != (seed == null) ||
+                            !notificationOnly && !validAutomationCommandSchedule(
                                 AutomationMode.WORK, scheduleType, firstRunAt, recurringMinutes,
                                 System.currentTimeMillis())) {
                             createError = createInvalidMessage
@@ -251,6 +250,7 @@ internal fun ColumnScope.TaskEditorPane(
                                 prompt = prompt,
                                 firstRunAt = firstRunAt, recurringMinutes = recurringMinutes,
                                 scheduleType = scheduleType, notify = notify,
+                                expectedNotify = seed?.notify, notificationOnly = notificationOnly,
                             ) { ok ->
                                 // Owner rejections (including stale edits) already have a precise banner.
                                 if (ok) onReset()

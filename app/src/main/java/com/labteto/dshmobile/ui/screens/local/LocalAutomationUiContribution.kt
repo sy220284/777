@@ -7,6 +7,7 @@ import com.labteto.dshmobile.ui.screens.tasks.TasksScreen
 internal fun localAutomationFeatureUiContribution(
     taskMode: AutomationMode?,
     searchedTaskId: String?,
+    initialReviewReference: String?,
     entryRequest: Int,
     onCreateViaChat: (String) -> Unit,
     actions: LocalAutomationFeatureUiActions,
@@ -38,6 +39,7 @@ internal fun localAutomationFeatureUiContribution(
         },
         initialMode = taskMode,
         initialSelectedTaskId = searchedTaskId,
+        initialReviewReference = initialReviewReference,
         entryRequest = entryRequest,
         onCreateViaChat = onCreateViaChat,
         // Inside the editor Back closes the editor; at the task root it must

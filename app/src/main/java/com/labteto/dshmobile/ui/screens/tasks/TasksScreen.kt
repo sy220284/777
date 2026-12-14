@@ -43,7 +43,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.automation.AutomationMode
-import com.labteto.dshmobile.automation.AutomationScheduleType
 import com.labteto.dshmobile.automation.AutomationStatus
 import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.ui.shenyan.SyButton
@@ -84,6 +83,7 @@ fun TasksScreen(
     onCreateViaChat: ((String) -> Unit)? = null,
     initialMode: AutomationMode? = null,
     initialSelectedTaskId: String? = null,
+    initialReviewReference: String? = null,
     entryRequest: Int = 0,
     handleRootSystemBack: Boolean = true,
     viewModel: TasksViewModel = hiltViewModel(),
@@ -98,6 +98,7 @@ fun TasksScreen(
         onCreateViaChat = onCreateViaChat,
         handleRootSystemBack = handleRootSystemBack,
         initialSelectedTaskId = initialSelectedTaskId,
+        initialReviewReference = initialReviewReference,
         entryRequest = entryRequest,
     )
 }
@@ -112,6 +113,7 @@ private fun WorkTasksScreen(
     onCreateViaChat: ((String) -> Unit)?,
     handleRootSystemBack: Boolean,
     initialSelectedTaskId: String?,
+    initialReviewReference: String?,
     entryRequest: Int,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
@@ -132,12 +134,21 @@ private fun WorkTasksScreen(
     val createInvalidMessage = stringResource(R.string.tasks_create_invalid)
     var showCreate by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryRequest)
     var selectedTaskId by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(initialSelectedTaskId, entryRequest)
+    var reviewReference by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(
+        initialReviewReference, entryRequest,
+    )
+    fun selectTask(id: String?) {
+        reviewReference = null
+        selectedTaskId = id
+    }
     // Drawer search may arrive before the first snapshot. Never erase a pending deep link
     // during loading or silently translate an old target into a live conversation.
-    val selectedTask = state.tasks.firstOrNull { it.id == selectedTaskId }
+    val selectedTask = state.tasks.firstOrNull {
+        it.id == selectedTaskId && (reviewReference == null || it.reviewKey?.reference == reviewReference)
+    }
     LaunchedEffect(state.loading, state.listLoadFailed, selectedTask, selectedTaskId, archived.isEmpty()) {
         if (!state.loading && !state.listLoadFailed) {
-            if (selectedTaskId != null && selectedTask == null) selectedTaskId = null
+            if (selectedTaskId != null && selectedTask == null) selectTask(null)
             if (archived.isEmpty()) showArchive = false
             else if (selectedTask != null) showArchive = selectedTask.isReadOnlyArchive
         }
@@ -150,7 +161,8 @@ private fun WorkTasksScreen(
     val firstRunAtState = rememberSaveable {
         mutableStateOf(System.currentTimeMillis() + 60L * 60_000L)
     }
-    val customHoursState = rememberSaveable { mutableStateOf("6") }
+    val editSchedule = rememberSaveable { mutableStateOf<TaskEditSchedule?>(null) }
+    val customMinutesState = rememberSaveable { mutableStateOf("360") }
     val notifyState = rememberSaveable { mutableStateOf(true) }
     val createErrorState = rememberSaveable { mutableStateOf<String?>(null) }
     val editorState = TaskEditorStateRefs(
@@ -159,7 +171,8 @@ private fun WorkTasksScreen(
         prompt = promptState,
         cadence = cadenceState,
         firstRunAt = firstRunAtState,
-        customHours = customHoursState,
+        editSchedule = editSchedule,
+        customMinutes = customMinutesState,
         notify = notifyState,
         createError = createErrorState,
     )
@@ -170,25 +183,26 @@ private fun WorkTasksScreen(
         promptState.value = ""
         cadenceState.value = AutomationCadence.ONCE
         firstRunAtState.value = System.currentTimeMillis() + 60L * 60_000L
-        customHoursState.value = "6"
+        editSchedule.value = null
+        customMinutesState.value = "360"
         notifyState.value = true
         createErrorState.value = null
     }
     fun startCreate() {
+        if (state.awaitingCreate) return
         resetEditor()
         showCreate = true
     }
     fun startEdit(task: AutomationTask) {
-        if (task.isReadOnlyArchive) return
+        if (task.isReadOnlyArchive || state.busy(task.id)) return
         editingTaskIdState.value = task.id
         editingGenerationState.value = task.scheduleGeneration
         promptState.value = task.prompt
-        cadenceState.value = cadenceForTask(task)
-        firstRunAtState.value = maxOf(
-            task.nextRunAt,
-            System.currentTimeMillis() + 60_000L,
-        )
-        customHoursState.value = customHoursForTask(task)
+        val seed = TaskEditSchedule.from(task)
+        editSchedule.value = seed
+        cadenceState.value = seed.cadence
+        firstRunAtState.value = seed.nextRunAt
+        customMinutesState.value = seed.customMinutes
         notifyState.value = task.notify
         createErrorState.value = null
         showCreate = true
@@ -196,7 +210,7 @@ private fun WorkTasksScreen(
     val navigateBack = {
         when {
             showCreate -> resetEditor()
-            selectedTaskId != null -> selectedTaskId = null
+            selectedTaskId != null -> selectTask(null)
             showArchive -> showArchive = false
             else -> onClose()
         }
@@ -254,6 +268,7 @@ private fun WorkTasksScreen(
                                 icon = FeatherIcons.Plus,
                                 contentDescription = stringResource(R.string.tasks_new),
                                 onClick = { createMenuOpen = true },
+                                enabled = !state.awaitingCreate,
                                 tint = colors.text,
                             )
                             SyPopupMenu(
@@ -284,6 +299,7 @@ private fun WorkTasksScreen(
                 ) {
                     TaskManagementFeedback(
                         state, onRefresh = { viewModel.refresh() }, showNotice = false, showLoading = false,
+                        visibleTaskId = if (showCreate) editingTaskIdState.value else selectedTask?.id,
                     )
                     if (!showCreate && selectedTask == null && !showArchive && archived.isNotEmpty()) {
                         SyButton(
@@ -323,7 +339,7 @@ private fun WorkTasksScreen(
                             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
                         ) {
                             items(archived, key = AutomationTask::id) { task ->
-                                TaskSummaryRow(task = task, onClick = { selectedTaskId = task.id })
+                                TaskSummaryRow(task = task, onClick = { selectTask(task.id) })
                             }
                         }
                         visibleTasks.isEmpty() -> SyPullRefresh(
@@ -333,6 +349,7 @@ private fun WorkTasksScreen(
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                 TaskEmptyState(
                                     onManualCreate = ::startCreate,
+                                    enabled = !state.awaitingCreate,
                                     onCreateViaChat = onCreateViaChat?.let { createFromChat },
                                 )
                             }
@@ -342,7 +359,7 @@ private fun WorkTasksScreen(
                         ) {
                             TaskCard(
                                 task = selectedTask,
-                                enabled = selectedTask.id !in state.busyIds,
+                                enabled = !state.busy(selectedTask.id),
                                 onCancel = { viewModel.cancel(selectedTask) },
                                 onPause = { viewModel.pause(selectedTask) },
                                 onResume = { viewModel.resume(selectedTask) },
@@ -402,7 +419,7 @@ private fun WorkTasksScreen(
                                         }
                                     }
                                     items(filteredTasks, key = AutomationTask::id) { task ->
-                                        TaskSummaryRow(task = task, onClick = { selectedTaskId = task.id })
+                                        TaskSummaryRow(task = task, onClick = { selectTask(task.id) })
                                     }
                                 }
                             }
@@ -419,6 +436,7 @@ private fun WorkTasksScreen(
 internal fun TaskEmptyState(
     onManualCreate: () -> Unit,
     onCreateViaChat: (() -> Unit)?,
+    enabled: Boolean = true,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     Column(
@@ -448,36 +466,20 @@ internal fun TaskEmptyState(
         SyButton(
             text = stringResource(R.string.tasks_create_manual),
             onClick = onManualCreate,
+            enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         )
         if (onCreateViaChat != null) {
             SyButton(
                 text = stringResource(R.string.tasks_create_via_chat),
                 onClick = onCreateViaChat,
+                enabled = enabled,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 variant = SyButtonVariant.Outline,
             )
         }
     }
 }
-
-private fun cadenceForTask(task: AutomationTask): AutomationCadence = when (task.scheduleType) {
-    AutomationScheduleType.ONCE -> AutomationCadence.ONCE
-    AutomationScheduleType.DAILY -> AutomationCadence.DAILY
-    AutomationScheduleType.WEEKLY -> AutomationCadence.WEEKLY
-    AutomationScheduleType.MONTHLY -> AutomationCadence.MONTHLY
-    AutomationScheduleType.INTERVAL -> AutomationCadence.CUSTOM
-    AutomationScheduleType.LEGACY -> when (task.recurringMinutes) {
-        null -> AutomationCadence.ONCE
-        24L * 60L -> AutomationCadence.DAILY
-        7L * 24L * 60L -> AutomationCadence.WEEKLY
-        else -> AutomationCadence.CUSTOM
-    }
-    AutomationScheduleType.SILENCE, AutomationScheduleType.WINDOW -> error("历史任务不可编辑")
-}
-
-private fun customHoursForTask(task: AutomationTask): String =
-    maxOf(1L, (task.recurringMinutes ?: 6L * 60L) / 60L).toString()
 
 @Composable
 internal fun taskDateTime(time: Long): String {
