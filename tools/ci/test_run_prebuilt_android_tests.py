@@ -11,17 +11,19 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 
-def instrumentation(classes):
+def instrumentation(classes, methods=None):
     parts = []
-    for index, name in enumerate(classes, 1):
+    if methods is None:
+        methods = ["works"] * len(classes)
+    for index, (name, method) in enumerate(zip(classes, methods, strict=True), 1):
         parts += [
             f"INSTRUMENTATION_STATUS: class={name}",
             f"INSTRUMENTATION_STATUS: current={index}",
-            "INSTRUMENTATION_STATUS: test=works",
+            f"INSTRUMENTATION_STATUS: test={method}",
             "INSTRUMENTATION_STATUS_CODE: 1",
             f"INSTRUMENTATION_STATUS: class={name}",
             f"INSTRUMENTATION_STATUS: current={index}",
-            "INSTRUMENTATION_STATUS: test=works",
+            f"INSTRUMENTATION_STATUS: test={method}",
             "INSTRUMENTATION_STATUS_CODE: 0",
         ]
     return "\n".join(parts + [f"OK ({len(classes)} {'test' if len(classes) == 1 else 'tests'})", "INSTRUMENTATION_CODE: -1"])
@@ -185,6 +187,11 @@ class SharedApkDeviceTests(unittest.TestCase):
                          "TaskEmptyStateLayoutTest",
                          "WorkspaceGitScopeUiTest",
                          "LocalConversationComposerRegressionTest",
+                         "UiPolishInteractionRegressionTest",
+                         "LocalDrawerEntryVisibilityRegressionTest",
+                         "MainPagesAuditTourTest",
+                         "LibraryNavigationInteractionTest",
+                         "RetiredLibraryCompatibilityAndroidTest",
                          "GitHubRepositoryBrowserTest",
                          "DiagnosticReviewDialogTest",
                          "SettingsRowIconVisualTest",
@@ -234,6 +241,25 @@ class SharedApkDeviceTests(unittest.TestCase):
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 tool.performance_samples({k: v for k, v in records.items() if k != missing}, "36")
 
+    def test_all_content_profiles_require_distinct_named_results(self):
+        name = "com.labteto.dshmobile.ui.audit.ContentPagesAuditTest"
+        source = (SCRIPT.parents[2] / "app/src/androidTest/java" / (name.replace(".", "/") + ".kt")).read_text()
+        method = "productionContentKeepsItsNativeReadingLayout"
+        self.assertIn("@Test fun " + method + "(", source)
+        self.assertIn('@Parameterized.Parameters(name = "{0}-{1}-{2}-{3}dp")', source)
+        methods = []
+        for page in ("usage-content", "task-content", "extension-content"):
+            self.assertIn('"' + page + '"', source)
+            methods.append(f"{method}[{page}-LIGHT-1-390dp]")
+            for theme in ("SYSTEM", "MATTE_BLACK", "LIGHT"):
+                methods.append(f"{method}[{page}-{theme}-2-320dp]")
+        self.assertCountEqual(tool.JOURNEY_METHODS[name], methods)
+        raw = instrumentation([name] * len(methods), methods)
+        self.assertEqual(len(tool.parse_results(raw, [name])), 12)
+        for lost in methods:
+            with self.subTest(lost=lost), self.assertRaises(ValueError):
+                tool.parse_results(raw.replace(lost, "other"), [name])
+
     def test_changed_journeys_require_every_instrumented_method(self):
         import re
         # Include the startup identity fixture changed after the original coverage audit.
@@ -244,6 +270,13 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceGitScopeUiTest",
             "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest",
+            "com.labteto.dshmobile.ui.screens.local.UiPolishInteractionRegressionTest",
+            "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest",
+            "com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest",
+            "com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest",
+            "com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest",
             "com.labteto.dshmobile.ui.screens.tools.GitHubRepositoryBrowserTest",
             "com.labteto.dshmobile.ui.screens.settings.DiagnosticReviewDialogTest",
             "com.labteto.dshmobile.ui.screens.settings.SettingsRowIconVisualTest",
@@ -256,7 +289,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest",
             "com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest",
             "com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest",
-            "com.labteto.dshmobile.ui.screens.local.GalleryArchiveInteractionTest",
+            "com.labteto.dshmobile.ui.screens.local.RetiredLibraryCompatibilityAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.V6EditingSheetReachabilityTest",
             "com.labteto.dshmobile.local.chat.ChatExpressionFreedomDeviceTest",
@@ -269,9 +302,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                 methods = re.findall(r"@Test\s+fun\s+(\w+)\(", source)
                 self.assertTrue(methods)
                 self.assertCountEqual(tool.JOURNEY_METHODS[name], methods)
-                raw = instrumentation([name] * len(methods))
-                for method in methods:
-                    raw = raw.replace("test=works", "test=" + method, 2)
+                raw = instrumentation([name] * len(methods), methods)
                 self.assertEqual([r[1] for r in tool.parse_results(raw, [name])], methods)
                 for method in methods:
                     with self.assertRaisesRegex(ValueError, method):
@@ -291,9 +322,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                 required = tool.REQUIRED_METHODS[name]
                 self.assertTrue(required)
                 self.assertTrue(set(required).issubset(methods))
-                raw = instrumentation([name] * len(methods))
-                for method in methods:
-                    raw = raw.replace("test=works", "test=" + method, 2)
+                raw = instrumentation([name] * len(methods), methods)
                 self.assertEqual(len(tool.parse_results(raw, [name])), len(methods))
                 for method in required:
                     with self.assertRaisesRegex(ValueError, method):
@@ -355,9 +384,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                 if name in streams:
                     return subprocess.CompletedProcess(argv, 0, streams[name], "")
                 methods = tool.JOURNEY_METHODS.get(name, (tool.VERSION_TESTS.get(name, "smoke"),))
-                raw = instrumentation([name] * len(methods))
-                for method in methods:
-                    raw = raw.replace("test=works", "test=" + method, 2)
+                raw = instrumentation([name] * len(methods), methods)
                 return subprocess.CompletedProcess(argv, 0, raw, "")
             return subprocess.CompletedProcess(argv, 0, "", "")
 

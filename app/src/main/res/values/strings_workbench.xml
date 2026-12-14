@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_workbench_home">会话首页</string>
+    <string name="drawer_management">管理</string>
+    <string name="drawer_manage_section">管理分区</string>
+    <string name="drawer_route_unavailable">这个入口已停用，当前页面未改变</string>
+    <string name="local_execution_options">执行选项</string>
+    <string name="local_execute_task_hint">只执行本次任务</string>
+    <string name="local_execute_team">团队协作执行</string>
+    <string name="local_execute_team_hint">多位助手协作，会增加用量</string>
+</resources>

@@ -7,15 +7,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
 
-/** Single process-wide owner for Chat persistence stores shared by Chat execution paths. */
+/** No startup scan: only session deletion and memory invalidation still need the legacy journal. */
 @Singleton
-class LocalChatPersistence @Inject constructor(
-    @ApplicationContext context: Context,
-    personaStore: ChatPersonaStore,
-    galleryStore: ChatPersonaGalleryStore,
-    json: Json,
-) {
-    internal val personaStore = personaStore
-    internal val galleryStore = galleryStore
-    internal val diaryStore = ChatDiaryStore(File(context.filesDir, "local-harness/chat-diary"), json)
+class LocalChatPersistence internal constructor(filesDir: File, json: Json) {
+    @Inject constructor(@ApplicationContext context: Context, json: Json) : this(context.filesDir, json)
+
+    internal val diaryStore by lazy { ChatDiaryStore(File(filesDir, "local-harness/chat-diary"), json) }
 }

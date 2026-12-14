@@ -34,6 +34,49 @@ JOURNEY_METHODS = {
     "com.labteto.dshmobile.ui.screens.local.WorkspaceGitScopeUiTest": (
         "changingRepositoryOrReopeningStartsTrackedOnlyAndNeverAutomaticallyReviews",
     ),
+    # Parameterized JUnit reports each profile with its actual method suffix.
+    "com.labteto.dshmobile.ui.audit.ContentPagesAuditTest": tuple(
+        f"productionContentKeepsItsNativeReadingLayout[{page}-{profile}]"
+        for page in ("task-content", "extension-content", "usage-content")
+        for profile in ("LIGHT-1-390dp", "LIGHT-2-320dp", "SYSTEM-2-320dp", "MATTE_BLACK-2-320dp")
+    ),
+    "com.labteto.dshmobile.ui.screens.local.UiPolishInteractionRegressionTest": (
+        "fileSelectionAndMoreOperationsRemainReachable",
+        "deepWorkspaceDirectoryProvidesExactAncestorNavigation",
+        "fullscreenDialogHasOwnSceneBackground",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest": (
+        "drawerShowsOnlyFeatureEntriesWithoutInventoryBadges",
+        "flatSettingsEntryRemainsClickable",
+        "sharedTopBarBackActionRemainsAvailableWithoutABackgroundPanel",
+        "workMessageMustNotExposeTheChatOnlyHandoffAction",
+        "workAssistantStillOffersInteractiveDocumentGeneration",
+        "latestAssistantShowsPrimaryToolsWithoutExtraTap",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest": (
+        "separateDraftRowsOpenTheirOwnIdAndDiscardDoesNotAlsoOpen",
+        "repeatedHomeWorkspaceAndTaskTapsRemainLiveTogether",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest": (
+        "drawerDisplaysEntriesDirectlyWithoutExtraExpandButton",
+        "oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch",
+        "sessionCannotBeDeletedBySwipeButLongPressOffersDelete",
+        "longPressSessionOpensFingerAnchoredMenuAndKeepsActionsReachable",
+        "narrowHeaderKeepsTitleNewSessionAndSearchReachable",
+        "wideHeaderKeepsExecutionRecordOnTitleAndInActions",
+        "archivedRowOpensItsReaderWithoutDisplayingActivity",
+        "currentRowDoesNotReportACancelledRunAsSuccessful",
+    ),
+    "com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest": (
+        "allMainRoutesKeepTheirRealNavigationAndNativeAppearance",
+    ),
+    "com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest": (
+        "sidebarSearchAndSelectionConsumeOneBackEach",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest": (
+        "archiveReadFailureIsNotEmptyAndRecoveryStaysReadOnly",
+        "pagingHistoryDoesNotStartOrActivateASession",
+    ),
     "com.labteto.dshmobile.ui.screens.tools.GitHubRepositoryBrowserTest": (
         "tappingRepoOpensExactlyThatRepository",
         "selectingFileOpensRepositoryBranchAndEncodedPath",
@@ -92,9 +135,7 @@ JOURNEY_METHODS = {
         "failedModelProbeKeepsAuthorizationAndRecoversWithoutLogin",
     ),
     "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest": (
-        "diaryDistinguishesFailedGalleryFromEmptyAndReturnsOneLevelPerBack",
-        "firstPresetReadFailureKeepsPanelAndRetriesOnlyTheRead",
-        "closingPresetPanelDuringRefreshCannotReopenIt",
+        "retiredLibraryRoutesRestoreOnlyLiveDestinationsAndReturnOneLevelPerBack",
         "sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest": (
@@ -142,9 +183,9 @@ JOURNEY_METHODS = {
         "parentCancellationReleasesEveryDescendantAgentAndModelLease",
         "recursiveLeafCannotExecuteAnUnexposedWriteTool",
     ),
-    "com.labteto.dshmobile.ui.screens.local.GalleryArchiveInteractionTest": (
-        "archiveIsReadOnlyAndOnlyExplicitActionsOpenTheSourceOrLoadMore",
-        "missingSourceHasNoLinkAndPendingPageCannotBeRequestedTwice",
+    "com.labteto.dshmobile.ui.screens.local.RetiredLibraryCompatibilityAndroidTest": (
+        "installedAppHasNoRetiredDrawerActionsScenesOrScreenResources",
+        "existingSidebarAvatarPathsStillResolveToDecodableBundledImages",
     ),
     "com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest": (
         "fullscreenImageUsesTopRightActionsWithoutLegacyButtons",

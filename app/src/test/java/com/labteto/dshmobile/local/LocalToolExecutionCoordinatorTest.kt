@@ -1551,6 +1551,7 @@ class LocalToolExecutionCoordinatorTest {
             "s1", true, false, approval = { _, _, _ -> true })
         assertTrue(result.isError)
         assertEquals("NETWORK_SEARCH_DISABLED", result.errorCode)
+        assertEquals("网络搜索已关闭。可在「管理 → 能力与连接 → 能力设置」开启「网络搜索」。", result.content)
         assertEquals(0, called)
     }
 

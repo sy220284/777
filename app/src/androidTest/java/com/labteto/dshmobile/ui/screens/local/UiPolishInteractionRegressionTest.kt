@@ -9,9 +9,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.onNodeWithText
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.ui.shenyan.SyFullScreenDialog
 import com.labteto.dshmobile.ui.theme.DshTheme
 import org.junit.Assert.assertEquals

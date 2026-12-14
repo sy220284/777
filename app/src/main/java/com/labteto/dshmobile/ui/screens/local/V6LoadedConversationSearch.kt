@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.model.visibleAssistantText
 import com.labteto.dshmobile.local.presentation.editableChatUserText
+import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.SyButton
@@ -153,7 +154,7 @@ internal fun V6LoadedConversationSearchSheet(
             results.isNotEmpty() -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
                 items(results, key = V6LoadedMessageSearchHit::messageId) { hit ->
                     SyCategoryRow(
-                        icon = if (hit.fromUser) SyEntryIcons.Persona else SyEntryIcons.ChatStyle,
+                        icon = if (hit.fromUser) FeatherIcons.User else FeatherIcons.MessageCircle,
                         title = hit.excerpt,
                         subtitle = stringResource(if (hit.fromUser) R.string.sy_v6_search_user
                             else R.string.sy_v6_search_assistant),

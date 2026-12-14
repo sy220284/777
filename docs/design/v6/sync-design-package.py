@@ -17,39 +17,20 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-# Keep the historical 26-icon editable sheet in Git, but never export retired
-# Projects / RunCenter tiles in the currently supported 24-icon design pack.
+# Check the editable master; never silently prune a stale export.
 SVG_NS = "{http://www.w3.org/2000/svg}"
-RETIRED = {"Projects", "RunCenter"}
+RETIRED = {"Projects", "RunCenter", "Gallery", "Diary"}
+
 
 def active_entry_icon_sheet(raw: bytes) -> bytes:
     root = ElementTree.fromstring(raw)
-    top_level_tiles = root.findall(f"{SVG_NS}g")
-    if len(top_level_tiles) == 24:
-        labels = [e.text for e in root.iter(f"{SVG_NS}text") if e.text and re.fullmatch(r"[A-Za-z][A-Za-z0-9]+", e.text)]
-        if len(set(labels)) != 24 or RETIRED.intersection(labels):
-            raise ValueError("The checked-in active icon sheet contains duplicate or retired labels")
-        return raw
-    if len(top_level_tiles) != 26:
-        raise ValueError(f"Expected 24 active or 26 historical icon tiles, found {len(top_level_tiles)}")
-    removed = set()
-    for tile in top_level_tiles:
-        labels = {el.text for el in tile.findall(f"{SVG_NS}text")}
-        matching = labels & RETIRED
-        if matching:
-            removed.update(matching)
-            root.remove(tile)
-    if removed != RETIRED or len(root.findall(f"{SVG_NS}g")) != 24:
-        raise ValueError(f"Retired icon mismatch: {removed}, expected {RETIRED}")
-    for child in root.findall(f"{SVG_NS}text"):
-        if child.text and "26 枚" in child.text:
-            child.text = child.text.replace("26 枚", "24 枚")
-    ElementTree.register_namespace("", SVG_NS[1:-1])
-    cleaned = ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
-    ElementTree.fromstring(cleaned)
-    if any(name.encode("utf-8") in cleaned for name in RETIRED):
-        raise ValueError("Retired entry icon still exists in exported sheet")
-    return cleaned
+    tiles = root.findall(f"{SVG_NS}g")
+    labels = [node.text for node in root.iter(f"{SVG_NS}text")
+              if node.text and re.fullmatch(r"[A-Za-z][A-Za-z0-9]+", node.text)]
+    if not len(tiles) == len(labels) == len(set(labels)) == 22 or RETIRED.intersection(labels):
+        raise ValueError("The active icon sheet contains missing, duplicate or retired labels")
+    return raw
+
 
 parser = argparse.ArgumentParser(description="Package current V6 mobile design and semantic sources")
 parser.add_argument("--source", type=Path, required=True, help="Repository docs/design/v6 directory")
@@ -60,7 +41,7 @@ if source.name == "mobile" and (source.parent / "current-ui.json").is_file():
     source = source.parent
 required = (
     "mobile/app.html", "mobile/index.html", "mobile/v6.css", "mobile/v6.js", "build-standalone.py", "current-ui.json",
-    "icon-gallery.html", "audit-all-icons.py", "V6.3-ICON-SYSTEM.zh-CN.md", "V6-CURRENT-IMPLEMENTATION.zh-CN.md",
+    "icon-gallery.html", "paper-ink-icon-catalog.json", "audit-all-icons.py", "V6.3-ICON-SYSTEM.zh-CN.md", "V6-CURRENT-IMPLEMENTATION.zh-CN.md",
     "README.zh-CN.md", "STATUS.zh-CN.md", "SY-ENTRY-ICONS.zh-CN.md",
     "sy-entry-icons.svg", "file-icons.json", "assets/file-icons-preview.svg",
 )
@@ -72,11 +53,57 @@ html = (source / "mobile/app.html").read_text(encoding="utf-8")
 match = re.search(r"const\s+V6_ROUTES\s*=\s*(\[[^\]]+\])", html)
 if not match or json.loads(match.group(1)) != routes:
     parser.error("V6 prototype routes differ from current-ui.json")
-if routes != ["HOME", "PERSONA_GALLERY", "DIARY", "WORKSPACE", "TASKS", "TOOLS", "SETTINGS"]:
+if routes != ["HOME", "WORKSPACE", "TASKS", "TOOLS", "SETTINGS"]:
     parser.error("V6 route inventory changed; audit and update package contract before exporting")
-if any(s in html for s in ("S03Board", "S02v2Work", "mobile-screen-tabs", "38 场景")):
+if any(s in html for s in ("PERSONA_GALLERY", "DIARY", "renderGallery", "renderDiary", "S03Board", "S02v2Work", "mobile-screen-tabs", "38 场景")):
     parser.error("Obsolete design screens/controls re-entered current prototype")
 
+
+# The menu is a disclosure control, not a sixth product route.
+for key, entries, expected in (
+    ("DRAWER_SHORTCUTS", manifest["visibleDrawerShortcuts"], ["HOME", "WORKSPACE", "TASKS"]),
+    ("MANAGEMENT_ROUTES", manifest["managementMenu"]["routes"], ["TOOLS", "SETTINGS"]),
+):
+    declaration = re.search(rf"const\s+{key}\s*=\s*\[([^\]]*)\]", html)
+    if not declaration or re.findall(r"'([A-Z_]+)'", declaration.group(1)) != entries or entries != expected:
+        parser.error(f"Drawer navigation mismatch: {key}")
+if manifest["managementMenu"]["label"] != "管理" or "sheet:management" not in html:
+    parser.error("Missing management disclosure")
+
+# Only the four home groups are direct navigation. The update action is not a destination.
+groups = manifest["settingsHome"]["groups"]
+if [group["label"] for group in groups] != ["模型与账户", "数据与记忆", "外观与体验", "系统与维护"]:
+    parser.error("Settings group titles or order changed")
+settings_groups = [[group["label"], [row["id"] for row in group["items"]]] for group in groups]
+if [ids for _, ids in settings_groups] != [
+    ["MODELS", "ACCOUNT", "MODEL_PERFORMANCE", "MODEL_USAGE"], ["SESSION_STORAGE", "MEMORY"],
+    ["APPEARANCE", "NOTIFICATIONS"], ["PERMISSIONS", "ADVANCED"],
+]:
+    parser.error("Settings page belongs to the wrong group")
+decl = re.search(r"const ROOT_SETTINGS_GROUPS=(.+);", html)
+if not decl or json.loads(decl.group(1)) != settings_groups:
+    parser.error("Settings groups differ between standalone and current-ui.json")
+settings_table = re.search(r"const SETTINGS=\{([^}]+)\};", html)
+if not settings_table:
+    parser.error("Missing settings destination labels")
+labels = dict(re.findall(r"([A-Z_]+):'([^']+)'", settings_table.group(1)))
+if set(labels) != set(manifest["settingsDestinations"]):
+    parser.error("Preview destinations do not match the native settings manifest")
+for group in groups:
+    for row in group["items"]:
+        if labels.get(row["id"]) != row["label"]:
+            parser.error(f"Settings label mismatch: {row['id']}")
+if groups[-1].get("actions") != ["检查更新"] or "sheet:update" not in html:
+    parser.error("Check for updates must remain an action")
+if "tool:approval" not in html or "list('自动审批'," in html or "state.settingsReturnToTools=true" not in html:
+    parser.error("Capability approval must link to the settings policy editor")
+
+catalog = json.loads((source / "paper-ink-icon-catalog.json").read_text(encoding="utf-8"))
+route_labels = {item["id"]: item["label"] for item in manifest["routes"]}
+for route, glyph in (("WORKSPACE", "WorkspaceFiles"), ("TASKS", "Tasks"), ("TOOLS", "Tools"), ("SETTINGS", "Settings")):
+    asset = ElementTree.parse(source / "assets/icons" / f"{glyph}.svg").getroot()
+    if not route_labels[route] == catalog["labels"][glyph] == asset.get("aria-label"):
+        parser.error(f"Navigation and icon labels differ for {route}")
 
 # Review the actual generated icon assets, not the advertised count in a Markdown file.
 entry_svg = source / "sy-entry-icons.svg"
@@ -85,8 +112,10 @@ ns = "{http://www.w3.org/2000/svg}"
 icon_labels = [node.text for node in root.iter(ns + "text") if node.text and re.fullmatch(r"[A-Za-z][A-Za-z0-9]+", node.text)]
 expected_icons = int(manifest["iconInventory"]["activeCount"])
 retired_names = set(manifest["iconInventory"]["retired"])
+if retired_names != RETIRED or expected_icons != 22:
+    parser.error("Audit and update the icon inventory before exporting")
 if len(icon_labels) != expected_icons or len(set(icon_labels)) != expected_icons:
-    parser.error("Active SVG sprite must contain exactly 24 distinct named entry glyphs")
+    parser.error("Active SVG sprite must contain exactly 22 distinct named entry glyphs")
 if retired_names.intersection(icon_labels):
     parser.error("Retired entry icons re-entered current V6 SVG sheet")
 asset_match = re.search(r'window\.V6_ASSET_DATA\s*=\s*(\{.*?\})\s*;', html, re.S)
@@ -99,7 +128,7 @@ if 'data-v6-authoritative="compose-' not in html:
     parser.error("Offline design lost Compose source marker")
 
 allowed_files = [source / name for name in required]
-allowed_files += sorted(p for p in (source / "assets").rglob("*") if p.is_file())
+allowed_files += sorted(p for p in (source / "assets").rglob("*") if p.is_file() and "portraits" not in p.relative_to(source).parts)
 allowed_files = sorted(set(allowed_files), key=lambda p: p.relative_to(source).as_posix())
 if any(not p.is_relative_to(source) for p in allowed_files):
     parser.error("Packaging path escapes design root")
@@ -115,7 +144,7 @@ for item in allowed_files:
         ElementTree.parse(item)
 
 payload = {p.relative_to(source).as_posix(): p.read_bytes() for p in allowed_files}
-# The V6 deliverable is not the historical overview sheet: filter at export time.
+# Reject stale editable assets rather than altering an inconsistent export.
 payload["sy-entry-icons.svg"] = active_entry_icon_sheet(payload["sy-entry-icons.svg"])
 rows = [hashlib.sha256(data).hexdigest() + "  " + name for name, data in payload.items()]
 output.parent.mkdir(parents=True, exist_ok=True)
@@ -131,7 +160,7 @@ with zipfile.ZipFile(output) as z:
         if hashlib.sha256(z.read(filename)).hexdigest() != sha:
             raise SystemExit("ZIP manifest checksum mismatch: " + filename)
 print(json.dumps({
-    "archive": str(output), "files": len(payload)+1, "activeEntryIcons": 24,
+    "archive": str(output), "files": len(payload)+1, "activeEntryIcons": expected_icons,
     "bytes": output.stat().st_size, "routes": routes,
     "sourceOfTruth": manifest["sourceOfTruth"], "designVersion": manifest["designVersion"],
     "warning": "HTML preview and ZIP are not Android device/Figma verification",

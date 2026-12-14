@@ -7,9 +7,7 @@
     "Tasks",
     "Settings",
     "Search",
-    "Gallery",
     "GroupChat",
-    "Diary",
     "WorkspaceFiles",
     "Tools",
     "Usage",
@@ -55,19 +53,9 @@
       "M4 9.5a5.5 5.5 0 1 0 11 0 5.5 5.5 0 0 0-11 0Z",
       "m14 14 6 6M7 9.5A2.5 2.5 0 0 1 9.5 7"
     ],
-    "Gallery": [
-      "M7 6V4h13v13h-2",
-      "M4 8h13v12H4Z",
-      "m4 17 4-4 3 3 2-2 4 4",
-      "M13.5 11H14"
-    ],
     "GroupChat": [
       "M13 4H7a3 3 0 0 0-3 3v5a3 3 0 0 0 3 3v3l4-3h2a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3Z",
       "M19 8v8a2 2 0 0 1-2 2h-4l-3 2"
-    ],
-    "Diary": [
-      "M6 4h11a2 2 0 0 1 2 2v14H7a3 3 0 0 1-3-3V6a2 2 0 0 1 2-2Z",
-      "M4 17a3 3 0 0 1 3-3h12M8 8h7m-7 3h4"
     ],
     "WorkspaceFiles": [
       "M3.5 9V7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1",
@@ -143,14 +131,12 @@
   "labels": {
     "Persona": "人物",
     "NewSession": "新建会话",
-    "Tasks": "定时任务",
+    "Tasks": "任务与自动化",
     "Settings": "设置",
     "Search": "搜索",
-    "Gallery": "人设图集",
     "GroupChat": "团队进度",
-    "Diary": "人物手记",
-    "WorkspaceFiles": "工作区文件",
-    "Tools": "能力中心",
+    "WorkspaceFiles": "项目与文件",
+    "Tools": "能力与连接",
     "Usage": "用量",
     "Reader": "阅读（保留）",
     "Quota": "额度",

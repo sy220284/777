@@ -151,8 +151,6 @@ internal class LocalConversationSurfaceArgs(
     val sendFeedback: LocalSendFeedbackState,
     val streamingState: StateFlow<LocalHarnessStreamingState>,
     val transcriptHistory: LocalTranscriptHistoryState,
-    val transcriptJumpTarget: LocalTranscriptJumpTarget?,
-    val onTranscriptJumpConsumed: (LocalTranscriptJumpTarget) -> Unit,
     val onConfigure: () -> Unit,
     val onSelectModel: (String) -> Unit,
     val onSend: (String, List<LocalImportedAttachment>) -> LocalSendResult,
@@ -207,8 +205,6 @@ internal fun LocalConversationSurface(
     sendFeedback: LocalSendFeedbackState,
     streamingState: StateFlow<LocalHarnessStreamingState>,
     transcriptHistory: LocalTranscriptHistoryState,
-    transcriptJumpTarget: LocalTranscriptJumpTarget? = null,
-    onTranscriptJumpConsumed: (LocalTranscriptJumpTarget) -> Unit = {},
     onConfigure: () -> Unit,
     onSelectModel: (String) -> Unit,
     onSend: (String, List<LocalImportedAttachment>) -> LocalSendResult,
@@ -261,8 +257,6 @@ internal fun LocalConversationSurface(
         sendFeedback = sendFeedback,
         streamingState = streamingState,
         transcriptHistory = transcriptHistory,
-        transcriptJumpTarget = transcriptJumpTarget,
-        onTranscriptJumpConsumed = onTranscriptJumpConsumed,
         onConfigure = onConfigure,
         onSelectModel = onSelectModel,
         onSend = onSend,
@@ -325,8 +319,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val streamingState = args.streamingState
     val transcriptHistory = args.transcriptHistory
     var searchJumpTarget by remember(state.sessionId) { mutableStateOf<LocalTranscriptJumpTarget?>(null) }
-    val transcriptJumpTarget = searchJumpTarget ?: args.transcriptJumpTarget
-    val onTranscriptJumpConsumed = args.onTranscriptJumpConsumed
+    val transcriptJumpTarget = searchJumpTarget
     val onConfigure = args.onConfigure
     val onSelectModel = args.onSelectModel
     val onSend = args.onSend
@@ -656,9 +649,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val planReview = state.pendingQuestion
         ?.takeIf { state.usageMode == LocalUsageMode.WORK }
         ?.let(::localPlanReviewOf)
-    // A diary source may be in cold historical pages. Advance one durable page at a time
+    // A search hit may be in cold historical pages. Advance one durable page at a time
     // until the message is present, then scroll to the exact LazyColumn row.
-    val locatingDiarySource = transcriptJumpTarget?.sessionId == state.sessionId &&
+    val locatingSearchResult = transcriptJumpTarget?.sessionId == state.sessionId &&
         !transcriptJumpTarget.messageId.isBlank()
     LaunchedEffect(transcriptJumpTarget, state.sessionId, transcriptItems, hasOlderTranscript,
         loadingOlderTranscript, transcriptHistoryError) {
@@ -675,7 +668,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 // Empty-state rows cannot coexist with found messages.
                 listState.scrollToItem(leading + messageIndex)
                 transcriptInitialPositionReady = true
-                if (searchJumpTarget == target) searchJumpTarget = null else onTranscriptJumpConsumed(target)
+                if (searchJumpTarget == target) searchJumpTarget = null
             }
             loadingOlderTranscript -> Unit
             hasOlderTranscript && transcriptHistoryError == null -> {
@@ -685,7 +678,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             }
             else -> {
                 transcriptInitialPositionReady = true
-                if (searchJumpTarget == target) searchJumpTarget = null else onTranscriptJumpConsumed(target)
+                if (searchJumpTarget == target) searchJumpTarget = null
             }
         }
     }
@@ -748,7 +741,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         sessionId = state.sessionId,
         tailIndex = transcriptLastListIndex,
         tailKey = transcriptItems.lastOrNull()?.key.orEmpty(),
-        enabled = !transcriptInitialPositionReady && !locatingDiarySource && !workReaderPaused.value,
+        enabled = !transcriptInitialPositionReady && !locatingSearchResult && !workReaderPaused.value,
         onPosition = { index ->
             listState.scrollToItem(index)
             if (state.usageMode == LocalUsageMode.WORK) listState.alignWorkTimelineTailAfterScroll(index)

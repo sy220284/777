@@ -3,7 +3,7 @@ package com.labteto.dshmobile.uicontract
 import kotlinx.coroutines.flow.Flow
 
 /** Stable client API over existing Feature owners: no second Agent, Tool or Session executor. */
-enum class UiAppServerFeature { SHELL, LIBRARY, WORK, AUTOMATION, TOOLS, SETTINGS }
+enum class UiAppServerFeature { SHELL, WORK, AUTOMATION, TOOLS, SETTINGS }
 data class UiAppServerEndpoint(val feature: UiAppServerFeature, val routes: List<String>)
 data class UiAppServerManifest(val version: Int, val endpoints: List<UiAppServerEndpoint>)
 data class UiAppServerNotice(val feature: UiAppServerFeature, val identity: UiSessionIdentity? = null)

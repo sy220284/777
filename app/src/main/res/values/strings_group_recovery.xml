@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="group_context_pending">回复已保存，人物经历尚未整理完。</string>
-    <string name="group_context_resume">继续整理</string>
-    <string name="group_context_requested">已请求继续整理</string>
-    <string name="group_context_rejected">暂时无法整理，请稍后重试</string>
-</resources>

@@ -3,7 +3,6 @@ package com.labteto.dshmobile.local.feature
 /** Top-level product ownership boundary used by Architecture 3.0 feature composition. */
 internal enum class LocalFeatureModuleId {
     SHELL,
-    LIBRARY,
     WORK,
     AUTOMATION,
     TOOLS,
@@ -13,8 +12,6 @@ internal enum class LocalFeatureModuleId {
 /** Stable local routes. A route is a subfeature contribution owned by exactly one module. */
 internal enum class LocalFeatureRoute {
     HOME,
-    PERSONA_GALLERY,
-    DIARY,
     WORKSPACE,
     TASKS,
     TOOLS,
@@ -42,10 +39,6 @@ internal object LocalFeatureCatalog {
     val modules: List<LocalFeatureModule> = listOf(
         LocalFeatureModule(LocalFeatureModuleId.SHELL, listOf(LocalFeatureRoute.HOME)),
         LocalFeatureModule(
-            LocalFeatureModuleId.LIBRARY,
-            listOf(LocalFeatureRoute.PERSONA_GALLERY, LocalFeatureRoute.DIARY),
-        ),
-        LocalFeatureModule(
             LocalFeatureModuleId.WORK,
             listOf(LocalFeatureRoute.WORKSPACE),
         ),
@@ -63,6 +56,11 @@ internal object LocalFeatureCatalog {
     }
 
     val routes: List<LocalFeatureRoute> = LocalFeatureRoute.entries.filter(ownerByRoute::containsKey)
+
+    private val routeByScene = routes.associateBy { "route." + it.name.lowercase() }
+    val documentScenes: Set<String> = routeByScene.keys
+
+    fun resolveDocumentScene(name: String): LocalFeatureRoute? = routeByScene[name]
 
     init {
         check(ownerByRoute.keys == LocalFeatureRoute.entries.toSet()) {

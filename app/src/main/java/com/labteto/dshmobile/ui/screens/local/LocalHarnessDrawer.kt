@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 
 /** Reuse the existing touch target but replace its fixed icon tile with wallpaper-aware material. */
 @Composable
-private fun DrawerAdaptiveIconButton(
+internal fun DrawerAdaptiveIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -113,8 +113,6 @@ private fun DrawerAdaptiveIconButton(
 internal fun LocalSessionDrawer(
     currentSessionId: String,
     sessions: List<LocalSessionSummary>,
-    gallery: PersonaGalleryUiState,
-    onReloadGallery: suspend () -> Result<Unit>,
     drawerOpen: Boolean,
     pinnedSessionIds: Set<String>,
     sessionTitleOverrides: Map<String, String>,
@@ -138,10 +136,9 @@ internal fun LocalSessionDrawer(
     searchWorkspaceFiles: suspend (String, Int) -> com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage,
     onSearchTask: (AutomationTask) -> Unit,
     onSearchFile: (String) -> Unit,
-    onOpenPersonaGallery: () -> Unit,
-    onOpenPersonaSearchResult: (String) -> Unit,
-    onOpenDiary: () -> Unit,
+    onHome: () -> Unit,
     onTasks: () -> Unit,
+    currentPage: LocalFeaturePage = LocalFeaturePage.HOME,
     onTools: () -> Unit,
     onSettings: () -> Unit,
     globalSearchOpenRequest: Int = 0,
@@ -181,14 +178,13 @@ internal fun LocalSessionDrawer(
             )
             DrawerAdaptiveIconButton(icon = SyEntryIcons.NewSession, contentDescription = stringResource(R.string.sy_v5_new_session),
                 onClick = onNewSession, tint = sy.text)
-            DrawerAdaptiveIconButton(icon = SyEntryIcons.Persona, contentDescription = stringResource(R.string.persona_gallery_title),
-                onClick = onOpenPersonaGallery, tint = sy.text)
+            DrawerAdaptiveIconButton(icon = FeatherIcons.MessageCircle, contentDescription = stringResource(R.string.drawer_workbench_home),
+                onClick = onHome, tint = sy.text)
             DrawerAdaptiveIconButton(icon = SyEntryIcons.WorkspaceFiles, contentDescription = stringResource(R.string.chatlist_workspace_files),
                 onClick = onWorkspaceFiles, tint = sy.text)
             DrawerAdaptiveIconButton(icon = SyEntryIcons.Tasks, contentDescription = stringResource(R.string.tasks_title),
                 onClick = onTasks, tint = sy.text)
-            DrawerAdaptiveIconButton(icon = SyEntryIcons.Settings, contentDescription = stringResource(R.string.sy_v5_settings),
-                onClick = onSettings, tint = sy.text)
+            DrawerManagement(currentPage, onTools, onSettings, compact = true)
         }
         }
         return
@@ -340,9 +336,6 @@ internal fun LocalSessionDrawer(
     }
     val visibleSectionGroups = groupedHistory.groups
     val ungroupedRecent = groupedHistory.ungrouped
-    val matchedPersonas = remember(gallery.entries, historyQuery, globalSearch) {
-        if (globalSearch) localDrawerMatchingPersonas(gallery.entries, historyQuery) else emptyList()
-    }
     ModalDrawerSheet(
         drawerShape = androidx.compose.ui.graphics.RectangleShape,
         drawerContainerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -415,7 +408,7 @@ internal fun LocalSessionDrawer(
                         onValueChange = { historyQuery = it },
                         modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester)
                             .onFocusChanged { searchFocused = it.hasFocus },
-                        placeholder = { Text(stringResource(R.string.local_drawer_search_people_sessions)) },
+                        placeholder = { Text(stringResource(R.string.local_drawer_search_hint)) },
                         leadingIcon = {
                             Icon(SyEntryIcons.Search, contentDescription = null, tint = colors.textTertiary)
                         },
@@ -447,8 +440,9 @@ internal fun LocalSessionDrawer(
                         verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
                     ) {
                         DrawerQuickActions(
-                            onOpenPersonaGallery = onOpenPersonaGallery,
-                            onOpenDiary = onOpenDiary,
+                            onHome = onHome,
+                            currentPage = currentPage,
+                            onSettings = onSettings,
                             onTasks = onTasks,
                             onWorkspaceFiles = onWorkspaceFiles,
                             onTools = onTools,
@@ -468,31 +462,6 @@ internal fun LocalSessionDrawer(
                         )
                     }
                 }
-                if (globalSearch && gallery.status != GalleryReadStatus.READY) {
-                    item(key = "drawer-persona-read-status") {
-                        GalleryReadFeedback(gallery, onReloadGallery)
-                    }
-                }
-                if (matchedPersonas.isNotEmpty()) {
-                    item(key = "drawer-persona-heading") {
-                        DrawerSectionTitle(
-                            title = stringResource(R.string.local_drawer_search_people_heading),
-                            count = matchedPersonas.size,
-                        )
-                    }
-                    items(matchedPersonas, key = { "persona:" + it.id }) { entry ->
-                        SyCategoryRow(
-                            icon = SyEntryIcons.Persona,
-                            title = entry.persona.name,
-                            subtitle = entry.persona.coreIdentity.ifBlank {
-                                stringResource(R.string.local_drawer_search_open_gallery)
-                            },
-                            value = stringResource(R.string.local_drawer_search_open_gallery),
-                            onClick = { onOpenPersonaSearchResult(entry.id) },
-                        )
-                    }
-                }
-
                 if (matchedTasks.isNotEmpty()) {
                     item(key = "drawer-task-search-heading") {
                         DrawerSectionTitle(stringResource(R.string.tasks_title), matchedTasks.size)
@@ -609,7 +578,7 @@ internal fun LocalSessionDrawer(
                                 style = SyType.navigationSupporting.withReadingWeight(),
                                 color = colors.textTertiary,
                             )
-                            SyButton("管理", onClick = { menuOpen = true }, variant = SyButtonVariant.Ghost)
+                            SyButton(stringResource(R.string.drawer_manage_section), onClick = { menuOpen = true }, variant = SyButtonVariant.Ghost)
                             com.labteto.dshmobile.ui.shenyan.SyPopupMenu(
                                 expanded = menuOpen,
                                 onDismiss = { menuOpen = false },
@@ -720,11 +689,11 @@ internal fun LocalSessionDrawer(
                     }
                 }
 
-                if (globalSearch && matchedPersonas.isEmpty() && matchedTasks.isEmpty() &&
+                if (globalSearch && matchedTasks.isEmpty() &&
                     matchedFiles.isEmpty() && !fileSearchLoading && nextFilePage == null && !fileSearchFailed &&
                     sessionSections.pinned.isEmpty() && ungroupedRecent.isEmpty() &&
                     visibleSectionGroups.all { it.second.isEmpty() } &&
-                    !fileQueryTooLong && gallery.status == GalleryReadStatus.READY) {
+                    !fileQueryTooLong) {
                     item(key = "drawer-no-sessions") {
                         Text(
                             stringResource(R.string.local_drawer_search_empty_both),
@@ -741,58 +710,50 @@ internal fun LocalSessionDrawer(
 
             }
 
-            Column(
+            if (selectionOpen) Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
                 verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
             ) {
-                if (selectionOpen) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                        ) {
-                            Text(
-                                stringResource(R.string.local_selected_count, selectedIds.size),
-                                style = SyType.navigationSupporting.withReadingWeight(),
-                                color = colors.text,
-                                modifier = Modifier.weight(1f),
-                            )
-                            SyButton(
-                                text = "移动到分区",
-                                onClick = { moveSelectedDialog = true },
-                                enabled = selectedIds.isNotEmpty() && !deleteInFlight,
-                                variant = SyButtonVariant.Outline,
-                                size = SyButtonSize.Small,
-                            )
-                            SyButton(
-                                text = stringResource(R.string.local_delete_session),
-                                onClick = { deleteCandidateIds = selectedIds.toSet() },
-                                enabled = selectedIds.isNotEmpty() && !deleteInFlight,
-                                variant = SyButtonVariant.Danger,
-                                size = SyButtonSize.Small,
-                            )
-                            SyIconButton(
-                                icon = FeatherIcons.X,
-                                contentDescription = stringResource(R.string.common_close),
-                                onClick = {
-                                    selectionOpen = false
-                                    selectedIds.clear()
-                                },
-                                tint = colors.textSecondary,
-                            )
-                        }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                    ) {
+                        Text(
+                            stringResource(R.string.local_selected_count, selectedIds.size),
+                            style = SyType.navigationSupporting.withReadingWeight(),
+                            color = colors.text,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SyButton(
+                            text = "移动到分区",
+                            onClick = { moveSelectedDialog = true },
+                            enabled = selectedIds.isNotEmpty() && !deleteInFlight,
+                            variant = SyButtonVariant.Outline,
+                            size = SyButtonSize.Small,
+                        )
+                        SyButton(
+                            text = stringResource(R.string.local_delete_session),
+                            onClick = { deleteCandidateIds = selectedIds.toSet() },
+                            enabled = selectedIds.isNotEmpty() && !deleteInFlight,
+                            variant = SyButtonVariant.Danger,
+                            size = SyButtonSize.Small,
+                        )
+                        SyIconButton(
+                            icon = FeatherIcons.X,
+                            contentDescription = stringResource(R.string.common_close),
+                            onClick = {
+                                selectionOpen = false
+                                selectedIds.clear()
+                            },
+                            tint = colors.textSecondary,
+                        )
                     }
-                } else {
-                    DrawerQuickAction(
-                        icon = SyEntryIcons.Settings,
-                        title = stringResource(R.string.settings_title),
-                        onClick = onSettings,
-                    )
                 }
             }
         }

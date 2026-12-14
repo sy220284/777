@@ -1,22 +1,22 @@
 {
   "schema": "777.v6.current-ui/1",
-  "baselineCommit": "124ab5ee7cbc685ab619fb15be0fba0f33e0ac68",
-  "asOf": "2026-12-13",
+  "baselineCommit": "af19d8a695af74378217743b373ba79d15d4cdbd",
+  "asOf": "2026-12-14",
   "platform": "Android mobile",
-  "sourceOfTruth": "Android Compose @124ab5ee (PR #979 candidate); navigation and labels only, not release or native test evidence",
+  "sourceOfTruth": "Android Compose development candidate based on af19d8a6; navigation and labels only, not release or device evidence",
   "routes": [
     {
       "id": "HOME",
       "owner": "SHELL",
-      "label": "会话",
+      "label": "会话首页",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalConversationSurface.kt",
       "features": [
         "WORK"
       ],
       "entries": [
-        "侧栏菜单与新建会话",
+        "侧栏「会话首页」回到当前会话；新建会话是单独操作",
         "普通发送（无工具）",
-        "执行任务（仅本条）",
+        "交给它执行（仅本条）",
         "团队分派",
         "拍照／图片／文件／多模态创作（按条件）",
         "模型与思考档位",
@@ -27,31 +27,9 @@
       ]
     },
     {
-      "id": "PERSONA_GALLERY",
-      "owner": "LIBRARY",
-      "label": "人设图集",
-      "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/PersonaGalleryOverviewV3.kt",
-      "entries": [
-        "添加／导入／预置",
-        "人物详情、资料管理和导出",
-        "故事信息管理／查看只读来源"
-      ]
-    },
-    {
-      "id": "DIARY",
-      "owner": "LIBRARY",
-      "label": "人物手记",
-      "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/CharacterDiaryScreen.kt",
-      "entries": [
-        "按人物与日期查阅",
-        "查看经历依据和来源",
-        "校正／停用"
-      ]
-    },
-    {
       "id": "WORKSPACE",
       "owner": "WORK",
-      "label": "工作区文件",
+      "label": "项目与文件",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalWorkspaceFilesDialog.kt",
       "entries": [
         "文件列表／预览／打开",
@@ -63,7 +41,7 @@
     {
       "id": "TASKS",
       "owner": "AUTOMATION",
-      "label": "定时任务",
+      "label": "任务与自动化",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/tasks/TasksScreen.kt",
       "entries": [
         "任务列表",
@@ -75,13 +53,14 @@
     {
       "id": "TOOLS",
       "owner": "TOOLS",
-      "label": "能力中心",
+      "label": "能力与连接",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/tools/ToolsScreen.kt",
       "entries": [
         "已添加／发现（默认已添加；发现优先列可添加项目，已有项按需展开）",
         "本机插件、技能、MCP 与 GitHub 连接同页展示",
         "详情、安装、授权、升级与移除沿用原运行时",
-        "按名称、说明与来源本地查找"
+        "按名称、说明与来源本地查找",
+        "能力设置：网络搜索、DeepSeek 高质量搜索（按条件付费）、工具执行审批（跳转同一设置页）"
       ]
     },
     {
@@ -90,17 +69,13 @@
       "label": "设置",
       "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/settings/SettingsScreen.kt",
       "entries": [
-        "设置搜索：别名检索、目标定位与返回恢复",
-        "外观",
-        "模型",
-        "账户",
-        "消耗",
-        "记忆",
-        "权限",
-        "通知",
-        "高级诊断",
+        "设置搜索：旧称和别名检索、目标定位与返回恢复",
+        "组标题不跳转，检查更新是页内操作",
+        "用量与费用：API 价格、消耗计算、符合条件的 MiniMax 套餐额度",
+        "会话存储与备份：会话和托管附件；完整备份还包括媒体工作室记录和原件",
         "记忆管理：源数据搜索、类型计数与游标分页",
-        "模型价格与消耗：API 价格、消耗计算、符合条件的 MiniMax 套餐额度"
+        "审批与设备权限：工具执行审批只在一处编辑，系统权限单独核对",
+        "高级与诊断：运行与诊断、运行权限与管理策略"
       ]
     }
   ],
@@ -128,8 +103,6 @@
   ],
   "drawerActions": [
     "WORKSPACE",
-    "PERSONA_GALLERY",
-    "DIARY",
     "TASKS",
     "TOOLS",
     "MINIMAX_QUOTA",
@@ -159,7 +132,9 @@
     "GALLERY_START_CONVERSATION",
     "SESSION_PERSONA_BINDING",
     "CHAT_SETTINGS",
-    "USAGE_MODE_FILTER"
+    "USAGE_MODE_FILTER",
+    "PERSONA_GALLERY",
+    "DIARY"
   ],
   "figma": {
     "editableSync": "unverified",
@@ -167,16 +142,18 @@
   },
   "iconInventory": {
     "sourceTotal": 26,
-    "activeCount": 24,
+    "activeCount": 22,
     "retired": [
       "Projects",
-      "RunCenter"
+      "RunCenter",
+      "Gallery",
+      "Diary"
     ],
-    "policy": "24 primary glyphs, not 24 destinations. Retain stable asset keys; supplementary glyphs counted separately.",
+    "policy": "22 primary glyphs, not 22 destinations. Supplementary glyphs counted separately.",
     "actionCount": 61,
     "fileThemeVariants": 20,
     "miscDrawableCount": 11,
-    "totalDesignVectors": 128,
+    "totalDesignVectors": 126,
     "preservedSpecialResources": [
       "ic_notification_butterfly.xml",
       "splash_icon_transparent.xml",
@@ -184,7 +161,7 @@
       "portrait bitmap"
     ],
     "auditScript": "docs/design/v6/audit-all-icons.py",
-    "currentEntryCount": 24,
+    "currentEntryCount": 22,
     "legacyRedrawnCount": 12,
     "specialCasePolicy": "Notification butterfly, launcher, portrait, and transparent splash are separately validated identity/system assets",
     "supplementalGlyphs": 3
@@ -202,7 +179,7 @@
   ],
   "designVersion": "V6.3",
   "deliveryVersion": "6.3.0",
-  "designStatus": "Design projection; native acceptance required on the corresponding Android build.",
+  "designStatus": "Development candidate only. Native acceptance required on the corresponding Android build.",
   "workingTreeUpgrade": {
     "date": "2026-10-15",
     "baseCommit": "45bb1f54c9fa5136368879d4e80ca2f48f130aff",
@@ -241,13 +218,11 @@
     "numericMetrics": "根据实际数值文字宽度切换单双列，保留完整数值",
     "priceComparison": "按实际字号与标题、数值测量列宽，比较表可横向查看，十进制价格保持单行"
   },
-  "drawerActionsSource": "LocalFeatureDrawerEntry: registered navigation actions, not a list of buttons",
+  "drawerActionsSource": "LocalFeatureDrawerEntry (registered actions); LocalSessionDrawer owns Home and the Management menu. Neither is an additional feature module.",
   "visibleDrawerShortcuts": [
+    "HOME",
     "WORKSPACE",
-    "TASKS",
-    "TOOLS",
-    "PERSONA_GALLERY",
-    "DIARY"
+    "TASKS"
   ],
   "historicalReviewEvidence": {
     "lastNativeHead": "f3017b63ab396d6dd0d0554c1b30b68238846c0f",
@@ -260,5 +235,91 @@
     "releaseTourNodes": 13,
     "candidateTourNodes": 12,
     "finalIncrementVerification": "Historical source review only; no Android result asserted for this source baseline."
+  },
+  "managementMenu": {
+    "label": "管理",
+    "routes": [
+      "TOOLS",
+      "SETTINGS"
+    ]
+  },
+  "settingsHome": {
+    "source": "app/src/main/java/com/labteto/dshmobile/ui/screens/settings/SettingsNavigation.kt#SettingsHomeSection",
+    "entry": "管理 → 设置",
+    "groups": [
+      {
+        "label": "模型与账户",
+        "items": [
+          {
+            "id": "MODELS",
+            "label": "API 模型配置"
+          },
+          {
+            "id": "ACCOUNT",
+            "label": "ChatGPT 账户"
+          },
+          {
+            "id": "MODEL_PERFORMANCE",
+            "label": "模型表现"
+          },
+          {
+            "id": "MODEL_USAGE",
+            "label": "用量与费用"
+          }
+        ]
+      },
+      {
+        "label": "数据与记忆",
+        "items": [
+          {
+            "id": "SESSION_STORAGE",
+            "label": "会话存储与备份"
+          },
+          {
+            "id": "MEMORY",
+            "label": "个性化与记忆"
+          }
+        ]
+      },
+      {
+        "label": "外观与体验",
+        "items": [
+          {
+            "id": "APPEARANCE",
+            "label": "外观与阅读"
+          },
+          {
+            "id": "NOTIFICATIONS",
+            "label": "通知"
+          }
+        ]
+      },
+      {
+        "label": "系统与维护",
+        "items": [
+          {
+            "id": "PERMISSIONS",
+            "label": "审批与设备权限"
+          },
+          {
+            "id": "ADVANCED",
+            "label": "高级与诊断"
+          }
+        ],
+        "actions": [
+          "检查更新"
+        ]
+      }
+    ],
+    "approval": {
+      "entry": "管理 → 能力与连接 → 能力设置 → 工具执行审批",
+      "destination": "PERMISSIONS",
+      "modes": [
+        "默认",
+        "手动批准",
+        "全自动"
+      ],
+      "policy": "能力设置只显示当前值，编辑在审批与设备权限；单项待处理审批与默认策略分开。"
+    }
   }
 }

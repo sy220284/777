@@ -42,6 +42,6 @@ internal fun localAutomationFeatureUiContribution(
         onCreateViaChat = onCreateViaChat,
         // Inside the editor Back closes the editor; at the task root it must
         // also return to the calling feature when a system Back press occurs.
-        handleRootSystemBack = true,
+        handleRootSystemBack = false,
     )
 }

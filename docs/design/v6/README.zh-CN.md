@@ -1,12 +1,12 @@
 # 神言神语 V6｜Android 手机设计资源
 
-本目录对应本分支的原生界面，核对基点为 `124ab5ee`。页面以 Android Compose 为准。离线稿展示合成数据，不连接模型、账号、设备或真实文件，不作为发布、在线画板或 Android 实测凭证。
+本目录对应本分支的原生界面，核对的是基于 `af19d8a6` 的开发候选。页面以 Android Compose 为准。离线稿展示合成数据，不连接模型、账号、设备或真实文件，不作为发布、在线画板或 Android 实测凭证。
 
 ## 从哪里看
 
-- [手机交互指南](../../UI-UX.zh-CN.md)：首启、普通发送、单条「执行任务」、团队分派、历史归档与返回。
-- [现行实现规范](V6-CURRENT-IMPLEMENTATION.zh-CN.md)与[机器清单](current-ui.json)：7 条主路由、20 个设置目的地（含根和搜索）。图集与手记独立管理，旧记录只读。
-- [离线设计示意](mobile/app.html)：下载后用浏览器打开。在同一会话试「发送」和「执行任务」，打开侧栏查看标有「只读归档」的示例。上方切换典雅白和磨砂黑。
+- [手机交互指南](../../UI-UX.zh-CN.md)：首启、普通发送、单条「交给它执行」、团队分派、历史归档与返回。
+- [现行实现规范](V6-CURRENT-IMPLEMENTATION.zh-CN.md)与[机器清单](current-ui.json)：5 条主路由、20 个设置目的地（含根和搜索）。旧图库和手记入口已移除，旧记录只读。
+- [离线设计示意](mobile/app.html)：下载后用浏览器打开。在同一会话试「发送」和「交给它执行」，打开侧栏查看标有「只读归档」的示例。上方切换典雅白和磨砂黑。
 - [交互契约](V6-IMPLEMENTED-INTERACTION-CONTRACT.zh-CN.md)：正文、滚动锚点、键盘、工作步骤、回执、返回及辅助功能。
 - [图标规范](V6.3-ICON-SYSTEM.zh-CN.md)、[双主题画廊](icon-gallery.html)、[首组向量](sy-entry-icons.svg)和[文件图标](assets/file-icons-preview.svg)：图形是可复用资产，不是可点击入口清单。
 - [动效](V6-MOTION-EXPERIENCE.zh-CN.md)、[原生场景采集](SHENYAN-ATLAS-10.zh-CN.md)、[待实施的 V6.4 目标](V6.4-VISUAL-MATERIAL-GUIDELINES.zh-CN.md)与[验收台账](STATUS.zh-CN.md)：区分现有实现、后续方向和待测场景。

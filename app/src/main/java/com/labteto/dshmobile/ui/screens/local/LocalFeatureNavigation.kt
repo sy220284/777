@@ -9,7 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 internal typealias LocalFeaturePage = LocalFeatureRoute
 
 internal fun localFeatureCurrent(stack: List<String>): LocalFeaturePage =
-    LocalFeatureCatalog.resolve(stack.lastOrNull()) ?: LocalFeaturePage.HOME
+    stack.asReversed().firstNotNullOfOrNull(LocalFeatureCatalog::resolve) ?: LocalFeaturePage.HOME
 
 internal fun localFeaturePush(
     stack: List<String>,

@@ -45,8 +45,8 @@ class LocalDrawerEntryVisibilityRegressionTest {
         compose.setContent {
             DshTheme {
                 DrawerQuickActions(
-                    onOpenPersonaGallery = {},
-                    onOpenDiary = {},
+                    onHome = {},
+                    onSettings = {},
                     onTasks = {},
                     onWorkspaceFiles = {},
                     onTools = { openToolsCount++ },
@@ -61,19 +61,21 @@ class LocalDrawerEntryVisibilityRegressionTest {
         compose.onNodeWithText(context.getString(R.string.local_drawer_projects_plain_hint)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.local_drawer_workspace_plain_hint)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.tasks_title)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.tools_title)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.drawer_management)).performClick()
         compose.onNodeWithText(context.getString(R.string.tools_title)).performClick()
         compose.runOnIdle { assertEquals(1, openToolsCount) }
     }
 
     @Test
-    fun oneDrawerKeepsAllFiveFeatureTargetsAtLargeTextWithoutAModeSwitch() {
+    fun oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch() {
         val opened = mutableListOf<String>()
         compose.setContent {
             DshTheme(textScale = 1.3f) {
                 Box(Modifier.width(248.dp)) {
                     DrawerQuickActions(
-                        onOpenPersonaGallery = { opened += "gallery" },
-                        onOpenDiary = { opened += "diary" },
+                        onHome = { opened += "home" },
+                        onSettings = { opened += "settings" },
                         onTasks = { opened += "tasks" },
                         onWorkspaceFiles = { opened += "workspace" },
                         onTools = { opened += "tools" },
@@ -85,9 +87,12 @@ class LocalDrawerEntryVisibilityRegressionTest {
             R.string.chatlist_workspace_files to "workspace",
             R.string.tasks_title to "tasks",
             R.string.tools_title to "tools",
-            R.string.persona_gallery_title to "gallery",
-            R.string.chat_diary_title to "diary",
+            R.string.drawer_workbench_home to "home",
+            R.string.settings_title to "settings",
         ).forEach { (label, action) ->
+            if (action == "tools" || action == "settings") {
+                compose.onNodeWithText(context.getString(R.string.drawer_management)).assertIsDisplayed().performClick()
+            }
             compose.onNodeWithText(context.getString(label)).assertIsDisplayed().performClick()
             compose.runOnIdle { assertEquals(action, opened.last()) }
         }

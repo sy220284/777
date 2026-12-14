@@ -1,6 +1,8 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -17,28 +19,35 @@ import org.junit.Test
 class ArchivedSessionReaderAndroidTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun diarySourceNeverSubstitutesTheLatestTextOrOffersAnActionOnTheOldRecord() {
+    @Test fun archiveReadFailureIsNotEmptyAndRecoveryStaysReadOnly() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        var browsed = false
+        val reads = mutableListOf<String>()
+        var created = 0
         compose.setContent {
             DshTheme {
                 ArchivedSessionSheet(
-                    sessionId = "old", title = "历史",
-                    sourceMessageId = "source",
-                    read = { _, _, _ ->
-                        ArchivedPage(listOf(LocalHarnessMessage("different", "user", "不是来源", createdAt = 1L)), null)
+                    sessionId = "old",
+                    title = "Saved",
+                    read = { id, _, query ->
+                        reads.add("$id:$query")
+                        if (query.isEmpty()) error("archive unavailable")
+                        ArchivedPage(listOf(LocalHarnessMessage("m1", "user", "Original", createdAt = 1L)), null)
                     },
-                    onBrowseArchive = { browsed = true },
                     onDismiss = {},
-                    onNewSession = { error("source view must stay inert") },
+                    onNewSession = { created++ },
                 )
             }
         }
-        compose.onNodeWithText(ctx.getString(R.string.chat_diary_source_unavailable)).assertExists()
-        compose.onNodeWithText("不是来源").assertDoesNotExist()
-        compose.onNodeWithText(ctx.getString(R.string.local_archived_session_new)).assertDoesNotExist()
-        compose.onNodeWithText(ctx.getString(R.string.local_archived_browse_all)).performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(true, browsed) }
+        compose.onNodeWithText(ctx.getString(R.string.local_archived_session_failure)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.local_archived_session_empty)).assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("Orig")
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText(ctx.getString(R.string.local_archived_session_failure)).assertDoesNotExist()
+        compose.onNodeWithText("Original").assertExists()
+        compose.runOnIdle {
+            assertEquals(listOf("old:", "old:Orig"), reads)
+            assertEquals(0, created)
+        }
     }
 
     @Test fun pagingHistoryDoesNotStartOrActivateASession() {

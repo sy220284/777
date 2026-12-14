@@ -9,8 +9,6 @@ import com.labteto.dshmobile.local.feature.LocalFeatureModuleId
 
 internal enum class LocalFeatureDrawerEntry {
     WORKSPACE,
-    PERSONA_GALLERY,
-    DIARY,
     TASKS,
     TOOLS,
     MINIMAX_QUOTA,
@@ -55,10 +53,15 @@ internal fun localFeatureRestoreStack(
     stack: List<String>,
     contributions: List<LocalFeatureUiContribution>,
 ): List<String> {
-    val restored = stack.mapNotNull(LocalFeatureCatalog::resolve)
-        .mapNotNull { page -> localFeatureContributionFor(page, contributions).restorePage(page) }
-        .map(LocalFeaturePage::name)
-    return if (restored.firstOrNull() == LocalFeaturePage.HOME.name) restored else localFeatureHome() + restored
+    // Filtering a retired destination can make two equal neighbours. Keep genuine re-entries.
+    return buildList {
+        add(LocalFeaturePage.HOME.name)
+        for (name in stack) {
+            val page = LocalFeatureCatalog.resolve(name) ?: continue
+            val restored = localFeatureContributionFor(page, contributions).restorePage(page) ?: continue
+            if (last() != restored.name) add(restored.name)
+        }
+    }
 }
 
 @Composable

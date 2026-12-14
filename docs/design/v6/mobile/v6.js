@@ -1,28 +1,28 @@
-/* 神言 V6.3 · 离线交互示例。核对来源：Android Compose @124ab5ee。
+/* 神言 V6.3 · 离线交互示例。核对来源：Android Compose 开发候选（基于 af19d8a6）。
  * 本演示不加载用户数据、不请求网络、不执行模型/插件/工具或文件操作。
- * 七条主路由；旧会话仅供浏览，演示状态在刷新时清除。
+ * 五条主路由；旧会话仅供浏览，演示状态在刷新时清除。
  */
 'use strict';
 const Q=new URLSearchParams(location.search);
-const ROUTES=['HOME','PERSONA_GALLERY','DIARY','WORKSPACE','TASKS','TOOLS','SETTINGS'];
+const ROUTES=['HOME','WORKSPACE','TASKS','TOOLS','SETTINGS'];
+const DRAWER_SHORTCUTS=['HOME','WORKSPACE','TASKS'];
+const MANAGEMENT_ROUTES=['TOOLS','SETTINGS'];
 const ROUTE_META={
-    HOME:['会话','普通发送只请求回复','NewSession'],
-    PERSONA_GALLERY:['人设图集','独立管理人物资料与故事','Gallery'],
-    DIARY:['人物手记','查阅经历、来源和修订','Diary'],
-    WORKSPACE:['工作区文件','文件、目录和成果','WorkspaceFiles'],
-    TASKS:['定时任务','定时安排与提醒','Tasks'],
-    TOOLS:['能力中心','管理能力、连接与授权','Tools'],
+    HOME:['会话首页','普通发送只请求回复','MessageCircle'],
+    WORKSPACE:['项目与文件','文件、目录和成果','WorkspaceFiles'],
+    TASKS:['任务与自动化','定时安排与提醒','Tasks'],
+    TOOLS:['能力与连接','管理能力、连接与授权','Tools'],
     SETTINGS:['设置','外观、模型、权限与数据','Settings']
 };
 const SETTINGS={
-    ROOT:'设置',SEARCH:'搜索设置',APPEARANCE:'外观与阅读',MODELS:'模型与账户',
-    MODEL_PERFORMANCE:'模型表现',ACCOUNT:'ChatGPT 账户',MODEL_USAGE:'模型价格与消耗',
+    ROOT:'设置',SEARCH:'搜索设置',APPEARANCE:'外观与阅读',MODELS:'API 模型配置',
+    MODEL_PERFORMANCE:'模型表现',ACCOUNT:'ChatGPT 账户',MODEL_USAGE:'用量与费用',
     MINIMAX_QUOTA:'MiniMax 套餐额度',PRICING:'API 价格',USAGE:'消耗计算',
     USAGE_LOG:'Token 消耗日志',USAGE_DETAIL:'消耗详情',MEMORY:'个性化与记忆',
-    MEMORY_SETTINGS:'记忆设置',MEMORY_MANAGEMENT:'管理记忆',PERMISSIONS:'连接与权限',
-    NOTIFICATIONS:'通知',ADVANCED:'高级',SESSION_STORAGE:'本地会话存储',DIAGNOSTICS:'运行与诊断'
+    MEMORY_SETTINGS:'记忆设置',MEMORY_MANAGEMENT:'管理记忆',PERMISSIONS:'审批与设备权限',
+    NOTIFICATIONS:'通知',ADVANCED:'高级与诊断',SESSION_STORAGE:'会话存储与备份',DIAGNOSTICS:'运行与诊断'
 };
-const ROOT_SETTINGS_GROUPS=[['外观与体验',['APPEARANCE','NOTIFICATIONS']],['模型与账户',['MODELS','ACCOUNT','MODEL_PERFORMANCE','MODEL_USAGE']],['记忆与数据',['MEMORY','SESSION_STORAGE']],['系统与维护',['PERMISSIONS','ADVANCED']]];
+const ROOT_SETTINGS_GROUPS=[["模型与账户",["MODELS","ACCOUNT","MODEL_PERFORMANCE","MODEL_USAGE"]],["数据与记忆",["SESSION_STORAGE","MEMORY"]],["外观与体验",["APPEARANCE","NOTIFICATIONS"]],["系统与维护",["PERMISSIONS","ADVANCED"]]];
 const SETTINGS_ICONS={
     APPEARANCE:'Appearance',MEMORY:'Memory',SESSION_STORAGE:'SessionStorage',
     MODELS:'Models',MODEL_PERFORMANCE:'Performance',ACCOUNT:'Account',NOTIFICATIONS:'Notifications',
@@ -40,18 +40,18 @@ const state={
     settings:Object.hasOwn(SETTINGS,Q.get('settings'))?Q.get('settings'):'ROOT',
     toolView:Q.get('toolView')==='discover'?'discover':'installed',toolPane:'catalog',
     toolOwnedExpanded:false,toolAdvanced:false,drawer:Q.get('drawer')==='1',sheet:'',
-    advanced:Q.get('advanced')==='1',wallpaper:false,tempo:1,selectedPerson:0,
-    settingsStack:['ROOT'],settingsQuery:'',toolQuery:'',usageCategory:'tokens',days:7,session:0
+    advanced:Q.get('advanced')==='1',wallpaper:false,tempo:1,
+    settingsStack:['ROOT'],settingsReturnToTools:false,settingsQuery:'',toolQuery:'',usageCategory:'tokens',days:7,session:0
 };
 const current=()=>sessions[state.session];
 const $=id=>document.getElementById(id),safe=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const utilityIcon=name=>{
-    const primary=name==='Gallery';
+    const actionGlyph=['Image','MessageCircle'].includes(name);
     const src=window.V6_UTILITY_DATA?.[name]||window.V6_ASSET_DATA?.[name]||
-        `../assets/${primary?'icons':'icons-legacy-redrawn'}/${name}.svg`;
+        `../assets/${actionGlyph?'icons-actions':'icons-legacy-redrawn'}/${name}.svg`;
     return `<img alt="" class="utility-glyph" src="${src}">`;
 };
-const icon=(name,small=false)=>`<span class="ico-plate ${small?'sm':''}"><img alt="" src="${window.V6_ASSET_DATA?.[name]||`../assets/icons/${name}.svg`}"></span>`;
+const icon=(name,small=false)=>name==='MessageCircle'?`<span class="ico-plate sm">${utilityIcon(name)}</span>`:`<span class="ico-plate ${small?'sm':''}"><img alt="" src="${window.V6_ASSET_DATA?.[name]||`../assets/icons/${name}.svg`}"></span>`;
 const action=(label,code,cls='')=>`<button class="action ${cls}" data-action="${code}">${label}</button>`;
 const list=(name,desc,code,glyph='Settings',tail='›')=>`<button class="list-item" data-action="${code}">${icon(glyph,true)}<span class="slot"><span class="label">${name}</span>${desc?`<div class="descr">${desc}</div>`:''}</span><span class="trailing">${tail}</span></button>`;
 const box=(title,html,cls='')=>`<section class="card ${cls}"><h3>${title}</h3>${html}</section>`;
@@ -67,8 +67,8 @@ function renderHome(){
         message('帮我把周末的旅行笔记整理成一页，怎么写好读？',true)+
         message('从最想留住的那个瞬间写起。比如，先写清晨码头的那场雨，再把路线放在末尾，留给下次出发的自己。')+
         message('如果笔记已经保存在工作区呢？',true)+
-        message('写下文件名和整理要求，再点「执行任务」。直接发送只会收到回复，不会读取工作区。'):
-        hero('NEW','从一条消息开始','普通消息只会收到回复。需要使用工具时，再点「执行任务」。');
+        message('写下文件名和整理要求，再点「交给它执行」。直接发送只会收到回复，不会读取工作区。'):
+        hero('NEW','从一条消息开始','普通消息只会收到回复。需要使用工具时，再点「交给它执行」。');
     const rows=session.messages.map(m=>message(m.text,true)+
         `<div class="work-line"><h4>${m.kind} · 示例</h4><p>${m.status}</p></div>`).join('');
     const progress=session.running?`<div class="row wrap">
@@ -78,44 +78,27 @@ function renderHome(){
         ${session.sample||!rows?example:''}${rows}${progress}
         ${session.sample||rows?action('工作记录与交付','sheet:workDetail','quiet'):''}</div>`;
 }
-const people=[['岚','山间随笔',1],['小晴','雨后的书店',2],['亦书','旧车站',3],['星遥','观星手册',4]];
-function renderGallery(){
-    const person=people[state.selectedPerson];
-    return `${hero('LIBRARY','我的宝贝们','在这里整理独立档案。编辑资料不会改变当前会话。')}
-        <div class="row spread">${kicker('人物档案')}${action('添加','sheet:addPersona','quiet')}</div>
-        <div class="person-grid">${people.map(([name,story,id],i)=>`<button class="person-card"
-            data-action="persona:${i}" aria-pressed="${i===state.selectedPerson}"
-            style="text-align:left;border-color:${state.selectedPerson===i?'var(--primary)':'var(--border)'}">
-            <div class="person-picture"><img class="portrait-svg" alt="" src="${window.V6_PORTRAIT_DATA?.[i]||`../assets/portraits/persona-${id}.svg`}"></div>
-            <strong>${name}</strong><small>${story}</small></button>`).join('')}</div>
-        ${box(person[0],`<p>${person[1]} · 故事资料示例</p><div class="row wrap">
-            ${action('管理资料','sheet:persona','secondary')}${action('导出','sheet:exportPersona','quiet')}
-            ${state.selectedPerson===0?action('查看来源记录','sheet:archive','quiet'):''}</div>`)}`;
-}
-function renderDiary(){
-    return `${hero('JOURNAL','人物手记','岚 · 山间随笔 · 10 月 14 日')}
-        ${box('私密心声',`<p>等雨停的时候，我把那张船票夹进了书里。真奇怪，今年想记住的，竟是这段没赶路的时间。</p>
-        <p class="small">这是主观看法，不是事情经过。</p>
-        <details><summary>查看经历依据</summary><p>雨天在码头读书 · 来源为历史记录</p>
-        <div class="row wrap">${action('查看来源记录','sheet:archive','secondary')}
-        ${action('校正','sheet:correct','quiet')}${action('停用','sheet:deactivate','quiet')}</div></details>`)}`;
-}
-function renderWorkspace(){return `${hero('WORK / FILES','我的工作区','文件、成果和预览由工作区的真实路径承载。')}${kicker('最近文件')}${box('当前会话文件',list('V6 全局设计规范.md','文档 · 当前会话成果','sheet:file','WorkspaceFiles')+list('界面资源','文件夹 · 组件与矢量资源','sheet:folder','WorkspaceFiles')+list('用户确认记录.json','按真实动作记录与回执归档','sheet:file','WorkspaceFiles'))}${box('关联成果',`<div class="tool-result"><img class="docicon" src="${window.V6_FILE_ICON_DATA||`../assets/file-icons/archive-light.svg`}" alt=""><span class="grow"><strong>设计交付资源</strong><p>在会话和工作区都可打开</p></span></div>`)}`}
-function renderTasks(){return `${hero('AUTOMATION','定时任务','管理提醒和持续任务；本页展示示例安排，不创建实际任务。')}<div class="row spread">${kicker('我的任务')}${action('＋ 新建','sheet:createTask','quiet')}</div>${box('每日工作速览',`<div class="row spread"><span class="tag">每日</span><span class="status running">已启用</span></div><p>每天早晨汇总新的项目动态和需要处理的事项。</p><div class="row">${action('详情','sheet:task','secondary')}${action('编辑','sheet:editTask','quiet')}</div>`)}${box('任务记录',`<p>已完成、失败、暂停和等待许可须用文字区分；操作期间禁用重复提交，分别显示已受理、未受理和异常；异常后重读真实状态。</p>`)}`}
+function renderWorkspace(){return `${hero('WORK / FILES','项目与文件','文件、成果和预览由工作区的真实路径承载。')}${kicker('最近文件')}${box('本次对话文件',list('V6 全局设计规范.md','文档 · 当前会话成果','sheet:file','WorkspaceFiles')+list('界面资源','文件夹 · 组件与矢量资源','sheet:folder','WorkspaceFiles')+list('用户确认记录.json','按真实动作记录与回执归档','sheet:file','WorkspaceFiles'))}${box('关联成果',`<div class="tool-result"><img class="docicon" src="${window.V6_FILE_ICON_DATA||`../assets/file-icons/archive-light.svg`}" alt=""><span class="grow"><strong>设计交付资源</strong><p>在会话和工作区都可打开</p></span></div>`)}`}
+function renderTasks(){return `${hero('AUTOMATION','任务与自动化','管理提醒和持续任务；本页展示示例安排，不创建实际任务。')}<div class="row spread">${kicker('我的任务')}${action('＋ 新建','sheet:createTask','quiet')}</div>${box('每日工作速览',`<div class="row spread"><span class="tag">每日</span><span class="status running">已启用</span></div><p>每天早晨汇总新的项目动态和需要处理的事项。</p><div class="row">${action('详情','sheet:task','secondary')}${action('编辑','sheet:editTask','quiet')}</div>`)}${box('任务记录',`<p>已完成、失败、暂停和等待许可须用文字区分；操作期间禁用重复提交，分别显示已受理、未受理和异常；异常后重读真实状态。</p>`)}`}
 const skillList=[["本机技能","本地已安装技能","查看说明与来源，按任务需要执行。","已添加","Advanced","installed"],["GitHub 连接","已登记仓库连接","管理仓库、分支、PR 和实际授权状态。","已添加","Tools","installed"],["内置插件","本机已有插件","查看插件提供的能力及依赖状态。","已添加","Models","installed"],["MiniMax 技能","可添加的创作技能","安装前检查来源、权限和实际运行条件。","可添加","Quota","discover"],["添加 MCP 连接","手动连接 MCP 服务","添加并授权后，使用真实发现的工具。","可配置","Tools","discover"]];
 function renderTools(){
-if(state.toolPane==='settings')return `${kicker('常用能力')}${list('网络搜索','连接可用时优先使用已配置搜索服务','sheet:pluginManage','Tools')}${list('DeepSeek 高质量搜索','关闭后仍可使用其他可用搜索工具','sheet:pluginManage','Tools')}${list('自动审批','开启后高风险操作可能无需逐次确认','sheet:approval','Permissions')}${list('智能体设置','本机智能体运行配置','sheet:pluginManage','Advanced')}${kicker('高级配置')}${list('高级运行配置',state.toolAdvanced?'已展开':'按需展开','tool:advanced','Advanced')}${state.toolAdvanced?list('代理执行器','远端授权与连接验证','sheet:pluginManage','Advanced')+list('实时工具目录','检索实际注册的工具','sheet:pluginInfo','Tools'):''}<div class="notice">这是离线设计示意，真实开关状态、授权和工具目录由 Android 运行时提供。</div>`;
+if(state.toolPane==='settings')return `${kicker('常用能力')}${list('网络搜索','连接可用时优先使用已配置搜索服务','sheet:pluginManage','Tools')}${list('DeepSeek 高质量搜索','付费 · 仅成功且有结果的请求计费','sheet:pluginManage','Tools')}${list('工具执行审批','默认（示例） · 前往审批与设备权限','tool:approval','Permissions')}${list('智能体设置','本机智能体运行配置','sheet:pluginManage','Advanced')}${kicker('高级配置')}${list('高级运行配置',state.toolAdvanced?'已展开':'按需展开','tool:advanced','Advanced')}${state.toolAdvanced?list('代理执行器','远端授权与连接验证','sheet:pluginManage','Advanced')+list('实时工具目录','检索实际注册的工具','sheet:pluginInfo','Tools'):''}<div class="notice">这是离线设计示意，真实开关状态、授权和工具目录由 Android 运行时提供。</div>`;
 const matches=s=>[s[0],s[1],s[2]].join(' ').toLowerCase().includes(state.toolQuery.toLowerCase());
 const owned=skillList.filter(s=>s[5]==='installed'&&matches(s)),available=skillList.filter(s=>s[5]==='discover'&&matches(s));
 const connectors=s=>s[0].includes('GitHub')||s[0].includes('MCP');
 const cards=a=>a.map(s=>list(s[0],s[1]+' · '+s[3],'sheet:pluginInfo',s[4])).join('');
 const added=state.toolView==='installed',showOwned=state.toolOwnedExpanded;
-return `${hero('EXTENSIONS','能力中心','技能、插件与连接器统一管理，以下为离线示例。')}<input type="search" class="text-field" id="catalog-query" placeholder="搜索名称、说明或来源" aria-label="搜索示例能力" value="${safe(state.toolQuery)}"><div class="segmented">${[['installed','已添加'],['discover','发现']].map(([k,l])=>`<button data-action="tool-view:${k}" class="${state.toolView===k?'active':''}">${l}</button>`).join('')}</div><div style="height:12px"></div>${list('能力设置','网络搜索、执行授权与高级配置','tool:settings','Advanced')}${kicker(added?'已安装的技能与插件':'可添加的技能')}${cards((added?owned:available).filter(s=>!connectors(s)))}${kicker(added?'连接器':'可连接的服务')}${cards((added?owned:available).filter(connectors))}${!added?(action(showOwned?'收起已添加':'查看已添加','tool:owned','quiet')+(showOwned?kicker('已添加的项目')+cards(owned):'')):''}<div class="notice">离线演示不读取实际已安装项目、授权和运行状态；实际信息请在 Android 中查看。</div>`;
+return `${hero('EXTENSIONS','能力与连接','技能、插件与连接器统一管理，以下为离线示例。')}<input type="search" class="text-field" id="catalog-query" placeholder="搜索名称、说明或来源" aria-label="搜索示例能力" value="${safe(state.toolQuery)}"><div class="segmented">${[['installed','已添加'],['discover','发现']].map(([k,l])=>`<button data-action="tool-view:${k}" class="${state.toolView===k?'active':''}">${l}</button>`).join('')}</div><div style="height:12px"></div>${list('能力设置','网络搜索、执行授权与高级配置','tool:settings','Advanced')}${kicker(added?'已安装的技能与插件':'可添加的技能')}${cards((added?owned:available).filter(s=>!connectors(s)))}${kicker(added?'连接器':'可连接的服务')}${cards((added?owned:available).filter(connectors))}${!added?(action(showOwned?'收起已添加':'查看已添加','tool:owned','quiet')+(showOwned?kicker('已添加的项目')+cards(owned):'')):''}<div class="notice">离线演示不读取实际已安装项目、授权和运行状态；实际信息请在 Android 中查看。</div>`;
 }
-const settingListInfo={APPEARANCE:['主题、壁纸、透明度与动效','Appearance'],MEMORY:['记忆规则、管理与纠错','Memory'],SESSION_STORAGE:['会话存储和空间维护','SessionStorage'],MODELS:['已配置模型、额度、模型切换','Models'],MODEL_PERFORMANCE:['推理级别与模型表现','Performance'],MODEL_USAGE:['各模型用量、单价和预计费用','Usage'],ACCOUNT:['ChatGPT 官方账户连接','Account'],NOTIFICATIONS:['任务与工作状态提示','Notifications'],PERMISSIONS:['系统能力与隐私授权','Permissions'],ADVANCED:['诊断、检查更新和维护','Advanced']};
+const settingListInfo={APPEARANCE:['主题、壁纸、透明度与动效','Appearance'],MEMORY:['记忆规则、管理与纠错','Memory'],SESSION_STORAGE:['会话、托管附件与媒体备份','SessionStorage'],MODELS:['已配置模型、额度、模型切换','Models'],MODEL_PERFORMANCE:['推理级别与模型表现','Performance'],MODEL_USAGE:['各模型用量、单价和预计费用','Usage'],ACCOUNT:['ChatGPT 官方账户连接','Account'],NOTIFICATIONS:['任务与工作状态提示','Notifications'],PERMISSIONS:['工具执行审批、系统授权','Permissions'],ADVANCED:['运行与诊断、运行权限与管理策略','Advanced']};
 function settingsMatches(){
     const query=state.settingsQuery.toLowerCase().trim();
-    const aliases={MODEL_USAGE:'价格 费用',USAGE:'token 用量 统计',ACCOUNT:'登录',PERMISSIONS:'授权',SESSION_STORAGE:'备份 导入'};
+    const aliases={
+        MODELS:'模型与账户 供应商 model',MODEL_USAGE:'模型价格与消耗 价格 费用 usage',
+        USAGE:'token 用量 统计',ACCOUNT:'登录 订阅',ADVANCED:'运行策略',
+        PERMISSIONS:'连接与权限 授权 工具执行审批 自动审批 全自动 默认审批 手动批准',
+        SESSION_STORAGE:'会话与存储 本地会话存储 会话备份 导入 导出 恢复 backup restore'
+    };
     const ids=Object.keys(SETTINGS_ICONS).filter(k=>
         [SETTINGS[k],settingListInfo[k]?.[0],aliases[k]].join(' ').toLowerCase().includes(query));
     return ids.map(k=>list(SETTINGS[k],'',`settings:${k}`,SETTINGS_ICONS[k])).join('')||'<p>没有匹配的设置</p>';
@@ -125,7 +108,7 @@ function renderSettings(){
     if(s==='ROOT')return `${hero('PREFERENCES','设置','按需要查找模型、权限和设备选项。')}
         ${list('搜索设置','','settings:SEARCH','Search')}
         ${ROOT_SETTINGS_GROUPS.map(([title,keys])=>kicker(title)+keys.map(k=>
-            list(k==='SESSION_STORAGE'?'会话与存储':SETTINGS[k],settingListInfo[k][0],`settings:${k}`,settingListInfo[k][1])).join('')).join('')}
+            list(SETTINGS[k],'',`settings:${k}`,settingListInfo[k][1])).join('')).join('')}
         ${list('检查更新','演示不请求网络','sheet:update','Updates')}`;
     if(s==='SEARCH')return `<input type="search" class="text-field" id="settings-query"
         aria-label="搜索设置" placeholder="搜索设置" value="${safe(state.settingsQuery)}">
@@ -135,7 +118,7 @@ if(s==='MODELS')return `${kicker('已配置模型')}${box('模型配置',`<p>能
 if(s==='MEMORY')return `${box('记忆',`<p>记录经历与承诺时保留来源，纠正后需要同步误解状态。</p>${list('记忆管理','查看、定位和修改记录','settings:MEMORY_MANAGEMENT','Memory')}${list('记忆设置','配置记忆检索与上下文','settings:MEMORY_SETTINGS','Memory')}`)}`;
 if(s==='ACCOUNT')return `${box('官方账户',`<p>账号连接与套餐请求使用官方授权范围，不把不同路线的 API 用量混为一谈。</p>${action('测试连接','sheet:connect','secondary')}`)}${box('可用模型',`<p>模型数量在列表标题显示，不额外生成顶部数量胶囊。</p>`)}`;
 if(s==='MODEL_PERFORMANCE')return `${hero('MODEL','模型表现','调节上限的布局示例，不修改模型。')}${box('推理强度上限',`<p>可用上限由已配置模型的能力决定。</p><div class="segmented"><button class="active">自动</button><button>轻量</button><button>标准</button><button>深入</button></div>`)}${box('温度上限',`<label class="form-line"><span>温度上限</span><span class="small">1.00</span></label><input class="slider" type="range" min="1" max="2" step="0.05" value="1" aria-label="温度上限示意"><div class="row spread small"><span>1.00</span><span>2.00</span></div><p>此处为调整生成偏好的界面预览；不会修改已配置模型。</p>`)}`;
-if(s==='MODEL_USAGE')return `${hero('MODELS','模型价格与消耗','页面示意，不读取真实用量。')}
+if(s==='MODEL_USAGE')return `${hero('MODELS','用量与费用','页面示意，不读取真实用量。')}
     ${box('用量导航',list('API 价格','查看价格配置','settings:PRICING','ChatStyle')+
         list('消耗计算','模型用量、搜索消耗和请求记录','settings:USAGE','Usage')+
         list('MiniMax 套餐额度','仅符合查询条件时出现 · 示例','settings:MINIMAX_QUOTA','Quota'))}`;
@@ -156,14 +139,21 @@ if(s==='USAGE_LOG')return `${hero('REQUESTS','Token 消耗日志','按时间查�
 if(s==='USAGE_DETAIL')return `${hero('DETAIL','用量详情','真实详情由请求 ID / 会话分组导航状态确定。')}${box('请求概要',`<div class="pricing-row"><span>模型</span><strong>未选择请求</strong></div><div class="pricing-row"><span>请求来源</span><strong>—</strong></div><div class="pricing-row"><span>输入 / 输出 / 缓存</span><strong>— / — / —</strong></div><div class="pricing-row"><span>思考 Tokens</span><strong>—</strong></div><p>不伪造任何模型用量、时间或计费结果。</p>`)}${box('返回记录',list('用量日志','选择一条真实请求后才有详细数值','settings:USAGE_LOG','Usage'))}`;
 if(s==='MEMORY_SETTINGS')return `${hero('MEMORY','记忆设置','记忆偏好、自动召回和规则由用户控制。')}${box('召回与保存',`<label class="form-line"><span>自动召回</span><input class="toggle" type="checkbox" aria-label="自动召回示意"></label><p>根据权限和当前场景检索相关记忆。</p><label class="form-line"><span>自动记忆</span><input class="toggle" type="checkbox" aria-label="自动记忆示意"></label><p>持久化前遵守真实记录与用户表达边界。</p>`)}${box('个人规则',list('用户规则','打开编辑弹窗并保留当前真实设置','sheet:memoryRules','Memory'))}`;
 if(s==='MEMORY_MANAGEMENT')return `${hero('MEMORY STORE','记忆管理','先检索完整可见记忆，再按游标加载与纠正记录。')}${box('检索和筛选',`<input class="text-field" aria-label="搜索记忆记录（设计示意）" placeholder="查找记忆内容或来源" /><div class="segmented" style="margin-top:10px"><button class="active">全部</button><button>事实</button><button>经历</button><button>偏好</button></div>`)}${box('记录列表',`<div class="empty-state"><strong>当前没有导入真实记忆</strong><p>你可以根据来源、类型或关键词查找记忆。当前没有可显示的记录；加载更多不会只限于最新 100 条。</p></div>${action('添加消息记忆（演示）','sheet:addMemory','secondary')}`)}${box('记忆偏好',list('记忆设置','自动召回与自动记忆','settings:MEMORY_SETTINGS','Memory'))}`;
-if(s==='ADVANCED')return box('高级',list('本地会话存储','备份和恢复','settings:SESSION_STORAGE','SessionStorage')+
+if(s==='ADVANCED')return box('高级与诊断',
     list('运行与诊断','网络、环境与日志','settings:DIAGNOSTICS','Advanced'))+box('运行权限与管理策略','<p>实际策略由设备和运行环境决定。</p>');
 if(s==='DIAGNOSTICS')return box('运行与诊断','<p>可查看网络诊断、环境能力和导出选项。演示不读取设备信息。</p>');
 if(s==='NOTIFICATIONS')return box('后台任务',`<p>通知偏好示意，不修改设备权限。</p>
     ${['任务结果','失败提醒','待处理事项','通知免打扰'].map(n=>`<label class="form-line"><span>${n}</span><input class="toggle" type="checkbox"></label>`).join('')}`);
-if(s==='SESSION_STORAGE')return `${box('会话存储',`<p>存储维护只在确有可执行权限时提供，清理结果须得到明确反馈。</p>${list('空间与缓存','保留原有会话和记录','sheet:storage','SessionStorage')}`)}`;
-if(s==='PERMISSIONS')return box('连接与权限',list('设备权限','按需申请，系统授权与服务连接分开检查','sheet:permission','Permissions')+
-    list('工具执行审批','默认、手动或全自动','sheet:approval','Permissions'));
+if(s==='SESSION_STORAGE')return box('会话存储与备份',
+    '<p>普通备份包含会话和托管附件。完整备份另含媒体工作室记录和原件。两者均不含旧版独立的人物资料和手记文件。</p>'+
+    list('导出全部本地会话','示例不访问设备文件','sheet:storage','SessionStorage')+
+    list('导入会话备份（重启后生效）','SQLite 备份可合并；旧版会话 ZIP 只可导入空会话库。','sheet:storage','SessionStorage'));
+if(s==='PERMISSIONS')return box('工具执行审批',
+    '<p>当前：默认（示例）。同一台设备上的会话共用策略；系统权限仍单独生效。</p>'+
+    list('默认','低风险操作经安全策略确认后自动进行，其余逐次询问。','sheet:policyDefault','Permissions')+
+    list('手动批准','对需要授权的操作逐次询问。','sheet:policyManual','Permissions')+
+    list('全自动','高风险操作可能无需逐次确认。','sheet:policyAuto','Permissions'))+
+    box('设备权限',list('查看设备权限','按需申请，不能通过更改审批策略获取。','sheet:permission','Permissions'));
 return `${box(SETTINGS[s],`<p>此页面尚未连接真实内容，相关设置会在可用时展示。</p>${action('返回设置','settings:ROOT','secondary')}`)}`}
 function renderAppearance(){return `${kicker('外观风格')}${box('主题',`<div class="segmented">${[['light','典雅白'],['matte','磨砂黑']].map(([k,v])=>`<button class="${state.theme===k?'active':''}" data-action="theme:${k}">${v}</button>`).join('')}</div>`)}${box('实时预览',`<div class="preview-thread"><div class="small">你好，今天也有一些有趣的事情可以聊。</div><div class="mini-user"><span>我来啦 ✨</span></div></div>`)}${box('背景',`${list('设置背景图片','从相册选择背景，界面将自动适配文字对比度','sheet:wallpaper','Appearance')}`,'slim')}<div class="card"><details id="advanced" ${state.advanced?'open':''}><summary>高级外观</summary><div class="small" style="margin-bottom:8px">默认折叠；所有调节与全局材质、动效来源一致。</div>${[['色彩与背景','环境光',0.5],['材质与透明度','透明度',0.5],['动效与动画','动画节奏',1],['组件视觉','强调强度',0.5]].map(([section,label,val],i)=>`<div class="appearance-control"><div class="small" style="font-weight:700;margin-top:7px">${section}</div><label class="form-line"><span>${label}</span><input class="slider" type="range" ${i===2?'min="0.7" max="1.3" step="0.1" value="'+state.tempo+'"':'min="0" max="1" step="0.05" value="'+val+'"'} data-setting="${i===2?'tempo':i===1?'alpha':i===0?'ambient':'strength'}" ${i===0&&state.wallpaper?'disabled':''}></label>${i===0?'<label class="form-line"><span>智能对比</span><input class="toggle" type="checkbox" checked></label>':''}</div>`).join('')}${action('恢复高级默认','reset-appearance','secondary')}</details></div>`}
 function renderComposer(){
@@ -172,7 +162,7 @@ function renderComposer(){
     const session=current(),running=session.running;
     dock.innerHTML=`<div class="composer">
         <textarea id="composer-input" rows="2" aria-label="输入消息"
-            placeholder="${session.team?'给 AI 团队派个活…':'发消息，或点「执行任务」使用工具'}">${safe(session.draft)}</textarea>
+            placeholder="${session.team?'给 AI 团队派个活…':'发消息，或点「交给它执行」使用工具'}">${safe(session.draft)}</textarea>
         <div class="composer-actions">
             <div class="actions-scroll">
                 <button data-action="sheet:plus" aria-label="添加内容">＋</button>
@@ -180,7 +170,7 @@ function renderComposer(){
                 <button data-action="sheet:model">模型</button>
                 <button data-action="sheet:plan">计划</button>
             </div>
-            ${session.team||running?'':action('执行任务','execute','execute')}
+            ${session.team||running?'':action('交给它执行','execute','execute')}
             ${running?'<button class="compose-stop" data-action="stop">停止</button>':
                 '<button class="compose-send" data-action="send">发送</button>'}
         </div>
@@ -198,37 +188,52 @@ function renderComposer(){
     refresh();
 }
 const settingsSubtitle=(id)=>({ROOT:'全局偏好与个人设置',MODEL_PERFORMANCE:'推理级别与生成参数',MODEL_USAGE:'各模型使用记录',MINIMAX_QUOTA:'服务商套餐查询',PRICING:'费用与单价设置',USAGE:'Token 统计和趋势',USAGE_LOG:'模型请求记录',USAGE_DETAIL:'单次请求明细',MEMORY_SETTINGS:'记忆行为与检索',MEMORY_MANAGEMENT:'查看、修订、筛选记录',NOTIFICATIONS:'提醒与通知规则',APPEARANCE:'主题与背景设置',PERMISSIONS:'隐私与授权',DIAGNOSTICS:'运行状态与错误追踪'})[id]||'个人设置';
-function backSettings(){if(state.settingsStack.length>1){state.settingsStack.pop();state.settings=state.settingsStack.at(-1);}else if(state.settings!=='ROOT'){state.settings='ROOT';state.settingsStack=['ROOT'];}else{state.route='HOME';}drawPage();}
+function backSettings(){
+    if(state.settingsStack.length>1){
+        state.settingsStack.pop();
+        state.settings=state.settingsStack.at(-1);
+    }else if(state.settingsReturnToTools){
+        state.settingsReturnToTools=false;
+        state.route='TOOLS';
+        state.toolPane='settings';
+        state.settings='ROOT';
+        state.settingsStack=['ROOT'];
+    }else if(state.settings!=='ROOT'){
+        state.settings='ROOT';
+        state.settingsStack=['ROOT'];
+    }else state.route='HOME';
+    drawPage();
+}
 function drawPage(){const p=$('page');$('page-title').textContent=state.route==='HOME'?current().title:state.route==='SETTINGS'?SETTINGS[state.settings]:state.route==='TOOLS'&&state.toolPane==='settings'?'能力设置':ROUTE_META[state.route][0];$('page-subtitle').textContent=state.route==='SETTINGS'?settingsSubtitle(state.settings):state.route==='TOOLS'&&state.toolPane==='settings'?'搜索、授权与高级配置':state.route==='HOME'&&current().running?'演示运行中 · 未调用工具':ROUTE_META[state.route][1];const back=(state.route==='SETTINGS'&&state.settings!=='ROOT')||(state.route==='TOOLS'&&state.toolPane==='settings');const top=document.querySelector('.topbar .icon-button');
 top.dataset.action=back?(state.route==='TOOLS'?'tool:back':'settings-back'):'drawer';top.setAttribute('aria-label',back?'返回上一级':'打开侧栏');top.innerHTML=back?'<svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>':'<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
-p.innerHTML=({HOME:renderHome,PERSONA_GALLERY:renderGallery,DIARY:renderDiary,WORKSPACE:renderWorkspace,TASKS:renderTasks,TOOLS:renderTools,SETTINGS:renderSettings}[state.route])();renderComposer();renderDrawer();$('desktop-nav').innerHTML=ROUTES.map(r=>`<button class="${state.route===r?'active':''}" data-action="route:${r}">${ROUTE_META[r][0]}</button>`).join('');document.body.dataset.theme=state.theme;document.querySelectorAll('[data-theme-option]').forEach(b=>b.classList.toggle('active',b.dataset.themeOption===state.theme));const advanced=$('advanced');if(advanced)advanced.addEventListener('toggle',()=>state.advanced=advanced.open);}
+p.innerHTML=({HOME:renderHome,WORKSPACE:renderWorkspace,TASKS:renderTasks,TOOLS:renderTools,SETTINGS:renderSettings}[state.route])();renderComposer();renderDrawer();$('desktop-nav').innerHTML=ROUTES.map(r=>`<button class="${state.route===r?'active':''}" data-action="route:${r}">${ROUTE_META[r][0]}</button>`).join('');document.body.dataset.theme=state.theme;document.querySelectorAll('[data-theme-option]').forEach(b=>b.classList.toggle('active',b.dataset.themeOption===state.theme));const advanced=$('advanced');if(advanced)advanced.addEventListener('toggle',()=>state.advanced=advanced.open);}
 function renderDrawer(){
     const q=$('drawer-search').value.trim().toLowerCase();
     const matches=label=>label.toLowerCase().includes(q);
-    const shortcuts=['WORKSPACE','TASKS','TOOLS','PERSONA_GALLERY','DIARY'];
-    const links=shortcuts.filter(id=>matches(ROUTE_META[id][0])).map(id=>
+    const links=q?'':DRAWER_SHORTCUTS.map(id=>
         list(ROUTE_META[id][0],'',`route:${id}`,ROUTE_META[id][2])).join('');
     const sessionsList=sessions.map((s,i)=>matches(s.title)?
         list(s.title,[i===state.session?'当前':'',s.running?'演示运行中':''].filter(Boolean).join(' · '),`session:${i}`,'NewSession'):'').join('');
-    const archive=matches('山间随笔 只读归档')?list('山间随笔','只读归档','sheet:archive','Diary'):'';
-    const results=links+sessionsList+archive;
+    const archive=matches('山间随笔 只读归档')?list('山间随笔','只读归档','sheet:archive','Reader'):'';
+    const task=q&&matches('每日工作速览')?list('每日工作速览','任务与自动化','sheet:task','Tasks'):'';
+    const file=q&&matches('V6 全局设计规范.md')?list('V6 全局设计规范.md','项目与文件','sheet:file','WorkspaceFiles'):'';
+    const results=links+sessionsList+archive+task+file;
     $('drawer-items').innerHTML=`${action('新建会话','sheet:newSession','block secondary')}
         ${links?`<div class="drawer-group">功能入口</div><div class="drawer-list">${links}</div>`:''}
         ${sessionsList||archive?`<div class="drawer-group">最近会话</div><div class="drawer-list">${sessionsList}${archive}</div>`:''}
-        ${results?'':'<p class="small">没有匹配的示例</p>'}${list('设置','','route:SETTINGS','Settings')}`;
+        ${task}${file}${results?'':'<p class="small">没有匹配的示例</p>'}
+        ${list('管理','','sheet:management','Settings')}`;
     $('drawer').classList.toggle('visible',state.drawer);
     $('drawer-scrim').classList.toggle('visible',state.drawer);
-    $('drawer').inert=!state.drawer;
+    $('drawer').inert=!state.drawer||!!state.sheet;
     syncFocusLayer();
 }
 const dialogs={
+    management:['管理',''],
+    file:['文件预览','V6 全局设计规范.md · 示意内容，不打开真实文件。'],
+    task:['每日工作速览','每天早晨汇总项目动态，仅展示示例排程。'],
     archive:['历史记录','只读归档 · 只能查看和搜索。新会话不会带入这里的内容。'],
     newSession:['新建会话','下方操作只切换本页示例，不导入真实资料。'],
-    addPersona:['添加人物','可新建、导入或从预置中添加。此处不访问文件。'],
-    persona:['管理资料','人物资料、形象和故事说明属于独立图集，不会替换会话。'],
-    exportPersona:['导出人物','可选 JSON、Markdown 或 Word。请先核对分享范围。本页不创建文件。'],
-    correct:['校正手记','可以更正事件与私人心声，不改写原消息。本页不保存。'],
-    deactivate:['停用手记','仅针对选中的手记，本页不会修改原记录。'],
     usageModel:['选择模型','可选全部模型或有用量记录的指定模型。'],
     workDetail:['工作记录与交付','当前会话的历史、目标步骤及成果来源。'],
     workRequirements:['目标与交付','关联来源不能代替验收。'],
@@ -236,7 +241,12 @@ const dialogs={
     attachment:['附件与创作','示例不启用相机、不打开文件、不发起创作。'],
     model:['选择模型','可用档位根据具体型号、协议和设置上限决定。'],
     plan:['计划','实际计划与执行进度由任务状态决定。'],
-    approval:['工具执行审批','核对真实操作、授权范围与后果。此处不会批准操作。'],
+    approval:['待确认的操作','核对实际操作、授权范围与后果。此处不会批准操作。'],
+    policyDefault:['更改设备审批策略：默认','先核对等待项和适用范围。本页仅演示，不更改设置或批准请求。'],
+    policyManual:['更改设备审批策略：手动批准','只对后续请求生效时，已有待处理请求仍需逐项处理。仅演示，不保存。'],
+    policyAuto:['在本设备开启全自动审批？','高风险步骤可能自动执行。需核对适用范围，区分仅后续请求与同时批准明确列出的适用项。此处不更改设置或批准请求。'],
+    storage:['会话存储与备份','演示不会读取文件、写入备份或恢复数据。'],
+    permission:['设备权限','系统单独管理设备授权。演示不会申请真实权限。'],
     question:['等待你的回答','选项仅作示意，不提交答案。'],
     steer:['立即调整','针对正在执行的任务。不在演示里提交新指令。'],
     queue:['排队','演示不会提交草稿或写入任务队列。'],
@@ -260,6 +270,7 @@ function renderSheet(){
     const el=$('sheet');
     const open=Boolean(state.sheet);
     el.classList.toggle('visible',open);
+    el.classList.toggle('management-popup',state.sheet==='management');
     $('sheet-scrim').classList.toggle('visible',open);
     el.setAttribute('aria-hidden',String(!open));
     $('phone').toggleAttribute('data-modal',open);
@@ -268,6 +279,10 @@ function renderSheet(){
     const [title,text]=Object.hasOwn(dialogs,state.sheet)?dialogs[state.sheet]:['操作详情','示例不接入真实数据，不提交任何操作。'];
     el.setAttribute('aria-label',title);
     let html=`<div class="sheet-handle"></div><h3>${title}</h3><p class="small">${text}</p>`;
+    if(state.sheet==='management'){
+        html=`<h3>管理</h3>`+MANAGEMENT_ROUTES.map(id=>
+            list(ROUTE_META[id][0],'',`route:${id}`,ROUTE_META[id][2])).join('');
+    }
     if(state.sheet==='newSession')html+=list('继续当前任务','','new:continue','Tasks')+
         list('独立新对话','','new:independent','NewSession');
     if(state.sheet==='archive')html+=`<input class="text-field" id="archive-query" type="search"
@@ -279,7 +294,7 @@ function renderSheet(){
     if(state.sheet==='workRequirements')html+=box('目标与步骤','<p>由实际任务提供，此处不推断完成。</p>')+
         box('关联成果版本','<p>选择文件、核验内容版本后关联；失败时保留选择。</p>')+
         action('工作记录','sheet:workDetail','secondary');
-    if(state.sheet==='plus')html+=`<div class="sheet-grid">${[['Attachment','拍照'],['Gallery','图片'],['FilePreview','文件'],['Automation','多模态创作']].map(([g,label])=>
+    if(state.sheet==='plus')html+=`<div class="sheet-grid">${[['Attachment','拍照'],['Image','图片'],['FilePreview','文件'],['Automation','多模态创作']].map(([g,label])=>
         `<button data-action="sheet:attachment">${utilityIcon(g)}${label}</button>`).join('')}</div>`;
     if(state.sheet==='question')html+=`<label class="form-line"><span>选项一（示例）</span><input type="radio" name="demo" checked></label>
         <label class="form-line"><span>选项二（示例）</span><input type="radio" name="demo"></label>`;
@@ -292,12 +307,14 @@ function renderSheet(){
 }
 let returnToDrawer=false,focusOrigin=null;
 function closeSheet(){
+    const fromManagement=state.sheet==='management';
     state.sheet='';
     state.drawer=returnToDrawer;
     returnToDrawer=false;
     renderSheet();
     renderDrawer();
     if(focusOrigin?.isConnected&&!focusOrigin.closest('[inert]'))focusOrigin.focus();
+    else if(state.drawer&&fromManagement)$('drawer').querySelector('[data-action="sheet:management"]')?.focus();
     else if(state.drawer)$('drawer-search').focus();
     focusOrigin=null;
 }
@@ -308,6 +325,7 @@ function showRoute(route){
     focusOrigin=null;
     renderSheet();
     state.route=route;
+    state.settingsReturnToTools=false;
     state.toolPane='catalog';
     state.settings='ROOT';
     state.settingsStack=['ROOT'];
@@ -345,19 +363,26 @@ function dispatch(code){
         case 'settings-back':backSettings();break;
         case 'usage':state.usageCategory=arg;drawPage();break;
         case 'days':state.days=Number(arg);drawPage();break;
-        case 'persona':state.selectedPerson=Number(arg);drawPage();break;
         case 'theme':state.theme=arg;drawPage();break;
         case 'theme-next':dispatch('theme:'+(state.theme==='light'?'matte':'light'));break;
         case 'tool-view':state.toolView=arg;drawPage();break;
         case 'tool':
             if(arg==='settings')state.toolPane='settings';
+            else if(arg==='approval'){
+                state.route='SETTINGS';
+                state.settings='PERMISSIONS';
+                state.settingsStack=['PERMISSIONS'];
+                state.settingsReturnToTools=true;
+                $('page').scrollTop=0;
+            }
             else if(arg==='back')state.toolPane='catalog';
             else if(arg==='owned')state.toolOwnedExpanded=!state.toolOwnedExpanded;
             else if(arg==='advanced')state.toolAdvanced=!state.toolAdvanced;
             drawPage();break;
         case 'sheet':
             if(!state.sheet){returnToDrawer=state.drawer;focusOrigin=document.activeElement;}
-            state.drawer=false;state.sheet=arg;renderDrawer();renderSheet();break;
+            state.drawer=state.drawer&&arg==='management';
+            state.sheet=arg;renderDrawer();renderSheet();break;
         case 'close-sheet':closeSheet();break;
         case 'drawer':state.drawer=true;renderDrawer();$('drawer').querySelector('button').focus();break;
         case 'close-drawer':state.drawer=false;renderDrawer();document.querySelector('.topbar button').focus();break;

@@ -255,7 +255,7 @@ Web fetch / request 当前包含：
 
 一个会话入口。普通回复不调用工具。用户明确发起任务后，[本轮动作策略](../app/src/main/java/com/labteto/dshmobile/local/agent/LocalForegroundAction.kt)才允许按权限使用工具；一次任务不会把普通消息永久切换为可执行状态。
 
-人物图集与日记仍有独立资料入口。[旧会话](../app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionArchivePolicy.kt)的单聊、群聊和相关资料可保留在历史记录中，不再作为可选模式或新的执行入口。含旧会话目标或互动触发条件的[历史任务](../app/src/main/java/com/labteto/dshmobile/automation/AutomationValues.kt)只读，不转为新的自动化。
+本分支开发候选已移除人物图库与日记入口，保留既有资料和共享头像。[旧会话](../app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionArchivePolicy.kt)的单聊、群聊和相关资料可保留在历史记录中，不再作为可选模式或新的执行入口。含旧会话目标或互动触发条件的[历史任务](../app/src/main/java/com/labteto/dshmobile/automation/AutomationValues.kt)只读，不转为新的自动化。
 
 ## 工具任务
 

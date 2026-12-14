@@ -31,6 +31,22 @@ class LocalFeatureCatalogTest {
     }
 
     @Test
+    fun onlyActiveRoutesResolveFromSavedNamesAndDocumentScenes() {
+        val expected = listOf("HOME", "WORKSPACE", "TASKS", "TOOLS", "SETTINGS")
+        assertEquals(expected, LocalFeatureCatalog.routes.map { it.name })
+        assertEquals(expected.map { "route." + it.lowercase() }.toSet(), LocalFeatureCatalog.documentScenes)
+        for (route in LocalFeatureCatalog.routes) {
+            assertEquals(route, LocalFeatureCatalog.resolveDocumentScene("route." + route.name.lowercase()))
+        }
+        for (name in listOf("PERSONA_GALLERY", "DIARY", "UNKNOWN")) {
+            assertNull(LocalFeatureCatalog.resolve(name))
+            assertNull(LocalFeatureCatalog.resolveDocumentScene("route." + name.lowercase()))
+        }
+        assertNull(LocalFeatureCatalog.resolveDocumentScene("route.WORKSPACE"))
+        assertNull(LocalFeatureCatalog.resolveDocumentScene("route.home/diary"))
+    }
+
+    @Test
     fun everyRouteHasExactlyOneStableOwnerAndModuleRouteList() {
         val allRoutes = LocalFeatureCatalog.modules.flatMap(LocalFeatureModule::routes)
 

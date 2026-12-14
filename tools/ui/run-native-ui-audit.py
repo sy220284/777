@@ -47,7 +47,7 @@ CLASSES=[
  'com.labteto.dshmobile.automation.AutomationDispatchEndToEndAndroidTest',
  'com.labteto.dshmobile.local.work.LocalRecursiveSubagentRunnerAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest',
- 'com.labteto.dshmobile.ui.screens.local.GalleryArchiveInteractionTest',
+ 'com.labteto.dshmobile.ui.screens.local.RetiredLibraryCompatibilityAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.V6EditingSheetReachabilityTest',
  # Legacy scene fixture only; no retired chat entry or model request.

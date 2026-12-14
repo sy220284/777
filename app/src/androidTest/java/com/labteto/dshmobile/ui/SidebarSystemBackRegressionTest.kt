@@ -1,14 +1,19 @@
 package com.labteto.dshmobile.ui
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
-import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.ui.screens.local.PersonaGalleryAddPanel
+import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
+import com.labteto.dshmobile.local.session.LocalSessionSummary
+import com.labteto.dshmobile.ui.screens.local.LocalSessionDrawer
 import com.labteto.dshmobile.ui.theme.DshTheme
-import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -16,38 +21,46 @@ import org.junit.Test
 class SidebarSystemBackRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test
-    fun personaGalleryAddPageConsumesSystemBackBeforeLeavingGallery() {
-        val backCount = AtomicInteger(0)
-
+    @Test fun sidebarSearchAndSelectionConsumeOneBackEach() {
+        val title = "回退测试"
+        var hostReturns = 0
         compose.setContent {
             DshTheme {
-                PersonaGalleryAddPanel(
-                    presets = emptyList(),
-                    installedPresetIds = emptySet(),
-                    busy = false,
-                    onBack = { backCount.incrementAndGet() },
-                    onCreate = {},
-                    onImport = {},
-                    onInstallPreset = { _ -> },
-                    onRequestHidePreset = { _ -> },
+                BackHandler { hostReturns++ }
+                LocalSessionDrawer(
+                    currentSessionId = "one", sessions = listOf(LocalSessionSummary("one", title, 1L)),
+                    drawerOpen = true, pinnedSessionIds = emptySet(), sessionTitleOverrides = emptyMap(),
+                    sectionCatalog = LocalSessionSectionSnapshot(), onCreateSection = { false },
+                    onRenameSection = { _, _ -> false }, onDeleteSection = { false },
+                    onMoveSection = { _, _ -> false }, onAssignSessionSection = { _, _ -> false },
+                    running = false, onNewSession = {}, onSwitchSession = {}, readDrafts = { emptyList() },
+                    onOpenDraft = {}, onDiscardDraft = { false }, onDeleteSessions = { 0 },
+                    onRenameSession = { _, _ -> false }, onTogglePinSession = {}, onWorkspaceFiles = {},
+                    searchTasks = emptyList(), searchWorkspaceFiles = { _, _ ->
+                        com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage(emptyList(), null)
+                    },
+                    onSearchTask = {}, onSearchFile = {}, onHome = {}, onTasks = {}, onTools = {},
+                    onSettings = {}, globalSearchOpenRequest = 1,
                 )
             }
         }
-
-        compose.onNodeWithText(InstrumentationRegistry.getInstrumentation().targetContext.getString(
-            R.string.persona_gallery_add_title,
-        )).assertIsDisplayed()
-        // Verify the real AndroidX BackHandler registration through its owning Activity.
-        // Injecting shell KEYCODE_BACK can target another focused emulator window in CI.
-        compose.waitForIdle()
-        compose.runOnUiThread {
-            compose.activity.onBackPressedDispatcher.onBackPressed()
+        fun back() {
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
         }
-        compose.waitForIdle()
-
-        assertEquals(1, backCount.get())
+        val context = compose.activity
+        val selected = context.getString(R.string.local_selected_count, 1)
+        compose.onNode(hasSetTextAction()).performTextInput("回退")
+        compose.onNodeWithText(title).performTouchInput { longClick() }
+        compose.onNodeWithText(context.getString(R.string.local_drawer_multi_select)).performClick()
+        compose.onNodeWithText(selected).assertExists()
+        back()
+        compose.onNodeWithText(selected).assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertExists()
+        back()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, hostReturns) }
+        back()
+        compose.runOnIdle { assertEquals(1, hostReturns) }
     }
-
-
 }

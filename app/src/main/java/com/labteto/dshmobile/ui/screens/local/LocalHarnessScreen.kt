@@ -80,10 +80,6 @@ import com.labteto.dshmobile.R
 import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
-import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.presentation.isUnboundChatPersona
 import com.labteto.dshmobile.local.feature.LocalFeatureCatalog
 import com.labteto.dshmobile.local.model.LocalHarnessStreamingState
 import com.labteto.dshmobile.local.model.LocalModelProfile
@@ -96,8 +92,6 @@ import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.ui.components.ConversationScrollShortcut
 import com.labteto.dshmobile.ui.components.ConversationScrollTarget
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.rememberConversationScrollHint
 import com.labteto.dshmobile.local.model.canQueryMiniMaxQuota
@@ -154,7 +148,6 @@ fun LocalHarnessScreen(
     val activeModelProfile by viewModel.activeModelProfile.collectAsStateWithLifecycle()
     val networkSearchEnabled by viewModel.networkSearchEnabled.collectAsStateWithLifecycle()
     val sendFeedback by viewModel.sendFeedbackState.collectAsStateWithLifecycle()
-    val gallery by viewModel.gallery.collectAsStateWithLifecycle()
     val transcriptHistory by viewModel.transcriptHistory.collectAsStateWithLifecycle()
     val pinnedSessionIds by viewModel.pinnedSessionIds.collectAsStateWithLifecycle()
     val sessionTitleOverrides by viewModel.sessionTitleOverrides.collectAsStateWithLifecycle()
@@ -229,10 +222,6 @@ fun LocalHarnessScreen(
     var settingsEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var memorySourceSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var memorySourceMessageId by rememberSaveable { mutableStateOf<String?>(null) }
-    var diarySourceSessionId by rememberSaveable { mutableStateOf("") }
-    var diarySourceMessageId by rememberSaveable { mutableStateOf("") }
-    var drawerGalleryTargetId by rememberSaveable { mutableStateOf<String?>(null) }
-    var drawerGalleryEntryVersion by rememberSaveable { mutableIntStateOf(0) }
     var taskMode by rememberSaveable { mutableStateOf<AutomationMode?>(null) }
     var searchedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskEntryRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -240,7 +229,6 @@ fun LocalHarnessScreen(
     var showNativeDocuments by rememberSaveable(shell.sessionId) { mutableStateOf(false) }
     var installedSkillDisplayNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var capabilityDestination by rememberSaveable { mutableStateOf(CapabilityDestination.OVERVIEW) }
-    var showNewPersona by rememberSaveable { mutableStateOf(false) }
     val featurePage = localFeatureCurrent(featureStack)
     LaunchedEffect(featurePage, shell.sessionId) {
         if (featurePage == LocalFeaturePage.HOME) {
@@ -260,15 +248,13 @@ fun LocalHarnessScreen(
     val requestedDocumentRoute by viewModel.documentRoute.collectAsStateWithLifecycle()
     LaunchedEffect(requestedDocumentRoute) {
         val route = requestedDocumentRoute ?: return@LaunchedEffect
-        val destination = when (route) {
-            "route.home" -> LocalFeaturePage.HOME
-            "route.persona_gallery" -> LocalFeaturePage.PERSONA_GALLERY
-            "route.diary" -> LocalFeaturePage.DIARY
-            "route.workspace" -> LocalFeaturePage.WORKSPACE
-            "route.tasks" -> LocalFeaturePage.TASKS
-            "route.tools" -> LocalFeaturePage.TOOLS
-            "route.settings" -> LocalFeaturePage.SETTINGS
-            else -> error("文档请求的页面不存在: $route")
+        val destination = LocalFeatureCatalog.resolveDocumentScene(route)
+        if (destination == null) {
+            viewModel.consumeDocumentRoute(route)
+            android.widget.Toast.makeText(
+                context, R.string.drawer_route_unavailable, android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return@LaunchedEffect
         }
         showNativeDocuments = false
         if (destination == LocalFeaturePage.SETTINGS) {
@@ -331,10 +317,6 @@ fun LocalHarnessScreen(
         ) { opened ->
             pendingSource = null
             if (!opened) {
-                if (diarySourceSessionId == request.sessionId) {
-                    diarySourceSessionId = ""
-                    diarySourceMessageId = ""
-                }
                 unavailableSource()
             } else if (request.sessionId == settledSessionId) {
                 // A second tap can return to the original session while a different restore was pending.
@@ -347,7 +329,6 @@ fun LocalHarnessScreen(
         sessionId: String,
         fromDrawer: Boolean = false,
         fromSource: Boolean = false,
-        sourceMessageId: String = "",
         draft: com.labteto.dshmobile.local.session.LocalPendingDraft? = null,
     ): Boolean {
         // A draft is not a historical summary. The lifecycle owner revalidates its ID on IO.
@@ -355,8 +336,6 @@ fun LocalHarnessScreen(
         // Offering a newer request can synchronously settle the old one.
         pendingSource = null
         if (shell.sessions.firstOrNull { it.id == sessionId }?.isArchivedRecord() == true) {
-            diarySourceSessionId = if (sourceMessageId.isNotBlank()) sessionId else ""
-            diarySourceMessageId = sourceMessageId
             archiveSessionId = sessionId
             scope.launch { closeDrawerPromptly() }
             return true
@@ -369,8 +348,6 @@ fun LocalHarnessScreen(
         if (accepted) {
             if (fromSource) pendingSource = request
             conversationOpenedFromDrawer = fromDrawer
-            diarySourceSessionId = if (sourceMessageId.isNotBlank()) sessionId else ""
-            diarySourceMessageId = sourceMessageId
         }
         if (accepted && fromDrawer) {
             // Do not delay the drawer animation on Session IO, model-history replay,
@@ -475,25 +452,6 @@ fun LocalHarnessScreen(
         turnUsage = viewModel::turnUsage,
         requestUsage = viewModel::requestUsage,
     )
-    val libraryActions = LocalLibraryFeatureUiActions(
-        personaPresets = viewModel.personaPresets,
-        diaryEntries = viewModel::diaryEntries,
-        correctDiaryEntry = viewModel::correctDiaryEntry,
-        deactivateDiaryEntry = viewModel::deactivateDiaryEntry,
-        reloadGallery = viewModel::reloadGallery,
-        galleryHistory = viewModel::galleryHistory,
-        editGalleryStoryDetails = viewModel::editGalleryStoryDetails,
-        renameGalleryStory = viewModel::renameGalleryStory,
-        inspectGalleryPersona = viewModel::inspectGalleryPersona,
-        applyGallerySuggestions = viewModel::applyGallerySuggestions,
-        deleteGalleryEntry = viewModel::deleteGalleryEntry,
-        deleteGalleryStory = viewModel::deleteGalleryStory,
-        exportGalleryPersona = viewModel::exportGalleryPersona,
-        importGalleryPersona = viewModel::importGalleryPersona,
-        installPersonaPreset = viewModel::installPersonaPreset,
-        setGalleryPortrait = viewModel::setGalleryPortrait,
-        removeGalleryPortrait = viewModel::removeGalleryPortrait,
-    )
     val workActions = LocalWorkFeatureUiActions(
         workState = viewModel.workState,
         agentAction = viewModel::controlAgent,
@@ -558,15 +516,6 @@ fun LocalHarnessScreen(
             activeModelProfile = activeModelProfile,
             sendFeedback = sendFeedback,
             transcriptHistory = transcriptHistory,
-            transcriptJumpTarget = diarySourceMessageId.takeIf { archiveSessionId == null && it.isNotBlank() }?.let { messageId ->
-                LocalTranscriptJumpTarget(diarySourceSessionId, messageId)
-            },
-            onTranscriptJumpConsumed = { target ->
-                if (diarySourceSessionId == target.sessionId && diarySourceMessageId == target.messageId) {
-                    diarySourceSessionId = ""
-                    diarySourceMessageId = ""
-                }
-            },
             pinnedSessionIds = pinnedSessionIds,
             sessionTitleOverrides = sessionTitleOverrides,
             actions = shellActions,
@@ -603,26 +552,6 @@ fun LocalHarnessScreen(
             composerHandoff = composerHandoff,
             skillDisplayNames = installedSkillDisplayNames,
             onConsumeComposerHandoff = { composerHandoff = emptyList() },
-        ),
-        localLibraryFeatureUiContribution(
-            gallery = gallery,
-            initialGalleryEntryId = drawerGalleryTargetId,
-            galleryEntryOpenVersion = drawerGalleryEntryVersion,
-            state = viewModel.workSurfaceState,
-            actions = libraryActions,
-            onOpenArchive = { id ->
-                shell.sessions.any { it.id == id && it.isArchivedRecord() } &&
-                    switchToSessionAndShowConversation(id)
-            },
-            onNewPersona = { showNewPersona = true },
-            onPopFeature = ::popFeature,
-            onSwitchSession = { sessionId, messageId ->
-                messageId.isNotBlank() && switchToSessionAndShowConversation(
-                    sessionId, sourceMessageId = messageId, fromSource = true,
-                )
-            },
-            onOpenFromDrawer = ::openFeatureFromDrawer,
-            onCloseDrawer = { scope.launch { closeDrawerPromptly() } },
         ),
         localWorkFeatureUiContribution(
             filesMode = filesMode,
@@ -677,16 +606,10 @@ fun LocalHarnessScreen(
         ),
     )
 
-    fun openDrawerEntry(entry: LocalFeatureDrawerEntry, galleryTargetId: String? = null) {
+    fun openDrawerEntry(entry: LocalFeatureDrawerEntry) {
         if (entry == LocalFeatureDrawerEntry.TASKS) {
             searchedTaskId = null
             taskEntryRequest++
-        }
-        if (entry == LocalFeatureDrawerEntry.PERSONA_GALLERY) {
-            // All ordinary gallery entries must clear a previous search's selected persona.
-            // Only the explicit search-result entry carries its own target.
-            drawerGalleryTargetId = galleryTargetId
-            drawerGalleryEntryVersion++
         }
         val action = localFeatureDrawerAction(entry, featureContributions)
             ?: error("Missing Feature drawer contribution: $entry")
@@ -794,9 +717,7 @@ fun LocalHarnessScreen(
             LocalSessionDrawer(
                 currentSessionId = shell.sessionId,
                 sessions = shell.sessions,
-                gallery = gallery,
                 drawerOpen = syWideViewport || drawerVisible,
-                onReloadGallery = viewModel::reloadGallery,
                 globalSearchOpenRequest = openGlobalSearchRequest,
                 pinnedSessionIds = pinnedSessionIds,
                 sessionTitleOverrides = sessionTitleOverrides,
@@ -838,13 +759,14 @@ fun LocalHarnessScreen(
                     filesMode = LocalFilesMode.WORKSPACE
                     requestedFilePath = path
                 },
-                onOpenPersonaGallery = {
-                    openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY)
+                currentPage = featurePage,
+                onHome = {
+                    pendingDrawer = null
+                    pendingSource = null
+                    resetFeatureNavigation()
+                    conversationOpenedFromDrawer = true
+                    scope.launch { closeDrawerPromptly() }
                 },
-                onOpenPersonaSearchResult = { galleryId ->
-                    openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY, galleryId)
-                },
-                onOpenDiary = { openDrawerEntry(LocalFeatureDrawerEntry.DIARY) },
                 onTasks = { openDrawerEntry(LocalFeatureDrawerEntry.TASKS) },
                 onTools = {
                     capabilityDestination = CapabilityDestination.OVERVIEW
@@ -980,11 +902,6 @@ fun LocalHarnessScreen(
                         color = syInk.tertiaryText,
                         style = SyType.small13,
                     )
-                    SyButton(
-                        text = stringResource(R.string.sy_v5_persona_data),
-                        onClick = { openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY) },
-                        variant = SyButtonVariant.Ghost,
-                    )
                 }
             }
         }
@@ -1019,24 +936,14 @@ fun LocalHarnessScreen(
     archiveSessionId?.let { id ->
         fun closeArchive() {
             if (archiveSessionId != id) return
-            if (diarySourceSessionId == id) {
-                diarySourceSessionId = ""
-                diarySourceMessageId = ""
-            }
             archiveSessionId = null
         }
         val record = shell.sessions.firstOrNull { it.id == id && it.isArchivedRecord() }
         if (record != null) {
-            val anchor = diarySourceMessageId.takeIf { diarySourceSessionId == id && it.isNotBlank() }
             ArchivedSessionSheet(
                 sessionId = id,
                 title = sessionTitleOverrides[id] ?: record.title,
-                sourceMessageId = anchor,
-                onBrowseArchive = {
-                    diarySourceSessionId = ""
-                    diarySourceMessageId = ""
-                },
-                read = { session, cursor, query -> viewModel.archivedPage(session, cursor, query, anchor) },
+                read = viewModel::archivedPage,
                 onDismiss = ::closeArchive,
                 onNewSession = {
                     if (viewModel.createSession(LocalConversationMode.INDEPENDENT)) {
@@ -1047,11 +954,6 @@ fun LocalHarnessScreen(
             )
         } else if (!shell.loading) {
             LaunchedEffect(id) {
-                if (diarySourceSessionId == id) {
-                    android.widget.Toast.makeText(
-                        context, R.string.chat_diary_source_unavailable, android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
                 closeArchive()
             }
         }
@@ -1066,18 +968,6 @@ fun LocalHarnessScreen(
                     newSessionOpenedFromDrawer = false
                 }
             },
-        )
-    }
-
-    if (showNewPersona) {
-        ChatPersonaDialog(
-            profile = remember { PersonaProfile(name = "") },
-            onSave = { profile -> viewModel.createGalleryPersona(profile).map { Unit } },
-            onAutoFill = viewModel::autoFillNewPersona,
-            onDismiss = {
-                showNewPersona = false
-            },
-            creatingNew = true,
         )
     }
 

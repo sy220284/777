@@ -17,7 +17,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso
-import com.labteto.dshmobile.local.chat.PersonaPresetCatalog
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.MainActivity
 import com.labteto.dshmobile.R
@@ -67,13 +66,19 @@ class MainPagesAuditTourTest {
     }
     private fun page(resource: Int, name: String, inspect: (() -> Unit)? = null) {
         openDrawer()
-        val entry = compose.onNodeWithText(text(resource))
-        if (resource != R.string.settings_title) entry.performScrollTo()
-        entry.performClick()
+        if (resource == R.string.settings_title || resource == R.string.tools_title) {
+            compose.onNodeWithText(text(R.string.drawer_management)).performScrollTo().performClick()
+            compose.onNodeWithTag("menu-item:" + text(resource)).performClick()
+        } else {
+            compose.onNodeWithText(text(resource)).performScrollTo().performClick()
+        }
         compose.waitUntil(10_000) { !drawerVisible() }
         captureUiAudit(compose, name)
         inspect?.invoke()
         back()
+        compose.waitUntil(10_000) { drawerVisible() }
+        back()
+        compose.waitUntil(10_000) { !drawerVisible() }
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
@@ -98,7 +103,14 @@ class MainPagesAuditTourTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         captureUiAudit(compose, "main-work")
-        openDrawer(); captureUiAudit(compose, "main-sidebar-work"); back()
+        openDrawer()
+        captureUiAudit(compose, "main-sidebar-work")
+        compose.onNodeWithText(text(R.string.drawer_workbench_home)).performScrollTo().performClick()
+        compose.waitUntil(10_000) { !drawerVisible() }
+        back()
+        compose.waitUntil(10_000) { drawerVisible() }
+        back()
+        compose.waitUntil(10_000) { !drawerVisible() }
         page(R.string.chatlist_workspace_files, "main-workspace")
         page(R.string.tasks_title, "main-tasks-work") {
             compose.onNodeWithContentDescription(text(R.string.tasks_new)).performClick()
@@ -161,24 +173,5 @@ class MainPagesAuditTourTest {
             back()
             back()
         }
-        page(R.string.persona_gallery_title, "main-personas") {
-            compose.onNodeWithText(text(R.string.persona_gallery_add)).performClick()
-            captureUiAudit(compose, "main-persona-presets")
-            compose.onAllNodesWithText(text(R.string.persona_gallery_preset_add))[0].performClick()
-            compose.waitUntil(30_000) {
-                compose.onAllNodesWithText(text(R.string.persona_gallery_preset_taken)).fetchSemanticsNodes().isNotEmpty()
-            }
-            back()
-            compose.onNodeWithText(PersonaPresetCatalog.presets.first().persona.name).performClick()
-            captureUiAudit(compose, "main-persona-detail")
-            // The profile is inside the explicit fourth (settings) persona section.
-            // Follow the real tab flow instead of assuming a retired top-level button.
-            compose.onNodeWithTag("personaDesignSection:3").performClick()
-            compose.onNodeWithText(text(R.string.persona_gallery_view_profile)).performScrollTo().performClick()
-            captureUiAudit(compose, "main-persona-profile")
-            back()
-            back()
-        }
-        page(R.string.chat_diary_title, "main-diary")
     }
 }

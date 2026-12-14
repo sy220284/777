@@ -201,6 +201,11 @@ class PageEvidenceTest(unittest.TestCase):
 
     # Only development builds use the new labels. Published snapshots are immutable.
     candidate = {
+        'sidebar': ['会话首页', '项目与文件', '任务与自动化', '管理'],
+        'management': ['能力与连接', '设置'],
+        'workspace': ['返回', '项目与文件', '刷新', '搜索文件名或路径', '任务文件', '交付成果'],
+        'tasks-work': ['返回', '任务与自动化', '创建定时任务', '新建自动化'],
+        'tools': ['返回', '能力与连接', '刷新能力状态', '发现'],
         'settings-root': ['返回', '设置', '搜索设置', 'API 模型配置'],
     }
 
@@ -237,13 +242,27 @@ class PageEvidenceTest(unittest.TestCase):
                 chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
 
     def test_route_anchors_distinguish_each_screen_from_the_drawer_and_all_others(self):
-        for screen in self.screens:
+        for screen in ('home', *self.candidate):
             with self.subTest(screen=screen):
                 self.assertEqual(self.audit.identify(self.frame(screen), self.package), screen)
         for bad in (self.frame('sidebar', extra=['返回', '新建自动化']),
-                    self.frame('workspace', extra=['定时任务', '设置']),
+                    self.frame('workspace', extra=['任务与自动化', '设置']),
                     self.frame('diary', extra=['打开侧栏', '对话操作', '新建会话'])):
             self.assertNotIn(self.audit.identify(bad, self.package), self.audit.PAGES)
+
+    def test_retired_entries_are_not_allowed_even_when_disabled_or_merged(self):
+        for route in ('sidebar', 'management'):
+            for field in ('content-desc', 'text'):
+                for label in ('人设图集', '人物日记', '人物手记', '人物图库'):
+                    tree = self.frame(route, extra=[''])
+                    tree[0][-1].set(field, '旧入口\n' + label)
+                    tree[0][-1].set('enabled', 'false')
+                    with self.assertRaisesRegex(RuntimeError, 'Retired library entry'):
+                        self.audit.identify(tree, self.package)
+                    tree[0][-1].set('visible-to-user', 'false')
+                    self.assertEqual(self.audit.identify(tree, self.package), route)
+        menu = self.frame('sidebar', extra=self.candidate['management'])
+        self.assertEqual(self.audit.identify(menu, self.package), 'management')
 
     def test_model_group_is_not_a_clickable_settings_destination(self):
         for key in ('visible-to-user', 'enabled'):
@@ -256,10 +275,10 @@ class PageEvidenceTest(unittest.TestCase):
                                              pages=self.audit.PUBLISHED_PAGES), 'settings-root')
 
     def test_archive_or_shared_label_and_hidden_action_cannot_identify_destination(self):
-        for screen in self.screens:
+        for screen in ('home', *self.candidate):
             tree = self.frame(screen)
             tree[0][-1].set('visible-to-user', 'false')
-            if screen in ('home', 'tasks-work', 'personas', 'diary'):
+            if screen in ('home', 'tasks-work', 'sidebar', 'management', 'settings-root', 'tools'):
                 self.assertNotEqual(self.audit.identify(tree, self.package), screen)
         loading = self.frame('tasks-work')
         loading[0][-1].set('enabled', 'false')
@@ -311,7 +330,7 @@ class PageEvidenceTest(unittest.TestCase):
     unified_commit = '12b17b29d7c38265a1d7b22bb71dc16e5e2220ed'
     unified_digest = 'd7d5d8b1fc40b1df0c1f990402d19d98a15d49d6804e056b4394c6f76e658b5c'
 
-    def unified_walk(self, out, package, *, version='0.12.0-777.425', lose_tools=False):
+    def unified_walk(self, out, package, *, version='0.12.0-777.425', lose_tools=False, fault=None):
         from contextlib import ExitStack
         from unittest.mock import patch
         from zipfile import ZipFile
@@ -326,11 +345,23 @@ class PageEvidenceTest(unittest.TestCase):
                     current = 'home'
                 elif current == 'home':
                     current = 'sidebar'
-                else:
+                elif release:
                     self.assertEqual(current, 'sidebar')
                     current = routes[(int(args[-1])-30)//50]
+                elif current == 'management':
+                    current = ('tools', 'settings-root')[(int(args[-1])-30)//50]
+                    if fault == 'wrong-menu-target':
+                        current = 'settings-root'
+                else:
+                    self.assertEqual(current, 'sidebar')
+                    current = ('home', 'workspace', 'tasks-work', 'management')[(int(args[-1])-30)//50]
             elif 'keyevent' in args:
-                current = 'sidebar' if release and current != 'sidebar' else 'home'
+                if current == 'management' and fault == 'stuck-management':
+                    pass
+                elif current == 'workspace' and fault == 'direct-home':
+                    current = 'home'
+                else:
+                    current = 'sidebar' if current != 'sidebar' else 'home'
             elif 'screencap' in args:
                 return self.png()
             elif 'force-stop' not in args:
@@ -365,10 +396,21 @@ class PageEvidenceTest(unittest.TestCase):
                                       baseline_commit=self.unified_commit)
             return self.audit.run(apk, package, out)
 
-    def test_full_synthetic_tour_requires_six_returns_and_publishes_once(self):
-        routes = {'workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary'}
-        for package, contract in zip(self.audit.PACKAGES, ('published-unified-v1', 'candidate-unified-v1')):
+    def test_workbench_requires_real_management_and_two_back_steps(self):
+        for fault in ('direct-home', 'stuck-management', 'wrong-menu-target'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaisesRegex(RuntimeError, 'No stable application route'):
+                    self.unified_walk(out, self.package, fault=fault)
+                self.assertFalse((out/'coverage.json').exists())
+                self.assertFalse(list(out.glob('*.png')))
+
+    def test_full_tours_preserve_six_published_destinations_but_four_workbench_pages(self):
+        for package, contract in zip(self.audit.PACKAGES, ('published-unified-v1', 'candidate-workbench-v3')):
             with self.subTest(package=package), tempfile.TemporaryDirectory() as tmp:
+                routes = {'workspace', 'tasks-work', 'settings-root', 'tools'}
+                if package == self.audit.PACKAGES[0]:
+                    routes.update({'personas', 'diary'})
                 out = Path(tmp)
                 actual = self.unified_walk(out, package)
                 self.assertEqual(actual, json.loads((out/'coverage.json').read_text()))
@@ -378,6 +420,14 @@ class PageEvidenceTest(unittest.TestCase):
                     expected.add('first-launch-0')
                     self.assertEqual(actual['baseline_tag'], self.unified_tag)
                     self.assertEqual(actual['runtime_manifests']['missing'], [])
+                else:
+                    expected.add('management')
+                    self.assertEqual(actual['routes']['management']['returned_to'], 'sidebar')
+                    self.assertEqual(actual['routes']['management']['home_entry'], 'home')
+                    for route in routes:
+                        source = 'management' if route in ('tools', 'settings-root') else 'sidebar'
+                        self.assertEqual(actual['routes'][route]['entered_via'], source)
+                        self.assertEqual(actual['routes'][route]['returned_via'], 'sidebar')
                 self.assertEqual(set(actual['captured']), expected)
                 for route in routes:
                     self.assertEqual(actual['routes'][route]['returned_to'], 'home')
@@ -659,7 +709,7 @@ class PageEvidenceTest(unittest.TestCase):
                     y = int(cmd[-1])
                     if state.screen == 'home':
                         state.screen = 'sidebar'
-                    elif y == 30:
+                    elif y == 80:
                         state.screen = 'workspace'
                     else:
                         state.title = {360: 'QA777A', 440: 'QA777B'}[y]

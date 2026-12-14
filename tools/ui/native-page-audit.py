@@ -31,7 +31,15 @@ PUBLISHED_PAGES = {
     'diary': ('chat_diary_title', 'chat_diary_title', 'chat_diary_subtitle'),
 }
 # Candidate destinations may evolve without extending a reviewed release.
-PAGES = PUBLISHED_PAGES.copy()
+PAGES = {
+    'workspace': (*PUBLISHED_PAGES['workspace'], 'local_workspace_tasks'),
+    'tasks-work': PUBLISHED_PAGES['tasks-work'],
+    'tools': PUBLISHED_PAGES['tools'],
+    'settings-root': PUBLISHED_PAGES['settings-root'],
+}
+WORKBENCH = ('drawer_workbench_home', 'chatlist_workspace_files', 'tasks_title', 'drawer_management')
+MANAGEMENT = ('tools_title', 'settings_title')
+RETIRED_ENTRIES = {'人物图集', '人物图库', '人设图集', '人物手记', '人物日记', '在人物图集中查看'}
 DRAWER = ('chatlist_workspace_files', 'tasks_title', 'settings_title')
 HOME = ('app_open_navigation', 'local_session_actions', 'local_team_mode_short')
 DESCRIPTIONS = {'app_open_navigation', 'local_session_actions', 'common_back', 'local_files_refresh',
@@ -115,7 +123,22 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
     if has('shenyan_onboarding_skip'):
         return 'intro' if not has('app_open_navigation') else None
     # A sheet still sliding out can show a page heading *and* adjacent drawer entries.
-    if sum(has(spec[0]) for spec in pages.values()) >= 2:
+    adjacent = sum(has(spec[0]) for spec in pages.values()) >= 2
+    if pages is PAGES:
+        # A focusable menu may be reported as a separate window or over the drawer.
+        if adjacent or has('drawer_management') or has('drawer_workbench_home'):
+            if has('common_back'):
+                return None
+            # A disabled entry is still a visible entry. Check merged labels too.
+            if any(line.strip() in RETIRED_ENTRIES for n in nodes for field in ('text', 'content-desc')
+                   for line in n.get(field, '').splitlines()):
+                raise RuntimeError('Retired library entry visible in candidate navigation')
+            if all(map(has, MANAGEMENT)):
+                return 'management'
+            if any(map(has, MANAGEMENT)):
+                return None
+            return 'sidebar' if all(map(has, WORKBENCH)) else None
+    elif adjacent:
         return 'sidebar' if all(map(has, DRAWER)) and not has('common_back') else None
     if has('app_open_navigation'):
         editor = any(n.get('class') == 'android.widget.EditText' and n.get('enabled') == 'true'
@@ -124,6 +147,8 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
     if not has('common_back'):
         return None
     matches = [page for page, spec in pages.items() if all(map(has, spec[1:]))]
+    if pages is PAGES and matches == ['tasks-work'] and not (has('tasks_empty_title') or has('tasks_filter_all')):
+        return None
     return matches[0] if len(matches) == 1 else None
 
 
@@ -318,6 +343,38 @@ class Tour:
                     **{route: route for route in self.pages}}
         if any(self.visited.get(name, {}).get('observed') != route for name, route in expected.items()):
             raise RuntimeError('Incomplete native tour')
+
+
+class WorkbenchTour(Tour):
+    # Compact phone: dismissing Management must leave the drawer, not exit the app.
+    def start(self):
+        home = super().start()
+        self.tap(home, 'app_open_navigation', 'home')
+        self.tap(self.wait('sidebar'), 'drawer_management', 'sidebar')
+        self.capture('management', 'management')
+        self.adb('shell', '-n', 'input', 'keyevent', '4')
+        drawer = self.wait('sidebar')
+        self.visited['management']['returned_to'] = 'sidebar'
+        self.tap(drawer, 'drawer_workbench_home', 'sidebar')
+        home = self.wait('home')
+        self.visited['management']['home_entry'] = 'home'
+        return home
+
+    def visit(self, home, route, entry):
+        self.tap(home, 'app_open_navigation', 'home')
+        drawer = self.wait('sidebar')
+        source = 'sidebar'
+        if entry in MANAGEMENT:
+            self.tap(drawer, 'drawer_management', 'sidebar')
+            source = 'management'
+            drawer = self.wait(source)
+        self.tap(drawer, entry, source)
+        self.capture(route, route)
+        self.adb('shell', '-n', 'input', 'keyevent', '4')
+        self.wait('sidebar')
+        home = self.back_home()
+        self.visited[route].update(entered_via=source, returned_via='sidebar', returned_to='home')
+        return home
 
 
 class PublishedReleaseTour(Tour):
@@ -542,8 +599,8 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
                 tour = OptimizedTour(package, Path(scratch), optimized_abi, serial, build_tree, aapt2)
                 receipt_info['contract'] = 'optimized-restart-v1'
             else:
-                tour = Tour(package, Path(scratch))
-                receipt_info['contract'] = 'candidate-unified-v1'
+                tour = WorkbenchTour(package, Path(scratch))
+                receipt_info['contract'] = 'candidate-workbench-v3'
             if optimized_abi is not None and not expected:
                 raise RuntimeError('Optimized acceptance requires a build SHA-256')
             if optimized_abi is None and (serial or build_tree):

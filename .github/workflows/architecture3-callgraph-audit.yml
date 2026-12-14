@@ -39,12 +39,11 @@ jobs:
           assert target in files[caller]["call_edges"], (
               "统一工具调度未实际连接直调解析器：模型工具可能无法进入真实执行链路"
           )
-          # Kotlin also permits invoking suspend helper functions as
-          # runSuspendResult { ... } with no parentheses.
-          gallery = "app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalPersonaGalleryUiController.kt"
-          helper = "app/src/main/java/com/labteto/dshmobile/ui/screens/local/LocalSuspendResult.kt"
-          assert helper in files[gallery]["call_edges"], (
-              "Kotlin 尾随 lambda 调用丢失：实际使用的协程取消安全封装被误判为无调用者"
+          # The live network policy is installed with a trailing Kotlin lambda (no parentheses).
+          module = "app/src/main/java/com/labteto/dshmobile/di/AppModule.kt"
+          helper = "app/src/main/java/com/labteto/dshmobile/di/ManagedNetworkPolicyInterceptors.kt"
+          assert helper in files[module]["call_edges"], (
+              "Kotlin 尾随 lambda 调用丢失：网络目的地校验被误判为无调用者"
           )
           print("KOTLIN_DIRECT_TOOL_DISPATCH_AND_LAMBDA_OK")
           PY
@@ -52,7 +51,7 @@ jobs:
         run: |
           python3 .github/scripts/check-local-architecture-boundaries.py
           python3 .github/scripts/check-local-performance-invariants.py
-      - name: 六大功能统一接口与工具发现契约检查
+      - name: 五大功能统一接口与工具发现契约检查
         run: python3 tools/audit/check-app-server-contract.py
       - name: 输出全仓证据摘要
         run: |
