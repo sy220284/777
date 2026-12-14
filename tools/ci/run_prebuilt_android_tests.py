@@ -112,6 +112,20 @@ JOURNEY_METHODS = {
         "changingRepositoryOrReopeningStartsTrackedOnlyAndNeverAutomaticallyReviews",
     ),
     # Parameterized JUnit reports each profile with its actual method suffix.
+    # Parameterized formats numeric scales as 1, 1.3 and 2 on both device APIs.
+    "com.labteto.dshmobile.ui.audit.SettingsPageAuditTest": tuple(
+        f"pageRendersWithItsBackActionAndKeepsNativeVisualEvidence[{page}-{profile}]"
+        for page in (
+            "ROOT", "SEARCH", "APPEARANCE", "MODELS", "MODEL_PERFORMANCE", "ACCOUNT",
+            "MODEL_USAGE", "MINIMAX_QUOTA", "PRICING", "USAGE", "USAGE_LOG", "USAGE_DETAIL",
+            "MEMORY", "MEMORY_SETTINGS", "MEMORY_MANAGEMENT", "PERMISSIONS", "NOTIFICATIONS",
+            "ADVANCED", "SESSION_STORAGE", "DIAGNOSTICS",
+        )
+        for profile in ("LIGHT-1-390dp", "SYSTEM-2-320dp", "MATTE_BLACK-1.3-320dp") + (
+            ("SYSTEM-1.3-320dp", "MATTE_BLACK-2-320dp")
+            if page in {"ROOT", "APPEARANCE", "PERMISSIONS", "NOTIFICATIONS"} else ()
+        )
+    ),
     "com.labteto.dshmobile.ui.audit.ContentPagesAuditTest": tuple(
         f"productionContentKeepsItsNativeReadingLayout[{page}-{profile}]"
         for page in ("task-content", "extension-content", "usage-content")

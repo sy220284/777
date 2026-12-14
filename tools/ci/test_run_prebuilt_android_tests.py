@@ -202,6 +202,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                          "UiPolishInteractionRegressionTest",
                          "LocalDrawerEntryVisibilityRegressionTest",
                          "MainPagesAuditTourTest",
+                         "SettingsPageAuditTest",
                          "LibraryNavigationInteractionTest",
                          "RetiredLibraryCompatibilityAndroidTest",
                          "GitHubRepositoryBrowserTest",
@@ -252,6 +253,38 @@ class SharedApkDeviceTests(unittest.TestCase):
         for missing in records:
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 tool.performance_samples({k: v for k, v in records.items() if k != missing}, "36")
+
+    def test_all_settings_profiles_require_distinct_named_results(self):
+        import re
+        name = "com.labteto.dshmobile.ui.audit.SettingsPageAuditTest"
+        src = SCRIPT.parents[2] / "app/src"
+        source = (src / "androidTest/java" / (name.replace(".", "/") + ".kt")).read_text()
+        method = "pageRendersWithItsBackActionAndKeepsNativeVisualEvidence"
+        self.assertIn("@Test fun " + method + "(", source)
+        self.assertIn('@Parameterized.Parameters(name = "{0}-{1}-{2}-{3}dp")', source)
+        screen = (src / "main/java/com/labteto/dshmobile/ui/screens/settings/SettingsScreen.kt").read_text()
+        enum = screen.split("enum class SettingsDestination {", 1)[1].split("}", 1)[0]
+        pages = re.findall(r"(?m)^\s*([A-Z_]+),", enum)
+        self.assertEqual(len(set(pages)), 20)
+        methods = [f"{method}[{page}-LIGHT-1-390dp]" for page in pages]
+        for page in pages:
+            if page in {"ROOT", "APPEARANCE", "PERMISSIONS", "NOTIFICATIONS"}:
+                for theme in ("SYSTEM", "MATTE_BLACK"):
+                    for scale in ("1.3", "2"):
+                        methods.append(f"{method}[{page}-{theme}-{scale}-320dp]")
+            else:
+                methods.extend((f"{method}[{page}-SYSTEM-2-320dp]",
+                                f"{method}[{page}-MATTE_BLACK-1.3-320dp]"))
+        self.assertEqual(len(set(methods)), 68)
+        self.assertEqual(sum("[USAGE" in m for m in methods), 9)
+        self.assertCountEqual(tool.JOURNEY_METHODS[name], methods)
+        raw = instrumentation([name] * len(methods), methods)
+        self.assertEqual(len(tool.parse_results(raw, [name])), 68)
+        with self.assertRaises(ValueError):
+            tool.parse_results(instrumentation([name]), [name])
+        for lost in methods:
+            with self.subTest(lost=lost), self.assertRaises(ValueError):
+                tool.parse_results(raw.replace(lost, "other"), [name])
 
     def test_all_content_profiles_require_distinct_named_results(self):
         name = "com.labteto.dshmobile.ui.audit.ContentPagesAuditTest"
