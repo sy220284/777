@@ -4,6 +4,7 @@ import com.labteto.dshmobile.harness.agent.AgentInputQueue
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.agent.QueuedAgentInputKind
 import com.labteto.dshmobile.local.agent.encodeLocalAgentInboxEvent
+import com.labteto.dshmobile.local.agent.foregroundRecoveryRunId
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.LocalModelState
 import com.labteto.dshmobile.local.model.forPersistedSessionModel
@@ -89,9 +90,7 @@ private fun LocalSessionEventLog.resumeTarget(
     val runId = when {
         input.kind == QueuedAgentInputKind.WORK_CONTINUATION ->
             input.continuation?.sourceRunId ?: throw LocalResumeRouteUnavailable()
-        input.kind == QueuedAgentInputKind.USER && input.id.startsWith("run-recovery:") ->
-            input.id.removePrefix("run-recovery:")
-        else -> return null
+        else -> input.foregroundRecoveryRunId ?: return null
     }
     if (runId.isBlank()) throw LocalResumeRouteUnavailable()
     val event = latestMatching(setOf(LOCAL_AGENT_RUN_CHECKPOINT_EVENT)) {
