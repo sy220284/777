@@ -1,6 +1,7 @@
 package com.shenyan.designsystem.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -52,7 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.LocalSyMotionTempo
 import com.shenyan.designsystem.foundation.LocalSyReduceMotion
+import com.shenyan.designsystem.foundation.syReadableInk
 import com.shenyan.designsystem.foundation.SyMetric
 import com.shenyan.designsystem.foundation.SyMotion
 import com.shenyan.designsystem.foundation.SyOption
@@ -105,16 +108,16 @@ fun SyTextField(
             focusedContainerColor = Color.Transparent,
             unfocusedContainerColor = Color.Transparent,
             disabledContainerColor = Color.Transparent,
-            cursorColor = p.primary,
-            focusedBorderColor = if (flat) Color.Transparent else p.primary,
+            cursorColor = p.linkInk,
+            focusedBorderColor = if (flat) Color.Transparent else p.controlInk,
             unfocusedBorderColor = if (flat) Color.Transparent else p.border,
             disabledBorderColor = p.border.copy(alpha = .45f),
             focusedLabelColor = p.text, unfocusedLabelColor = p.textTertiary,
             disabledLabelColor = p.textTertiary,
             focusedPlaceholderColor = p.textTertiary,
             unfocusedPlaceholderColor = p.textTertiary,
-            errorBorderColor = p.danger, errorLabelColor = p.dangerInk,
-            errorCursorColor = p.danger,
+            errorBorderColor = p.dangerInk, errorLabelColor = p.dangerInk,
+            errorCursorColor = p.dangerInk, errorSupportingTextColor = p.dangerInk,
         ),
     )
     }
@@ -144,8 +147,8 @@ fun SyCheckboxControl(
         checked = checked, onCheckedChange = onCheckedChange,
         modifier = modifier, enabled = enabled,
         colors = CheckboxDefaults.colors(
-            checkedColor = p.primary, uncheckedColor = p.textTertiary,
-            checkmarkColor = p.onPrimary,
+            checkedColor = p.controlInk, uncheckedColor = p.textTertiary,
+            checkmarkColor = syReadableInk(p.onPrimary, p.controlInk),
             disabledCheckedColor = p.primary.copy(alpha = .36f),
             disabledUncheckedColor = p.textTertiary.copy(alpha = .55f),
         ),
@@ -162,7 +165,7 @@ fun SyRadioControl(
         selected = selected, onClick = onClick,
         modifier = modifier, enabled = enabled,
         colors = RadioButtonDefaults.colors(
-            selectedColor = p.primary, unselectedColor = p.textTertiary,
+            selectedColor = p.controlInk, unselectedColor = p.textTertiary,
             disabledSelectedColor = p.primary.copy(alpha = .36f),
             disabledUnselectedColor = p.textTertiary.copy(alpha = .55f),
         ),
@@ -182,8 +185,8 @@ fun SySliderControl(
 ) {
     val p = LocalSyColors.current
     val controlColors = SliderDefaults.colors(
-        thumbColor = p.primary,
-        activeTrackColor = p.primary,
+        thumbColor = p.controlInk,
+        activeTrackColor = p.controlInk,
         inactiveTrackColor = p.textSecondary.copy(alpha = .20f),
         activeTickColor = Color.Transparent,
         inactiveTickColor = Color.Transparent,
@@ -228,7 +231,9 @@ fun SySegmentedControl(
     stretch: Boolean = false,
 ) {
     val p = LocalSyColors.current
-    val reduceMotion = LocalSyReduceMotion.current
+    val selectionMs = SyMotion.duration(
+        SyMotion.selectMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current,
+    )
     val shape = RoundedCornerShape(SyMetric.radiusControl)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -242,31 +247,39 @@ fun SySegmentedControl(
         tier = SyMaterialTier.L2_BAR,
         shape = shape,
     ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup().padding(2.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup().padding(SyMetric.gapXs)) {
         // Equal tracks are useful only when every complete label fits. Otherwise retain
         // the natural reading direction and let the single choice track scroll.
-        val equalTracks = stretch &&
-            ((widths.maxOrNull() ?: 0.dp) + 14.dp) * segments.size +
-                2.dp * (segments.size - 1).coerceAtLeast(0) <= maxWidth
-        val naturalWidths = widths.map { (it + 28.dp).coerceAtLeast(SyMetric.touch) }
+        val compactWidth = ((widths.maxOrNull() ?: 0.dp) + SyMetric.gapLg)
+            .coerceAtLeast(SyMetric.touch)
+        val equalTracks = stretch && compactWidth * segments.size +
+            SyMetric.gapXs * (segments.size - 1).coerceAtLeast(0) <= maxWidth
+        val naturalWidths = widths.map { (it + SyMetric.gapLg * 2).coerceAtLeast(SyMetric.touch) }
         val selectedIndex = segments.indexOfFirst { it.id == selectedId }
-        LaunchedEffect(selectedId, maxWidth, density.fontScale, equalTracks, naturalWidths) {
+        LaunchedEffect(selectedIndex, maxWidth, density, equalTracks, naturalWidths) {
             if (!equalTracks && selectedIndex >= 0) {
-                val left = naturalWidths.take(selectedIndex).fold(0.dp) { total, width -> total + width + 2.dp }
+                val left = naturalWidths.take(selectedIndex).fold(0.dp) { total, width -> total + width + SyMetric.gapXs }
                 val target = (left - (maxWidth - naturalWidths[selectedIndex]) / 2).coerceAtLeast(0.dp)
                 scroll.scrollTo(with(density) { target.roundToPx() })
             }
         }
         Row(
             modifier = Modifier.then(if (equalTracks) Modifier.fillMaxWidth() else Modifier.horizontalScroll(scroll)),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
         ) {
             segments.forEachIndexed { index, option ->
                 val selected = option.id == selectedId
                 val background by animateColorAsState(
                     if (selected) p.selected else Color.Transparent,
-                    animationSpec = tween(if (reduceMotion) 0 else SyMotion.selectMs),
+                    animationSpec = tween(selectionMs, easing = SyMotion.ease),
                     label = "sySegment",
+                )
+                // Keep the text stationary. The marker remains visible even when the
+                // user turns selection tint down to zero or disables animation.
+                val marker by animateDpAsState(
+                    if (selected) 18.dp else 0.dp,
+                    animationSpec = tween(selectionMs, easing = SyMotion.ease),
+                    label = "sySegmentMarker",
                 )
                 val itemModifier = if (equalTracks) Modifier.weight(1f) else Modifier.width(naturalWidths[index])
                 Column(
@@ -278,7 +291,7 @@ fun SySegmentedControl(
                             role = role,
                             onClick = { onSelect(option.id) },
                         )
-                        .padding(horizontal = if (equalTracks) 7.dp else 14.dp, vertical = 8.dp),
+                        .padding(horizontal = if (equalTracks) SyMetric.gapLg / 2 else SyMetric.gapLg, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -293,11 +306,9 @@ fun SySegmentedControl(
                         softWrap = false,
                         textAlign = TextAlign.Center,
                     )
-                    if (role == Role.Tab) {
-                        Spacer(Modifier.height(3.dp))
-                        Spacer(Modifier.width(if (selected) 18.dp else 0.dp).height(2.dp)
-                            .background(p.primary, shape))
-                    }
+                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.width(marker).height(SyMetric.gapXs)
+                        .background(if (enabled && option.enabled) p.controlInk else p.textTertiary, shape))
                 }
             }
         }

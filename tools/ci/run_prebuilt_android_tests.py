@@ -31,6 +31,13 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.shenyan.designsystem.components.MobileActionReadabilityTest": (
+        "descriptiveActionWrapsCompletelyAtLargeFontAndStillSubmitsOnce",
+        "boundedSheetsKeepSaveVisibleWhileTheBodyScrolls",
+        "switchLabelIsOneTargetAndDisabledControlsStayInactive",
+        "selectedSheetChoiceExposesItsStateAndKeepsItsValueVisible",
+        "overflowingTabsFollowExternalSelectionWithoutClippingTheLastChoice",
+    ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceFileReadRaceTest": (
         "typingDuringFirstConversationReadFiltersTheSingleCompletedSnapshot",
         "clearingOrBackingOutDuringSlowReadsKeepsOnlyTheCurrentFolder",

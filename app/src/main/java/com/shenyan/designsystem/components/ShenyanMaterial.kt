@@ -178,14 +178,16 @@ fun SyMaterialSurface(
     val resolved = if ((nested >= 3 || needsSolidFallback) && tier != SyMaterialTier.L5_SOLID) SyMaterialTier.L5_SOLID else tier
     val regionY = if (scene == null || scene.viewportSize.height == 0) .5f else
         (materialOrigin.y - scene.viewportOrigin.y + materialSize.height / 2f) / scene.viewportSize.height
-    val region = when { regionY < .30f -> 0; regionY < .74f -> 1; else -> 2 }
+    val region = syMaterialRegion(regionY)
     val materialFill = remember(c, resolved, scene, region) { syResolveMaterialFill(c, resolved, scene, regionY) }
     val defaultInteraction = remember { MutableInteractionSource() }
     val interaction = interactionSource ?: defaultInteraction
+    val reduced = LocalSyReduceMotion.current
     val pressed by interaction.collectIsPressedAsState()
+    val focused = if (onClick != null) interaction.collectIsFocusedAsState().value else false
     val press by animateFloatAsState(
-        if (pressed && enabled && onClick != null && !LocalSyReduceMotion.current) SyMotion.pressedScale else 1f,
-        tween(SyMotion.duration(SyMotion.pressMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current)), label = "materialPress",
+        if (pressed && enabled && onClick != null && !reduced) SyMotion.pressedScale else 1f,
+        tween(SyMotion.duration(SyMotion.pressMs, reduced, LocalSyMotionTempo.current)), label = "materialPress",
     )
     // Without a spatial backing, use the same palette over its canvas rather than letting
     // unrelated content show through. Nested cards inherit their parent's backing.
@@ -199,16 +201,30 @@ fun SyMaterialSurface(
     // One GPU lens for anchored chrome and overlays; list cards retain their
     // inexpensive rim unless they explicitly own a live underlay.
     val refract = optics.glass && syShouldRefract(resolved, nested, backdrop != null, interactive = onClick != null)
+    // The lens and optional tint modify alpha after resolving the base layer. On a
+    // sampled wallpaper protect their final colours too, without sampling live content.
+    val paintedFill = remember(fill, tint, refract, c, scene, region) {
+        val painted = when {
+            refract -> syLiquidTint(fill, tint)
+            tint.isSpecified -> tint.copy(alpha = tint.alpha.coerceAtMost(.22f)).compositeOver(fill)
+            else -> fill
+        }
+        if (painted != fill && scene != null && scene.regionColors.isNotEmpty())
+            scene.protectReadingFill(c, painted, region) else painted
+    }
+    val trackTouch = refract && !reduced && enabled
     var lensPoint by remember { mutableStateOf(Offset.Zero) }
     var lensDrag by remember { mutableStateOf(Offset.Zero) }
-    var lensDown by remember { mutableStateOf(false) }
+    var lensDown by remember(trackTouch) { mutableStateOf(false) }
     val lensPressure by animateFloatAsState(
-        if (refract && lensDown && !LocalSyReduceMotion.current) 1f else 0f,
+        if (trackTouch && lensDown) 1f else 0f,
         tween(SyMotion.duration(SyMotion.interactionColorMs,
-            LocalSyReduceMotion.current, LocalSyMotionTempo.current)),
+            reduced, LocalSyMotionTempo.current)),
         label = "liquidLensPressure",
     )
     val surfaceBorder = when {
+        // An optical rim is decorative; keyboard focus must remain visible over it.
+        focused && enabled -> BorderStroke(2.dp, c.linkInk)
         refract -> null
         optics.glass -> BorderStroke(1.dp, c.border.copy(alpha = c.border.alpha * .38f))
         else -> border ?: BorderStroke(1.dp, c.border)
@@ -232,7 +248,7 @@ fun SyMaterialSurface(
                 SyLiquidRefractionLayer(
                     modifier = Modifier.matchParentSize(),
                     shape = shape,
-                    fill = syLiquidTint(fill, tint),
+                    fill = paintedFill,
                     tier = resolved,
                     reflection = optics.reflection,
                     touchPoint = lensPoint,
@@ -241,17 +257,14 @@ fun SyMaterialSurface(
                     backdrop = sampled,
                 )
             } else {
-                Box(Modifier.matchParentSize().background(fill))
-            }
-            if (!refract && tint.isSpecified) {
-                Box(Modifier.matchParentSize().background(tint.copy(alpha = tint.alpha.coerceAtMost(.22f))))
+                Box(Modifier.matchParentSize().background(paintedFill))
             }
             CompositionLocalProvider(LocalSyGlassDepth provides (nested + 1)) {
                 content()
             }
         }
     }
-    val opticalPointer = if (refract) Modifier.pointerInput(Unit) {
+    val opticalPointer = if (trackTouch) Modifier.pointerInput(Unit) {
         awaitEachGesture {
             // Observe in the Final pass without consuming the page's scroll/drag events.
             val first = awaitFirstDown(requireUnconsumed = false)

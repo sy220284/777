@@ -2,16 +2,15 @@ package com.labteto.dshmobile.ui.shenyan
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
@@ -21,18 +20,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import com.shenyan.designsystem.components.SyFlatSurface
 import com.shenyan.designsystem.components.SyChatComposer
-import com.shenyan.designsystem.components.SyMaterialSurface
-import com.shenyan.designsystem.components.SyMaterialTier
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,11 +35,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.LocalSyReduceMotion
@@ -106,12 +104,15 @@ fun SyComposerField(
         textStyle = MaterialTheme.typography.bodyMedium.copy(
             color = if (enabled) p.text else p.textTertiary,
         ),
-        cursorBrush = SolidColor(p.primary),
+        cursorBrush = SolidColor(p.linkInk),
         decorationBox = { field ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
-                    Text(placeholder, style = MaterialTheme.typography.bodyMedium,
-                        color = p.textTertiary)
+                    Text(
+                        placeholder, style = MaterialTheme.typography.bodyMedium,
+                        color = p.textTertiary, maxLines = minOf(2, maxLines),
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 field()
             }
@@ -185,7 +186,7 @@ fun SyComposerAction(
     }
 }
 
-/** V5 hierarchy transition preserves each page's real saveable UI state. */
+/** Keep saveable page state and shared transitions while the navigation owner changes depth. */
 @Composable
 fun <T> SyHierarchyPage(
     page: T,
@@ -196,28 +197,42 @@ fun <T> SyHierarchyPage(
 ) {
     val holder = rememberSaveableStateHolder()
     val reduceMotion = LocalSyReduceMotion.current
-    val ms = SyMotion.duration(SyMotion.pushMs, reduceMotion, LocalSyMotionTempo.current)
-    val shortMs = SyMotion.duration(SyMotion.pagePeerMs, reduceMotion, LocalSyMotionTempo.current)
-    val enterMs = SyMotion.duration(SyMotion.pageEnterFadeMs, reduceMotion, LocalSyMotionTempo.current)
-    val exitMs = SyMotion.duration(SyMotion.pageExitFadeMs, reduceMotion, LocalSyMotionTempo.current)
+    val tempo = LocalSyMotionTempo.current
+    val peerOffset = with(LocalDensity.current) { SyMetric.navigationPeerOffset.roundToPx() }
+    val forward = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     AnimatedContent(
         targetState = page,
         modifier = modifier,
         contentKey = pageKey,
         transitionSpec = {
-            val direction = when {
-                depth(targetState) > depth(initialState) -> 1
-                depth(targetState) < depth(initialState) -> -1
-                else -> 0
+            if (reduceMotion) {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            } else {
+                val direction = depth(targetState).compareTo(depth(initialState))
+                val duration = SyMotion.duration(when {
+                    direction > 0 -> SyMotion.pushMs
+                    direction < 0 -> SyMotion.pagePopMs
+                    else -> SyMotion.pagePeerMs
+                }, reducedMotion = false, tempo = tempo)
+                // Returning reveals the parent from the opposite edge of the original push.
+                val enter = slideInHorizontally(tween(duration, easing = SyMotion.ease)) { width ->
+                    forward * when {
+                        direction > 0 -> width / 10
+                        direction < 0 -> -width / 20
+                        else -> peerOffset
+                    }
+                } + fadeIn(tween(SyMotion.duration(SyMotion.pageEnterFadeMs, false, tempo)))
+                val exit = slideOutHorizontally(tween(duration, easing = SyMotion.ease)) { width ->
+                    forward * when {
+                        direction > 0 -> -width / 20
+                        direction < 0 -> width / 10
+                        else -> -peerOffset
+                    }
+                } + fadeOut(tween(SyMotion.duration(SyMotion.pageExitFadeMs, false, tempo)))
+                (enter togetherWith exit).using(SizeTransform(clip = false) { _, _ ->
+                    tween(duration, easing = SyMotion.ease)
+                })
             }
-            // Use the same focus-and-fade entrance as Models across settings and features.
-            val enter = scaleIn(
-                initialScale = if (reduceMotion) 1f else .99f,
-                animationSpec = tween(ms),
-            ) + fadeIn(tween(enterMs))
-            (enter togetherWith
-                (slideOutHorizontally(tween(shortMs)) { -10 * direction } + fadeOut(tween(exitMs))))
-                .using(SizeTransform(clip = false))
         },
         label = "syHierarchyPage",
     ) { shown ->

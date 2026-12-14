@@ -183,6 +183,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                          "LocalSessionDraftPersistenceAndroidTest", "LocalAttachmentSelectionRegressionTest",
                          "LocalSessionDrawerRapidInteractionTest", "ArchivedSessionReaderAndroidTest",
                          "TaskEmptyStateLayoutTest",
+                         "MobileActionReadabilityTest",
                          "WorkspaceFileReadRaceTest",
                          "AutomationArchiveScreenTest", "LocalSessionBackupScopeAndroidTest"):
             self.assertIn(required, [name.split(".")[-1] for name in classes])
@@ -234,6 +235,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.local.BundledCliAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest",
             "com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest",
+            "com.shenyan.designsystem.components.MobileActionReadabilityTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceFileReadRaceTest",
             "com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest",
             "com.labteto.dshmobile.local.BundledRuntimeUpgradeCleanupTest",
