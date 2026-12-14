@@ -31,6 +31,15 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.WorkspacePreviewTargetUiTest": (
+        "locatedMovedFileReturnsToOriginalReceiptAndRejectsAnExpiredMappingBeforeSave",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.WorkArtifactTransferUiTest": (
+        "changedVersionAndFailedRefreshRequireAnotherReadBeforeANewSave",
+        "changedBytesDuringTheSaveCheckDoNotPublishOrReplayTheTap",
+        "inlineFailureKeepsTheFullFileOwnerButDisablesSaveAndShare",
+        "relocatedCardChecksAndSavesOnlyTheApprovedCurrentFile",
+    ),
     "com.labteto.dshmobile.ui.screens.tasks.TaskBoardInteractionTest": (
         "changeOfWaiterDismissesTheOldPromptAndRejectAndDismissAreDistinct",
         "pauseLeavesStopAvailableForTheSameDeliveryAndDoesNotDeleteThePlan",

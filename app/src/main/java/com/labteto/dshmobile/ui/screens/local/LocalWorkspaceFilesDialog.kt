@@ -161,6 +161,7 @@ internal fun LocalWorkspaceFilesDialog(
     entryRequest: Int = 0,
     onInitialFilePathConsumed: (String) -> Unit = {},
     initialFileOrigin: WorkspaceFileOrigin? = null,
+    relocatedReadPath: suspend (String, String) -> String? = { _, _ -> null },
 ) = LocalWorkspaceBrowserScope(mode, sessionId, workspacePath, entryRequest, onDismiss) {
     frame, openConversation, locate, leaveLevel ->
     val mode = frame.mode
@@ -176,6 +177,7 @@ internal fun LocalWorkspaceFilesDialog(
     var searchPageError by remember(mode, sessionId) { mutableStateOf<String?>(null) }
     var conversation by remember(mode, sessionId) { mutableStateOf(LocalConversationFiles()) }
     var preview by remember(mode, sessionId) { mutableStateOf<LocalWorkspaceFilePreview?>(null) }
+    var previewTarget by remember(mode, sessionId) { mutableStateOf<WorkspacePreviewTarget?>(null) }
     val previewPreviousOffsets = remember(mode, sessionId) { mutableStateListOf<Long>() }
     val targetPath = initialFilePath?.takeIf { path ->
         frame.isEntry && (initialFileOrigin == null || initialFileOrigin.matches(sessionId, path))
@@ -285,6 +287,31 @@ internal fun LocalWorkspaceFilesDialog(
         else shareError = limitText
     }
 
+    val changedFile = "文件已发生变化，请重新读取当前文件。"
+
+    fun previewUnavailable(reason: String) {
+        // Keep the selected path for Retry, but retire the old bytes and every transfer action.
+        preview = null
+        previewTarget = null
+        previewPreviousOffsets.clear()
+        error = reason
+    }
+
+    suspend fun ownsDelivery(epoch: Long?, paths: List<String>): Boolean {
+        if (epoch == null) return true // A user-selected list, not a historical preview.
+        val target = previewTarget ?: return false
+        if (previewEpoch != epoch || target.source != previewPath || target.path != paths.singleOrNull()) return false
+        try {
+            target.requireCurrent()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (previewEpoch == epoch && previewTarget === target) previewUnavailable(changedFile)
+            return false
+        }
+        return previewEpoch == epoch && previewTarget === target && preview?.file?.path == target.path
+    }
+
     fun share(paths: List<String>, expectedPreview: Long? = null) {
         if (sharing || paths.isEmpty()) return
         sharing = true
@@ -294,7 +321,7 @@ internal fun LocalWorkspaceFilesDialog(
                 val intent = withContext(Dispatchers.IO) {
                     createLocalWorkspaceShareIntent(context, workspacePath, paths)
                 }
-                if (expectedPreview != null && expectedPreview != previewEpoch) return@launch
+                if (!ownsDelivery(expectedPreview, paths)) return@launch
                 context.startActivity(Intent.createChooser(intent, chooserTitle))
                 selected.clear()
                 selecting = false
@@ -316,7 +343,7 @@ internal fun LocalWorkspaceFilesDialog(
         scope.launch {
             val exported = mutableListOf<String>()
             try {
-                if (expectedPreview != null && expectedPreview != previewEpoch) return@launch
+                if (!ownsDelivery(expectedPreview, paths)) return@launch
                 for (path in paths.distinct()) exported += saveToDownloads(path)
                 savedLocation = if (exported.size == 1) {
                     "已保存：${exported.single()}"
@@ -546,15 +573,6 @@ internal fun LocalWorkspaceFilesDialog(
     val readFilesFailed = stringResource(R.string.local_files_read_failed)
     val previewFailed = stringResource(R.string.local_files_preview_failed)
 
-    val changedFile = "文件已发生变化，请重新读取当前文件。"
-
-    fun previewUnavailable(reason: String) {
-        // Keep the selected path for Retry, but retire the old bytes and every transfer action.
-        preview = null
-        previewPreviousOffsets.clear()
-        error = reason
-    }
-
     fun openPreview(path: String) {
         directoryReadJob?.cancel()
         invalidatePreview()
@@ -562,15 +580,19 @@ internal fun LocalWorkspaceFilesDialog(
         val epoch = previewEpoch
         if (path != previewPath) previewOrigin = null
         previewPath = path
+        val source = previewOrigin
         preview = null
+        previewTarget = null
         previewLoading = true
         error = null
         // The initiating row leaves composition on open. Its coroutine must not own the read.
         previewJob = scope.launch {
             try {
-                val loaded = loadPreview(path)
+                val target = WorkspacePreviewTarget.bind(path, sessionId, source, relocatedReadPath)
+                if (previewEpoch != epoch) return@launch
+                val loaded = target.first(loadPreview)
                 if (previewEpoch == epoch) {
-                    require(loaded.file.path == path && loaded.offset == 0L) { changedFile }
+                    previewTarget = target
                     preview = loaded
                 }
             } catch (cancelled: CancellationException) {
@@ -588,13 +610,14 @@ internal fun LocalWorkspaceFilesDialog(
 
     fun transferPreview(download: Boolean) {
         val expected = preview ?: return
+        val target = previewTarget?.takeIf { it.source == previewPath } ?: return
         if (sharing || saving || !isShareableWorkspacePath(expected.file.path) ||
-            !workspaceCanTransferPreview(previewPath, expected, loading, previewLoading, error)) return
+            !workspaceCanTransferPreview(target.path, expected, loading, previewLoading, error)) return
         val epoch = previewEpoch
         previewLoading = true
         previewJob = scope.launch {
             try {
-                val same = workspacePreviewMatches(expected, loadPreviewPage)
+                val same = target.matches(expected, loadPreviewPage)
                 if (epoch != previewEpoch || preview !== expected) return@launch
                 if (!same) {
                     previewUnavailable(changedFile)
@@ -616,7 +639,7 @@ internal fun LocalWorkspaceFilesDialog(
     }
 
     suspend fun pagePreview(offset: Long, backward: Boolean) {
-        val path = previewPath ?: return
+        val target = previewTarget?.takeIf { it.source == previewPath } ?: return
         val previous = preview ?: return
         if (previewLoading || sharing || saving || error != null) return
         invalidatePreview()
@@ -625,7 +648,7 @@ internal fun LocalWorkspaceFilesDialog(
         previewLoading = true
         error = null
         try {
-            val loaded = loadPreviewPage(path, offset)
+            val loaded = target.page(offset, loadPreviewPage)
             if (previewEpoch == epoch) {
                 require(loaded.offset == offset && loaded.file.path == previous.file.path &&
                     loaded.file.bytes == previous.file.bytes &&
@@ -774,7 +797,7 @@ internal fun LocalWorkspaceFilesDialog(
     // A file change invalidates the preview immediately, even when opened from a conversation.
     val watchedPreview = previewPath
     val observedPaths = when {
-        watchedPreview != null -> listOf(watchedPreview)
+        watchedPreview != null -> listOfNotNull(watchedPreview, previewTarget?.path).distinct()
         mode != LocalFilesMode.WORKSPACE -> emptyList()
         request.query.isNotBlank() -> listOf(".") + workspace.take(64).map(LocalWorkspaceFile::path)
         section < 0 -> emptyList()
@@ -786,7 +809,8 @@ internal fun LocalWorkspaceFilesDialog(
             observeChanges(observedPaths).collectLatest { change ->
                 if (!readGate.owns(request)) return@collectLatest
                 if (watchedPreview != null) {
-                    if (watchedPreview == previewPath && workspaceChangeAffectsPreview(change.path, watchedPreview)) {
+                    if (watchedPreview == previewPath &&
+                        observedPaths.any { workspaceChangeAffectsPreview(change.path, it) }) {
                         invalidatePreview()
                         previewUnavailable(changedFile)
                     }
@@ -868,6 +892,7 @@ internal fun LocalWorkspaceFilesDialog(
             preview != null || previewPath != null -> {
                 preview = null
                 previewPath = null
+                previewTarget = null
                 previewOrigin = null
                 error = null
             }
@@ -1071,17 +1096,21 @@ internal fun LocalWorkspaceFilesDialog(
                         }
                     }
                 }
-                if (workspaceCanTransferPreview(previewPath, preview, loading, previewLoading, error) &&
-                    previewPath?.let(::isShareableWorkspacePath) == true) {
+                val currentTarget = previewTarget?.takeIf { it.source == previewPath }
+                if (workspaceCanTransferPreview(currentTarget?.path, preview, loading, previewLoading, error) &&
+                    currentTarget?.path?.let(::isShareableWorkspacePath) == true) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg),
                         horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm, Alignment.End),
                         verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
                     ) {
-                        val path = preview!!.file.path
+                        val path = currentTarget.path
+                        val epoch = previewEpoch
                         if ((mode == LocalFilesMode.CONVERSATION || query.isNotBlank()) && frame.locate(path) != frame) {
                             SyButton(
-                                text = "所在目录", onClick = { locate(path) },
+                                text = "所在目录", onClick = {
+                                    scope.launch { if (ownsDelivery(epoch, listOf(path))) locate(path) }
+                                },
                                 enabled = !sharing && !saving,
                                 size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
                             )
@@ -1166,7 +1195,7 @@ internal fun LocalWorkspaceFilesDialog(
                         preview = preview!!,
                         origin = previewOrigin?.takeIf { it.matches(sessionId, previewPath) },
                         versionAtCreation = workspacePreviewVersion(
-                            sessionId, preview!!.file.path, previewOrigin, conversation.versionsAtCreation,
+                            sessionId, previewPath ?: preview!!.file.path, previewOrigin, conversation.versionsAtCreation,
                         ),
                         loadingPage = previewLoading || saving || sharing,
                         hasPrevious = previewPreviousOffsets.isNotEmpty(),
@@ -2214,6 +2243,11 @@ private fun LocalFilePreviewBody(
                     color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
                     modifier = Modifier.testTag("workspace_preview_full_path"),
                 )
+            }
+            if (origin != null && origin.path != preview.file.path) {
+                Text("来源路径：" + origin.path, style = SyType.caption11.withReadingWeight(),
+                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                    modifier = Modifier.testTag("workspace_preview_source_path"))
             }
             workspaceVersionLabel(origin, versionAtCreation)?.let { description ->
                 SelectionContainer {

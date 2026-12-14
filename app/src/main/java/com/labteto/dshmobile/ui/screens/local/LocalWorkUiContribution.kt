@@ -59,6 +59,7 @@ internal fun localWorkFeatureUiContribution(
             loadConversation = actions.conversationFiles,
             loadPreview = actions.previewWorkspaceFile,
             loadPreviewPage = actions.previewWorkspaceFilePage,
+            relocatedReadPath = actions.relocatedReadPath,
             onDismiss = onPopFeature,
             initialFilePath = requestedFilePath,
             initialFileOrigin = requestedFileOrigin,
