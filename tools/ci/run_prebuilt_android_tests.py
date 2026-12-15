@@ -110,6 +110,7 @@ JOURNEY_METHODS = {
         "relocatedCardChecksAndSavesOnlyTheApprovedCurrentFile",
     ),
     "com.labteto.dshmobile.ui.screens.tasks.TaskBoardInteractionTest": (
+        "cadenceControlsStayReachableAndExclusiveAtLargeText",
         "runNowReviewsTheWholePromptAndOnlyAFreshConfirmationCanSubmitOnce",
         "changeOfWaiterDismissesTheOldPromptAndRejectAndDismissAreDistinct",
         "pauseLeavesStopAvailableForTheSameDeliveryAndDoesNotDeleteThePlan",

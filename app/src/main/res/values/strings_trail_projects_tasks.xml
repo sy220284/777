@@ -10,6 +10,9 @@
     <string name="trail_tasks_attention">等你处理</string>
     <string name="trail_tasks_manage">管理</string>
     <string name="trail_tasks_anchor_title">待办</string>
+    <string name="trail_tasks_form_goal">任务目标</string>
+    <string name="trail_tasks_form_saving">保存中…</string>
+    <string name="trail_tasks_form_back_date">返回选日期</string>
     <string name="trail_workspace_local">本机工作区</string>
     <string name="trail_workspace_files_group">项目文件</string>
     <string name="trail_workspace_choose_project">切换或登记项目</string>
