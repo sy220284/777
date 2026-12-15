@@ -73,6 +73,7 @@ CLASSES=[
  'com.labteto.dshmobile.local.session.SqliteRestoreCompatibilityAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.FirstLaunchOnboardingTest',
  'com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest',
  'com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest',
  'com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest',

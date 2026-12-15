@@ -78,6 +78,7 @@ class AutomationStore internal constructor(
             activeManualRunId = null,
             activeManualStartedAt = null,
             activeExecutionId = null,
+            activeRunProjectId = null,
             pendingApproval = null,
             pauseAfterRun = false,
         )

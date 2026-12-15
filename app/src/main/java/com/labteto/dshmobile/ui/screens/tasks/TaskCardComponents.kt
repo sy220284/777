@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,8 @@ internal fun TaskCard(
     onStopDelivery: () -> Unit = {},
     onPauseAfter: () -> Unit = {},
     source: String? = null,
+    runSource: String? = null,
+    receiptSource: (AutomationRunReceipt) -> String? = { null },
     approval: com.labteto.dshmobile.uicontract.UiTaskApproval? = null,
     checkingApproval: Boolean = false,
 ) {
@@ -93,13 +96,16 @@ internal fun TaskCard(
     if (task.isReadOnlyArchive) return // The read-only detail has no actions or session links.
     val occupied = task.occurrenceOwnsPlan
     val sensitive = task.pendingApproval != null || task.status == AutomationStatus.BLOCKED
-    val review = task.reviewKey
     var confirmDelete by remember(task.id, task.scheduleGeneration, occupied) { mutableStateOf(false) }
-    var actionsOpen by remember(task.id, task.scheduleGeneration, occupied) { mutableStateOf(false) }
+    var actionsOpen by remember(task, enabled) { mutableStateOf(false) }
+    var expandedPrompt by remember(task.id, task.prompt, sensitive) { mutableStateOf(false) }
+    // Each opening owns one decision. A detached button must not approve a later visit.
+    var confirmRun by remember(task, runSource, enabled) { mutableStateOf<Any?>(null) }
+    DisposableEffect(task, runSource, enabled) { onDispose { confirmRun = null } }
     val backgroundTaskLabel = stringResource(R.string.tasks_background_task)
     val scheduleLabel = taskScheduleLabel(task)
-    val title = if (sensitive) backgroundTaskLabel else task.prompt.lineSequence().firstOrNull()?.trim()?.take(56).orEmpty()
-        .ifBlank { backgroundTaskLabel }
+    val title = if (sensitive) backgroundTaskLabel else task.prompt.ifBlank { backgroundTaskLabel }
+    val expandable = !sensitive && (title.length > 56 || '\n' in title || '\r' in title)
     val timing = taskTiming(task)
 
     val cardContent: @Composable () -> Unit = {
@@ -112,8 +118,15 @@ internal fun TaskCard(
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = SyType.std14Strong.withReadingWeight(),
+                    maxLines = if (expandable && !expandedPrompt) 2 else Int.MAX_VALUE,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    style = if (expandedPrompt) SyType.std14.withReadingWeight() else SyType.std14Strong.withReadingWeight(),
                     color = colors.text,
+                )
+                if (expandable) SyButton(
+                    text = stringResource(if (expandedPrompt) R.string.journey_collapse_prompt else R.string.journey_full_prompt),
+                    onClick = { expandedPrompt = !expandedPrompt },
+                    variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
                 )
                 Text(
                     timing,
@@ -133,8 +146,8 @@ internal fun TaskCard(
                     onDismiss = { actionsOpen = false },
                     items = listOfNotNull(
                         SyMenuItem(stringResource(R.string.tasks_edit), FeatherIcons.Edit3, onClick = onEdit),
-                        if (review != null || task.status == AutomationStatus.BLOCKED) null else
-                            SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = onRunNow),
+                        if (!task.canRequestManualRun) null else
+                            SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = { confirmRun = Any() }),
                         if (task.status == AutomationStatus.SCHEDULED || task.status == AutomationStatus.PAUSED)
                             SyMenuItem(
                                 stringResource(if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume else R.string.tasks_pause),
@@ -213,6 +226,9 @@ internal fun TaskCard(
             )
             if (historyExpanded) {
                 for (receipt in task.runReceipts.asReversed()) {
+                    receiptSource(receipt)?.let { original ->
+                        Text(original, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                    }
                     Text(
                         stringResource(R.string.tasks_run_history_item, taskDateTime(receipt.finishedAt), receiptStatusLabel(receipt)),
                         style = SyType.caption11.withReadingWeight(),
@@ -245,6 +261,39 @@ internal fun TaskCard(
             onAction = { confirmDelete = true },
         ) { cardContent() }
     } else cardContent()
+
+    confirmRun?.let { request ->
+        if (enabled && task.canRequestManualRun) {
+            SyDialog(
+                title = stringResource(R.string.tasks_try_now),
+                onDismiss = { if (confirmRun === request) confirmRun = null },
+            ) {
+                Text(stringResource(R.string.journey_run_effects),
+                    style = SyType.std14Strong.withReadingWeight(), color = colors.text)
+                Text(runSource?.let { stringResource(R.string.journey_run_target, it) }
+                    ?: stringResource(R.string.journey_dedicated_session),
+                    style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                Text(scheduleLabel + " · " + timing,
+                    style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                Text(task.prompt, style = SyType.std14.withReadingWeight(), color = colors.text)
+                SyButton(
+                    text = stringResource(R.string.journey_run_confirm),
+                    onClick = {
+                        if (confirmRun === request) {
+                            confirmRun = null
+                            onRunNow()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SyButton(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = { if (confirmRun === request) confirmRun = null },
+                    variant = SyButtonVariant.Ghost, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
 
     if (confirmDelete) {
         SyDialog(

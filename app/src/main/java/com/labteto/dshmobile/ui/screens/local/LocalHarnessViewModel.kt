@@ -114,16 +114,16 @@ class LocalHarnessViewModel @Inject constructor(
     internal val projectActions = LocalWorkProjectsUiActions(
         snapshots = workProjectUi.snapshots,
         create = { name, root -> workProjectUi.create(name, root); Unit },
-        importExisting = { name, root, sessionId -> workProjectUi.importExisting(name, root, sessionId); Unit },
+        importExisting = { name, root -> workProjectUi.importExisting(name, root); Unit },
         rename = workProjectUi::rename,
         update = workProjectUi::update,
         changeRoot = workProjectUi::changeRoot,
         moveDirectory = workProjectUi::moveDirectory,
         move = workProjectUi::move,
         delete = workProjectUi::delete,
-        assignCurrentSession = { sessionId, projectId ->
+        assignCurrentSession = { sessionId, projectId, revision ->
             if (state.value.usageMode != LocalUsageMode.WORK || state.value.sessionId != sessionId) false
-            else workProjectUi.assign(setOf(sessionId), projectId)
+            else workProjectUi.assign(setOf(sessionId), projectId, revision)
         },
     )
     internal suspend fun archivedPage(

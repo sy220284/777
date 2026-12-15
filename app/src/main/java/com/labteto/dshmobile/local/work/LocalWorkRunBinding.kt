@@ -48,6 +48,8 @@ internal class LocalWorkRunBinding(
     private val sessionBase: LocalHarnessSession,
     val runHandle: LocalAgentRunHandle,
     val eventLog: LocalSessionEventLog,
+    // Frozen display association. Never replace the execution context's actual project scope.
+    private val runProject: String? = initialState.projectId,
 ) {
     init {
         require(initialState.sessionId == sessionId) { "Work run 状态与会话编号不一致" }
@@ -66,8 +68,6 @@ internal class LocalWorkRunBinding(
 
     val state = MutableStateFlow(initialState)
 
-    // Assignment can change after a turn was sent. Never label old work with the current project.
-    private val runProject = initialState.projectId
     private val activation = runHandle.activationId
     val taskUpdates = combine(state, action, ::taskSnapshot).distinctUntilChanged()
 

@@ -38,6 +38,58 @@ import org.junit.Test
 class LocalSessionEntryRegressionTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun quickStartAppendsToRestoredDraftAndUndoLeavesTheAttachmentInPlace() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "suggestion-" + java.util.UUID.randomUUID()
+        val store = ctx.getSharedPreferences(name, android.content.Context.MODE_PRIVATE)
+        val original = "原稿\n  保留排版"
+        val pdf = com.labteto.dshmobile.local.attachment.LocalImportedAttachment(
+            "report.pdf", "inputs/report.pdf", "application/pdf", 50, pdfPages = listOf(2),
+        )
+        try {
+            LocalSessionDraftCache().apply { attach(store); putLocalDraft("a", original) }
+            LocalSessionAttachmentDraftCache().apply {
+                attach(store)
+                for (id in listOf("a", "b")) {
+                    forSession(id).add(pdf)
+                    persistSession(id)
+                }
+            }
+            val drafts = LocalSessionDraftCache()
+            val session = mutableStateOf("a")
+            compose.setContent {
+                DshTheme {
+                    EmptyLocalHarness(drafts, store, session.value, rememberConversationActionOwner(session.value))
+                }
+            }
+            fun choose() {
+                compose.onNodeWithText(ctx.getString(R.string.local_suggestions_title)).performClick()
+                compose.onNodeWithText(ctx.getString(R.string.local_suggestion_research)).performClick()
+            }
+            fun checkDisk(id: String, expected: String) = compose.runOnIdle {
+                assertEquals(expected, LocalSessionDraftCache().apply { attach(store) }[id])
+                assertEquals(listOf(pdf), LocalSessionAttachmentDraftCache().apply { attach(store) }.forSession(id).toList())
+            }
+            val prompt = ctx.getString(R.string.local_prompt_research)
+            choose()
+            checkDisk("a", original + "\n\n" + prompt)
+            compose.onNodeWithText("撤销带入").assertIsDisplayed()
+            captureUiAudit(
+                compose, "journey-quick-start-undo", visibleTarget = compose.onNodeWithText("撤销带入"),
+            )
+            compose.onNodeWithText("撤销带入").performClick()
+            checkDisk("a", original)
+            compose.runOnIdle { session.value = "b" }
+            choose()
+            checkDisk("b", prompt)
+            compose.runOnIdle { session.value = "a" }
+            compose.onNodeWithText("撤销带入").assertDoesNotExist()
+            checkDisk("a", original)
+        } finally {
+            ctx.deleteSharedPreferences(name)
+        }
+    }
+
     @Test fun archivedGroupDisplaysOldSpeakersButCannotSendOrResume() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         var created = 0

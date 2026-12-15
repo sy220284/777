@@ -59,6 +59,8 @@ internal class LocalWorkAutomationExecutionCoordinator @javax.inject.Inject cons
     private val approvalLedger: WorkAutomationApprovalResumeLedger,
 ) : LocalWorkAutomationExecutionPort {
     private val sessionCoordinator get() = sessionStorage.coordinator
+    override fun projectForReceipt(sessionId: String): String? = work.projectForReceipt(sessionId)
+
     override suspend fun prepareSession(
         text: String,
         preferredSessionId: String?,

@@ -964,7 +964,7 @@
     <string name="tasks_create">创建</string>
     <string name="tasks_edit">编辑</string>
     <string name="tasks_save">保存</string>
-    <string name="tasks_try_now">立即试一次</string>
+    <string name="tasks_try_now">立即运行一次</string>
     <string name="tasks_create_invalid">请填写有效任务和时间；自定义间隔至少 15 分钟。</string>
     <string name="tools_external_services_hint">需要时再连接 HTTP 工具服务</string>
     <string name="tools_github_connector">GitHub 连接器</string>

@@ -33,6 +33,8 @@ class LocalAutomationRuntime @Inject internal constructor(
         }
     }
 
+    internal fun projectForReceipt(sessionId: String): String? = workExecution.projectForReceipt(sessionId)
+
     internal suspend fun prepareWorkSession(text: String, preferredSessionId: String? = null, recoverInterrupted: Boolean = false): String =
         workExecution.prepareSession(text, preferredSessionId, recoverInterrupted)
     internal suspend fun runWork(

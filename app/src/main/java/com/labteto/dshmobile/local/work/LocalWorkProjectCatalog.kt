@@ -447,10 +447,11 @@ internal class LocalWorkProjectCatalog(
     }
 
     /** Atomic session reassignment across projects, consistent with the existing Session owner. */
-    fun assign(sessionIds: Set<String>, projectId: String?): Boolean = synchronized(lock) {
+    fun assign(sessionIds: Set<String>, projectId: String?, expectedRevision: Long? = null): Boolean = synchronized(lock) {
         require(sessionIds.isNotEmpty() && sessionIds.size <= MAX_MEMBERS) { "关联会话数量无效" }
         sessionIds.forEach(::validateSession)
         val old = mutable.value
+        if (expectedRevision != null && old.revision != expectedRevision) return@synchronized false
         require(projectId == null || old.projects.any { it.id == projectId }) { "目标项目不存在" }
         val updated = old.sessionProjects.toMutableMap()
         sessionIds.forEach { id ->
@@ -581,8 +582,7 @@ class LocalWorkProjectStore @Inject internal constructor(
     val snapshots = catalog.snapshots
     fun create(name: String, root: String) =
         if (root.isBlank()) catalog.createWithNewFolder(name) else catalog.create(name, root)
-    fun importExisting(name: String, root: String, sessionId: String?) =
-        catalog.importExisting(name, root, initialSessionId = sessionId)
+    fun importExisting(name: String, root: String) = catalog.importExisting(name, root)
     fun rename(id: String, name: String) = catalog.rename(id, name)
     fun update(id: String, name: String, root: String) = catalog.update(id, name, root)
     fun changeRoot(id: String, root: String) = catalog.changeRoot(id, root)
@@ -594,6 +594,6 @@ class LocalWorkProjectStore @Inject internal constructor(
         catalog.relocatedReadPath(sessionId, historicalPath)
     fun move(id: String, newIndex: Int) = catalog.move(id, newIndex)
     fun delete(id: String) = catalog.delete(id)
-    fun assign(ids: Set<String>, id: String?) = catalog.assign(ids, id)
+    fun assign(ids: Set<String>, id: String?, revision: Long) = catalog.assign(ids, id, revision)
     fun forgetDeletedSessions(ids: Set<String>) = catalog.forgetDeletedSessions(ids)
 }

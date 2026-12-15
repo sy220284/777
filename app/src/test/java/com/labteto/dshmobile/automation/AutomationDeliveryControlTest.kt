@@ -18,6 +18,35 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class AutomationDeliveryControlTest {
+    @Test fun legacyTasksHaveNoInventedProjectAndTheStartedSourceSurvivesRecoveryStopAndReview() {
+        val legacy = Json.decodeFromString(
+            AutomationTask.serializer(),
+            """{"id":"old","prompt":"original","createdAt":1,"nextRunAt":2,"workSessionId":"original"}""",
+        )
+        assertNull(legacy.activeRunProjectId)
+        val store = open()
+        val first = running(store)
+        val captured = requireNotNull(store.update(first.id) { it.bindReceiptSource("original", false) { "a" } })
+        val recovered = requireNotNull(open().get(first.id))
+        assertEquals("a", recovered.activeRunProjectId)
+        assertEquals("a", recovered.bindReceiptSource("original", true) { error("must not reread assignment") }.activeRunProjectId)
+        assertNull(recovered.bindReceiptSource("different", true) { error("wrong session") }.activeRunProjectId)
+        assertNull(recovered.projectForReceipt("different"))
+        assertNull(legacy.bindReceiptSource("original", true) { error("legacy must remain unknown") }.activeRunProjectId)
+        val stopped = requireNotNull(store.stopDelivery(requireNotNull(captured.delivery), 401L))
+        assertEquals("a", stopped.runReceipts.single().projectId)
+        assertNull(stopped.activeRunProjectId)
+        val again = requireNotNull(store.update(first.id) {
+            it.copy(status = AutomationStatus.RUNNING, lastRunAt = 500, activeExecutionId = "new")
+                .bindReceiptSource("original", false) { "b" }
+        })
+        val review = blocked(store, again)
+        val rejected = requireNotNull(open().rejectReview(requireNotNull(review.reviewKey), 601L))
+        assertEquals(listOf("a", "b"), rejected.runReceipts.map { it.projectId })
+        assertNull(rejected.activeRunProjectId)
+        assertNull(again.failedRunSnapshot(false, "original", null, AutomationStatus.FAILED, 602).activeRunProjectId)
+    }
+
     @get:Rule val temp = TemporaryFolder()
     private fun open() = AutomationStore(File(temp.root, "automation.json"), Json { encodeDefaults = true })
 

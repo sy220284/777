@@ -96,7 +96,7 @@ internal fun TaskBoardContent(
                         when (row) {
                             is TaskBoardRow.Plan -> TaskSummaryRow(
                                 task = row.task,
-                                source = sources.record(row.task.boardSourceSession),
+                                source = sources.forTask(row.task),
                                 onClick = { onOpenPlan(row.task) },
                             )
                             is TaskBoardRow.Live -> {
@@ -117,7 +117,7 @@ internal fun TaskBoardContent(
                                 if (!session.isNullOrBlank()) TaskLinkedRow(
                                     stringResource(R.string.tasks_run_history_item, taskDateTime(receipt.finishedAt),
                                         taskStatusLabel(receipt.status)),
-                                    sources.record(session), stringResource(R.string.tasks_open_result),
+                                    sources.receipt(receipt), stringResource(R.string.tasks_open_result),
                                 ) { onOpenSession(session) }
                             }
                         }

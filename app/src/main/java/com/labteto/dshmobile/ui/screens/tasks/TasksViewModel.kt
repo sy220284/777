@@ -174,8 +174,11 @@ class TasksViewModel @Inject constructor(
     fun resume(task: AutomationTask) = manage(task.id, TaskManagementAction.RESUME) {
         AutomationUiCommand.Resume(task.id, task.scheduleGeneration)
     }
-    fun runNow(task: AutomationTask) = manage(task.id, TaskManagementAction.RUN_NOW) {
-        AutomationUiCommand.RunNow(task.id, task.scheduleGeneration)
+    fun runNow(task: AutomationTask) {
+        if (!task.canRequestManualRun || mutableState.value.tasks.none { it == task }) return
+        manage(task.id, TaskManagementAction.RUN_NOW) {
+            AutomationUiCommand.RunNow(task.id, task.scheduleGeneration)
+        }
     }
     fun pauseAfter(task: AutomationTask) {
         val delivery = task.delivery?.takeIf { task.canPauseAfterRun } ?: return

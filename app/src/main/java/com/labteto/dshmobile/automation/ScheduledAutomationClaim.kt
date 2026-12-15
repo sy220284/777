@@ -37,6 +37,7 @@ internal fun AutomationStore.claimScheduledRun(
         val task = current.copy(
             status = AutomationStatus.RUNNING,
             activeExecutionId = if (recovering) current.activeExecutionId else UUID.randomUUID().toString(),
+            activeRunProjectId = if (recovering) current.activeRunProjectId else null,
             lastRunAt = if (recovering) current.lastRunAt ?: now else now,
             lastResult = null,
             lastError = null,

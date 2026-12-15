@@ -33,7 +33,7 @@ class LocalWorkProjectsSheetUiTest {
         val actions = LocalWorkProjectsUiActions(
             snapshots = snapshots,
             create = { _, _ -> },
-            importExisting = { _, _, _ -> },
+            importExisting = { _, _ -> },
             rename = { _, _ -> false },
             update = { _, _, _ -> false },
             changeRoot = { _, _ -> false },
@@ -46,7 +46,7 @@ class LocalWorkProjectsSheetUiTest {
             },
             move = { _, _ -> false },
             delete = { false },
-            assignCurrentSession = { _, _ -> false },
+            assignCurrentSession = { _, _, _ -> false },
         )
         compose.setContent {
             DshTheme {
@@ -84,14 +84,14 @@ class LocalWorkProjectsSheetUiTest {
                     revision = 1,
                 )
             },
-            importExisting = { _, _, _ -> },
+            importExisting = { _, _ -> },
             rename = { _, _ -> false },
             update = { _, _, _ -> false },
             changeRoot = { _, _ -> false },
             moveDirectory = { _, _, _ -> false },
             move = { _, _ -> false },
             delete = { false },
-            assignCurrentSession = { _, _ -> false },
+            assignCurrentSession = { _, _, _ -> false },
         )
         compose.setContent {
             DshTheme {

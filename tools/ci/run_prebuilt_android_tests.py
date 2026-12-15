@@ -31,6 +31,13 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest": (
+        "movingDirectoryIsSeparateFromChangingProjectAssociationAndNeedsConfirmation",
+        "newProjectNeedsOnlyNameAndUsesAutomaticWorkspaceDirectory",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.WorkspaceBrowseLayoutTest": (
+        "secondaryOperationsDoNotPushFoldersBelowTheFirstHalfOfThePhone",
+    ),
     "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest": (
         "searchTabShowsOnlyRecordedRequestsAndCostsWithoutInventingTokens",
         "historyIsOneListWithDistinctSourceDestinationsAndNoModePicker",
@@ -54,6 +61,7 @@ JOURNEY_METHODS = {
         "relocatedCardChecksAndSavesOnlyTheApprovedCurrentFile",
     ),
     "com.labteto.dshmobile.ui.screens.tasks.TaskBoardInteractionTest": (
+        "runNowReviewsTheWholePromptAndOnlyAFreshConfirmationCanSubmitOnce",
         "changeOfWaiterDismissesTheOldPromptAndRejectAndDismissAreDistinct",
         "pauseLeavesStopAvailableForTheSameDeliveryAndDoesNotDeleteThePlan",
     ),
@@ -92,6 +100,7 @@ JOURNEY_METHODS = {
         "historicalReplyKeepsImageCreationInOverflowUsingOnlyTheVisibleAnswer",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceProjectActionsUiTest": (
+        "registeringFolderDoesNotRebindAndAChangeFromAToBRequiresFreshConfirmation",
         "narrowProjectActionsWrapWithoutClippingOrCoveringEachOther",
         "unlinkOnlyChangesAssociationAndRemovingTheRegistrationStillRequiresConfirmation",
     ),
@@ -115,6 +124,7 @@ JOURNEY_METHODS = {
         "similarPathFromAnotherConversationCannotOpenAPreview",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest": (
+        "quickStartAppendsToRestoredDraftAndUndoLeavesTheAttachmentInPlace",
         "archivedGroupDisplaysOldSpeakersButCannotSendOrResume",
         "renamePinAndDeleteConfirmationRemainUsable",
         "sessionSampleMenuOpensTheRealFeatureAction",

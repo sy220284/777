@@ -135,6 +135,7 @@ class HarnessAutomationWorker(
                 },
             ) { it.copy(
                 activeManualStartedAt = started, activeExecutionId = executionId,
+                activeRunProjectId = if (approvalResume) it.activeRunProjectId else null,
                 lastResult = null, lastError = if (approvalResume) it.lastError else null,
             ) } ?: return Result.success()
         }
@@ -181,12 +182,17 @@ class HarnessAutomationWorker(
                 preferredSessionId = task.workSessionId,
                 recoverInterrupted = recovering || approvalResume,
             )
+            // Resolve the optional display association before taking the store monitor. A change
+            // to notification or pause settings during lookup still belongs to the current row.
+            val source = task.bindReceiptSource(workSessionId, recovering || approvalResume, runtime::projectForReceipt)
             task = store.updateIf(
                 id,
                 predicate = {
                     ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId, executionId)
                 },
-            ) { current -> current.copy(workSessionId = workSessionId) } ?: return Result.success()
+            ) { current -> current.copy(
+                workSessionId = workSessionId, activeRunProjectId = source.activeRunProjectId,
+            ) } ?: return Result.success()
             currentCoroutineContext().ensureActive()
             val run = runtime.runWork(
                 trigger = trigger,

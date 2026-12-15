@@ -331,7 +331,9 @@ private fun WorkTasksScreen(
                             }
                             TaskCard(
                                 task = selectedTask,
-                                source = sources.record(selectedTask.boardSourceSession),
+                                source = sources.forTask(selectedTask),
+                                runSource = sources.record(selectedTask.workSessionId),
+                                receiptSource = sources::receipt,
                                 approval = summary,
                                 checkingApproval = checking,
                                 enabled = !state.busy(selectedTask.id),

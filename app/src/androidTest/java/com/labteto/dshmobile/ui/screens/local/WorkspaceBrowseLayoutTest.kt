@@ -28,10 +28,10 @@ class WorkspaceBrowseLayoutTest {
     @Test fun secondaryOperationsDoNotPushFoldersBelowTheFirstHalfOfThePhone() {
         val actions = LocalWorkProjectsUiActions(
             snapshots = MutableStateFlow(LocalWorkProjectSnapshot()),
-            create = { _, _ -> }, importExisting = { _, _, _ -> },
+            create = { _, _ -> }, importExisting = { _, _ -> },
             rename = { _, _ -> true }, update = { _, _, _ -> true },
             changeRoot = { _, _ -> true }, moveDirectory = { _, _, _ -> true },
-            move = { _, _ -> true }, delete = { true }, assignCurrentSession = { _, _ -> true },
+            move = { _, _ -> true }, delete = { true }, assignCurrentSession = { _, _, _ -> true },
         )
         compose.setContent {
             DshTheme {

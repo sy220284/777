@@ -13,8 +13,7 @@ class LocalWorkProjectsUiFacade @Inject internal constructor(
 ) {
     val snapshots = store.snapshots
     fun create(name: String, root: String) = store.create(name, root)
-    fun importExisting(name: String, root: String, sessionId: String?) =
-        store.importExisting(name, root, sessionId)
+    fun importExisting(name: String, root: String) = store.importExisting(name, root)
     fun rename(id: String, name: String) = store.rename(id, name)
     fun update(id: String, name: String, root: String) = store.update(id, name, root)
     fun changeRoot(id: String, root: String) = store.changeRoot(id, root)
@@ -31,6 +30,6 @@ class LocalWorkProjectsUiFacade @Inject internal constructor(
     }
     fun move(id: String, index: Int) = store.move(id, index)
     fun delete(id: String) = store.delete(id)
-    fun assign(ids: Set<String>, id: String?) = store.assign(ids, id)
+    fun assign(ids: Set<String>, id: String?, revision: Long) = store.assign(ids, id, revision)
     fun forgetDeletedSessions(ids: Set<String>) = store.forgetDeletedSessions(ids)
 }

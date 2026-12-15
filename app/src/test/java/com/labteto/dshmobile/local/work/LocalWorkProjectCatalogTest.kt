@@ -10,6 +10,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalWorkProjectCatalogTest {
+    @Test fun folderRegistrationDoesNotReassignAndAnOldConfirmationCannotMoveTheSessionAgain() =
+        testCatalog { file, root, catalog ->
+            val owner = catalog.create("甲", ".")
+            assertTrue(catalog.assign(setOf("work-a", "work-b"), owner.id))
+            File(root, "second").mkdirs()
+            val imported = catalog.importExisting("乙", "second")
+            val before = catalog.snapshots.value
+            assertEquals(mapOf("work-a" to owner.id, "work-b" to owner.id), before.sessionProjects)
+            assertTrue(catalog.assign(setOf("work-a"), imported.id, expectedRevision = before.revision))
+            assertFalse(catalog.assign(setOf("work-a"), owner.id, expectedRevision = before.revision))
+            val reopened = LocalWorkProjectCatalog(file, root, Json).snapshots.value
+            assertEquals(mapOf("work-a" to imported.id, "work-b" to owner.id), reopened.sessionProjects)
+            assertEquals(before.revision + 1, reopened.revision)
+        }
+
     private fun testCatalog(test: (File, File, LocalWorkProjectCatalog) -> Unit) {
         val home = Files.createTempDirectory("777-work-projects-").toFile()
         val root = File(home, "workspace").apply { mkdirs() }

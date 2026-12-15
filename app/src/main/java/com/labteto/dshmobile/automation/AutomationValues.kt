@@ -1,6 +1,8 @@
 package com.labteto.dshmobile.automation
 
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -93,6 +95,10 @@ data class AutomationRunReceipt(
     val resultPreview: String? = null,
     val errorPreview: String? = null,
     val executionId: String? = null,
+    /** Display evidence only. An absent association must never be inferred from today's session. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val projectId: String? = null,
 )
 
 
@@ -151,6 +157,10 @@ data class AutomationTask(
     val pendingApproval: AutomationPendingApproval? = null,
     /** A durable request about later triggers, not a cancellation of the active delivery. */
     val pauseAfterRun: Boolean = false,
+    /** Snapshot of the admitted delivery, not a routing, permission or filesystem scope. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val activeRunProjectId: String? = null,
 ) {
     val delivery: AutomationDelivery?
         get() {

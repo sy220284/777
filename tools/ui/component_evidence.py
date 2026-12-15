@@ -34,6 +34,18 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest",
         "logAndRequestDetailsDoNotInventMeasuredTokensOrZeroCost",
     )
+    frames["journey-quick-start-undo.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest",
+        "quickStartAppendsToRestoredDraftAndUndoLeavesTheAttachmentInPlace",
+    )
+    frames["journey-project-rebind.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.WorkspaceProjectActionsUiTest",
+        "registeringFolderDoesNotRebindAndAChangeFromAToBRequiresFreshConfirmation",
+    )
+    frames["journey-task-run-confirmation.png"] = (
+        "com.labteto.dshmobile.ui.screens.tasks.TaskBoardInteractionTest",
+        "runNowReviewsTheWholePromptAndOnlyAFreshConfirmationCanSubmitOnce",
+    )
     return frames
 
 

@@ -41,6 +41,7 @@ private fun AutomationTask.endOccurrence(
     }
     return copy(
         activeExecutionId = null, activeManualRunId = null, activeManualStartedAt = null, pendingApproval = null,
+        activeRunProjectId = null,
         status = when {
             !advance -> status
             recurringMinutes == null -> AutomationStatus.CANCELLED
@@ -53,6 +54,7 @@ private fun AutomationTask.endOccurrence(
             AutomationRunReceipt(
                 startedAt = started, finishedAt = finished, status = AutomationStatus.CANCELLED,
                 sessionId = workSessionId, executionId = execution, errorPreview = reason,
+                projectId = projectForReceipt(workSessionId),
             ),
         ),
     ).honorPauseAfterRun()

@@ -1,5 +1,22 @@
 package com.labteto.dshmobile.automation
 
+/** A resume uses only its own durable evidence, even after the conversation was moved. */
+internal fun AutomationTask.bindReceiptSource(
+    sessionId: String,
+    resuming: Boolean,
+    readAssociation: (String) -> String?,
+): AutomationTask = copy(
+    workSessionId = sessionId,
+    activeRunProjectId = when {
+        activeExecutionId.isNullOrBlank() -> null
+        resuming -> projectForReceipt(sessionId)
+        else -> readAssociation(sessionId)?.takeIf(String::isNotBlank)
+    },
+)
+
+internal fun AutomationTask.projectForReceipt(sessionId: String?): String? =
+    activeRunProjectId?.takeIf { !sessionId.isNullOrBlank() && sessionId == workSessionId }
+
 
 /** A scheduled Worker may claim only a fresh schedule or an interrupted, durable run. */
 internal fun mayStartScheduledAutomation(task: AutomationTask, generation: Long): Boolean =
@@ -76,6 +93,7 @@ internal fun AutomationTask.failedRunSnapshot(
     }
     return copy(
         activeExecutionId = null,
+        activeRunProjectId = if (finalized == null && pendingApproval != null) activeRunProjectId else null,
         activeManualRunId = if (manualRun) null else activeManualRunId,
         activeManualStartedAt = if (manualRun) null else activeManualStartedAt,
         pendingApproval = if (finalized != null) null else pendingApproval,

@@ -12,6 +12,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskBoardProjectionTest {
+    @Test fun onlyTheReceiptCanNameAHistoricalProjectAfterReassignment() {
+        val labels = TaskBoardSources(
+            mapOf("s" to "原会话"), mapOf("a" to "甲项目", "b" to "乙项目"), mapOf("s" to "b"),
+        )
+        val old = kotlinx.serialization.json.Json.decodeFromString(
+            AutomationRunReceipt.serializer(),
+            """{"startedAt":1,"finishedAt":2,"status":"completed","sessionId":"s"}""",
+        )
+        assertNull(old.projectId)
+        assertEquals("原会话", labels.receipt(old))
+        val original = old.copy(projectId = "a")
+        assertEquals("原会话 · 甲项目", labels.receipt(original))
+        assertFalse(labels.receipt(original.copy(projectId = "gone")).orEmpty().contains("乙项目"))
+        assertNull(labels.receipt(original.copy(sessionId = null)))
+        val terminal = plan.copy(workSessionId = "s", status = AutomationStatus.COMPLETED, runReceipts = listOf(original))
+        assertEquals("原会话 · 甲项目", labels.forTask(terminal))
+        assertEquals("原会话", labels.forTask(terminal.copy(runReceipts = emptyList())))
+        val active = terminal.copy(status = AutomationStatus.RUNNING, activeExecutionId = "e", activeRunProjectId = "a")
+        assertEquals("原会话 · 甲项目", labels.forTask(active))
+        assertEquals("原会话", labels.forTask(active.copy(activeRunProjectId = null)))
+        assertEquals("原会话 · 当前关联：乙项目", labels.record("s"))
+    }
+
+    @Test fun manualActionOnlyAppliesToReadyUnoccupiedWork() {
+        assertTrue(plan.canRequestManualRun)
+        assertFalse(blocked.canRequestManualRun)
+        assertFalse(blocked.copy(pendingApproval = null).canRequestManualRun)
+        assertFalse(plan.copy(activeManualRunId = "enqueued").canRequestManualRun)
+        assertFalse(plan.copy(activeExecutionId = "started").canRequestManualRun)
+        assertFalse(plan.copy(status = AutomationStatus.QUEUED).canRequestManualRun)
+        assertFalse(plan.copy(targetSessionId = "archive").canRequestManualRun)
+    }
+
     private val plan = AutomationTask("plan", "job", 10, 100, 15, workSessionId = "current")
     private val live = UiActiveWork("current", "activation", "p1", "edit")
     private val blocked = plan.copy(

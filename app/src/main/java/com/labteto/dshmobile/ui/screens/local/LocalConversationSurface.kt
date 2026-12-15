@@ -931,9 +931,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 } else if (showEmptyWorkbench) {
                     item(key = "local-empty-guide") {
                         Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                                EmptyLocalHarness { suggestion ->
-                                    drafts.putLocalDraft(state.sessionId, suggestion)
-                                }
+                            EmptyLocalHarness(drafts, draftPreferences, state.sessionId, source)
                         }
                     }
                 }
@@ -1590,14 +1588,23 @@ internal fun shouldShowEmptyLocalHarness(
 ): Boolean = usageMode == LocalUsageMode.WORK && transcriptEmpty
 
 @Composable
-private fun EmptyLocalHarness(
-    onSuggestion: (String) -> Unit,
+internal fun EmptyLocalHarness(
+    drafts: LocalSessionDraftCache,
+    draftPreferences: android.content.SharedPreferences,
+    sessionId: String,
+    source: ConversationActionOwner,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val filesPrompt = stringResource(R.string.local_prompt_files)
     val researchPrompt = stringResource(R.string.local_prompt_research)
     val tasksPrompt = stringResource(R.string.local_prompt_tasks)
-    var suggestionsOpen by remember { mutableStateOf(false) }
+    var suggestionsOpen by remember(source) { mutableStateOf(false) }
+    var recentEdit by remember(source) { mutableStateOf<LocalSessionDraftCache.SuggestionEdit?>(null) }
+    val onSuggestion: (String) -> Unit = { suggestion ->
+        source.ifCurrent {
+            recentEdit = drafts.appendSuggestion(draftPreferences, sessionId, suggestion)
+        }
+    }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1626,6 +1633,18 @@ private fun EmptyLocalHarness(
                     SyMenuItem(stringResource(R.string.local_suggestion_research), com.labteto.dshmobile.ui.components.SyEntryIcons.Search, onClick = { onSuggestion(researchPrompt) }),
                     SyMenuItem(stringResource(R.string.local_suggestion_tasks), com.labteto.dshmobile.ui.components.SyEntryIcons.Tasks, onClick = { onSuggestion(tasksPrompt) }),
                 ),
+            )
+        }
+        recentEdit?.takeIf { drafts[sessionId] == it.updated }?.let { edit ->
+            SyButton(
+                text = stringResource(R.string.journey_undo_suggestion),
+                variant = SyButtonVariant.Ghost,
+                onClick = { source.ifCurrent {
+                    if (recentEdit === edit) {
+                        drafts.undoSuggestion(edit)
+                        recentEdit = null
+                    }
+                } },
             )
         }
     }

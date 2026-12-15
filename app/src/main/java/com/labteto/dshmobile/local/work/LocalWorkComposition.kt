@@ -71,6 +71,7 @@ internal class LocalWorkComposition @Inject constructor(
     usageTracker: DeepSeekUsageTracker,
     contextComposer: ContextComposer,
     private val workRunRegistry: LocalWorkRunRegistry,
+    private val workProjects: Provider<LocalWorkProjectStore>,
     replyDocuments: com.labteto.dshmobile.local.presentation.document.LocalReplyUiDocumentPublisher,
     workMemoryRuntime: LocalWorkMemoryRuntime,
     workModelHistoryRuntime: LocalWorkModelHistoryRuntime,
@@ -380,10 +381,21 @@ internal class LocalWorkComposition @Inject constructor(
         },
     )
 
+    /** A display label only, never substituted for the model or tool execution scope. */
+    internal fun projectForReceipt(sessionId: String): String? = try {
+        workProjects.get().snapshots.value.sessionProjects[sessionId]
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        com.labteto.dshmobile.observability.AppLog.failure("Work", "read_receipt_project", failure)
+        null
+    }
+
     internal val turnStarter = LocalWorkTurnStarter(
         runtimeStateStore = runtimeStateStore,
         sessionStorage = sessionStorage,
         workRunRegistry = workRunRegistry,
+        projectForReceipt = ::projectForReceipt,
         runTurn = turnExecutor::run,
     )
 

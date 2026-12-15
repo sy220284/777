@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="journey_undo_suggestion">撤销带入</string>
+    <string name="journey_full_prompt">查看完整内容</string>
+    <string name="journey_collapse_prompt">收起内容</string>
+    <string name="journey_run_effects">这会实际执行任务，可能修改文件或访问外部服务。原定时规则和权限要求不变。</string>
+    <string name="journey_run_target">执行会话：%1$s</string>
+    <string name="journey_dedicated_session">将在任务专用会话中执行</string>
+    <string name="journey_run_confirm">确认运行一次</string>
+</resources>
