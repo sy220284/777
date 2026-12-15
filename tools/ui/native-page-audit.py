@@ -5,14 +5,14 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import struct
 import subprocess
 import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
-import zlib
 from zipfile import ZipFile
+
+from component_evidence import verify_png
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS = {
@@ -192,26 +192,6 @@ def contour(tree, package):
     keys = ('class', 'resource-id', 'text', 'content-desc', 'bounds', 'selected', 'enabled', 'checked',
             'focused', 'clickable', 'scrollable')
     return tuple(tuple(n.get(k) for k in keys) for n in visible(tree, package))
-
-
-def verify_png(data):
-    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
-        raise RuntimeError('Missing native PNG')
-    offset = 8
-    has_pixels = False
-    while offset + 12 <= len(data):
-        size, kind = struct.unpack_from('>I4s', data, offset)
-        end = offset + 8 + size
-        if end + 4 > len(data) or zlib.crc32(data[offset+4:end]) != struct.unpack_from('>I', data, end)[0]:
-            break
-        if offset == 8 and (kind != b'IHDR' or size != 13 or not all(struct.unpack_from('>II', data, 16))):
-            break
-        if kind == b'IDAT' and size:
-            has_pixels = True
-        offset = end + 4
-        if kind == b'IEND' and size == 0 and has_pixels and offset == len(data):
-            return
-    raise RuntimeError('Incomplete or damaged native PNG')
 
 
 class Tour:

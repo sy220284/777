@@ -1,6 +1,10 @@
 package com.labteto.dshmobile.ui.audit
 
 import android.graphics.Bitmap
+import android.os.Bundle
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,15 +16,45 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Real rendered pixels kept with device results, including a failing layout assertion. */
-fun captureUiAudit(compose: ComposeContentTestRule, name: String, tag: String? = null) {
+fun captureUiAudit(
+    compose: ComposeContentTestRule,
+    name: String,
+    tag: String? = null,
+    visibleTarget: SemanticsNodeInteraction? = null,
+) {
     compose.waitForIdle()
-    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val context = instrumentation.targetContext
+    // A sheet can be in its own window. Waiting for the activity decor would then
+    // prove only that the obscured activity, not the requested action, has drawn.
+    if (visibleTarget != null) {
+        require(tag == null)
+        val root = requireNotNull(visibleTarget.assertIsDisplayed().fetchSemanticsNode().root as? ViewRootForTest)
+        val presented = AtomicBoolean(false)
+        compose.runOnUiThread {
+            val view = root.view.rootView
+            check(view.isAttachedToWindow && view.isShown)
+            val submitted = Runnable { view.postOnAnimation { presented.set(true) } }
+            if (view.isHardwareAccelerated) {
+                view.viewTreeObserver.registerFrameCommitCallback(submitted)
+            } else {
+                view.postOnAnimation(submitted)
+            }
+            view.invalidate()
+        }
+        compose.waitUntil(10_000) { presented.get() }
+        visibleTarget.assertIsDisplayed()
+        check(visibleTarget.fetchSemanticsNode().root === root) { "Target window changed before $name" }
+    }
     val directory = File(context.getExternalFilesDir(null), "ui-audit").apply { mkdirs() }
-    File(directory, "$name.png").outputStream().use { stream ->
+    val file = File(directory, "$name.png")
+    file.outputStream().use { stream ->
         val bitmap = if (tag == null) {
-            requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         } else compose.onNodeWithTag(tag, useUnmergedTree = true).captureToImage().asAndroidBitmap()
         try {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
@@ -28,6 +62,9 @@ fun captureUiAudit(compose: ComposeContentTestRule, name: String, tag: String? =
             if (tag == null) bitmap.recycle()
         }
     }
+    visibleTarget?.assertIsDisplayed()
+    val sha256 = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toHexString()
+    instrumentation.sendStatus(2, Bundle().apply { putString("ui_frame", file.name + " " + sha256) })
 }
 
 /** Keep the lower portions too: a first-viewport screenshot cannot audit a long settings page. */

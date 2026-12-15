@@ -1,0 +1,83 @@
+"""Bind device PNGs to their successful instrumentation methods, not to a directory glob."""
+import hashlib
+import re
+import struct
+import zlib
+
+
+def expected_frames(journeys):
+    root = "com.labteto.dshmobile.ui.audit."
+    main = (root + "MainPagesAuditTourTest", "allMainRoutesKeepTheirRealNavigationAndNativeAppearance")
+    frames = {f"main-{name}.png": main for name in (
+        "work", "sidebar-work", "workspace", "tasks-work", "task-editor", "task-editor-keyboard",
+        "task-editor-keyboard-dismissed", "task-editor-closed", "tools", "skills", "tools-discover",
+        "connectors", "settings", "model-connection-form",
+    )}
+    # JUnit formats 1.0 as '1' and 2.0 as '2', unlike Kotlin's PNG filenames.
+    for suite, prefix in (("SettingsPageAuditTest", "settings"), ("ContentPagesAuditTest", "sample")):
+        for method in journeys[root + suite]:
+            scene, scale, width = method.split("[", 1)[1].removesuffix("dp]").rsplit("-", 2)
+            frames[f"{prefix}-{scene}-{float(scale)}-{width}.png"] = (root + suite, method)
+    return frames
+
+
+def check_frames(directory, outputs, required):
+    """outputs contains only streams accepted by parse_results in this run."""
+    reports = {}
+    for suite, output in outputs.items():
+        fields, active, pending = {}, None, {}
+        for line in output.splitlines():
+            if line.startswith("INSTRUMENTATION_STATUS: "):
+                key, _, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                fields[key] = value
+                continue
+            if not line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                continue
+            code = int(line.removeprefix("INSTRUMENTATION_STATUS_CODE: "))
+            method = (fields.get("class"), fields.get("test"))
+            if code == 1:
+                active, pending = method, {}
+            if "ui_frame" in fields:
+                filename, _, digest = fields["ui_frame"].partition(" ")
+                if filename in required:
+                    if (code != 2 or active != required[filename] or active[0] != suite
+                            or filename in reports or filename in pending
+                            or not re.fullmatch("[0-9a-f]{64}", digest)):
+                        raise ValueError("Unexpected screenshot receipt: " + filename)
+                    pending[filename] = digest
+            if code <= 0:
+                if code == 0 and method == active:
+                    reports.update(pending)
+                active, pending = None, {}
+            fields = {}
+    missing = required.keys() - reports.keys()
+    if missing:
+        raise ValueError("Missing current screenshot receipts: " + ", ".join(sorted(missing)))
+    verified = {}
+    for name, (suite, method) in required.items():
+        data = (directory/name).read_bytes()
+        verify_png(data)
+        if hashlib.sha256(data).hexdigest() != reports[name]:
+            raise ValueError("Transferred screenshot differs from device: " + name)
+        verified[name] = {"class": suite, "method": method, "sha256": reports[name]}
+    return verified
+
+
+def verify_png(data):
+    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise RuntimeError('Missing native PNG')
+    offset = 8
+    has_pixels = False
+    while offset + 12 <= len(data):
+        size, kind = struct.unpack_from('>I4s', data, offset)
+        end = offset + 8 + size
+        if end + 4 > len(data) or zlib.crc32(data[offset+4:end]) != struct.unpack_from('>I', data, end)[0]:
+            break
+        if offset == 8 and (kind != b'IHDR' or size != 13 or not all(struct.unpack_from('>II', data, 16))):
+            break
+        if kind == b'IDAT' and size:
+            has_pixels = True
+        offset = end + 4
+        if kind == b'IEND' and size == 0 and has_pixels and offset == len(data):
+            return
+    raise RuntimeError('Incomplete or damaged native PNG')

@@ -400,7 +400,10 @@ class SharedApkDeviceTests(unittest.TestCase):
     def test_prebuilt_journey_installs_the_measured_pair_without_rebuilding(self):
         self.exercise_runner(insufficient=False, prebuilt=True)
 
-    def exercise_runner(self, insufficient, prebuilt=False):
+    def test_current_frame_receipts_survive_the_real_command_loop(self):
+        self.exercise_runner(insufficient=False, prebuilt=True, with_frames=True)
+
+    def exercise_runner(self, insufficient, prebuilt=False, with_frames=False):
         """Run the actual command loop with synthetic outputs, no network, video or adb."""
         import contextlib
         import io
@@ -425,7 +428,23 @@ class SharedApkDeviceTests(unittest.TestCase):
                         "browser_download_url": f"https://github.com/sy220284/777/releases/download/{tag}/app-release.apk"}],
         }
 
+        if with_frames:
+            import struct
+            import zlib
+            with patch.object(sys, "path", [str(SCRIPT.parents[1] / "ui"), *sys.path]):
+                from component_evidence import expected_frames
+            frames = expected_frames(tool.JOURNEY_METHODS)
+            self.assertGreaterEqual(len(frames), 94)
+            def chunk(kind, data):
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+            pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">II5B", 1, 1, 8, 2, 0, 0, 0)) +
+                      chunk(b"IDAT", zlib.compress(bytes(4))) + chunk(b"IEND", b""))
+            image_digest = hashlib.sha256(pixels).hexdigest()
+
         def run(argv, **kwargs):
+            if with_frames and argv[:2] == ["adb", "pull"]:
+                for filename in frames:
+                    (Path(argv[-1])/filename).write_bytes(pixels)
             if prebuilt:
                 self.assertNotIn("./gradlew", argv)
             if argv[:2] == ["adb", "install"]:
@@ -448,6 +467,13 @@ class SharedApkDeviceTests(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0, streams[name], "")
                 methods = tool.JOURNEY_METHODS.get(name, (tool.VERSION_TESTS.get(name, "smoke"),))
                 raw = instrumentation([name] * len(methods), methods)
+                if with_frames:
+                    for filename, (suite, method) in frames.items():
+                        if suite != name:
+                            continue
+                        start = f"INSTRUMENTATION_STATUS: test={method}\nINSTRUMENTATION_STATUS_CODE: 1\n"
+                        raw = raw.replace(start, start + f"INSTRUMENTATION_STATUS: ui_frame={filename} "
+                                          + image_digest + "\nINSTRUMENTATION_STATUS_CODE: 2\n")
                 return subprocess.CompletedProcess(argv, 0, raw, "")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -469,7 +495,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             video = Mock()
             video.DeviceVideoRecorder.return_value.stop.return_value = {"clips": []}
             with patch.dict(sys.modules, {"device_video": video, "run_prebuilt_android_tests": tool}), \
-                    patch.object(sys, "path", sys.path.copy()), \
+                    patch.object(sys, "path", [str(SCRIPT.parents[1] / "ui"), *sys.path]), \
                     patch.dict(os.environ, {"DSH_NATIVE_UI_PREBUILT_APKS": str(int(prebuilt)), "GITHUB_TOKEN": ""}), \
                     patch.object(subprocess, "run", side_effect=run), \
                     patch("urllib.request.urlopen", side_effect=[io.BytesIO(json.dumps(metadata).encode()), io.BytesIO(synthetic)]), \
@@ -482,6 +508,18 @@ class SharedApkDeviceTests(unittest.TestCase):
             self.assertEqual(json.loads(receipt.read_text()), expected)
             steps = json.loads((root / "app/build/outputs/ui-audit/execution.json").read_text())
             expected = ["performance-sample-coverage"] if insufficient else []
+            export, = [s for s in steps if s["phase"] == "export-native-component-images"]
+            manifest = receipt.with_name("component-coverage.json")
+            if with_frames:
+                data = json.loads(manifest.read_text())
+                self.assertEqual(data["apks"], json.loads(receipt.read_text()))
+                self.assertEqual(set(data["frames"]), set(frames))
+                self.assertEqual(export["result"]["sha256"], tool.file_sha256(manifest))
+            else:
+                # Empty fake adb pull must independently fail, despite all methods passing.
+                expected.append("export-native-component-images")
+                self.assertIn("Missing current screenshot", export["error"])
+                self.assertFalse(manifest.exists())
             self.assertEqual([s["phase"] for s in steps if not s["passed"]], expected + ["installed-release-page-tour"])
             measurement, = [s for s in steps if s["phase"] == "performance-sample-coverage"]
             if insufficient:

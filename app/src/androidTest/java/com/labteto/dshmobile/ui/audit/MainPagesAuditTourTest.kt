@@ -29,7 +29,6 @@ import org.junit.After
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.printToString
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -66,23 +65,9 @@ class MainPagesAuditTourTest {
         val title = if (resource == R.string.chatlist_workspace_files) R.string.app_project_title else resource
         val heading = compose.onNode(hasText(text(title)) and isHeading(), useUnmergedTree = true)
         compose.waitUntil(10_000) { drawerClosed() && heading.isDisplayed() }
-        val presented = AtomicBoolean(false)
-        val activity = compose.activity
-        compose.runOnIdle {
-            val decor = activity.window.decorView
-            val afterDraw = Runnable { decor.postOnAnimation { presented.set(true) } }
-            if (decor.isHardwareAccelerated) {
-                decor.viewTreeObserver.registerFrameCommitCallback(afterDraw)
-            } else {
-                // Software drawing has no frame-commit callback; wait through its traversal.
-                decor.postOnAnimation(afterDraw)
-            }
-            decor.invalidate()
-        }
-        compose.waitUntil(10_000) { presented.get() }
+        captureUiAudit(compose, name, visibleTarget = heading)
         check(drawerClosed()) { "Drawer still covers $name" }
         heading.assertIsDisplayed()
-        captureUiAudit(compose, name)
     }
 
     private fun drawerVisible(): Boolean = listOf(R.string.tasks_title, R.string.chatlist_workspace_files)
@@ -101,7 +86,11 @@ class MainPagesAuditTourTest {
         openDrawer()
         if (resource == R.string.settings_title || resource == R.string.tools_title) {
             compose.onNodeWithText(text(R.string.drawer_management)).performScrollTo().performClick()
-            compose.onNodeWithTag("menu-item:" + text(resource)).performClick()
+            val destination = compose.onNodeWithTag("menu-item:" + text(resource))
+            if (hasAnyAncestor(hasScrollAction()).matches(destination.fetchSemanticsNode())) {
+                destination.performScrollTo()
+            }
+            destination.assertIsDisplayed().performClick()
         } else {
             compose.onNodeWithText(text(resource)).performScrollTo().performClick()
         }
@@ -134,9 +123,11 @@ class MainPagesAuditTourTest {
             compose.onAllNodesWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        captureUiAudit(compose, "main-work")
+        captureUiAudit(compose, "main-work",
+            visibleTarget = compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true))
         openDrawer()
-        captureUiAudit(compose, "main-sidebar-work")
+        captureUiAudit(compose, "main-sidebar-work",
+            visibleTarget = compose.onNodeWithText(text(R.string.drawer_workbench_home)))
         compose.onNodeWithText(text(R.string.drawer_workbench_home)).performScrollTo().performClick()
         compose.waitUntil(10_000) { drawerClosed() }
         back()
@@ -182,7 +173,12 @@ class MainPagesAuditTourTest {
             compose.onNodeWithTag("plugin-ownership-tabs").assertExists()
             compose.onNodeWithTag("plugin-category-list").assertDoesNotExist()
             compose.onNodeWithTag("plugin-inventory-search").assertIsDisplayed()
-            captureUiAudit(compose, "main-skills")
+            compose.onNodeWithTag("capability-filter-skills").assertIsDisplayed().performClick()
+            val filtered = compose.onNodeWithTag("capability-clear-kind-filter")
+            compose.onNodeWithText(text(R.string.capability_filter_skills)).assertIsDisplayed()
+            captureUiAudit(compose, "main-skills", visibleTarget = filtered)
+            filtered.performClick()
+            compose.onNodeWithTag("capability-filter-skills").assertIsDisplayed()
             // Secondary configuration returns through the same top-bar and system-back stack.
             compose.onNodeWithTag("capability-settings-entry").performClick()
             compose.onNodeWithText("高级运行配置").assertExists()
@@ -202,11 +198,14 @@ class MainPagesAuditTourTest {
             compose.onNodeWithText(text(R.string.extension_added)).performClick()
 
             compose.onNodeWithText(text(R.string.extension_discover)).performClick()
-            captureUiAudit(compose, "main-tools-discover")
+            compose.onNodeWithText(text(R.string.extension_discover)).assertIsSelected()
+            captureUiAudit(compose, "main-tools-discover",
+                visibleTarget = compose.onNodeWithTag("plugin-inventory-more"))
             // Connector actions still live on this page's management sheet.
             compose.onNodeWithTag("plugin-inventory-more").performClick()
-            compose.onNodeWithTag("capability-menu-add-mcp").assertExists()
-            captureUiAudit(compose, "main-connectors")
+            val addMcp = compose.onNodeWithTag("capability-menu-add-mcp")
+            compose.waitUntil(10_000) { addMcp.isDisplayed() }
+            captureUiAudit(compose, "main-connectors", visibleTarget = addMcp)
             back()
         }
         page(R.string.settings_title, "main-settings") {
