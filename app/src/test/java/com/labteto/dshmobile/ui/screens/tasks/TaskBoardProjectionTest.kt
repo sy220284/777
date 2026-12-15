@@ -12,6 +12,45 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskBoardProjectionTest {
+    @Test fun onlyTheSuccessfulSourceVisitCanReturnOnceToTheOriginalTask() {
+        val visit = TaskSessionVisit(7, TaskBoardSection.SCHEDULED, plan)
+        assertNull(visit.arrived("other", 7))
+        assertNull(visit.arrived("current", 8))
+        val link = requireNotNull(visit.arrived("current", 7))
+        visit.retire()
+        assertNull(visit.arrived("current", 7))
+        assertFalse(link.matches("other", 7))
+        assertFalse(link.matches("current", 8))
+        assertTrue(link.matches("current", 7))
+        val destination = requireNotNull(link.consume("current", 7, listOf(plan)))
+        assertEquals(TaskBoardSection.SCHEDULED, destination.section)
+        assertEquals(plan.id, destination.taskId)
+        assertNull(link.consume("current", 7, listOf(plan)))
+    }
+
+    @Test fun missingOrReplacedSourceFallsBackToItsSectionWithoutRestoringAnOldReview() {
+        fun returned(task: AutomationTask, current: List<AutomationTask>): TaskReturnDestination {
+            val visit = TaskSessionVisit(1, task.boardSection, task)
+            val link = requireNotNull(visit.arrived("current", 1))
+            return requireNotNull(link.consume("current", 1, current))
+        }
+        assertNull(returned(plan, emptyList()).taskId)
+        assertNull(returned(plan, listOf(plan.copy(scheduleGeneration = 5))).taskId)
+        assertNull(returned(plan, listOf(plan.copy(workSessionId = "another"))).taskId)
+        val replaced = blocked.copy(pendingApproval = blocked.pendingApproval!!.copy(blockedSequence = 40))
+        val fallback = returned(blocked, listOf(replaced))
+        assertNull(fallback.taskId)
+        assertEquals(TaskBoardSection.PENDING, fallback.section)
+        val recent = AutomationRunReceipt(1, 2, AutomationStatus.COMPLETED, "original", executionId = "old")
+        val source = plan.copy(runReceipts = listOf(recent))
+        val history = TaskSessionVisit(2, TaskBoardSection.SCHEDULED, source)
+        val receiptLink = requireNotNull(history.arrived("original", 2))
+        assertEquals(plan.id, receiptLink.consume("original", 2, listOf(source))?.taskId)
+        val listLink = requireNotNull(TaskSessionVisit(4, TaskBoardSection.HISTORY, null).arrived("original", 4))
+        assertEquals(TaskReturnDestination(TaskBoardSection.HISTORY, null),
+            listLink.consume("original", 4, listOf(source)))
+    }
+
     @Test fun onlyTheReceiptCanNameAHistoricalProjectAfterReassignment() {
         val labels = TaskBoardSources(
             mapOf("s" to "原会话"), mapOf("a" to "甲项目", "b" to "乙项目"), mapOf("s" to "b"),

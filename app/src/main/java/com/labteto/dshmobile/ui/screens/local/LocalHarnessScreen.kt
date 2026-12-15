@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -69,6 +72,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.labteto.dshmobile.ui.screens.tasks.TasksViewModel
+import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSection
+import com.labteto.dshmobile.ui.screens.tasks.TaskReturnLink
+import com.labteto.dshmobile.ui.screens.tasks.TaskSessionVisit
 import com.labteto.dshmobile.ui.screens.tools.CapabilityDestination
 import com.labteto.dshmobile.local.tools.LocalTaskCapabilityKind
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -234,6 +240,10 @@ fun LocalHarnessScreen(
     var notificationReview by rememberSaveable { mutableStateOf<String?>(null) }
     var searchedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskEntryRequest by rememberSaveable { mutableIntStateOf(0) }
+    var restoredTaskSection by rememberSaveable { mutableStateOf<TaskBoardSection?>(null) }
+    // A process restart or external notification must never invent a return destination.
+    var taskReturn by remember { mutableStateOf<TaskReturnLink?>(null) }
+    var taskFromDrawer by remember { mutableStateOf(false) }
     var composerHandoff by remember(shell.sessionId) { mutableStateOf<List<String>>(emptyList()) }
     var evidenceOwner by remember(shell.sessionId) { mutableStateOf<SessionOverlaySource?>(null) }
     var showNativeDocuments by remember(shell.sessionId) { mutableStateOf(false) }
@@ -308,6 +318,7 @@ fun LocalHarnessScreen(
     }
 
     fun openFeatureFromDrawer(page: LocalFeaturePage) {
+        taskReturn = null
         if (page == LocalFeaturePage.WORKSPACE) filesEntryRequest++
         conversationOpenedFromDrawer = false
         val navigation = localFeatureOpenFromDrawer(
@@ -330,7 +341,12 @@ fun LocalHarnessScreen(
         if (fromDrawer && !syWideViewport) scope.launch { openDrawerPromptly() }
     }
 
-    fun resetFeatureNavigation() {
+    fun resetFeatureNavigation(source: TaskSessionVisit? = null, sessionId: String = "") {
+        taskReturn = if (localFeatureCurrent(featureStack) == LocalFeaturePage.TASKS &&
+            source != null && viewModel.isShowingSession(sessionId)) source.arrived(sessionId, taskEntryRequest)
+        else null
+        taskFromDrawer = taskReturn != null && drawerFeatureOriginStack != null
+        restoredTaskSection = null
         drawerFeatureOriginStack = null
         LocalFeatureCatalog.routes
             .filterNot { it == LocalFeaturePage.HOME }
@@ -350,13 +366,16 @@ fun LocalHarnessScreen(
             current = { pendingSource.takeIf { localFeatureCurrent(featureStack) == featurePage } },
             visible = viewModel::isShowingSession,
         ) { opened ->
-            pendingSource = null
             if (!opened) {
+                pendingSource = null
                 unavailableSource()
             } else if (request.sessionId == settledSessionId) {
                 // A second tap can return to the original session while a different restore was pending.
-                resetFeatureNavigation()
+                pendingSource = null
+                resetFeatureNavigation(request.taskVisit, request.sessionId)
             }
+            // A different session is committed by the shell observer below. Do not discard
+            // its provenance if the asynchronous owner settles one frame before the shell.
         }
     }
 
@@ -365,12 +384,14 @@ fun LocalHarnessScreen(
         fromDrawer: Boolean = false,
         fromSource: Boolean = false,
         draft: com.labteto.dshmobile.local.session.LocalPendingDraft? = null,
+        taskVisit: TaskSessionVisit? = null,
     ): Boolean {
         // A draft is not a historical summary. The lifecycle owner revalidates its ID on IO.
         if (fromDrawer && draft?.sessionId != sessionId && shell.sessions.none { it.id == sessionId }) return false
         // Offering a newer request can synchronously settle the old one.
         pendingSource = null
         if (shell.sessions.firstOrNull { it.id == sessionId }?.isArchivedRecord() == true) {
+            if (fromDrawer) taskReturn = null
             retireOverlays()
             archiveSessionId = sessionId
             scope.launch { closeDrawerPromptly() }
@@ -378,7 +399,7 @@ fun LocalHarnessScreen(
         }
         archiveSessionId = null
         val request = if ((fromDrawer || fromSource) && (sessionId != shell.sessionId || shell.loading)) {
-            LocalDrawerSessionRequest(sessionId)
+            LocalDrawerSessionRequest(sessionId, taskVisit)
         } else null
         val accepted = viewModel.switchSession(sessionId, request?.settled)
         if (accepted) {
@@ -394,7 +415,7 @@ fun LocalHarnessScreen(
             scope.launch { closeDrawerPromptly() }
         } else if (accepted && sessionId == shell.sessionId && request == null) {
             // Tapping the current conversation must return to its conversation surface.
-            resetFeatureNavigation()
+            resetFeatureNavigation(taskVisit, sessionId)
             scope.launch { closeDrawerPromptly() }
         }
         return accepted
@@ -405,7 +426,9 @@ fun LocalHarnessScreen(
         if (!shell.loading && shell.sessionId.isNotBlank()) {
             if (settledSessionId.isNotBlank() && settledSessionId != shell.sessionId) {
                 retireOverlays()
-                resetFeatureNavigation()
+                val request = pendingSource?.takeIf { it.sessionId == shell.sessionId }
+                pendingSource = null
+                resetFeatureNavigation(request?.taskVisit, shell.sessionId)
                 memorySourceSessionId = null
                 memorySourceMessageId = null
                 settingsDestination = SettingsDestination.ROOT
@@ -552,10 +575,11 @@ fun LocalHarnessScreen(
         },
     )
     val automationActions = LocalAutomationFeatureUiActions(
-        switchSession = {
-            switchToSessionAndShowConversation(it, fromSource = true).also { accepted ->
-                if (!accepted) unavailableSource()
-            }
+        switchSession = { id, source ->
+            if (localFeatureCurrent(featureStack) != LocalFeaturePage.TASKS ||
+                !source.canOpen(id, taskEntryRequest)) false
+            else switchToSessionAndShowConversation(id, fromSource = true, taskVisit = source)
+                .also { accepted -> if (!accepted) unavailableSource() }
         },
     )
     val activeConversationState = viewModel.workSurfaceState
@@ -624,6 +648,7 @@ fun LocalHarnessScreen(
         ),
         localAutomationFeatureUiContribution(
             taskMode = taskMode,
+            initialSection = restoredTaskSection,
             searchedTaskId = searchedTaskId,
             initialReviewReference = notificationReview,
             entryRequest = taskEntryRequest,
@@ -665,6 +690,8 @@ fun LocalHarnessScreen(
 
     fun openDrawerEntry(entry: LocalFeatureDrawerEntry) {
         if (entry == LocalFeatureDrawerEntry.TASKS) {
+            pendingSource = null
+            restoredTaskSection = null
             searchedTaskId = null
             notificationReview = null
             taskEntryRequest++
@@ -697,6 +724,7 @@ fun LocalHarnessScreen(
 
     LaunchedEffect(notificationNonce, requestedSessionId, requestedReviewReference, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        taskReturn = null
         retireOverlays()
         pendingDrawer = null
         pendingSource = null
@@ -742,6 +770,27 @@ fun LocalHarnessScreen(
         }
     }
 
+    // Child dialogs and the IME close first. Returning creates a fresh read-only navigation
+    // selection, never an editor, old confirmation or an approval from a notification.
+    val taskReturnEnabled = featurePage == LocalFeaturePage.HOME && !shell.loading && !coveredByDrawer &&
+        newSessionRequest == null && archiveSessionId == null && !showNativeDocuments && evidenceOwner == null &&
+        taskReturn?.matches(shell.sessionId, taskEntryRequest) == true &&
+        WindowInsets.ime.getBottom(LocalDensity.current) == 0
+    BackHandler(enabled = taskReturnEnabled) {
+        val current = searchTaskViewModel.state.value
+        val destination = taskReturn?.consume(shell.sessionId, taskEntryRequest,
+            current.tasks.takeUnless { current.loading || current.listLoadFailed }.orEmpty())
+        if (destination != null) {
+            taskReturn = null
+            taskMode = null
+            notificationReview = null
+            searchedTaskId = destination.taskId
+            restoredTaskSection = destination.section
+            taskEntryRequest++
+            drawerFeatureOriginStack = localFeatureHome().takeIf { taskFromDrawer }
+            pushFeature(LocalFeaturePage.TASKS)
+        }
+    }
     BackHandler(enabled = coveredByDrawer) {
         scope.launch { closeDrawerPromptly() }
     }

@@ -60,11 +60,12 @@ import androidx.compose.ui.platform.LocalContext
 import java.util.Date
 
 @Composable
-fun TasksScreen(
+internal fun TasksScreen(
     onClose: () -> Unit,
-    onOpenSession: (String) -> Unit = {},
+    onOpenSession: (String, TaskSessionVisit) -> Unit,
     onCreateViaChat: ((String) -> Unit)? = null,
     initialMode: AutomationMode? = null,
+    initialSection: TaskBoardSection? = null,
     initialSelectedTaskId: String? = null,
     initialReviewReference: String? = null,
     entryRequest: Int = 0,
@@ -80,6 +81,7 @@ fun TasksScreen(
         sources = sources,
         onOpenEvidence = onOpenEvidence,
         initialMode = initialMode,
+        initialSection = initialSection,
         state = state,
         viewModel = viewModel,
         onClose = onClose,
@@ -98,10 +100,11 @@ private fun WorkTasksScreen(
     sources: TaskBoardSources,
     onOpenEvidence: (() -> Unit)?,
     initialMode: AutomationMode?,
+    initialSection: TaskBoardSection?,
     state: TasksUiState,
     viewModel: TasksViewModel,
     onClose: () -> Unit,
-    onOpenSession: (String) -> Unit,
+    onOpenSession: (String, TaskSessionVisit) -> Unit,
     onCreateViaChat: ((String) -> Unit)?,
     handleRootSystemBack: Boolean,
     initialSelectedTaskId: String?,
@@ -111,7 +114,7 @@ private fun WorkTasksScreen(
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val rows = remember(state.tasks, active) { taskBoardRows(state.tasks, active) }
     var chosenSection by com.labteto.dshmobile.ui.components.rememberNavigationEntryState<TaskBoardSection?>(
-        if (initialMode != null && initialMode != AutomationMode.WORK) TaskBoardSection.HISTORY else null,
+        initialSection ?: if (initialMode != null && initialMode != AutomationMode.WORK) TaskBoardSection.HISTORY else null,
         entryRequest,
     )
     val boardSection = chosenSection ?: rows.minByOrNull { it.section.ordinal }?.section
@@ -138,6 +141,13 @@ private fun WorkTasksScreen(
     // during loading or silently translate an old target into a live conversation.
     val selectedTask = state.tasks.firstOrNull {
         it.id == selectedTaskId && (reviewReference == null || it.reviewKey?.reference == reviewReference)
+    }
+    val sourceVisit = remember(entryRequest, boardSection, selectedTask, showCreate) {
+        TaskSessionVisit(entryRequest, boardSection, selectedTask)
+    }
+    DisposableEffect(sourceVisit) { onDispose { sourceVisit.retire() } }
+    val enterSession: (String) -> Unit = { sessionId ->
+        if (sourceVisit.canOpen(sessionId, entryRequest)) onOpenSession(sessionId, sourceVisit)
     }
     LaunchedEffect(state.loading, state.listLoadFailed, selectedTask, selectedTaskId) {
         if (!state.loading && !state.listLoadFailed) {
@@ -342,7 +352,7 @@ private fun WorkTasksScreen(
                                 onResume = { viewModel.resume(selectedTask) },
                                 onRunNow = { viewModel.runNow(selectedTask) },
                                 onEdit = { startEdit(selectedTask) },
-                                onOpenSession = onOpenSession,
+                                onOpenSession = enterSession,
                                 onApproveBlocked = { viewModel.approveBlocked(selectedTask) },
                                 onRejectBlocked = { viewModel.rejectBlocked(selectedTask) },
                                 onStopDelivery = { viewModel.stopDelivery(selectedTask) },
@@ -363,10 +373,17 @@ private fun WorkTasksScreen(
                                     selectTask(it.id)
                                 },
                                 onOpenWork = { work ->
-                                    if (viewModel.isCurrentTask(work)) onOpenSession(work.sessionId)
+                                    if (viewModel.isCurrentTask(work)) enterSession(work.sessionId)
                                     else toast.second(expiredHint)
                                 },
-                                onOpenSession = onOpenSession,
+                                onOpenResult = { row ->
+                                    val session = row.receipt.sessionId
+                                    val current = viewModel.state.value.tasks.any {
+                                        it.id == row.taskId && row.receipt in it.runReceipts
+                                    }
+                                    if (current && !session.isNullOrBlank()) enterSession(session)
+                                    else toast.second(expiredHint)
+                                },
                                 onOpenEvidence = onOpenEvidence,
                                 onManualCreate = ::startCreate,
                                 onCreateViaChat = onCreateViaChat?.let { createFromChat },

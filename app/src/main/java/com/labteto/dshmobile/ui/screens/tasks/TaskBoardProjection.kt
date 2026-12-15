@@ -8,6 +8,56 @@ import java.security.MessageDigest
 
 internal enum class TaskBoardSection { PENDING, RUNNING, SCHEDULED, HISTORY }
 
+private fun AutomationTask.linksTo(sessionId: String) =
+    !isReadOnlyArchive && (boardSourceSession == sessionId || runReceipts.any { it.sessionId == sessionId })
+
+/** Exists only while the displayed task/tab still owns the navigation request. */
+internal class TaskSessionVisit(
+    private val entry: Int,
+    private val section: TaskBoardSection,
+    private val task: AutomationTask?,
+) {
+    private var active = true
+    fun retire() { active = false }
+    fun canOpen(sessionId: String, currentEntry: Int) =
+        active && entry == currentEntry && sessionId.isNotBlank() && task?.linksTo(sessionId) != false
+
+    fun arrived(sessionId: String, currentEntry: Int): TaskReturnLink? {
+        if (!canOpen(sessionId, currentEntry)) return null
+        retire()
+        return TaskReturnLink(sessionId, entry, section, task)
+    }
+}
+
+internal data class TaskReturnDestination(val section: TaskBoardSection, val taskId: String?)
+
+/** One in-memory navigation link. Never retain a prompt, approval, editor or executable callback. */
+internal class TaskReturnLink(
+    private val sessionId: String,
+    private val entry: Int,
+    private val section: TaskBoardSection,
+    task: AutomationTask?,
+) {
+    private val id = task?.id
+    private val createdAt = task?.createdAt
+    private val generation = task?.scheduleGeneration
+    private val review = task?.reviewKey?.reference
+    private var used = false
+
+    fun matches(visibleSession: String, currentEntry: Int) =
+        !used && sessionId == visibleSession && entry == currentEntry
+
+    fun consume(visibleSession: String, currentEntry: Int, tasks: List<AutomationTask>): TaskReturnDestination? {
+        if (!matches(visibleSession, currentEntry)) return null
+        used = true
+        val current = tasks.firstOrNull {
+            it.id == id && it.createdAt == createdAt && it.scheduleGeneration == generation &&
+                it.reviewKey?.reference == review && it.linksTo(sessionId)
+        }
+        return TaskReturnDestination(section, current?.id)
+    }
+}
+
 internal val AutomationTask.canRequestManualRun: Boolean
     get() = !isReadOnlyArchive && !occurrenceOwnsPlan && status != AutomationStatus.BLOCKED
 

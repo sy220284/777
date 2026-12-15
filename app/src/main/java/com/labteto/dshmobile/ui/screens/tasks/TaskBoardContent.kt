@@ -39,7 +39,7 @@ internal fun TaskBoardContent(
     onSelect: (TaskBoardSection) -> Unit,
     onOpenPlan: (AutomationTask) -> Unit,
     onOpenWork: (UiActiveWork) -> Unit,
-    onOpenSession: (String) -> Unit,
+    onOpenResult: (TaskBoardRow.Result) -> Unit,
     onOpenEvidence: (() -> Unit)?,
     onManualCreate: () -> Unit,
     onCreateViaChat: (() -> Unit)?,
@@ -118,7 +118,7 @@ internal fun TaskBoardContent(
                                     stringResource(R.string.tasks_run_history_item, taskDateTime(receipt.finishedAt),
                                         taskStatusLabel(receipt.status)),
                                     sources.receipt(receipt), stringResource(R.string.tasks_open_result),
-                                ) { onOpenSession(session) }
+                                ) { onOpenResult(row) }
                             }
                         }
                     }

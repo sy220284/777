@@ -102,7 +102,10 @@ internal fun localConversationShouldReturnToDrawer(
 ): Boolean = enteredFromDrawer && page == LocalFeaturePage.HOME && !drawerOpen && !wideViewport
 
 /** Every tap owns a distinct signal, including two consecutive requests for the same session. */
-internal class LocalDrawerSessionRequest(val sessionId: String) {
+internal class LocalDrawerSessionRequest(
+    val sessionId: String,
+    val taskVisit: com.labteto.dshmobile.ui.screens.tasks.TaskSessionVisit? = null,
+) {
     val settled = CompletableDeferred<Unit>()
 
     // Source pages stay visible during IO. A superseded or disposed source receives no receipt.
