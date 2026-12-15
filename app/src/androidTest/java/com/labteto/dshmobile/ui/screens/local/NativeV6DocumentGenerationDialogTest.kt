@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.labteto.dshmobile.ui.theme.DshTheme
@@ -32,6 +34,8 @@ class NativeV6DocumentGenerationDialogTest {
             }
         }
         compose.onNodeWithText("生成会额外请求一次模型并产生相应消耗，仅在确认后执行。").assertExists()
+        compose.onNodeWithTag("trail-document-generation-actions").assertIsDisplayed()
+        compose.onNodeWithText("来源：你当前选择的回复", substring = true).assertExists()
         compose.runOnIdle { assertEquals(0, requests.get()) }
         compose.onNodeWithText("取消").performClick()
         compose.runOnIdle { assertEquals(0, requests.get()) }

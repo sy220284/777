@@ -139,6 +139,7 @@ JOURNEY_METHODS = {
         "notificationLaunchesManifestActivityAndKeepsExactLocalSessionRoute",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest": (
+        "linkedRequirementOpensTheLinkVersionEvenWhenTheFileHasChanged",
         "firstVerificationFailureKeepsTheSourceAndRetryOnlyReads",
         "acceptedLinkReadRetryDoesNotWriteAgain",
         "aLateFailureCannotFollowTheSameSessionIntoANewOverlayEpoch",
@@ -289,6 +290,7 @@ JOURNEY_METHODS = {
         "sidebarSearchAndSelectionConsumeOneBackEach",
     ),
     "com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest": (
+        "retryReadsTheSameArchiveWithoutCreatingAConversation",
         "archiveReadFailureIsNotEmptyAndRecoveryStaysReadOnly",
         "pagingHistoryDoesNotStartOrActivateASession",
     ),

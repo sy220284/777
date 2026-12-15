@@ -128,6 +128,18 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest",
         "failedRefreshKeepsRealRowsAndRetryPublishesTheRecoveredInventory",
     )
+    frames["trail-work-record-version.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest",
+        "linkedRequirementOpensTheLinkVersionEvenWhenTheFileHasChanged",
+    )
+    frames["trail-archive-retry.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest",
+        "retryReadsTheSameArchiveWithoutCreatingAConversation",
+    )
+    frames["trail-document-reading.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest",
+        "multipleDocumentsShareOneLauncherAndSwitchInsideSheet",
+    )
     return frames
 
 

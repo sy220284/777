@@ -1,9 +1,11 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import com.labteto.dshmobile.ui.audit.captureUiAudit
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -88,6 +90,35 @@ class LocalWorkEvidenceSheetTest {
         }
     }
 
+    @Test fun linkedRequirementOpensTheLinkVersionEvenWhenTheFileHasChanged() {
+        val expectedVersion = "a".repeat(64)
+        val link = LocalRequirementEvidenceLink(
+            0, "核对报告", origin.reference, origin.asOfSequence, "write-1",
+            expectedVersion, 105L, versionNow = "b".repeat(64),
+        )
+        var opened: WorkspaceFileOrigin? = null
+        var writes = 0
+        openFromTitle(evidenceActions().copy(
+            requirementEvidence = { listOf(link) },
+            linkRequirementEvidence = { _, _, _ -> writes++; true },
+        )) { opened = it }
+        compose.onNodeWithTag("trail_evidence_requirements").performClick().assertIsSelected()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val changedLabel = context.getString(R.string.work_evidence_changed)
+        val openLabel = context.getString(R.string.media_chat_view_entire_file)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(changedLabel).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("work_evidence_records").performScrollToNode(hasText(openLabel))
+        captureUiAudit(compose, "trail-work-record-version", visibleTarget = compose.onNodeWithText(openLabel))
+        compose.onNodeWithText(openLabel).performClick()
+        compose.runOnIdle {
+            assertEquals(WorkspaceFileOrigin("work-1", link.artifactPath, link.artifactSequence,
+                "write-1", expectedVersion, linkSequence = link.eventSequence), opened)
+            assertEquals(0, writes)
+        }
+    }
+
     @Test fun concurrentCallsWithSharedExecutionIdHaveDistinctRows() {
         val activities = listOf(
             LocalToolActivityUiItem("call-a", "read", LocalToolUiPhase.RUNNING, executionId = "run-1"),
@@ -102,6 +133,8 @@ class LocalWorkEvidenceSheetTest {
             compose.onAllNodesWithTag("work_evidence_active_call-a").fetchSemanticsNodes().isNotEmpty() &&
                 compose.onAllNodesWithTag("work_evidence_active_call-b").fetchSemanticsNodes().isNotEmpty()
         }
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(ctx.getString(R.string.work_evidence_empty)).assertDoesNotExist()
     }
 
     @Test fun olderPageIsReachableAndUnknownOutcomeKeepsItsMeaning() {

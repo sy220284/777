@@ -5,12 +5,22 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,9 +45,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -80,19 +87,15 @@ internal data class ReadOnlyResource(val workspace: String, val expected: LocalW
 
 internal data class ReadOnlyPdf(val resource: ReadOnlyResource, val count: Int)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReadOnlyPdfReader(document: ReadOnlyPdf, compact: Boolean = false, startPage: Int = 1) {
     var page by rememberSaveable(document) { mutableStateOf(startPage.coerceIn(1, document.count)) }
     val height = if (compact) 150.dp else (LocalConfiguration.current.screenHeightDp * .54f).dp
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            SyButton("上一页", enabled = page > 1, size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
-                onClick = { if (page > 1) page-- })
-            Text("$page / ${document.count}")
-            SyButton("下一页", enabled = page < document.count, size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
-                onClick = { if (page < document.count) page++ })
-        }
+    val palette = LocalTrailColors.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+        Text("$page / ${document.count}", color = palette.supporting,
+            style = TrailType.metadata.withTrailReadingWeight())
         key(document, page) {
             var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
             var failed by remember { mutableStateOf(false) }
@@ -112,11 +115,15 @@ internal fun ReadOnlyPdfReader(document: ReadOnlyPdf, compact: Boolean = false, 
                     failed = true
                 }
             }
-            Box(Modifier.fillMaxWidth().height(height).clipToBounds().onSizeChanged { viewport = it },
+            Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(TrailSpace.radiusMedia))
+                .background(palette.surface).clipToBounds().onSizeChanged { viewport = it },
                 contentAlignment = Alignment.Center) {
                 val image = bitmap
                 if (image == null) {
-                    Text(if (failed) "无法显示此页，请重新打开 PDF" else "正在读取第 $number 页…")
+                    Text(if (failed) "无法显示此页，请重新打开 PDF" else "正在读取第 $number 页…",
+                        color = if (failed) palette.danger else palette.supporting,
+                        style = TrailType.support.withTrailReadingWeight(),
+                        modifier = Modifier.composerPoliteFeedback())
                 } else {
                     val scale = minOf(viewport.width.toFloat() / image.width, viewport.height.toFloat() / image.height)
                     val gesture = rememberTransformableState { amount, pan, _ ->
@@ -132,6 +139,16 @@ internal fun ReadOnlyPdfReader(document: ReadOnlyPdf, compact: Boolean = false, 
                             .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = x; translationY = y })
                 }
             }
+        }
+
+        if (document.count > 1) FlowRow(
+            modifier = Modifier.fillMaxWidth().testTag("trail-pdf-page-navigation"),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8, Alignment.End),
+        ) {
+            TrailButton("上一页", enabled = page > 1, kind = TrailButtonKind.QUIET,
+                onClick = { if (page > 1) page-- })
+            TrailButton("下一页", enabled = page < document.count, kind = TrailButtonKind.SECONDARY,
+                onClick = { if (page < document.count) page++ })
         }
     }
 }
