@@ -11,6 +11,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -129,6 +134,35 @@ class SettingsPageAuditTest(
             // Model configuration is focused on model management and image processing.
             compose.onNodeWithText(modelUsageTitle).assertDoesNotExist()
         }
+        if (destination == SettingsDestination.USAGE_LOG) {
+            val retention = compose.activity.getString(R.string.usage_log_retention)
+            compose.onNodeWithText(retention, useUnmergedTree = true).performScrollTo()
+                .assertRenderedTextContrast(retention)
+        }
+        if (destination == SettingsDestination.MEMORY_SETTINGS) {
+            val hint = compose.activity.getString(R.string.advanced_user_rules_hint)
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(hint, useUnmergedTree = true).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult,
+            ) { it(layouts) }
+            val result = layouts.single()
+            assertFalse("Both the stored and injected limits must remain visible", result.didOverflowHeight)
+            assertEquals(hint.length, result.getLineEnd(result.lineCount - 1, visibleEnd = true))
+            compose.onNodeWithText(compose.activity.getString(R.string.advanced_user_rules))
+                .performScrollTo().performClick()
+            // The same long hint must not take permanent space from the editor when the IME opens.
+            compose.onNode(hasText(hint) and hasAnyAncestor(hasTestTag("bottomSheetScrollBody")),
+                useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            val editor = compose.onNodeWithTag("personalizationRulesInput")
+            editor.performScrollTo().performClick().assertIsFocused()
+            val save = compose.onNodeWithTag("personalizationRulesSave").assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            val field = editor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("Save obscures the focused rules field: $field / $save", field.bottom <= save.top + 1f)
+            // Never modify a rule or save a draft in the real-settings tour.
+            compose.onNodeWithContentDescription("关闭面板").performClick()
+            editor.assertDoesNotExist()
+        }
         if (destination == SettingsDestination.PRICING) {
             val prices = compose.onAllNodes(SemanticsMatcher("complete numeric prices") { node ->
                 node.config.getOrNull(SemanticsProperties.Text)?.any {
@@ -136,7 +170,13 @@ class SettingsPageAuditTest(
                 } == true
             }, useUnmergedTree = true)
             assertTrue("The real price table must contain values", prices.fetchSemanticsNodes().isNotEmpty())
+            // Text can fit its own layout while the right-hand column lies outside the viewport.
+            val hiddenBehindPan = hasAnyAncestor(SemanticsMatcher("requires horizontal panning") {
+                (it.config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)?.maxValue() ?: 0f) > 0f
+            })
             for (index in prices.fetchSemanticsNodes().indices) {
+                assertFalse("A numeric price requires sideways scrolling",
+                    hiddenBehindPan.matches(prices[index].fetchSemanticsNode()))
                 val layouts = mutableListOf<TextLayoutResult>()
                 prices[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 assertTrue(layouts.isNotEmpty())

@@ -31,6 +31,12 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.FirstLaunchOnboardingTest": (
+        "firstPageReachesModelSettingsWithoutChoosingAModeOrRequestingPermissions",
+        "permissionChoiceIsOptionalAndReturningDoesNotFinishOnboarding",
+        "darkPermissionChoicesStepsAndSkippedSummaryKeepTheirTitlesReadable",
+        "backReturnsToWelcomeAndSkipDoesNotConfigureOrGrantAnything",
+    ),
     "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentGenerationDialogTest": (
         "openingAndCancelingDoesNotChargeOrCallModel",
         "explicitConfirmationGeneratesOnceAndClosesAfterPublishedReceipt",
@@ -194,6 +200,7 @@ JOURNEY_METHODS = {
         "repeatedHomeWorkspaceAndTaskTapsRemainLiveTogether",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest": (
+        "inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows",
         "drawerDisplaysEntriesDirectlyWithoutExtraExpandButton",
         "oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch",
         "floatingDrawerKeepsConversationPixelsOutOfTheReadingArea",
@@ -225,6 +232,7 @@ JOURNEY_METHODS = {
         "cancellingReviewSkipsBothSavingAndSharing",
     ),
     "com.labteto.dshmobile.ui.screens.settings.SettingsRowIconVisualTest": (
+        "sixPricesFitInsideTheReadingColumnAcrossPhoneWidthsAndTypeSizes",
         "narrowStatusStacksEvenAtNormalFontScale",
         "largeTextKeepsTheSameOneTapTarget",
         "settingsIconKeepsAlignmentSlotAndWholeRowRemainsClickable",
@@ -241,6 +249,7 @@ JOURNEY_METHODS = {
         "requestingApprovalReviewDoesNotSelectTheModeBeforeThePolicyUpdates",
     ),
     "com.shenyan.designsystem.components.MobileActionReadabilityTest": (
+        "secondaryContentCentersWithoutStretchingCompactButtonsOrMovingCards",
         "descriptiveActionWrapsCompletelyAtLargeFontAndStillSubmitsOnce",
         "boundedSheetsKeepSaveVisibleWhileTheBodyScrolls",
         "switchLabelIsOneTargetAndDisabledControlsStayInactive",

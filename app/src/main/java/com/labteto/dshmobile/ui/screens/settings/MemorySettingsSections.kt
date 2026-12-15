@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,6 +77,7 @@ import com.labteto.dshmobile.ui.components.StateDot
 import com.labteto.dshmobile.ui.components.StateDotState
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import java.text.DateFormat
 import java.util.concurrent.atomic.AtomicBoolean
@@ -219,7 +219,6 @@ internal fun PersonalizationRulesSheet(
     if (!rules.open) return
     SyResponsiveSheet(
         title = stringResource(R.string.advanced_user_rules),
-        subtitle = stringResource(R.string.advanced_user_rules_hint),
         onDismiss = onDismiss,
         scrollable = true,
         footer = {
@@ -233,8 +232,15 @@ internal fun PersonalizationRulesSheet(
             )
         },
     ) {
+        // Keep the title and Save fixed; the limits and any failure must be able to
+        // move out of the way when a large keyboard leaves only a few lines.
+        val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+        Text(stringResource(R.string.advanced_user_rules_hint),
+            modifier = Modifier.fillMaxWidth().wallpaperReadingBand(),
+            color = colors.textSecondary, style = SyType.small13.withReadingWeight())
         rules.error?.let { error ->
-            Text(error, color = MaterialTheme.colorScheme.error, style = SyType.caption11.withReadingWeight())
+            Text(error, modifier = Modifier.fillMaxWidth().wallpaperReadingBand(),
+                color = colors.dangerInk, style = SyType.small13.withReadingWeight())
         }
         SyTextField(
             value = rules.text,

@@ -452,14 +452,19 @@ internal fun LocalSessionDrawer(
                         modifier = Modifier.padding(top = SyMetric.gapLg),
                         verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
                     ) {
-                        DrawerQuickActions(
-                            onHome = onHome,
-                            currentPage = currentPage,
-                            onSettings = onSettings,
-                            onTasks = onTasks,
-                            onWorkspaceFiles = onWorkspaceFiles,
-                            onTools = onTools,
-                        )
+                        // Searching or entering selection ends the previous management disclosure.
+                        androidx.compose.runtime.key(searchOpen, selectionOpen) {
+                            DrawerQuickActions(
+                                onHome = onHome,
+                                currentPage = currentPage,
+                                drawerOpen = drawerOpen,
+                                docked = docked,
+                                onSettings = onSettings,
+                                onTasks = onTasks,
+                                onWorkspaceFiles = onWorkspaceFiles,
+                                onTools = onTools,
+                            )
+                        }
                     }
                 }
 

@@ -1,8 +1,14 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.foundation.LocalSyMotionTempo
+import com.shenyan.designsystem.foundation.LocalSyReduceMotion
+import com.shenyan.designsystem.foundation.SyMotion
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -33,13 +39,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -116,6 +128,8 @@ internal fun DrawerQuickActions(
     onTools: () -> Unit,
     onSettings: () -> Unit,
     currentPage: LocalFeaturePage = LocalFeaturePage.HOME,
+    drawerOpen: Boolean = true,
+    docked: Boolean = false,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -133,7 +147,7 @@ internal fun DrawerQuickActions(
             SyEntryIcons.Tasks, stringResource(R.string.tasks_title), onTasks,
             active = currentPage == LocalFeaturePage.TASKS,
         )
-        DrawerManagement(currentPage, onTools, onSettings)
+        DrawerManagement(currentPage, onTools, onSettings, inlineMenu = !docked, drawerOpen = drawerOpen)
     }
 }
 
@@ -143,16 +157,55 @@ internal fun DrawerManagement(
     onTools: () -> Unit,
     onSettings: () -> Unit,
     compact: Boolean = false,
+    inlineMenu: Boolean = false,
+    drawerOpen: Boolean = true,
 ) {
     val label = stringResource(R.string.drawer_management)
-    var expanded by remember(currentPage, LocalSessionOverlayEpoch.current) { mutableStateOf(false) }
+    var expanded by remember(currentPage, LocalSessionOverlayEpoch.current, drawerOpen, inlineMenu) {
+        mutableStateOf(false)
+    }
+    val active = currentPage == LocalFeaturePage.TOOLS || currentPage == LocalFeaturePage.SETTINGS
+    val tools = stringResource(R.string.tools_title)
+    val settings = stringResource(R.string.settings_title)
+    if (inlineMenu) {
+        // A floating menu obscures the section header directly below Management on phones.
+        // Keep the two routes in this scroll item; the permanent rail retains its own popup.
+        val anchor = remember { FocusRequester() }
+        val keyboard = LocalSoftwareKeyboardController.current
+        val state = stringResource(if (expanded) R.string.common_state_expanded else R.string.common_state_collapsed)
+        val duration = SyMotion.duration(SyMotion.toolExpandMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current)
+        val motion = if (duration == 0) Modifier else Modifier.animateContentSize(tween(duration, easing = SyMotion.ease))
+        BackHandler(enabled = drawerOpen && expanded) {
+            expanded = false
+            anchor.requestFocus()
+        }
+        Column(Modifier.fillMaxWidth().then(motion)) {
+            DrawerQuickAction(
+                SyEntryIcons.Settings, label, {
+                    if (!expanded) keyboard?.hide()
+                    expanded = !expanded
+                },
+                modifier = Modifier.focusRequester(anchor).semantics { stateDescription = state },
+                active = active && !expanded, expandable = true, expanded = expanded,
+            )
+            if (expanded) {
+                Column(Modifier.fillMaxWidth().padding(start = SyMetric.gapLg)) {
+                    DrawerQuickAction(SyEntryIcons.Tools, tools, { expanded = false; onTools() },
+                        modifier = Modifier.testTag("menu-item:$tools"), active = currentPage == LocalFeaturePage.TOOLS)
+                    DrawerQuickAction(SyEntryIcons.Settings, settings, { expanded = false; onSettings() },
+                        modifier = Modifier.testTag("menu-item:$settings"), active = currentPage == LocalFeaturePage.SETTINGS)
+                }
+            }
+        }
+        return
+    }
     Box {
         if (compact) {
             DrawerAdaptiveIconButton(SyEntryIcons.Settings, label, { expanded = true }, LocalSyPalette.current.text)
         } else {
             DrawerQuickAction(
                 SyEntryIcons.Settings, label, { expanded = true },
-                active = currentPage == LocalFeaturePage.TOOLS || currentPage == LocalFeaturePage.SETTINGS,
+                active = active,
                 expandable = true,
             )
         }
@@ -160,8 +213,8 @@ internal fun DrawerManagement(
             expanded = expanded,
             onDismiss = { expanded = false },
             items = listOf(
-                SyMenuItem(stringResource(R.string.tools_title), SyEntryIcons.Tools, onClick = onTools),
-                SyMenuItem(stringResource(R.string.settings_title), SyEntryIcons.Settings, onClick = onSettings),
+                SyMenuItem(tools, SyEntryIcons.Tools, onClick = onTools),
+                SyMenuItem(settings, SyEntryIcons.Settings, onClick = onSettings),
             ),
         )
     }
@@ -175,6 +228,7 @@ internal fun DrawerQuickAction(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     expandable: Boolean = false,
+    expanded: Boolean = false,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val sy = LocalSyPalette.current
@@ -225,7 +279,11 @@ internal fun DrawerQuickAction(
             modifier = Modifier.weight(1f),
         )
         if (expandable) {
-            Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.textSecondary)
+            val angle by animateFloatAsState(if (expanded) 90f else 0f,
+                tween(SyMotion.duration(SyMotion.chevronMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current),
+                    easing = SyMotion.ease), label = "drawerManagementChevron")
+            Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.textSecondary,
+                modifier = Modifier.rotate(angle))
         }
     }
 }

@@ -61,6 +61,7 @@ import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import java.text.DateFormat
 import java.text.NumberFormat
@@ -469,15 +470,19 @@ internal fun UsageLogPage(
             loading = false
         }
     }
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    Column(modifier = Modifier.fillMaxWidth().wallpaperReadingBand()) {
         UsageModelScope(selectedModel)
-        Text(stringResource(R.string.usage_log_retention), style = SyType.caption11)
+        Text(stringResource(R.string.usage_log_retention), style = SyType.small13.withReadingWeight(),
+            color = colors.textSecondary)
         records.forEachIndexed { index, record ->
             UsageRequestRow(record = record, onClick = { onOpenRequest(record.requestId) })
             if (index != records.lastIndex) UsageDivider()
         }
-        if (loading) Text(stringResource(R.string.common_loading))
-        if (error) Text(stringResource(R.string.usage_log_load_failed))
+        if (loading) Text(stringResource(R.string.common_loading),
+            style = SyType.std14.withReadingWeight(), color = colors.textSecondary)
+        if (error) Text(stringResource(R.string.usage_log_load_failed),
+            style = SyType.std14.withReadingWeight(), color = colors.dangerInk)
         if (!loading && !error && records.isEmpty()) {
             EmptyUsageDetail(message = stringResource(R.string.usage_log_empty))
         }

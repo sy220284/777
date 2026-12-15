@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +35,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -42,6 +46,7 @@ import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.rootSurface
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.SyMetric
@@ -144,22 +149,28 @@ internal fun PermissionSetupFlow(
         }
     }
     val colors = LocalSyColors.current
-    SyFlatSurface(modifier = Modifier.fillMaxSize().testTag("permissionSetupFlow"), color = colors.rootSurface()) {
+    // A wallpaper-aware canvas isn't necessarily a Material scheme color. Do not inherit
+    // the launch window's black ink for the choice, step or summary titles in night mode.
+    SyFlatSurface(modifier = Modifier.fillMaxSize().testTag("permissionSetupFlow"),
+        color = colors.rootSurface(), contentColor = colors.text) {
+        val scroll = key(page, currentIndex) { rememberScrollState() }
         Column(
             modifier = Modifier.fillMaxSize().safeDrawingPadding()
-                .verticalScroll(rememberScrollState()).padding(SyMetric.gapSection),
+                .verticalScroll(scroll).padding(SyMetric.gapSection).wallpaperReadingBand(),
             verticalArrangement = Arrangement.Center,
         ) {
             when (page) {
                 0 -> {
-                    Text(stringResource(R.string.permission_setup_choose), style = SyType.large20.withReadingWeight())
+                    Text(stringResource(R.string.permission_setup_choose), modifier = Modifier.semantics { heading() },
+                        style = SyType.large20.withReadingWeight())
                     Spacer(Modifier.height(12.dp))
                     Text(stringResource(R.string.permission_setup_choose_hint),
                         style = SyType.std14.withReadingWeight(), color = colors.textSecondary)
                     Spacer(Modifier.height(20.dp))
                     for (feature in PermissionSetupFeature.entries) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().testTag("permissionFeature_" + feature.name)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = SyMetric.touch)
+                                .testTag("permissionFeature_" + feature.name)
                                 .toggleable(
                                     value = feature.name in chosenNames,
                                     role = Role.Checkbox,
@@ -167,16 +178,16 @@ internal fun PermissionSetupFlow(
                                         chosenNames = if (checked) (chosenNames + feature.name).distinct()
                                             else chosenNames - feature.name
                                     },
-                                ).padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ).padding(vertical = SyMetric.gapMd),
+                            verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
                         ) {
-                            SyCheckboxControl(checked = feature.name in chosenNames, onCheckedChange = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(stringResource(feature.titleRes()), style = SyType.std14.withReadingWeight())
-                                Text(stringResource(feature.reasonRes()), color = colors.textSecondary,
-                                    style = SyType.small13.withReadingWeight())
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
+                                SyCheckboxControl(checked = feature.name in chosenNames, onCheckedChange = null)
+                                Text(stringResource(feature.titleRes()), style = SyType.std14Strong.withReadingWeight())
                             }
+                            Text(stringResource(feature.reasonRes()), color = colors.textSecondary,
+                                style = SyType.small13.withReadingWeight())
                         }
                     }
                     Spacer(Modifier.height(24.dp))
@@ -197,7 +208,8 @@ internal fun PermissionSetupFlow(
                         Text(stringResource(R.string.permission_setup_step_count, currentIndex + 1, chosen.size),
                             style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
                         Spacer(Modifier.height(12.dp))
-                        Text(stringResource(feature.titleRes()), style = SyType.large20.withReadingWeight())
+                        Text(stringResource(feature.titleRes()), modifier = Modifier.semantics { heading() },
+                            style = SyType.large20.withReadingWeight())
                         Spacer(Modifier.height(8.dp))
                         Text(stringResource(feature.reasonRes()),
                             style = SyType.std14.withReadingWeight(), color = colors.textSecondary)
@@ -271,22 +283,24 @@ internal fun PermissionSetupFlow(
                     }
                 }
                 else -> {
-                    Text(stringResource(R.string.permission_setup_summary), style = SyType.large20.withReadingWeight())
+                    Text(stringResource(R.string.permission_setup_summary), modifier = Modifier.semantics { heading() },
+                        style = SyType.large20.withReadingWeight())
                     Spacer(Modifier.height(8.dp))
                     Text(stringResource(R.string.permission_setup_summary_hint),
                         style = SyType.std14.withReadingWeight(), color = colors.textSecondary)
                     Spacer(Modifier.height(16.dp))
                     for ((index, feature) in chosen.withIndex()) {
                         val status = permissionSetupStatus(feature, state, feature in visited)
-                        Row(modifier = Modifier.fillMaxWidth()
+                        Column(modifier = Modifier.fillMaxWidth().heightIn(min = SyMetric.touch)
                             .testTag("permissionSummary_" + feature.name)
-                            .clickable(enabled = status != PermissionSetupStatus.READY) {
-                                skippedNames = skippedNames - feature.name
-                                currentIndex = index
-                                page = 1
-                            }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(feature.titleRes()), modifier = Modifier.weight(1f),
-                                style = SyType.std14.withReadingWeight())
+                            .then(if (status == PermissionSetupStatus.READY) Modifier else
+                                Modifier.clickable(role = Role.Button) {
+                                    skippedNames = skippedNames - feature.name
+                                    currentIndex = index
+                                    page = 1
+                                })
+                            .padding(vertical = SyMetric.gapMd)) {
+                            Text(stringResource(feature.titleRes()), style = SyType.std14Strong.withReadingWeight())
                             Text(stringResource(status.labelRes(feature)),
                                 style = SyType.small13.withReadingWeight(),
                                 color = if (status == PermissionSetupStatus.READY) colors.successInk
@@ -294,16 +308,18 @@ internal fun PermissionSetupFlow(
                         }
                     }
                     Spacer(Modifier.height(24.dp))
-                    SyButton(text = stringResource(R.string.permission_setup_finish), onClick = onFinished,
-                        modifier = Modifier.fillMaxWidth())
-                    if (chosen.any { permissionSetupStatus(it, state) != PermissionSetupStatus.READY }) {
+                    val incomplete = chosen.any { permissionSetupStatus(it, state) != PermissionSetupStatus.READY }
+                    if (incomplete) {
                         SyButton(text = stringResource(R.string.permission_setup_retry),
                             onClick = {
                                 skippedNames = emptyList()
                                 startWalk(skippedForWalk = emptySet())
-                            }, variant = SyButtonVariant.Ghost,
+                            },
                             modifier = Modifier.fillMaxWidth())
                     }
+                    SyButton(text = stringResource(R.string.permission_setup_finish), onClick = onFinished,
+                        variant = if (incomplete) SyButtonVariant.Ghost else SyButtonVariant.Primary,
+                        modifier = Modifier.fillMaxWidth())
                 }
             }
         }
