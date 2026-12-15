@@ -102,6 +102,18 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest",
         "mixedDependenciesRouteOnlyTheNamedFirstTarget",
     )
+    frames["warm-settings-motion.png"] = (
+        "com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest",
+        "motionResultExpandsItsRealControlAndSystemBackKeepsTheQuery",
+    )
+    frames["warm-settings-return.png"] = (
+        "com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest",
+        "motionResultExpandsItsRealControlAndSystemBackKeepsTheQuery",
+    )
+    frames["warm-settings-search-usage.png"] = (
+        "com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest",
+        "updateAndSearchUsageOpenTheirActualTargetsWithoutInvokingActions",
+    )
     return frames
 
 

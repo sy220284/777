@@ -107,12 +107,13 @@ internal fun UsageCalculationPage(
     configuredModels: List<String> = emptyList(),
     selectedModel: String? = null,
     onSelectModel: (String?) -> Unit = {},
+    searchTab: androidx.compose.runtime.MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val availableModels = (configuredModels + analytics.byModel.keys).distinct().sorted()
     val visibleAnalytics = selectedModel?.let { analytics.byModel[it] ?: TokenUsageAnalyticsSnapshot() } ?: analytics
     val visibleUsage = selectedModel?.let { visibleAnalytics.tracked.asUsageSnapshot() } ?: usage
     var modelMenuExpanded by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var searchSelected by rememberSaveable { mutableStateOf(false) }
+    var searchSelected by searchTab
     var searchRangeIndex by rememberSaveable { mutableIntStateOf(0) }
     var rangeIndex by rememberSaveable { mutableIntStateOf(0) }
     var customStart by rememberSaveable { mutableStateOf<Long?>(null) }

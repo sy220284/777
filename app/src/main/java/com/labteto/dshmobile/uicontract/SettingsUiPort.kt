@@ -17,6 +17,9 @@ import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
+/** Which existing account view search may link to, not a credential or a successful query. */
+enum class UiBalanceSearchTarget { DEEPSEEK, MINIMAX }
+
 /** UI projection; provider eligibility is computed by the Model owner, not by the renderer. */
 data class UiSettingsSnapshot(
     val loading: Boolean = true, val model: String = "deepseek-flash", val baseUrl: String = "https://api.deepseek.com",
@@ -26,6 +29,8 @@ data class UiSettingsSnapshot(
     val userRules: String = "", val autoRecall: Boolean = true, val autoMemory: Boolean = true,
     val usage: DeepSeekUsageSnapshot = DeepSeekUsageSnapshot(), val error: String? = null,
     val miniMaxQuotaProfile: LocalModelProfile? = null,
+    val deepSeekBalanceProfile: LocalModelProfile? = null,
+    val balanceSearchTarget: UiBalanceSearchTarget? = null,
 ) { val modelProfiles: List<LocalModelProfile> get() = modelSelection.profiles }
 
 

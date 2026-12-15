@@ -31,6 +31,10 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest": (
+        "motionResultExpandsItsRealControlAndSystemBackKeepsTheQuery",
+        "updateAndSearchUsageOpenTheirActualTargetsWithoutInvokingActions",
+    ),
     "com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest": (
         "registrationAndToolCountsNeverImplyHealth",
         "mixedDependenciesRouteOnlyTheNamedFirstTarget",

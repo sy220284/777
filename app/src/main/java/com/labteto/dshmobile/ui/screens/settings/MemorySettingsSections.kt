@@ -146,6 +146,7 @@ internal fun LocalMemorySettingsCard(
     SettingsCard(stringResource(R.string.advanced_memory_settings)) {
         SyValueRow(
             label = stringResource(R.string.advanced_user_rules),
+            modifier = Modifier.settingsSearchAnchor(stringResource(R.string.advanced_user_rules)),
             value = stringResource(R.string.advanced_user_rules_count, local.userRules.length, 6_000),
             hint = stringResource(R.string.advanced_user_rules_hint),
             onClick = { editor.open(local.userRules) },

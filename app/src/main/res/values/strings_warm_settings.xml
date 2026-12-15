@@ -14,4 +14,6 @@
     <string name="usage_sample_summary">%1$s · 输入 %2$d / 输出 %3$d Token · %4$s</string>
     <string name="mcp_inventory_changed">原目标已变更或移除，请返回后重新选择。</string>
     <string name="mcp_focused_server">当前服务：%1$s</string>
+    <string name="settings_deepseek_balance">DeepSeek 官方账户余额</string>
+    <string name="settings_balance_setup">先配置或切换支持余额查询的模型</string>
 </resources>

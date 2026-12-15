@@ -116,6 +116,7 @@ internal fun ReadingPreferencesRow(
 
     Text(
         stringResource(R.string.settings_text_weight),
+        modifier = Modifier.settingsSearchAnchor(stringResource(R.string.settings_text_weight)),
         style = SyType.std14Strong.withReadingWeight(),
         color = colors.text,
     )

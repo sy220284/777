@@ -2,6 +2,18 @@ package com.labteto.dshmobile.local.model
 
 import java.net.URI
 
+/** Keep the existing card's first saved route. Search never selects a different account to query. */
+internal fun LocalModelSelectionState.deepSeekBalanceCardProfile(): LocalModelProfile? =
+    profiles.firstOrNull {
+        it.provider.equals("DeepSeek", ignoreCase = true) &&
+            it.baseUrl.startsWith(LocalModelConfigContract.DEFAULT_BASE_URL)
+    }
+
+/** The balance endpoint also disallows an explicit port, including HTTPS's default port. */
+internal fun LocalModelProfile.supportsBalanceShortcut(): Boolean =
+    authKind == LocalModelAuthKind.API_KEY && provider.equals("DeepSeek", ignoreCase = true) &&
+        DeepSeekChatRequestPolicy.isOfficialOrigin(baseUrl) && URI(normalizeModelBaseUrl(baseUrl)).port == -1
+
 internal fun normalizeModelBaseUrl(raw: String): String {
     val value = raw.trim().trimEnd('/')
     require(value.isNotBlank()) { "模型接口地址不能为空" }

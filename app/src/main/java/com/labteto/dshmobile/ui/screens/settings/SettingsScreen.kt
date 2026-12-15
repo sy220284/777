@@ -301,7 +301,11 @@ fun SettingsScreen(
     val page = pageStack.last()
     var settingsQuery by rememberSaveable { mutableStateOf("") }
     var settingsSearchTargetId by rememberSaveable { mutableStateOf<String?>(null) }
-    val settingsSearchTarget = settingsSearchEntries.firstOrNull { it.id == settingsSearchTargetId }
+    val searchEntries = remember(localHarness.balanceSearchTarget) {
+        visibleSettingsSearchEntries(localHarness.balanceSearchTarget)
+    }
+    val settingsSearchTarget = searchEntries.firstOrNull { it.id == settingsSearchTargetId }
+    val searchUsageTab = rememberSaveable { mutableStateOf(false) }
     fun openPage(destination: SettingsDestination) {
         settingsSearchTargetId = null
         pageStack = settingsNavigationPush(pageStack, destination)
@@ -409,7 +413,10 @@ fun SettingsScreen(
         }
     }
 
-    FeatureBackHandler(enabled = !showPermissionSetup && (handleRootSystemBack || page != SettingsDestination.ROOT)) { navigateBack() }
+    // A root control reached from search is still a child of the search result page.
+    FeatureBackHandler(enabled = !showPermissionSetup && (
+        handleRootSystemBack || pageStack.size > 1 || page != SettingsDestination.ROOT
+    )) { navigateBack() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (page == SettingsDestination.ACCOUNT) viewModel.refreshChatGpt()
     }
@@ -541,19 +548,28 @@ fun SettingsScreen(
                 val searchFocus = settingsSearchTarget?.takeIf { it.destination == shownPage }
                     ?.anchorTitleRes?.let { SettingsSearchFocus(stringResource(it), settingsSearchTargetId.orEmpty()) }
                 CompositionLocalProvider(LocalSettingsSearchFocus provides searchFocus) {
+                val pageScroll = rememberScrollState()
+                LaunchedEffect(shownPage, settingsSearchTargetId) {
+                    if (shownPage == SettingsDestination.USAGE && settingsSearchTarget?.destination == shownPage) {
+                        // The same saved page can still be scrolled to the bottom of the other segment.
+                        pageScroll.scrollTo(0)
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth().weight(1f)
                         .then(if (usageSection) Modifier.testTag("settings-usage-viewport") else Modifier)
                         .then(if (shownPage == SettingsDestination.SEARCH) Modifier
-                            else Modifier.verticalScroll(rememberScrollState()))
+                            else Modifier.verticalScroll(pageScroll))
                         .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapMd),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
                 ) {
                 when (shownPage) {
                     SettingsDestination.SEARCH -> SettingsSearchResults(settingsQuery,
                         onQueryChange = { settingsQuery = it },
+                        entries = searchEntries,
                         onSelect = { entry ->
+                            if (entry.destination == SettingsDestination.USAGE) searchUsageTab.value = entry.showSearchUsage
                             settingsSearchTargetId = entry.id
                             pageStack = settingsNavigationPush(pageStack, entry.destination)
                         })
@@ -701,10 +717,7 @@ fun SettingsScreen(
                     }
 
                     SettingsDestination.MODEL_USAGE -> {
-                        localHarness.modelProfiles.firstOrNull {
-                            it.provider.equals("DeepSeek", ignoreCase = true) &&
-                                it.baseUrl.startsWith("https://api.deepseek.com")
-                        }?.let { deepSeekProfile ->
+                        localHarness.deepSeekBalanceProfile?.let { deepSeekProfile ->
                             DeepSeekBalanceCard(deepSeekProfile, viewModel::queryDeepSeekBalance)
                         }
                         AppSettingsSection {
@@ -750,6 +763,7 @@ fun SettingsScreen(
                             onOpenPricing = { openPage(SettingsDestination.PRICING) },
                             analytics = usageAnalytics,
                             searchUsage = searchUsage,
+                            searchTab = searchUsageTab,
                             configuredModels = localHarness.modelProfiles.map { it.model },
                             selectedModel = selectedUsageModel,
                             onSelectModel = { selectedUsageModel = it },

@@ -31,6 +31,7 @@ data class LocalHarnessSettingsState(
     val autoMemory: Boolean = true,
     val usage: DeepSeekUsageSnapshot = DeepSeekUsageSnapshot(),
     val error: String? = null,
+    val activeModelConfigured: Boolean = false,
 ) {
     val modelProfiles: List<LocalModelProfile> get() = modelSelection.profiles
     /** UI only sees a capability-filtered, selected profile; provider rules stay in Model. */
@@ -60,6 +61,7 @@ internal fun LocalHarnessState.toSettingsUiState(): LocalHarnessSettingsState =
         model = modelState.model,
         baseUrl = modelState.baseUrl,
         modelSelection = modelState.modelSelection,
+        activeModelConfigured = modelState.configured,
         mainMaxSteps = mainMaxSteps,
         subagentMaxSteps = subagentMaxSteps,
         modelAttempts = modelState.modelAttempts,
