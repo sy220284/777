@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_intro_model_explanation">选好模型，就能发送消息、写作和整理资料。也可以先跳过，稍后在设置中配置。</string>
+    <string name="trail_intro_optional">由你选择</string>
+    <string name="trail_intro_optional_hint">发送普通消息，不需要先授权操作手机。</string>
+    <string name="trail_intro_alerts">让应用通知你任务的进度和结果。</string>
+    <string name="trail_intro_read">读取其他应用的通知，需要另外授权。</string>
+    <string name="trail_intro_screen">通过无障碍服务读取界面、点击和输入。</string>
+</resources>
