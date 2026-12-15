@@ -89,6 +89,7 @@ JOURNEY_METHODS = {
         "directoryReadFailureNeverOffersAStaleToolOrLooksLikeNoMatch",
         "inventoryDistinguishesFirstFailureLastEmptySnapshotAndUnmatchedQuery",
         "failedRefreshKeepsRealRowsAndRetryPublishesTheRecoveredInventory",
+        "staleSkillDetailRejectsOldWritesAndSameSkillRetryAllowsOneFreshWrite",
     ),
     "com.labteto.dshmobile.ui.screens.settings.SettingsSearchUiTest": (
         "noMatchOffersRecoveryAndClearsTheActualSearchInput",

@@ -7,18 +7,24 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.audit.captureUiAudit
+import com.labteto.dshmobile.ui.screens.local.captureAttachedClick
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.theme.ThemePreference
 import com.labteto.dshmobile.uicontract.UiToolCapabilitySnapshot
+import com.labteto.dshmobile.uicontract.UiSkillSnapshot
+import com.labteto.dshmobile.uicontract.UiSkillSourceIdentity
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -168,5 +174,73 @@ class TrailCapabilitiesPresentationTest {
         compose.onNodeWithTag(before).assertDoesNotExist()
         compose.onNodeWithTag(stale).assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, retried) }
+    }
+
+    @Test
+    fun staleSkillDetailRejectsOldWritesAndSameSkillRetryAllowsOneFreshWrite() {
+        val original = UiSkillSnapshot(
+            "reviewed-skill", "原说明仍可阅读", true, "待核技能",
+            rollbackAvailable = true,
+            sourceIdentity = UiSkillSourceIdentity("example", "skills", "abc123", "skills/reviewed-skill"),
+        )
+        val error = mutableStateOf<String?>(null)
+        val published = mutableStateOf(listOf(original))
+        val writes = mutableListOf<String>()
+        var retries = 0
+        var verifiedBeforeUiRefresh = true
+        compose.setContent {
+            DshTheme {
+                PluginInventoryBrowser(
+                    localIds = emptyList(), skills = published.value, hasInventorySnapshot = true,
+                    error = error.value, onRetry = { retries++; error.value = null },
+                    onBack = {}, onManageConnections = {}, onReturnToChat = {},
+                    onRemoveSkill = { writes += "remove:$it" },
+                    onRollbackSkill = { writes += "rollback:$it" },
+                    onSetSkillModelInvocable = { id, checked -> writes += "invoke:$id:$checked" },
+                    verifyInstalledSkill = { verifiedBeforeUiRefresh },
+                )
+            }
+        }
+        val list = compose.onNodeWithTag("capability-inventory-list")
+        val row = "plugin-inventory-card-skill:reviewed-skill"
+        fun open() {
+            list.performScrollToNode(hasTestTag(row))
+            compose.onNodeWithTag(row).performClick()
+        }
+        open()
+        val rollback = compose.onNodeWithTag("skill-rollback").performScrollTo()
+        val previous = compose.captureAttachedClick(rollback)
+        compose.runOnIdle { error.value = "读取失败" }
+        rollback.performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("skill-remove").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("skill-model-invocable").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("原说明仍可阅读").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { previous(); assertEquals(emptyList<String>(), writes) }
+
+        compose.onNodeWithText("重试").performScrollTo().performClick()
+        compose.runOnIdle { previous(); assertEquals(emptyList<String>(), writes); assertEquals(1, retries) }
+        val now = compose.captureAttachedClick(rollback.performScrollTo())
+        // Owner state flips before the frame is rendered; the still-enabled callback may not start a review.
+        compose.runOnIdle { verifiedBeforeUiRefresh = false; now() }
+        compose.onNodeWithTag("skill-rollback-confirm").assertDoesNotExist()
+        compose.runOnIdle { verifiedBeforeUiRefresh = true }
+        rollback.performClick()
+        val confirm = compose.onNodeWithTag("skill-rollback-confirm")
+        val confirmPrevious = compose.captureAttachedClick(confirm)
+        compose.runOnIdle {
+            published.value = listOf(original.copy(
+                displayName = "同名安装位的新版本",
+                sourceIdentity = original.sourceIdentity!!.copy(commit = "def456"),
+            ))
+        }
+        confirm.assertIsNotEnabled()
+        compose.runOnIdle { now(); confirmPrevious(); assertEquals(emptyList<String>(), writes) }
+        compose.onNodeWithContentDescription("关闭面板").performClick()
+
+        compose.runOnIdle { published.value = listOf(original) }
+        open()
+        compose.onNodeWithTag("skill-rollback").performScrollTo().performClick()
+        confirm.performClick()
+        compose.runOnIdle { assertEquals(listOf("rollback:reviewed-skill"), writes) }
     }
 }

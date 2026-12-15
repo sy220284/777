@@ -4,6 +4,7 @@
     <string name="trail_capability_refreshing">正在刷新，仍可查看上次读取的内容</string>
     <string name="trail_capability_unavailable">尚未取得可显示的能力清单，请重试。</string>
     <string name="trail_capability_stale">仍显示上次成功读取的结果；连接状态可能已经变化。</string>
+    <string name="trail_skill_inventory_read_only">仍可查看上次成功读取的内容。重试并核实当前技能后，才能修改。</string>
     <string name="trail_capability_empty">还没有添加能力</string>
     <string name="trail_capability_empty_next">去发现在设备上可添加的技能和服务。</string>
     <string name="trail_capability_discover_next">查看可添加的能力</string>

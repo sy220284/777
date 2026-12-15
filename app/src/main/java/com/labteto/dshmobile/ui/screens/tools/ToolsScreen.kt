@@ -1243,6 +1243,11 @@ private fun ToolsRouteContent(
                                 onCloseSkillEditor = viewModel::closeSkillEditor,
                                 onSaveSkillDocument = viewModel::saveSkillDocument,
                                 onSetSkillModelInvocable = viewModel::setSkillModelInvocable,
+                                verifyInstalledSkill = { skill ->
+                                    val latest = viewModel.state.value
+                                    canWriteInstalledSkill(skill, latest.hasInventorySnapshot &&
+                                        !latest.loading && !latest.inventoryRefreshing && !latest.loadFailed, latest.skills)
+                                },
                             )
                             }
                         } else Column(Modifier.fillMaxSize()) {
