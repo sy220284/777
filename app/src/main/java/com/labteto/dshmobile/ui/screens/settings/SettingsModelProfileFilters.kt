@@ -5,10 +5,15 @@ import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.LocalModelSelectionState
 import com.labteto.dshmobile.local.model.chatgpt.ChatGptModelOption
 import com.labteto.dshmobile.local.model.chatgpt.ChatGptUiState
+import com.labteto.dshmobile.uicontract.UiSettingsSnapshot
 
 /** Split settings ownership by credential source without changing the runtime's unified model picker. */
 internal fun List<LocalModelProfile>.apiModelSettingsProfiles(): List<LocalModelProfile> =
     filter { it.authKind == LocalModelAuthKind.API_KEY }
+
+/** Count editor entries, not plan models or distinct names. Unread is not an empty inventory. */
+internal val UiSettingsSnapshot.apiProfileCount: Int?
+    get() = if (loading || error != null) null else modelProfiles.apiModelSettingsProfiles().size
 
 internal data class ChatGptAccountModelRow(
     val slug: String,

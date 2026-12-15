@@ -3,11 +3,7 @@ package com.labteto.dshmobile.local.chat
 import com.labteto.dshmobile.local.persistence.RecoveringDocumentFile
 import com.labteto.dshmobile.local.persistence.DocumentFileStamp
 
-import android.content.Context
-import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -197,18 +193,12 @@ private fun looksLikeCorrectionQuestion(text: String): Boolean {
 
 private val QUESTION_LIKE_CORRECTION_END = Regex("""(?:吗|么|吧|是不是|对不对|会不会)$""")
 
-@Singleton
-class ChatPersonaStore internal constructor(
+/** Legacy document and migration compatibility; not part of the startup graph. */
+internal class ChatPersonaStore(
     private val file: File,
     private val json: Json,
     private val onDocumentDecode: () -> Unit = {},
 ) {
-    @Inject constructor(@ApplicationContext context: Context, json: Json) :
-        this(
-            file = File(context.filesDir, "local-harness/chat/personas-v4.json"),
-            json = json,
-        )
-
     private val durableFile = RecoveringDocumentFile(file)
 
     private val backupFile = File(file.parentFile, "${file.name}.bak")

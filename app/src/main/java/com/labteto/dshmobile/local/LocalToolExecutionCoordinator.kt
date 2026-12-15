@@ -155,7 +155,7 @@ internal class LocalToolExecutionCoordinator(
             } else invoke()
         }
         if (!isNetworkSearchPermitted(call.name)) return AgentToolResult(
-            content = "网络搜索已关闭，请先在能力中心开启网络搜索。",
+            content = "网络搜索已关闭。可在「管理 → 能力与连接 → 能力设置」开启「网络搜索」。",
             isError = true,
             errorCode = "NETWORK_SEARCH_DISABLED",
             recoveryHint = "前往能力中心开启网络搜索，或使用现有本地资料完成任务。",

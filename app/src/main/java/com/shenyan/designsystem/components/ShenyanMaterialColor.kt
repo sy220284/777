@@ -1,10 +1,11 @@
 package com.shenyan.designsystem.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import com.shenyan.designsystem.foundation.syInkContrastRatio
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.LocalSySceneBackdrop
 import com.shenyan.designsystem.foundation.SyColors
@@ -12,13 +13,87 @@ import com.shenyan.designsystem.foundation.SySceneBackdrop
 
 /** The same fill policy is used by drawn glass and platform controls' container colours. */
 @Composable
-fun syMaterialColor(tier: SyMaterialTier, regionY: Float = .5f): Color =
-    syResolveMaterialFill(LocalSyColors.current, tier, LocalSySceneBackdrop.current, regionY)
+fun syMaterialColor(tier: SyMaterialTier, regionY: Float = .5f): Color {
+    val palette = LocalSyColors.current
+    val scene = LocalSySceneBackdrop.current
+    return remember(palette, tier, scene, syMaterialRegion(regionY)) {
+        syResolveMaterialFill(palette, tier, scene, regionY)
+    }
+}
 
-internal fun syContrastRatio(ink: Color, background: Color): Float {
-    val a = ink.compositeOver(background).luminance()
-    val b = background.luminance()
-    return (maxOf(a, b) + .05f) / (minOf(a, b) + .05f)
+internal fun syMaterialRegion(regionY: Float): Int = when {
+    regionY < .30f -> 0
+    regionY < .74f -> 1
+    else -> 2
+}
+
+private fun SySceneBackdrop.regionSample(index: Int): Color =
+    if (regionColors.isNotEmpty()) {
+        val color = regionColors.getOrElse(index) { regionColors.last() }
+        veil?.compositeOver(color) ?: color
+    } else if (glowColors.size >= 3) {
+        lerp(canvas, glowColors[index].copy(alpha = 1f),
+            (if (dark) .055f else if (index == 2) .020f else .035f) *
+                (ambientGlow.coerceIn(0f, 1f) * 2f))
+    } else canvas
+
+internal fun SySceneBackdrop.glowAlpha(index: Int): Float {
+    val opacity = (if (dark) .10f else .38f) * (ambientGlow.coerceIn(0f, 1f) * 2f)
+    return glowColors[index].alpha * opacity * if (index == 2) .45f else 1f
+}
+
+/** The IME moves the composer across regions. With no picture, include the plain
+ * canvas and the extremes of the three overlapping radial fields instead. */
+private fun SySceneBackdrop.textEntryBackings(): List<Color> {
+    if (regionColors.isNotEmpty()) return regionColors + regionExtremes.flatten()
+    if (image != null) return listOf(Color.Black, Color.White)
+    if (glowColors.size < 3 || ambientGlow <= 0f) return listOf(canvas)
+    var layers = listOf(canvas)
+    repeat(3) { index ->
+        val glow = glowColors[index].copy(alpha = glowAlpha(index))
+        layers = layers + layers.map { glow.compositeOver(it) }
+    }
+    return layers
+}
+
+/** Solve on the actual composited colour, not the opaque tint before the user slider.
+ * Search toward the solid reading surface only if one of this region's samples fails.
+ */
+internal fun SySceneBackdrop.protectReadingFill(
+    colors: SyColors, fill: Color, region: Int, sample: Color = regionSample(region),
+    protectTextEntry: Boolean = false,
+): Color {
+    // Preserve manual glass everywhere else. Only the live input surface gets a
+    // legibility floor after lens and tint; its region moves when the IME opens.
+    if (!adaptiveContrast && !protectTextEntry) return fill
+    val extremes = if (protectTextEntry) textEntryBackings()
+        else regionExtremes.getOrNull(region).orEmpty()
+    fun readable(candidate: Color, behind: Color): Boolean {
+        val actual = candidate.compositeOver(behind)
+        if (syInkContrastRatio(colors.text, actual) < 4.5f ||
+            syInkContrastRatio(colors.weakestReadingInk, actual) < 4.5f
+        ) return false
+        if (!protectTextEntry) return true
+        val button = colors.primary.copy(alpha = .26f).compositeOver(actual)
+        return syInkContrastRatio(colors.controlInk, actual) >= 3f &&
+            syInkContrastRatio(colors.linkInk, button) >= 3f
+    }
+    fun safe(candidate: Color) = readable(candidate, sample) && extremes.all { color ->
+        readable(candidate, veil?.compositeOver(color) ?: color)
+    }
+    if (safe(fill)) return fill
+    var low = 0f
+    var high = 1f
+    var best = colors.materialL5
+    repeat(10) {
+        val mid = (low + high) / 2f
+        val candidate = lerp(fill, colors.materialL5, mid)
+        if (safe(candidate)) {
+            best = candidate
+            high = mid
+        } else low = mid
+    }
+    return best
 }
 
 /**
@@ -39,82 +114,15 @@ internal fun syResolveMaterialFill(
     // Detached previews retain their palette; both light and matte live scenes use adaptive glass.
     if (scene == null) return token
 
-    val index = when {
-        regionY < .30f -> 0
-        regionY < .74f -> 1
-        else -> 2
-    }
-    val sample = when {
-        scene.regionColors.isNotEmpty() -> {
-            val colour = scene.regionColors.getOrElse(index) { scene.regionColors.last() }
-            scene.veil?.compositeOver(colour) ?: colour
-        }
-        scene.glowColors.size >= 3 -> {
-            // FluidGlassBackdrop's matching top/middle/bottom light fields.
-            lerp(scene.canvas, scene.glowColors[index].copy(alpha = 1f),
-                (if (scene.dark) .055f else if (index == 2) .020f else .035f) *
-                    (scene.ambientGlow.coerceIn(0f, 1f) * 2f).coerceIn(0f, 2f))
-        }
-        else -> scene.canvas
-    }
-    val backgrounds = if (scene.regionColors.isNotEmpty()) {
-        listOf(sample) + scene.regionExtremes.getOrNull(index).orEmpty()
-            .map { scene.veil?.compositeOver(it) ?: it }
-    } else listOf(sample)
-    // Resolve semantic ink once; the adaptive-alpha search may call contrast repeatedly.
-    val readingInks = listOf(
-        colors.text, colors.textSecondary, colors.textTertiary,
-        colors.successInk, colors.warningInk, colors.dangerInk,
-        colors.linkInk, colors.personaInk,
-    )
-    fun contrast(background: Color): Float =
-        readingInks.minOf { syContrastRatio(it, background) }
-
-    // Keep the sampled hue. Simply reducing saturation toward a pale neutral makes every
-    // colourful wallpaper look white and can erase the difference between screen regions.
-    val anchor = colors.materialL5.copy(alpha = 1f)
-    var tinted = lerp(anchor, sample.copy(alpha = 1f),
+    val index = syMaterialRegion(regionY)
+    val sample = scene.regionSample(index)
+    val tint = lerp(colors.materialL5, sample.copy(alpha = 1f),
         if (scene.regionColors.isNotEmpty()) .30f else .18f)
-    val luminanceStep = if (colors.text.luminance() < .5f) .01f else -.01f
-    var contrastSteps = 0
-    while (contrastSteps < 100 && contrast(tinted) < 4.5f) {
-        // Equal-channel correction protects contrast without discarding the wallpaper hue.
-        val next = Color(
-            red = (tinted.red + luminanceStep).coerceIn(0f, 1f),
-            green = (tinted.green + luminanceStep).coerceIn(0f, 1f),
-            blue = (tinted.blue + luminanceStep).coerceIn(0f, 1f),
-        )
-        if (next == tinted) break
-        tinted = next
-        contrastSteps++
-    }
-    if (tier == SyMaterialTier.L5_SOLID) return tinted
+    if (tier == SyMaterialTier.L5_SOLID) return scene.protectReadingFill(colors, tint, index, sample)
 
     val transparency = scene.surfaceTransparency.coerceIn(0f, 1f)
-    // A vivid wallpaper should be allowed to colour the glass. The contrast-safe solid tint
-    // above is the starting point, not a mandate to paint an almost-white opaque slab.
-    tinted = lerp(tinted, sample.copy(alpha = 1f), .12f * transparency)
     val desiredAlpha = (token.alpha +
         com.shenyan.designsystem.foundation.SyMaterialPolicy.adjustment(transparency)).coerceIn(.08f, .96f)
-    if (!scene.adaptiveContrast) return tinted.copy(alpha = desiredAlpha)
-
-    // Find the contrast-safe backing at the "clearer" end, but do not let that safety
-    // estimate silently override the user's transparency slider. In particular, sampling
-    // both bright and dark pixels used to drive almost every card to alpha=1.
-    fun minimumContrast(opacity: Float) = backgrounds.minOf { contrast(tinted.copy(alpha = opacity).compositeOver(it)) }
-    var contrastAlpha = desiredAlpha
-    if (minimumContrast(contrastAlpha) < 4.5f) {
-        var low = contrastAlpha
-        var high = 1f
-        repeat(10) {
-            val mid = (low + high) / 2f
-            if (minimumContrast(mid) < 4.5f) low = mid else high = mid
-        }
-        contrastAlpha = high
-    }
-    // The default still gets a substantial adaptive lift; choosing "airier" progressively
-    // prioritises a real see-through surface. "Clearer" retains full contrast protection.
-    val adaptiveWeight = 1f - .44f * transparency
-    val alpha = desiredAlpha + (contrastAlpha - desiredAlpha) * adaptiveWeight
-    return tinted.copy(alpha = alpha.coerceIn(.08f, .96f))
+    val desired = lerp(tint, sample.copy(alpha = 1f), .12f * transparency).copy(alpha = desiredAlpha)
+    return scene.protectReadingFill(colors, desired, index, sample)
 }

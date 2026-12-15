@@ -28,12 +28,16 @@ execution = read(coordination)
 composition = read(tools_root)
 tools_ui = read(tool_ui)
 
-features = ("SHELL", "LIBRARY", "WORK", "AUTOMATION", "TOOLS", "SETTINGS")
+features = ("SHELL", "WORK", "AUTOMATION", "TOOLS", "SETTINGS")
 commands = ("Work", "Session", "Agent", "Automation", "Tools", "Settings", "Queue", "Media", "Memory")
 endpoints = ("work", "session", "agents", "automation", "tools", "settings", "workRead",
              "files", "attachments", "queuedUsers", "media", "usage", "memory", "pricing")
-assert all(re.search(r"\b" + name + r"\b", catalog) for name in features)
-assert all(re.search(r"\b" + name + r"\b", api) for name in features)
+for text, enum in ((catalog, "LocalFeatureModuleId"), (api, "UiAppServerFeature")):
+    declaration = re.search(r"\benum\s+class\s+" + enum + r"\s*\{([^}]*)\}", text)
+    assert declaration and tuple(re.findall(r"\b[A-Z_]+\b", declaration[1])) == features, enum
+for port in ("DiaryUiPort", "PersonaTransferUiPort", "PersonaGalleryUiPort", "PersonaAuthoringUiPort",
+             "PersonaPortraitUiPort", "PersonaStoryUiPort"):
+    assert port not in api and port not in implementation, "Retired library endpoint: " + port
 assert "LocalFeatureCatalog.modules.map" in implementation, "App Server must use the one FeatureCatalog"
 assert "UI_CONTRACT_VERSION" in implementation
 for obsolete in ("ChatUiPort", "UiAppServerCommand.Chat", "ChatSceneSnapshot", "ChatUiCommand"):

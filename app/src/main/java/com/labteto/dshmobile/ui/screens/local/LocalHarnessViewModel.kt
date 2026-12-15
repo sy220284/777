@@ -1,24 +1,12 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.uicontract.UiSessionDeletionReceipt
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
-import com.labteto.dshmobile.local.chat.ChatDiaryDelta
-import com.labteto.dshmobile.local.chat.ChatDiaryEntry
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.uicontract.UiPersonaInspection
-import com.labteto.dshmobile.local.chat.PersonaPreset
-import com.labteto.dshmobile.local.presentation.PersonaPresetCatalog
-import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.chat.PersonaTransferDocument
-import com.labteto.dshmobile.local.chat.PersonaTransferFormat
-import com.labteto.dshmobile.local.presentation.LocalChatUiFacade
 import com.labteto.dshmobile.local.presentation.LocalSessionUiFacade
 import com.labteto.dshmobile.local.presentation.LocalUiRuntime
 import com.labteto.dshmobile.local.presentation.LocalToolsUiFacade
@@ -29,12 +17,11 @@ import com.labteto.dshmobile.local.send.LocalSendResult
 import com.labteto.dshmobile.local.send.LocalSendRejectReason
 import com.labteto.dshmobile.local.toComposerSendResult
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
+import com.labteto.dshmobile.uicontract.UiCommandReceipt
 import com.labteto.dshmobile.uicontract.WorkConversationUiCommand
 import com.labteto.dshmobile.local.session.LocalConversationMode
 import com.labteto.dshmobile.local.presentation.LocalSessionSectionUiFacade
-import com.labteto.dshmobile.ui.screens.settings.readDeviceCapabilityState
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -50,10 +37,6 @@ internal fun nativeV6SourceAssistantMessageId(
 @HiltViewModel
 class LocalHarnessViewModel @Inject constructor(
     private val runtime: LocalUiRuntime,
-    private val chatUi: LocalChatUiFacade,
-    personaAuthoring: com.labteto.dshmobile.uicontract.PersonaAuthoringUiPort,
-    personaPortraits: com.labteto.dshmobile.uicontract.PersonaPortraitUiPort,
-    personaTransfer: com.labteto.dshmobile.uicontract.PersonaTransferUiPort,
     private val sessionUi: LocalSessionUiFacade,
     private val toolsUi: LocalToolsUiFacade,
 
@@ -67,7 +50,6 @@ class LocalHarnessViewModel @Inject constructor(
     private val reviewFacade: com.labteto.dshmobile.local.presentation.LocalIndependentCodeReviewUiFacade,
     private val securityReviewFacade: com.labteto.dshmobile.local.presentation.LocalIndependentSecurityReviewUiFacade,
     private val workProjectUi: com.labteto.dshmobile.local.presentation.LocalWorkProjectsUiFacade,
-    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     private val teamUi get() = appServer.agents
     private val workReadUi get() = appServer.workRead
@@ -85,11 +67,9 @@ class LocalHarnessViewModel @Inject constructor(
     ) { savedStateHandle["v6_document_forms"] = it }
     private val _documentRoute = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     internal val documentRoute: kotlinx.coroutines.flow.StateFlow<String?> = _documentRoute
-    private val documentSceneNames = setOf("route.home", "route.persona_gallery", "route.diary",
-        "route.workspace", "route.tasks", "route.tools", "route.settings")
     internal val interactiveDocuments = documentFactory.create(
         viewModelScope, nativeDocumentDrafts,
-        documentSceneNames.map { com.labteto.dshmobile.uicontract.UiSceneId(it) }.toSet(),
+        com.labteto.dshmobile.local.feature.LocalFeatureCatalog.documentScenes.map { com.labteto.dshmobile.uicontract.UiSceneId(it) }.toSet(),
     ) { scene -> _documentRoute.value = scene.value }
     internal val nativeDocuments = NativeV6Documents(interactiveDocuments, conversationPorts, nativeDocumentDrafts, documentForms, documentMedia)
     internal fun documentIdentity() = conversationPorts.identitySnapshot()
@@ -116,18 +96,6 @@ class LocalHarnessViewModel @Inject constructor(
     internal fun turnUsageSummaries(sessionId: String) = usageUi.turnSummaries(sessionId)
     internal fun turnUsage(sessionId: String, turnId: String) = usageUi.turnDetail(sessionId, turnId)
     internal fun requestUsage(requestId: String) = usageUi.requestDetail(requestId)
-    private val personaGalleryController = LocalPersonaGalleryUiController(
-        runtime = runtime,
-        authoring = personaAuthoring,
-        identitySnapshot = conversationPorts::identitySnapshot,
-        portraits = personaPortraits,
-        transfer = personaTransfer,
-        chatUi = chatUi,
-        appContext = appContext,
-        scope = viewModelScope,
-    )
-    internal val gallery = personaGalleryController.gallery
-    val personaPresets: List<PersonaPreset> = personaGalleryController.personaPresets
     private val transcriptHistoryController = LocalTranscriptHistoryController(
         session = sessionUi,
         currentSessionId = { state.value.sessionId },
@@ -158,49 +126,11 @@ class LocalHarnessViewModel @Inject constructor(
             else workProjectUi.assign(setOf(sessionId), projectId)
         },
     )
-    suspend fun reloadGallery(): Result<Unit> = personaGalleryController.reloadGallery()
-    suspend fun createGalleryPersona(profile: PersonaProfile): Result<PersonaGalleryEntry> =
-        personaGalleryController.createGalleryPersona(profile)
-    suspend fun autoFillNewPersona(current: PersonaProfile, description: String): Result<PersonaProfile> =
-        personaGalleryController.autoFillNewPersona(current, description)
-    suspend fun inspectGalleryPersona(id: String, storyId: String?): Result<UiPersonaInspection> =
-        personaGalleryController.inspectGalleryPersona(id, storyId)
-    suspend fun applyGallerySuggestions(
-        id: String,
-        revision: Long,
-        suggestions: List<UiPersonaSuggestion>,
-    ): Result<Unit> = personaGalleryController.applyGallerySuggestions(id, revision, suggestions)
-    suspend fun setGalleryPortrait(id: String, uri: Uri): Result<Unit> =
-        personaGalleryController.setGalleryPortrait(id, uri)
-    suspend fun removeGalleryPortrait(id: String): Result<Unit> =
-        personaGalleryController.removeGalleryPortrait(id)
-    internal suspend fun galleryHistory(id: String, storyId: String, cursor: String?) = personaGalleryController.galleryHistory(id, storyId, cursor)
-    suspend fun editGalleryStoryDetails(id: String, storyId: String, notes: String, storyStage: String): Result<Unit> =
-        personaGalleryController.editGalleryStoryDetails(id, storyId, notes, storyStage)
-    suspend fun renameGalleryStory(id: String, storyId: String, title: String): Result<Unit> =
-        personaGalleryController.renameGalleryStory(id, storyId, title)
-    internal suspend fun exportGalleryPersona(
-        id: String,
-        format: PersonaTransferFormat,
-    ): Result<PersonaTransferDocument> = personaGalleryController.exportGalleryPersona(id, format)
-    internal suspend fun importGalleryPersona(
-        bytes: ByteArray,
-        fileName: String?,
-        mimeType: String?,
-    ): Result<String> =
-        personaGalleryController.importGalleryPersona(bytes, fileName, mimeType)
-    suspend fun installPersonaPreset(id: String): Result<Unit> =
-        personaGalleryController.installPersonaPreset(id)
-    suspend fun deleteGalleryEntry(id: String): Result<Unit> =
-        personaGalleryController.deleteGalleryEntry(id)
-    suspend fun deleteGalleryStory(id: String, storyId: String): Result<Unit> =
-        personaGalleryController.deleteGalleryStory(id, storyId)
     internal suspend fun archivedPage(
         sessionId: String,
         cursor: com.labteto.dshmobile.local.session.ArchivedPageCursor?,
         query: String,
-        sourceMessageId: String? = null,
-    ) = runtime.session.archivedPage(sessionId, cursor, query, sourceMessageId)
+    ) = runtime.session.archivedPage(sessionId, cursor, query)
 
     internal suspend fun prepareTranscriptHistory(
         sessionId: String,
@@ -242,15 +172,6 @@ class LocalHarnessViewModel @Inject constructor(
 
     internal suspend fun sampleSession(sessionId: String, prompt: String) =
         sessionUi.sampleSession(sessionId, prompt)
-    internal suspend fun diaryEntries(subjectKey: String): List<ChatDiaryEntry> =
-        withContext(Dispatchers.IO) { runtime.archive.diaryEntries(subjectKey) }
-    internal suspend fun correctDiaryEntry(
-        subjectKey: String, id: String, revision: Long, correction: ChatDiaryDelta,
-    ): Boolean = withContext(Dispatchers.IO) {
-        runtime.archive.correctDiaryEntry(subjectKey, id, revision, correction)
-    }
-    internal suspend fun deactivateDiaryEntry(subjectKey: String, id: String, revision: Long): Boolean =
-        withContext(Dispatchers.IO) { runtime.archive.deactivateDiaryEntry(subjectKey, id, revision) }
     suspend fun editAndResendUserMessage(messageId: String, text: String): LocalChatUserEditResult {
         val result = withContext(Dispatchers.IO) {
             runtime.work.editAndResendUserMessage(messageId, text)
@@ -381,6 +302,9 @@ class LocalHarnessViewModel @Inject constructor(
     internal fun observeWorkspaceFiles(paths: List<String>) =
         filesUi.observeWorkspaceFiles(paths)
     suspend fun conversationFiles(sessionId: String) = filesUi.conversationFiles(sessionId)
+    internal suspend fun relocatedWorkspaceReadPath(sessionId: String, path: String): String? =
+        withContext(Dispatchers.IO) { workProjectUi.relocatedReadPath(sessionId, path) }
+
     suspend fun previewWorkspaceFileForSession(sessionId: String, path: String) =
         filesUi.previewWorkspaceFile(workProjectUi.relocatedReadPath(sessionId, path) ?: path)
     suspend fun previewWorkspaceFilePageForSession(sessionId: String, path: String, offset: Long) =
@@ -479,10 +403,12 @@ class LocalHarnessViewModel @Inject constructor(
     internal fun answerApproval(command: WorkConversationUiCommand.AnswerApproval) = appServer.work.submit(command)
     fun disableDeviceApprovalLease() = runtime.work.disableDeviceApprovalLease()
     internal fun answerQuestion(command: WorkConversationUiCommand.AnswerQuestion) = appServer.work.submit(command)
-    internal fun stop(identity: UiSessionIdentity?) {
-        identity ?: return
-        appServer.work.submit(WorkConversationUiCommand.Stop(identity))
-    }
+    internal fun isCurrentSource(source: UiSessionIdentity): Boolean =
+        conversationPorts.identityForFrame(state.value) == source
+
+    internal fun stop(identity: UiSessionIdentity?): UiCommandReceipt =
+        submitSessionStop(identity) { appServer.work.submit(it) }
+
     fun newSession() = runtime.session.createSession(LocalConversationMode.INDEPENDENT)
     fun createSession(mode: LocalConversationMode) = runtime.session.createSession(mode)
     fun setPlanMode(enabled: Boolean) = runtime.work.setPlanMode(enabled)

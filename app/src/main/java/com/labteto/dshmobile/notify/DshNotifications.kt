@@ -47,7 +47,9 @@ class DshNotifications @Inject constructor(
     }
 
     /** Build an explicit local-only intent without making Notification infrastructure own the UI. */
-    internal fun localSessionOpenIntent(sessionId: String?, notificationKey: String): Intent =
+    internal fun localSessionOpenIntent(
+        sessionId: String?, notificationKey: String, reviewReference: String? = null,
+    ): Intent =
         Intent().apply {
             component = launcherComponent
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -56,9 +58,13 @@ class DshNotifications @Inject constructor(
                 .authority("host")
                 .appendPath("local-notification")
                 .appendPath(notificationKey)
+                // PendingIntent identity ignores extras; an older tap must not acquire a new target.
+                .appendPath(sessionId.orEmpty())
+                .apply { if (reviewReference != null) appendPath(reviewReference) }
                 .build()
             sessionId?.takeIf(String::isNotBlank)?.let {
                 putExtra(EXTRA_LOCAL_SESSION_ID, it)
+                if (reviewReference != null) putExtra(EXTRA_REVIEW_REFERENCE, reviewReference)
             }
         }
 
@@ -71,11 +77,12 @@ class DshNotifications @Inject constructor(
         notificationKey: String = sessionId?.takeIf(String::isNotBlank)?.let { "session:$it" } ?: "id:$id",
         kind: LocalNotificationKind = LocalNotificationKind.RESULT,
         settings: AppSettings,
+        reviewReference: String? = null,
     ) {
         if (!canPost()) return
         val now = LocalTime.now()
         if (!shouldDeliverLocalNotification(settings, kind, now.hour * 60 + now.minute)) return
-        val open = localSessionOpenIntent(sessionId, notificationKey)
+        val open = localSessionOpenIntent(sessionId, notificationKey, reviewReference)
         val pending = PendingIntent.getActivity(
             context,
             id,
@@ -103,5 +110,6 @@ class DshNotifications @Inject constructor(
     companion object {
         const val CHANNEL_LOCAL_JOBS = "local-jobs"
         const val EXTRA_LOCAL_SESSION_ID = "dsh_local_session_id"
+        const val EXTRA_REVIEW_REFERENCE = "dsh_automation_review"
     }
 }

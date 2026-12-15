@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -37,6 +38,7 @@ import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.SySegment
 import com.labteto.dshmobile.ui.shenyan.SySegmented
 import com.labteto.dshmobile.ui.theme.SyType
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.SyMetric
 import kotlinx.coroutines.CancellationException
@@ -61,19 +63,21 @@ internal fun LocalWorkEvidenceSheet(
     sessionId: String,
     workspacePath: String,
     actions: LocalWorkFeatureUiActions,
-    onOpenFile: (String) -> Unit,
+    onOpenOrigin: (WorkspaceFileOrigin) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val controller = remember(sessionId, actions) { LocalWorkEvidenceController(scope, sessionId, actions) }
-    DisposableEffect(controller) { onDispose { controller.close() } }
-    LaunchedEffect(controller) { controller.refresh() }
-    val state by controller.state.collectAsStateWithLifecycle()
     val work by actions.workState.collectAsStateWithLifecycle()
     val currentWork = work.takeIf { it.sessionId == sessionId }
+    val controller = remember(sessionId, workspacePath, actions, LocalSessionOverlayEpoch.current,
+        currentWork?.evidenceOwner()) { LocalWorkEvidenceController(scope, sessionId, actions) }
+    DisposableEffect(controller) { onDispose { controller.close() } }
+    LaunchedEffect(controller) { if (currentWork != null) controller.refresh() }
+    val state = androidx.compose.runtime.key(controller) { controller.state.collectAsStateWithLifecycle().value }
     var tab by remember(sessionId) { mutableStateOf("history") }
     var evidenceRequest by remember(sessionId) { mutableStateOf<Pair<String, Long>?>(null) }
     val colors = LocalSyColors.current
+    val evidenceNote = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = SyMetric.gapXs)
     val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .60f }
     SyResponsiveSheet(stringResource(R.string.work_evidence_title), onDismiss = onDismiss) {
         SySegmented(
@@ -83,16 +87,18 @@ internal fun LocalWorkEvidenceSheet(
         )
         SyButton(stringResource(R.string.work_evidence_refresh), onClick = controller::refresh,
             enabled = !state.loading && !state.linking, variant = SyButtonVariant.Ghost)
-        if (state.linksFailed) Text(stringResource(R.string.work_evidence_link_error), color = colors.dangerInk)
+        if (state.linksFailed && state.inspectionSource == null) {
+            Text(stringResource(R.string.work_evidence_link_error), modifier = evidenceNote, color = colors.dangerInk)
+        }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight).testTag("work_evidence_records"),
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg)) {
             if (state.loading) item { Text(stringResource(R.string.common_loading), color = colors.textSecondary) }
             if (state.failed) item {
-                Text(stringResource(R.string.work_evidence_failed), color = colors.dangerInk)
+                Text(stringResource(R.string.work_evidence_failed), modifier = evidenceNote, color = colors.dangerInk)
                 SyButton(stringResource(R.string.common_retry), onClick = controller::retry)
             }
             if (state.invalidated || currentWork == null) item {
-                Text(stringResource(R.string.work_evidence_invalidated), color = colors.dangerInk)
+                Text(stringResource(R.string.work_evidence_invalidated), modifier = evidenceNote, color = colors.dangerInk)
             }
             if (tab == "requirements") {
                 currentWork?.goal?.let { goal -> item {
@@ -101,7 +107,7 @@ internal fun LocalWorkEvidenceSheet(
                     goal.note?.let { Text(it, color = colors.textSecondary) }
                 } }
                 if (currentWork?.todos.isNullOrEmpty()) item {
-                    Text(stringResource(R.string.work_evidence_no_requirements), color = colors.textSecondary)
+                    Text(stringResource(R.string.work_evidence_no_requirements), modifier = evidenceNote, color = colors.textSecondary)
                 }
                 itemsIndexed(currentWork?.todos.orEmpty()) { index, todo ->
                     Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
@@ -111,16 +117,20 @@ internal fun LocalWorkEvidenceSheet(
                             Text(if (link.versionNow == link.versionAtLink) link.versionAtLink
                                 else stringResource(R.string.work_evidence_changed), style = SyType.caption11,
                                 color = colors.textSecondary)
-                            SyButton(stringResource(R.string.media_chat_view_entire_file), onClick = { onOpenFile(link.artifactPath) },
+                            SyButton(stringResource(R.string.media_chat_view_entire_file), onClick = { onOpenOrigin(workspaceEvidenceOrigin(sessionId, link)) },
                                 size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
                         }
                     }
                 }
-                item { Text(stringResource(R.string.work_evidence_reference_only), style = SyType.small13, color = colors.textSecondary) }
+                item {
+                    Text(stringResource(R.string.work_evidence_reference_only), modifier = evidenceNote,
+                        style = SyType.small13, color = colors.textSecondary)
+                }
             } else {
                 item {
                     Text(
                         "模型审查、人工确认、实际工具执行分别留有独立回执；完成状态以当前目标和真实执行记录为准。",
+                        modifier = evidenceNote,
                         style = SyType.caption11,
                         color = colors.textSecondary,
                     )
@@ -131,7 +141,7 @@ internal fun LocalWorkEvidenceSheet(
                             "设备操作状态：当前设备共有 ${currentWork!!.activeVirtualDisplays} 个虚拟屏资源正在使用；下方工具记录显示每次操作的实际结果。",
                             style = SyType.small13,
                             color = colors.textSecondary,
-                            modifier = Modifier.testTag("work_device_active_displays"),
+                            modifier = evidenceNote.testTag("work_device_active_displays"),
                         )
                     }
                 }
@@ -143,7 +153,7 @@ internal fun LocalWorkEvidenceSheet(
                     Text(stringResource(workToolPhaseLabel(activity.phase)), color = colors.textSecondary)
                 }
                 if (state.records.isEmpty() && !state.loading && !state.failed && !state.invalidated) item {
-                    Text(stringResource(R.string.work_evidence_empty), color = colors.textSecondary)
+                    Text(stringResource(R.string.work_evidence_empty), modifier = evidenceNote, color = colors.textSecondary)
                 }
                 items(state.records, key = { "event:${it.sequence}" }) { record ->
                     Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
@@ -176,15 +186,16 @@ internal fun LocalWorkEvidenceSheet(
                                     else R.string.media_chat_work_output_here,
                                 ), style = SyType.caption11, color = colors.textSecondary)
                                 SyButton(stringResource(R.string.media_chat_view_entire_file),
-                                    onClick = { onOpenFile(artifact.reference) },
+                                    onClick = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) },
                                     size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
                             } else {
                                 LocalWorkArtifactMessageRow(artifact, workspacePath, actions,
-                                    onOpen = { onOpenFile(artifact.reference) })
+                                    onOpen = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) })
                             }
                             if (artifact.category == "file" && artifact.currentlyAvailable == true) {
                                 SyButton(stringResource(R.string.work_evidence_current_version),
-                                    onClick = { controller.inspect(artifact) }, enabled = !state.linking && !state.invalidated,
+                                    onClick = { controller.inspect(artifact) },
+                                    enabled = currentWork != null && !state.loading && !state.linking && !state.invalidated,
                                     variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
                             }
                         }
@@ -197,21 +208,59 @@ internal fun LocalWorkEvidenceSheet(
             }
         }
     }
-    state.inspected?.let { artifact ->
-        SyResponsiveSheet(stringResource(R.string.work_evidence_choose_requirement), onDismiss = controller::dismissInspection,
+    state.inspectionSource?.let { source ->
+        val artifact = state.inspected
+        val target = state.submitted
+        val title = when {
+            artifact == null -> R.string.work_evidence_current_version
+            target != null -> R.string.work_evidence_requirements
+            else -> R.string.work_evidence_choose_requirement
+        }
+        SyResponsiveSheet(stringResource(title), onDismiss = controller::dismissInspection,
             dismissEnabled = !state.linking, scrollable = true) {
-            Text(artifact.reference, style = SyType.std14Strong, color = colors.text)
-            Text(artifact.versionNow ?: stringResource(R.string.work_evidence_changed), style = SyType.small13, color = colors.textSecondary)
-            Text(stringResource(R.string.work_evidence_reference_only), style = SyType.small13, color = colors.textSecondary)
-            currentWork?.todos?.forEachIndexed { index, todo ->
-                SyButton(todo.content, onClick = { controller.link(LocalRequirementUiTarget(index, todo.content, currentWork.goal?.id), artifact) },
-                    enabled = !state.linking && artifact.versionNow != null && state.linkAccepted != true,
-                    variant = SyButtonVariant.Ghost, modifier = Modifier.testTag("work_evidence_link_$index"))
+            Column(modifier = evidenceNote, verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
+                Text("#${source.asOfSequence} · ${source.reference}", style = SyType.std14Strong, color = colors.text)
+                if (artifact != null) {
+                    Text(artifact.versionNow.orEmpty(), style = SyType.small13, color = colors.textSecondary)
+                    Text(stringResource(R.string.work_evidence_reference_only), style = SyType.small13, color = colors.textSecondary)
+                }
             }
-            if (currentWork?.todos.isNullOrEmpty()) Text(stringResource(R.string.work_evidence_no_requirements), color = colors.textSecondary)
-            state.linkAccepted?.let { accepted -> Text(stringResource(if (accepted) R.string.work_evidence_linked else R.string.work_evidence_link_failed),
-                color = if (accepted) colors.textSecondary else colors.dangerInk) }
-            if (state.linksFailed) Text(stringResource(R.string.work_evidence_link_error), color = colors.dangerInk)
+            when {
+                state.linking -> Text(stringResource(R.string.common_loading), color = colors.textSecondary)
+                artifact == null -> {
+                    Text("未能核验文件版本，尚未发起关联。", modifier = evidenceNote, color = colors.dangerInk)
+                    SyButton("重新核验文件版本", onClick = { controller.retryInspection(source) },
+                        modifier = Modifier.testTag("work_evidence_retry_inspection"))
+                }
+                target == null -> {
+                    currentWork?.todos?.forEachIndexed { index, todo ->
+                        SyButton(todo.content, onClick = {
+                            controller.link(LocalRequirementUiTarget(index, todo.content, currentWork.goal?.id), artifact)
+                        }, variant = SyButtonVariant.Ghost, modifier = Modifier.testTag("work_evidence_link_$index"))
+                    }
+                    if (currentWork?.todos.isNullOrEmpty()) Text(stringResource(R.string.work_evidence_no_requirements),
+                        modifier = evidenceNote, color = colors.textSecondary)
+                }
+                else -> {
+                    Text(target.content, style = SyType.std14Strong, color = colors.text)
+                    val message = when {
+                        state.linkAccepted == true && state.receiptFound == false -> "已提交关联，当前未读到这份文件版本的关联记录。"
+                        state.linkAccepted == true -> stringResource(R.string.work_evidence_linked)
+                        state.receiptFound == true -> "已读到这份文件版本的关联记录。"
+                        state.receiptFound == false -> "当前未读到这份文件版本的关联记录。"
+                        state.linkAccepted == false -> stringResource(R.string.work_evidence_link_failed)
+                        else -> "尚未确认关联结果，请重新读取关联记录。"
+                    }
+                    Text(message, modifier = evidenceNote,
+                        color = if (state.linkAccepted == true || state.receiptFound == true) colors.textSecondary else colors.dangerInk)
+                    if (state.linksFailed) Text(stringResource(R.string.work_evidence_link_error),
+                        modifier = evidenceNote, color = colors.dangerInk)
+                    if (state.linksFailed || state.linkAccepted != true || state.receiptFound == false) {
+                        SyButton("重新读取关联记录", onClick = { controller.retryReceipt(target) },
+                            modifier = Modifier.testTag("work_evidence_retry_receipt"))
+                    }
+                }
+            }
         }
     }
     evidenceRequest?.let { request ->
@@ -225,8 +274,8 @@ internal fun LocalWorkEvidenceSheet(
         }
         SyResponsiveSheet(stringResource(R.string.work_tool_details), onDismiss = { evidenceRequest = null }, scrollable = true) {
             SelectionContainer { Text(detail?.take(32_000) ?: stringResource(if (finished) R.string.work_tool_detail_missing else R.string.common_loading),
-                style = SyType.small13, color = colors.text) }
-            if ((detail?.length ?: 0) > 32_000) Text(stringResource(R.string.work_evidence_preview_limited), color = colors.textSecondary)
+                modifier = evidenceNote, style = SyType.small13, color = colors.text) }
+            if ((detail?.length ?: 0) > 32_000) Text(stringResource(R.string.work_evidence_preview_limited), modifier = evidenceNote, color = colors.textSecondary)
         }
     }
 }

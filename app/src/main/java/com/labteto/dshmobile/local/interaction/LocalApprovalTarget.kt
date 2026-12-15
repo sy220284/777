@@ -6,7 +6,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Never display raw paths, arguments, URLs or model-authored summaries as an approval label. */
-internal fun LocalApproval.redactedTarget(): String {
+internal fun LocalApproval.redactedTarget(): String =
+    redactedApprovalTarget(arguments, summary.ifBlank { requestId.orEmpty() })
+
+internal fun redactedApprovalTarget(arguments: String, fallback: String): String {
     val fields = try {
         if (arguments.length <= 16_384) Json.parseToJsonElement(arguments) as? JsonObject else null
     } catch (_: IllegalArgumentException) { null }
@@ -19,7 +22,7 @@ internal fun LocalApproval.redactedTarget(): String {
         else -> "目标"
     }
     val target = key?.let { (fields?.get(it) as? JsonPrimitive)?.content }
-        ?: summary.ifBlank { requestId.orEmpty() }
+        ?: fallback
     val tag = MessageDigest.getInstance("SHA-256").digest(target.toByteArray())
         .take(4).joinToString("") { "%02x".format(it) }
     return "$kind #$tag"

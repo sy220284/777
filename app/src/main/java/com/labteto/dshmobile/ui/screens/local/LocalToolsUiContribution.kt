@@ -30,7 +30,7 @@ internal fun localToolsFeatureUiContribution(
         destination = destination,
         onUseCapability = onUseCapability,
         // The ability center owns Back from every tab and returns to the caller.
-        handleRootSystemBack = true,
+        handleRootSystemBack = false,
         onOpenSettings = { destination ->
             onSettingsDestinationChange(destination)
             onPushFeature(LocalFeaturePage.SETTINGS)

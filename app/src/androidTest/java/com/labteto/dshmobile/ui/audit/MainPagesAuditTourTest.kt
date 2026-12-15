@@ -12,12 +12,15 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso
-import com.labteto.dshmobile.local.chat.PersonaPresetCatalog
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.MainActivity
 import com.labteto.dshmobile.R
@@ -26,6 +29,7 @@ import org.junit.After
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.printToString
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -53,6 +57,34 @@ class MainPagesAuditTourTest {
     }
 
     private fun text(resource: Int) = compose.activity.getString(resource)
+    private fun drawerClosed() = compose.onNodeWithTag("sy-global-glass-drawer", useUnmergedTree = true)
+        .fetchSemanticsNode().boundsInRoot.right <= 0f
+
+    // A drawer label can leave the viewport before the rest of the panel. Even when Compose
+    // has settled, a native screenshot can still see the previously submitted drawer buffer.
+    private fun captureDestination(resource: Int, name: String) {
+        val title = if (resource == R.string.chatlist_workspace_files) R.string.app_project_title else resource
+        val heading = compose.onNode(hasText(text(title)) and isHeading(), useUnmergedTree = true)
+        compose.waitUntil(10_000) { drawerClosed() && heading.isDisplayed() }
+        val presented = AtomicBoolean(false)
+        val activity = compose.activity
+        compose.runOnIdle {
+            val decor = activity.window.decorView
+            val afterDraw = Runnable { decor.postOnAnimation { presented.set(true) } }
+            if (decor.isHardwareAccelerated) {
+                decor.viewTreeObserver.registerFrameCommitCallback(afterDraw)
+            } else {
+                // Software drawing has no frame-commit callback; wait through its traversal.
+                decor.postOnAnimation(afterDraw)
+            }
+            decor.invalidate()
+        }
+        compose.waitUntil(10_000) { presented.get() }
+        check(drawerClosed()) { "Drawer still covers $name" }
+        heading.assertIsDisplayed()
+        captureUiAudit(compose, name)
+    }
+
     private fun drawerVisible(): Boolean = listOf(R.string.tasks_title, R.string.chatlist_workspace_files)
         .all { resource -> compose.onAllNodesWithText(text(resource), useUnmergedTree = true).fetchSemanticsNodes()
             .any { it.boundsInRoot.left >= 0 && it.boundsInRoot.right > 0 } }
@@ -67,13 +99,18 @@ class MainPagesAuditTourTest {
     }
     private fun page(resource: Int, name: String, inspect: (() -> Unit)? = null) {
         openDrawer()
-        val entry = compose.onNodeWithText(text(resource))
-        if (resource != R.string.settings_title) entry.performScrollTo()
-        entry.performClick()
-        compose.waitUntil(10_000) { !drawerVisible() }
-        captureUiAudit(compose, name)
+        if (resource == R.string.settings_title || resource == R.string.tools_title) {
+            compose.onNodeWithText(text(R.string.drawer_management)).performScrollTo().performClick()
+            compose.onNodeWithTag("menu-item:" + text(resource)).performClick()
+        } else {
+            compose.onNodeWithText(text(resource)).performScrollTo().performClick()
+        }
+        captureDestination(resource, name)
         inspect?.invoke()
         back()
+        compose.waitUntil(10_000) { drawerVisible() }
+        back()
+        compose.waitUntil(10_000) { drawerClosed() }
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
@@ -98,9 +135,27 @@ class MainPagesAuditTourTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         captureUiAudit(compose, "main-work")
-        openDrawer(); captureUiAudit(compose, "main-sidebar-work"); back()
+        openDrawer()
+        captureUiAudit(compose, "main-sidebar-work")
+        compose.onNodeWithText(text(R.string.drawer_workbench_home)).performScrollTo().performClick()
+        compose.waitUntil(10_000) { drawerClosed() }
+        back()
+        compose.waitUntil(10_000) { drawerVisible() }
+        back()
+        compose.waitUntil(10_000) { drawerClosed() }
         page(R.string.chatlist_workspace_files, "main-workspace")
         page(R.string.tasks_title, "main-tasks-work") {
+            listOf(
+                R.string.tasks_board_pending, R.string.tasks_board_running,
+                R.string.tasks_board_history, R.string.tasks_board_scheduled,
+            ).forEach { tab ->
+                val control = compose.onNode(hasText(text(tab)) and hasClickAction())
+                // Equal-width tabs have no scroll parent. Only the overflow track can scroll.
+                if (hasAnyAncestor(hasScrollAction()).matches(control.fetchSemanticsNode())) {
+                    control.performScrollTo()
+                }
+                control.assertIsDisplayed().performClick().assertIsSelected()
+            }
             compose.onNodeWithContentDescription(text(R.string.tasks_new)).performClick()
             compose.onNodeWithTag("menu-item:${text(R.string.tasks_create_manual)}").performClick()
             captureUiAudit(compose, "main-task-editor")
@@ -161,24 +216,5 @@ class MainPagesAuditTourTest {
             back()
             back()
         }
-        page(R.string.persona_gallery_title, "main-personas") {
-            compose.onNodeWithText(text(R.string.persona_gallery_add)).performClick()
-            captureUiAudit(compose, "main-persona-presets")
-            compose.onAllNodesWithText(text(R.string.persona_gallery_preset_add))[0].performClick()
-            compose.waitUntil(30_000) {
-                compose.onAllNodesWithText(text(R.string.persona_gallery_preset_taken)).fetchSemanticsNodes().isNotEmpty()
-            }
-            back()
-            compose.onNodeWithText(PersonaPresetCatalog.presets.first().persona.name).performClick()
-            captureUiAudit(compose, "main-persona-detail")
-            // The profile is inside the explicit fourth (settings) persona section.
-            // Follow the real tab flow instead of assuming a retired top-level button.
-            compose.onNodeWithTag("personaDesignSection:3").performClick()
-            compose.onNodeWithText(text(R.string.persona_gallery_view_profile)).performScrollTo().performClick()
-            captureUiAudit(compose, "main-persona-profile")
-            back()
-            back()
-        }
-        page(R.string.chat_diary_title, "main-diary")
     }
 }

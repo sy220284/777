@@ -37,7 +37,7 @@ Application Shell / Feature Host
 │                    Feature Composition                     │
 │                  LocalFeatureCatalog                       │
 │                                                            │
-│   Shell         Library       Work                         │
+│   Shell                       Work                         │
 │   Automation    Tools         Settings                     │
 └───────────────┬───────────────┬───────────────┬────────────┘
                 │               │               │
@@ -117,15 +117,15 @@ Feature 不得：
 - 通过全局 Service Locator 获取任意内部对象；
 - 把 UI 页面本身当成业务所有权。
 
-### 4.1 资料库与旧会话归档
+### 4.1 历史资料与旧会话归档
 
-[功能目录](../app/src/main/java/com/labteto/dshmobile/local/feature/LocalFeatureCatalog.kt)中的 `LIBRARY` 管理人物图集和日记路由。画像、图库、故事及资料转移仍经各自接口提供。包名或历史类型名中的 `Chat` 不能作为另设一套会话入口、发送器或恢复器的依据。
+[功能目录](../app/src/main/java/com/labteto/dshmobile/local/feature/LocalFeatureCatalog.kt)只注册现役页面。本分支开发候选移除人物图库和日记，不再注册 `LIBRARY` 模块、页面、操作端口或启动预载。旧资料在备份、迁移、来源解除和记忆失效时仍按原格式处理。历史类型名中的 `Chat` 不代表另有一套会话入口。
 
 [归档策略](../app/src/main/java/com/labteto/dshmobile/local/session/LocalSessionArchivePolicy.kt)将旧 `CHAT` 或含 `GROUP` 标记的记录判作只读，即使另一字段为 `WORK`。保留原始数据、摘要与只读搜索展示，不激活、不续跑，也不按成员数量猜测会话类型。
 
 长期记忆的来源失效待办由 Memory 维护，已有 `LocalChatMemoryProjectionPort` 负责派生日记的失效与待办恢复。这个接口处理资料一致性，不发送消息。
 
-用户修正或停用替代日记时，前驱的历史状态与操作一起持久化；替代记录被清理或人物转移后，旧约定仍仅供明确历史查询使用。用户直接修正前驱可将其重新确认为当前内容，普通时间线回滚仍沿原有来源恢复规则执行。
+旧日记含来源、修订与停用记录。前驱的历史状态不随升级重置；删除会话时仍解除对应来源，长期记忆失效仍按精确的原消息标识传递。
 
 
 ### 4.2 统一会话与任务（WorkFeature）
@@ -193,9 +193,6 @@ SettingsFeature 负责设置体验和配置入口；真实配置事实仍归对�
 LocalFeatureCatalog
 ├─ Shell
 │  └─ Home
-├─ Library
-│  ├─ PersonaGallery
-│  └─ Diary
 ├─ Work
 │  └─ Workspace
 ├─ Automation
@@ -206,7 +203,7 @@ LocalFeatureCatalog
    └─ Settings
 ```
 
-当前 Catalog 已成为七条产品顶层路由的归属事实源；设置二级目的地和抽屉快捷操作由所属 Feature contribution 管理，不等同于独立产品路由；页面内容、Back policy、Drawer entry 与 restore policy 均由各 Feature contribution 持有，Shell 只保留导航宿主执行。
+当前 Catalog 已成为五条产品顶层路由的归属事实源；设置二级目的地和抽屉快捷操作由所属 Feature contribution 管理，不等同于独立产品路由；页面内容、Back policy、Drawer entry 与 restore policy 均由各 Feature contribution 持有，Shell 只保留导航宿主执行。
 
 ## 6. Shared Capability 层
 
@@ -256,7 +253,7 @@ Work、Automation 都可以依赖 Session Capability，但不得各自建立第�
 - Agent run identity；
 - 主 / 子代理运行契约；
 - 子代理启动规格统一声明稳定 `instructions` 与本轮 `task`，并声明 mutation / continuation / history / virtual screen / depth / tool filter / output schema；稳定身份指令随持久子代理恢复元数据保存，运行和恢复前执行同一套能力校验；
-- 共享 Prompt 分层编排只负责稳定/动态层的确定性顺序、预算与缓存指纹，不解释 Library / Work / Project 等 Feature 的业务语义；Prompt 也不作为权限、安全或副作用边界；
+- 共享 Prompt 分层编排只负责稳定/动态层的确定性顺序、预算与缓存指纹，不解释 Work / Project 等 Feature 的业务语义；Prompt 也不作为权限、安全或副作用边界；
 - Structured Result 使用专用的有界 `JsonSchemaValidator` 处理子代理结果；模型收到 JSON-only 结果约束，终态先校验再提交。工具输入则统一通过 Tool Registry 的完整标准 JSON Schema 引擎（含原生、MCP 与 Work 草稿入口）；
 - 前台与持久子代理共享 `QueuedAgentInput` 消息契约；Inbox 有界且满载显式拒绝，禁止通过淘汰旧消息伪装成功；
 - checkpoint；
@@ -318,10 +315,6 @@ KernelState
 ├─ owner
 └─ resources
 
-Library（独立资料投影）
-├─ PersonaGallery
-└─ Diary
-
 WorkState
 ├─ plan
 ├─ todo
@@ -334,7 +327,7 @@ ModelState
 └─ route / profiles / configuration
 ```
 
-UI 通过会话、队列、资料库和外壳的窄接口读取状态；高频流式输出独立更新，不写回全局聚合对象。
+UI 通过会话、队列和外壳的窄接口读取状态；高频流式输出独立更新，不写回全局聚合对象。
 
 ## 9. UI 与导航
 
@@ -367,7 +360,7 @@ Feature UI
 
 | 机制 | 适用对象 | 生命周期 |
 |---|---|---|
-| Feature Catalog | Library / Work / Automation / Tools 等产品功能 | 启动期组合，运行时不可变 |
+| Feature Catalog | Work / Automation / Tools 等产品功能 | 启动期组合，运行时不可变 |
 | PluginCatalog / PluginManager / PluginRegistry | MCP、设备、运行时 provider、可替换工具插件 | 支持受控运行时启停/替换 |
 
 产品 Feature 不采用任意热卸载，避免 Session 正在运行时业务解释器突然消失。
@@ -415,7 +408,7 @@ LocalRuntimeBootstrapPort
 
 ### 12.1 Feature 领域所有权
 
-- Library 提供人物图集与日记入口；旧会话归档仅作兼容读取。
+- 旧会话归档仅作兼容读取；历史资料不再注册独立入口。
 - WorkFeature 拥有计划、Todo、Goal、Work 上下文、Work 恢复语义、运行中心领域投影与 Work 专属规则。
 - AutomationFeature 拥有任务目录、调度、计划、Webhook、结算和 Automation 领域状态。
 - ToolsFeature 拥有用户可见工具管理与 MCP 设置体验；实际 Tool execution contract 属于 Shared Tool Capability。
@@ -462,7 +455,7 @@ Kernel 不承担具体产品 Feature、Model Provider、Tool 领域、Settings �
 ### 12.4 状态与投影
 
 - `LocalHarnessState` 只作为 Runtime-owned 兼容聚合与只读投影容器。
-- Library / Work / Model / Runtime 等领域状态由各自 Owner 维护。
+- Work / Model / Runtime 等领域状态由各自 Owner 维护。
 - UI 只消费窄 presentation / Feature API / projection。
 - 高频 streaming preview 独立于低频 Shell / 页面聚合状态。
 - 配置、EventLog、Session snapshot、Jobs、Usage 等事实都必须保持单写。

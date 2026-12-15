@@ -323,7 +323,7 @@ class LocalWebProvider @Inject constructor(
         if (!networkSettings.isEnabled()) throw LocalWebException("NETWORK_SEARCH_DISABLED", "网络搜索已关闭")
         if (provider == "bing") return keylessSearchClient.search(queries)
         if (!networkSettings.isDeepSeekPreferred()) {
-            if (provider == "deepseek") throw LocalWebException("PAID_SEARCH_DISABLED", "请先在能力中心开启 DeepSeek 付费搜索")
+            if (provider == "deepseek") throw LocalWebException("PAID_SEARCH_DISABLED", "如需使用付费搜索，请在「管理 → 能力与连接 → 能力设置」开启「DeepSeek 高质量搜索」。")
             return keylessSearchClient.search(queries)
         }
         val key = fallbackKey()
@@ -361,7 +361,7 @@ class LocalWebProvider @Inject constructor(
         timeoutSeconds: Long = 45L,
     ): LocalWebFetchResult {
         if (!networkSettings.isEnabled()) throw LocalWebException("NETWORK_SEARCH_DISABLED", "网络搜索已关闭")
-        if (!networkSettings.isDeepSeekPreferred()) throw LocalWebException("PAID_SEARCH_DISABLED", "请先在能力中心开启 DeepSeek 付费搜索")
+        if (!networkSettings.isDeepSeekPreferred()) throw LocalWebException("PAID_SEARCH_DISABLED", "如需使用付费搜索，请在「管理 → 能力与连接 → 能力设置」开启「DeepSeek 高质量搜索」。")
         val uri = validateTarget(input).uri
         require(uri.toString().length <= 8192 && uri.userInfo == null) {
             "DeepSeek Fetch URL 必须是不含用户信息、长度不超过 8192 的公开 HTTP/HTTPS 地址"

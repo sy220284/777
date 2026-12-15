@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.settings
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -73,10 +74,14 @@ internal class DeviceCapabilitiesController(
     }
 
     fun openTaskNotificationSettings() {
-        appContext.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, appContext.packageName)
-            .putExtra(Settings.EXTRA_CHANNEL_ID, com.labteto.dshmobile.notify.DshNotifications.CHANNEL_LOCAL_JOBS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            appContext.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, appContext.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, com.labteto.dshmobile.notify.DshNotifications.CHANNEL_LOCAL_JOBS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            openAppNotificationSettings()
+        }
     }
 
     fun openAppNotificationSettings() {

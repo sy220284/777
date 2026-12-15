@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +58,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.SyColors
+import com.shenyan.designsystem.foundation.syReadableInk
 import com.shenyan.designsystem.foundation.LocalSyReduceMotion
 import com.shenyan.designsystem.foundation.SyMetric
 import com.shenyan.designsystem.foundation.SyMotion
@@ -152,7 +156,7 @@ fun SyActivityIndicator(
     modifier: Modifier = Modifier.size(28.dp),
     strokeWidth: Dp = 2.dp,
     progress: Float? = null,
-    color: Color = LocalSyColors.current.primary,
+    color: Color = LocalSyColors.current.controlInk,
 ) {
     val track = LocalSyColors.current.textTertiary.copy(alpha = .20f)
     if (progress != null || LocalSyReduceMotion.current) {
@@ -225,7 +229,7 @@ fun SyLoadingState(
         .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
-        Icon(icon, contentDescription = null, tint = p.primary, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = null, tint = p.controlInk, modifier = Modifier.size(24.dp))
         SyActivityIndicator(modifier = Modifier.size(22.dp))
         Text(label, color = p.textSecondary, textAlign = TextAlign.Center)
     }
@@ -252,7 +256,7 @@ fun SyPill(
     }
     if (onClick != null) {
         SyMaterialSurface(onClick = onClick, modifier = modifier.sizeIn(minWidth = SyMetric.touch, minHeight = SyMetric.touch).semantics { this.selected = selected },
-            shape = shape, tier = SyMaterialTier.L1_SECTION, tint = tint, shadowElevation = 0.dp, border = BorderStroke(1.dp, if (selected) p.primary else p.border)) {
+            shape = shape, tier = SyMaterialTier.L1_SECTION, tint = tint, shadowElevation = 0.dp, border = BorderStroke(1.dp, if (selected) p.controlInk else p.border)) {
             Box(Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center) {
                 Text(text, color = ink, style = MaterialTheme.typography.labelMedium,
@@ -271,6 +275,10 @@ fun SyPill(
 fun SyFilterChip(text: String, selected: Boolean, onClick: () -> Unit) =
     SyPill(text = text, selected = selected, onClick = onClick)
 
+/** This optional value is readable text, not the icon or a disabled-state decoration. */
+internal fun SyColors.choiceValueInk(selected: Boolean, enabled: Boolean): Color =
+    if (selected && enabled) syReadableInk(textTertiary, this.selected) else textTertiary
+
 /** V5 selectable/switch row preserves user actions and distinguishes destructive intent. */
 @Composable
 fun SySheetChoiceRow(
@@ -287,17 +295,25 @@ fun SySheetChoiceRow(
 ) {
     val p = LocalSyColors.current
     val shape = RoundedCornerShape(SyMetric.radiusControl)
+    val selectedFill by animateColorAsState(
+        if (selected) p.selected else Color.Transparent,
+        animationSpec = tween(SyMotion.duration(
+            SyMotion.selectMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current,
+        ), easing = SyMotion.ease),
+        label = "sheetChoiceSelection",
+    )
     val action = if (switchChecked == null) Modifier.clickable(
-        enabled = enabled, onClick = onClick,
-    ) else Modifier.toggleable(
+        enabled = enabled, role = Role.Button, onClick = onClick,
+    ).then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
+    else Modifier.toggleable(
         value = switchChecked, enabled = enabled, role = Role.Switch,
         onValueChange = { onClick() },
     )
     Row(
         modifier.fillMaxWidth().heightIn(min = if (subtitle == null) 56.dp else 72.dp)
-            .background(if (selected) syMaterialColor(SyMaterialTier.L3_CARD) else Color.Transparent, shape)
-            .then(action).padding(horizontal = 14.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .background(selectedFill, shape)
+            .then(action).padding(horizontal = SyMetric.gapLg, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, contentDescription = null,
@@ -305,15 +321,19 @@ fun SySheetChoiceRow(
             modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium,
-                color = if (danger) p.dangerInk else p.text)
+                color = if (!enabled) p.textTertiary else if (danger) p.dangerInk else p.text)
             if (subtitle != null) Text(subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary)
         }
         if (trailingText != null) Text(trailingText,
-            style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
+            style = MaterialTheme.typography.labelSmall, color = p.choiceValueInk(selected, enabled))
         if (switchChecked != null) {
             SySwitchControl(switchChecked, onCheckedChange = null, enabled = enabled)
+        } else if (selected) {
+            Icon(Icons.Outlined.Check, contentDescription = null,
+                tint = if (enabled) p.controlInk else p.textTertiary,
+                modifier = Modifier.size(20.dp))
         }
     }
 }

@@ -26,16 +26,16 @@ class V6SeamlessNavigationInteractionTest {
         compose.setContent {
             DshTheme {
                 DrawerQuickActions(
-                    onOpenPersonaGallery = { opened = "gallery" },
-                    onOpenDiary = {},
+                    onHome = { opened = "home" },
+                    onSettings = {},
                     onTasks = {},
                     onWorkspaceFiles = {},
                     onTools = {},
                 )
             }
         }
-        compose.onNodeWithText(ctx.getString(R.string.persona_gallery_title)).performClick()
-        compose.runOnIdle { assertEquals("gallery", opened) }
+        compose.onNodeWithText(ctx.getString(R.string.drawer_workbench_home)).performClick()
+        compose.runOnIdle { assertEquals("home", opened) }
         listOf("群聊", "聊天", "工作", "聊天模式", "工作模式").forEach {
             compose.onNodeWithText(it).assertDoesNotExist()
         }

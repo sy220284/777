@@ -246,7 +246,8 @@ REQUIRED_MATERIAL_FEATURES = {
     "screens/tools/ToolsScreen.kt": ("SyMaterialSurface",),
     "screens/tools/ExtensionCatalogCard.kt": ("SyMaterialSurface",),
     "screens/local/LocalWorkspaceFilesDialog.kt": ("SyMaterialSurface",),
-    "screens/local/PersonaGalleryComponents.kt": ("SyMaterialFrame", "SyMaterialSurface"),
+    "screens/local/FluidDesignNavigation.kt": ("SyMaterialFrame",),
+    "screens/local/LocalAgentTeamUi.kt": ("SyMaterialSurface",),
     "screens/settings/SettingsScreen.kt": ("SyMaterialFrame",),
 }
 for relative, components in {**REQUIRED_ATLAS_FEATURES, **REQUIRED_MATERIAL_FEATURES}.items():
@@ -303,7 +304,7 @@ def enum_items(match):
 code_routes = enum_items(routes_match)
 code_settings = enum_items(settings_match)
 manifest_routes = [route["id"] for route in v6_manifest["routes"]]
-if not code_routes or code_routes != manifest_routes:
+if code_routes != ["HOME", "WORKSPACE", "TASKS", "TOOLS", "SETTINGS"] or code_routes != manifest_routes:
     violations.append("V6 current-ui.json: current routes differ from native LocalFeatureRoute")
 if not code_settings or code_settings != v6_manifest["settingsDestinations"]:
     violations.append("V6 current-ui.json: settings destinations differ from SettingsDestination")
@@ -366,10 +367,15 @@ for theme, selector in (("Light", ":root"), ("Matte", 'body[data-theme="matte"]'
 v6_svg = (v6_root / "sy-entry-icons.svg").read_text(encoding="utf-8")
 labels = re.findall(r'<text\b[^>]*>([A-Za-z][A-Za-z0-9]+)</text>', v6_svg)
 icon_map_match = re.search(r'window\.V6_ASSET_DATA\s*=\s*(\{.*?\})\s*;', v6_html, re.S)
-active_count = v6_manifest.get("iconInventory", {}).get("activeCount", 24)
-retired_icons = set(v6_manifest.get("iconInventory", {}).get("retired", []))
+inventory = v6_manifest.get("iconInventory", {})
+active_count = inventory.get("activeCount")
+retired_icons = set(inventory.get("retired", []))
+if (active_count, inventory.get("supplementalGlyphs"), inventory.get("totalDesignVectors")) != (22, 3, 126):
+    violations.append("V6 requires 22 primary glyphs, 3 supplements and 126 total vectors")
+if retired_icons != {"Projects", "RunCenter", "Gallery", "Diary"}:
+    violations.append("V6 retired icon inventory must match retired product entry points")
 if len(labels) != active_count or len(set(labels)) != active_count:
-    violations.append("V6 SVG sheet must have 24 distinct active icon glyphs")
+    violations.append("V6 SVG sheet must have 22 distinct active icon glyphs")
 if retired_icons.intersection(labels):
     violations.append("V6 SVG sheet still includes a retired entry icon")
 if not icon_map_match:
@@ -408,7 +414,7 @@ try:
 except (OSError, KeyError, ValueError, TimeoutError, zipfile.BadZipFile) as exc:
     violations.append(f"V6 ZIP exporter validation failed: {exc}")
 
-# Check the standalone mobile HTML is reproducible from the committed editable source and 24 SVG assets.
+# Check the standalone mobile HTML is reproducible from the committed editable source and 22 SVG assets.
 try:
     generated = subprocess.run(
         [sys.executable, str(v6_root / "build-standalone.py"), "--check"],

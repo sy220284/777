@@ -4,6 +4,9 @@ import com.labteto.dshmobile.harness.agent.AgentToolResult
 import com.labteto.dshmobile.harness.agent.AgentToolSideEffect
 import com.labteto.dshmobile.harness.agent.modelVisibleContent
 import com.labteto.dshmobile.harness.tools.ToolResultRetention
+import com.labteto.dshmobile.local.interaction.redactedApprovalTarget
+import com.labteto.dshmobile.uicontract.UiTaskApproval
+import com.labteto.dshmobile.uicontract.UiTaskEffect
 import com.labteto.dshmobile.local.model.LocalCanonicalModelCodec
 import com.labteto.dshmobile.local.model.LocalToolCall
 import com.labteto.dshmobile.local.tools.DIRECT_TOOL_CALL
@@ -134,6 +137,17 @@ internal class WorkAutomationApprovalResumeLedger private constructor(
         val blocked = latestBlocked(log) ?: return null
         if (stepFor(log, blocked, trigger) == null) return null
         return blocked.sequence
+    }
+
+    /** Display facts only when the same recorded step that gates authorization still matches. */
+    fun reviewSummary(sessionId: String, trigger: LocalAutomationTrigger): UiTaskApproval? {
+        val log = log(sessionId)
+        val blocked = latestBlocked(log) ?: return null
+        if (blocked.sequence != trigger.approvalBlockSequence || stepFor(log, blocked, trigger) == null) return null
+        val access = blocked.evidence["access"]?.jsonPrimitive?.contentOrNull ?: return null
+        val effect = UiTaskEffect.fromAccess(access) ?: return null
+        val target = redactedApprovalTarget(blocked.call.arguments.toString(), approvalCallFingerprint(blocked.call))
+        return UiTaskApproval(target, effect)
     }
 
     /** Called only from the task's explicit review action, with task/generation fenced by UI. */

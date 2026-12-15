@@ -11,7 +11,7 @@
 - [本地数据与备份](LOCAL-STORAGE-ARCHITECTURE-20261024.zh-CN.md)、[会话证据增量格式](SESSION-STORAGE-REQUEST-DELTA-V4.zh-CN.md)。
 - [模型能力合同](MODEL-EFFECTIVE-CONTRACT.zh-CN.md)、[预算](MODEL-BUDGET-POLICY.zh-CN.md)、[默认协议与回复通道](MODEL-PROTOCOL-REPLY-DEFAULTS-20261020.zh-CN.md)。
 - [媒体能力](MEDIA-CAPABILITIES.zh-CN.md)、[MiniMax 接入](MINIMAX-ADAPTATION.zh-CN.md)、[Kimi Code 接入](KIMI-CODE-ADAPTATION.zh-CN.md)。
-- [人设图集与档案格式](PERSONA-V4.md)、[人物手记](CHAT-DIARY-SUBJECTIVE-V2.zh-CN.md)、[预置图片来源](PERSONA-PRESET-ARTWORK.zh-CN.md)。
+- 历史格式与兼容资料（非现役入口）：[人设图集与档案格式](PERSONA-V4.md)、[人物手记](CHAT-DIARY-SUBJECTIVE-V2.zh-CN.md)、[预置图片来源](PERSONA-PRESET-ARTWORK.zh-CN.md)。
 - [内置技能来源与使用](skills/README.md)、[Agent 自我改进](AGENT-IMPROVEMENT.md)、[网络准入规则](NETWORK-ACCESS-IMPLEMENTATION-GUIDE.zh-CN.md)、[流式网络故障排查](ANDROID-STREAMING-VPN-RECOVERY.zh-CN.md)。
 
 ## UI 与设计资产

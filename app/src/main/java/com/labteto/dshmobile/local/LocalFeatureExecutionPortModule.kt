@@ -41,26 +41,6 @@ internal object LocalFeatureExecutionPortModule {
     @Singleton
     fun provideQueuedUserUiPort(composition: LocalConversationUiPortComposition):
         com.labteto.dshmobile.uicontract.UiQueuedUserPort = composition.queuedUsers
-    @Provides
-    @Singleton
-    fun providePersonaPortraitUiPort(owner: com.labteto.dshmobile.local.chat.LocalPersonaPortraitOwner):
-        com.labteto.dshmobile.uicontract.PersonaPortraitUiPort = owner
-    @Provides
-    @Singleton
-    fun providePersonaGalleryDeletionUiPort(runtime: com.labteto.dshmobile.local.chat.LocalPersonaArchiveOwner):
-        com.labteto.dshmobile.uicontract.PersonaGalleryDeletionUiPort = runtime
-    @Provides
-    @Singleton
-    fun providePersonaStoryUiPort(runtime: com.labteto.dshmobile.local.chat.LocalPersonaArchiveOwner):
-        com.labteto.dshmobile.uicontract.PersonaStoryUiPort = runtime
-    @Provides
-    @Singleton
-    fun providePersonaTransferUiPort(owner: com.labteto.dshmobile.local.chat.LocalPersonaTransferOwner):
-        com.labteto.dshmobile.uicontract.PersonaTransferUiPort = owner
-    @Provides
-    @Singleton
-    fun providePersonaGalleryUiPort(store: com.labteto.dshmobile.local.chat.ChatPersonaGalleryStore):
-        com.labteto.dshmobile.uicontract.PersonaGalleryUiPort = store
 
     @Provides
     fun provideHistorySummaryProvider(): com.labteto.dshmobile.local.model.LocalHistorySummaryProvider =

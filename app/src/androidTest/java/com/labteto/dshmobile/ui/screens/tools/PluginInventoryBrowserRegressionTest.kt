@@ -1,6 +1,13 @@
 package com.labteto.dshmobile.ui.screens.tools
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import com.labteto.dshmobile.local.interaction.LocalApprovalMode
+import com.labteto.dshmobile.ui.screens.settings.SettingsDestination
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +31,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.theme.ThemePreference
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import org.junit.Assert.assertTrue
@@ -31,6 +39,132 @@ import org.junit.Test
 
 class PluginInventoryBrowserRegressionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun mcpCredentialDismissalDoesNotStartAnyOperation() {
+        val action = mutableStateOf(McpCredentialAction.REVOKE)
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                McpCredentialButton(
+                    action.value, "service-01", "https://example.invalid/private?key=hidden",
+                    ToolsUiState(), permissionPending = false,
+                    withNetworkPermission = { _, granted -> calls += "network"; granted() },
+                    onRevoke = { _, _ -> calls += "revoke" }, onClear = { calls += "clear" },
+                )
+            }
+        }
+        compose.onNodeWithText("撤销授权").performClick()
+        compose.onNodeWithText("MCP 服务：ser…01", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("尝试撤销远端授权", substring = true, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("hidden", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("example.invalid", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("确认撤销").assertDoesNotExist()
+        compose.runOnIdle { action.value = McpCredentialAction.CLEAR }
+        compose.onNodeWithText("清除该 MCP 服务的认证信息").performClick()
+        compose.onNodeWithText("不会撤销远端授权", substring = true, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("确认清除本机凭据").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(calls.isEmpty()) }
+    }
+
+    @Test fun mcpCredentialReviewIsBoundToTheOriginalService() {
+        val service = mutableStateOf("service-01")
+        val address = mutableStateOf("https://example.invalid/original")
+        val target = mutableStateOf("https://example.invalid/original")
+        val calls = mutableListOf<String>()
+        val permissions = mutableListOf<Pair<String, () -> Unit>>()
+        compose.setContent {
+            DshTheme {
+                McpCredentialButton(
+                    McpCredentialAction.REVOKE, service.value, address.value,
+                    ToolsUiState(servers = listOf(UiMcpServerSnapshot(
+                        id = service.value, transport = "http", target = target.value, tools = emptyList(),
+                    ))),
+                    permissionPending = false,
+                    withNetworkPermission = { url, granted -> permissions += url to granted },
+                    onRevoke = { id, _ -> calls += id }, onClear = { calls += it },
+                )
+            }
+        }
+        fun replaceTarget(field: MutableState<String>, replacement: String) {
+            val original = field.value
+            compose.onNodeWithText("撤销授权").performClick()
+            compose.onNodeWithText("确认撤销").assertIsDisplayed()
+            compose.runOnIdle { field.value = replacement }
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+            compose.runOnIdle {
+                assertTrue(permissions.isEmpty())
+                assertTrue(calls.isEmpty())
+                field.value = original
+            }
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+
+            // Confirm while attached. Only the permission reply can outlive its original target.
+            compose.onNodeWithText("撤销授权").performClick()
+            compose.onNodeWithText("确认撤销").performClick()
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+            val grant = compose.runOnIdle {
+                assertTrue(calls.isEmpty())
+                assertEquals(listOf(address.value), permissions.map { it.first })
+                val reply = permissions.single().second
+                permissions.clear()
+                field.value = replacement
+                reply
+            }
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+            compose.runOnIdle {
+                grant()
+                assertTrue(calls.isEmpty())
+                field.value = original
+            }
+            compose.onNodeWithText("确认撤销").assertDoesNotExist()
+            compose.runOnIdle {
+                grant()
+                assertTrue(permissions.isEmpty())
+                assertTrue(calls.isEmpty())
+            }
+        }
+        replaceTarget(address, "https://example.invalid/changed")
+        replaceTarget(target, "https://example.invalid/reconnected")
+        replaceTarget(service, "service-02")
+    }
+
+    @Test fun mcpCredentialConfirmationCommitsEachActionOnce() {
+        val action = mutableStateOf(McpCredentialAction.REVOKE)
+        val loading = mutableStateOf(false)
+        val permissionPending = mutableStateOf(false)
+        val address = "https://example.invalid/mcp?key=hidden"
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                McpCredentialButton(
+                    action.value, " service-01 ", if (action.value == McpCredentialAction.REVOKE) address else "",
+                    ToolsUiState(loading = loading.value), permissionPending = permissionPending.value,
+                    withNetworkPermission = { url, granted -> calls += "network:$url"; granted(); granted() },
+                    onRevoke = { id, url -> calls += "revoke:$id:$url" }, onClear = { calls += "clear:$it" },
+                )
+            }
+        }
+        fun confirmTwice(button: String) {
+            val click = compose.onNodeWithText(button).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            compose.runOnIdle { click(); click() }
+            compose.onNodeWithText(button).assertDoesNotExist()
+        }
+        compose.runOnIdle { permissionPending.value = true }
+        compose.onNodeWithText("撤销授权").assertIsNotEnabled()
+        compose.runOnIdle { permissionPending.value = false }
+        compose.onNodeWithText("撤销授权").performClick()
+        confirmTwice("确认撤销")
+        compose.runOnIdle { action.value = McpCredentialAction.CLEAR; loading.value = true }
+        compose.onNodeWithText("清除该 MCP 服务的认证信息").assertIsNotEnabled()
+        compose.runOnIdle { loading.value = false }
+        compose.onNodeWithText("清除该 MCP 服务的认证信息").performClick()
+        confirmTwice("确认清除本机凭据")
+        compose.runOnIdle {
+            assertEquals(listOf("network:$address", "revoke:service-01:$address", "clear:service-01"), calls)
+        }
+    }
 
     @Test fun defaultShowsInstalledPluginSkillAndConnectorTogetherWithLocalSearch() {
         compose.setContent {
@@ -767,5 +901,27 @@ class PluginInventoryBrowserRegressionTest {
         compose.onNodeWithText("使用").assertIsDisplayed()
         compose.onNodeWithTag("plugin-detail-primary-action").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("@skill:research-check\n", usePrompt) }
+    }
+
+    @Test fun capabilityApprovalIsAlwaysANavigationLinkNeverAnEditableToggle() {
+        val mode = mutableStateOf(LocalApprovalMode.DEFAULT)
+        val destinations = mutableListOf<SettingsDestination>()
+        compose.setContent { DshTheme {
+            Column { CapabilityApprovalLink(mode.value) { destinations += it } }
+        } }
+        val labels = mapOf(
+            LocalApprovalMode.DEFAULT to "默认", LocalApprovalMode.MANUAL to "手动批准", LocalApprovalMode.AUTO to "全自动",
+        )
+        labels.forEach { (value, label) ->
+            compose.runOnIdle { mode.value = value }
+            compose.onNodeWithText(label).assertIsDisplayed()
+            compose.onNodeWithText("工具执行审批")
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                .performClick()
+            if (value == LocalApprovalMode.AUTO) compose.onNodeWithTag("auto-approval-warning").assertIsDisplayed()
+            else compose.onNodeWithTag("auto-approval-warning").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(value, mode.value) }
+        }
+        compose.runOnIdle { assertEquals(List(3) { SettingsDestination.PERMISSIONS }, destinations) }
     }
 }

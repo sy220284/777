@@ -36,44 +36,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.shenyan.designsystem.components.SyIconBox
 import com.labteto.dshmobile.ui.shenyan.LocalSyPalette
 import com.shenyan.designsystem.components.SyCheckboxControl
 import com.labteto.dshmobile.ui.shenyan.SyContextActionMenu
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
+import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
-
-/** The drawer uses only public persona-card fields; private dialogue/diaries are never searched here. */
-internal fun localDrawerMatchingPersonas(
-    gallery: List<PersonaGalleryEntry>,
-    query: String,
-): List<PersonaGalleryEntry> {
-    val needle = query.trim()
-    if (needle.isEmpty()) return emptyList()
-    return gallery.filter { entry ->
-        entry.persona.name.contains(needle, ignoreCase = true) ||
-            entry.persona.coreIdentity.contains(needle, ignoreCase = true)
-    }
-}
 
 /** Search the actual scheduler records and only user-visible workspace paths. */
 internal fun localDrawerMatchingTasks(tasks: List<AutomationTask>, query: String): List<AutomationTask> {
@@ -126,58 +110,60 @@ internal fun localDrawerSessionSections(
 
 @Composable
 internal fun DrawerQuickActions(
-    onOpenPersonaGallery: () -> Unit,
-    onOpenDiary: () -> Unit,
+    onHome: () -> Unit,
     onTasks: () -> Unit,
     onWorkspaceFiles: () -> Unit,
     onTools: () -> Unit,
+    onSettings: () -> Unit,
+    currentPage: LocalFeaturePage = LocalFeaturePage.HOME,
 ) {
-    val files = stringResource(R.string.chatlist_workspace_files)
-    val tasks = stringResource(R.string.tasks_title)
-    val tools = stringResource(R.string.tools_title)
-    val gallery = stringResource(R.string.persona_gallery_title)
-    val diary = stringResource(R.string.chat_diary_title)
-    val style = SyType.drawerItem.withReadingWeight()
-    val measure = rememberTextMeasurer()
-    val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // The two secondary pairs share a baseline only if every label fits without compression.
-        val widest = listOf(tasks, tools, gallery, diary).maxOf {
-            measure.measure(it, style = style, softWrap = false, maxLines = 1).size.width
-        }
-        val pairFits = with(density) {
-            constraints.maxWidth >= 2 * (widest + 32.dp.roundToPx() + SyMetric.gapMd.roundToPx() * 3)
-        }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-        ) {
-            DrawerQuickAction(SyEntryIcons.WorkspaceFiles, files, onWorkspaceFiles)
-            DrawerActionPair(pairFits, SyEntryIcons.Tasks, tasks, onTasks, SyEntryIcons.Tools, tools, onTools)
-            DrawerActionPair(pairFits, SyEntryIcons.Gallery, gallery, onOpenPersonaGallery,
-                SyEntryIcons.Diary, diary, onOpenDiary)
-        }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+    ) {
+        DrawerQuickAction(
+            FeatherIcons.MessageCircle, stringResource(R.string.drawer_workbench_home), onHome,
+            active = currentPage == LocalFeaturePage.HOME,
+        )
+        DrawerQuickAction(
+            SyEntryIcons.WorkspaceFiles, stringResource(R.string.chatlist_workspace_files), onWorkspaceFiles,
+            active = currentPage == LocalFeaturePage.WORKSPACE,
+        )
+        DrawerQuickAction(
+            SyEntryIcons.Tasks, stringResource(R.string.tasks_title), onTasks,
+            active = currentPage == LocalFeaturePage.TASKS,
+        )
+        DrawerManagement(currentPage, onTools, onSettings)
     }
 }
 
 @Composable
-private fun DrawerActionPair(
-    sideBySide: Boolean,
-    firstIcon: ImageVector,
-    firstTitle: String,
-    onFirst: () -> Unit,
-    secondIcon: ImageVector,
-    secondTitle: String,
-    onSecond: () -> Unit,
+internal fun DrawerManagement(
+    currentPage: LocalFeaturePage,
+    onTools: () -> Unit,
+    onSettings: () -> Unit,
+    compact: Boolean = false,
 ) {
-    if (sideBySide) {
-        Row(Modifier.fillMaxWidth()) {
-            DrawerQuickAction(firstIcon, firstTitle, onFirst, Modifier.weight(1f))
-            DrawerQuickAction(secondIcon, secondTitle, onSecond, Modifier.weight(1f))
+    val label = stringResource(R.string.drawer_management)
+    var expanded by remember(currentPage, LocalSessionOverlayEpoch.current) { mutableStateOf(false) }
+    Box {
+        if (compact) {
+            DrawerAdaptiveIconButton(SyEntryIcons.Settings, label, { expanded = true }, LocalSyPalette.current.text)
+        } else {
+            DrawerQuickAction(
+                SyEntryIcons.Settings, label, { expanded = true },
+                active = currentPage == LocalFeaturePage.TOOLS || currentPage == LocalFeaturePage.SETTINGS,
+                expandable = true,
+            )
         }
-    } else {
-        DrawerQuickAction(firstIcon, firstTitle, onFirst)
-        DrawerQuickAction(secondIcon, secondTitle, onSecond)
+        SyPopupMenu(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            items = listOf(
+                SyMenuItem(stringResource(R.string.tools_title), SyEntryIcons.Tools, onClick = onTools),
+                SyMenuItem(stringResource(R.string.settings_title), SyEntryIcons.Settings, onClick = onSettings),
+            ),
+        )
     }
 }
 
@@ -187,6 +173,8 @@ internal fun DrawerQuickAction(
     title: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    active: Boolean = false,
+    expandable: Boolean = false,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val sy = LocalSyPalette.current
@@ -197,6 +185,7 @@ internal fun DrawerQuickAction(
         targetValue = when {
             pressed -> sy.peach.copy(alpha = 0.17f)
             hovered -> sy.l3
+            active -> sy.peach.copy(alpha = .10f)
             else -> Color.Transparent
         },
         animationSpec = tween(
@@ -214,6 +203,7 @@ internal fun DrawerQuickAction(
             .heightIn(min = SyMetric.touch)
             .clip(SyShapes.row)
             .background(feedbackColor)
+            .semantics { selected = active }
             .hoverable(interaction)
             .clickable(
                 interactionSource = interaction,
@@ -234,6 +224,9 @@ internal fun DrawerQuickAction(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (expandable) {
+            Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.textSecondary)
+        }
     }
 }
 
@@ -283,9 +276,9 @@ internal fun LocalSessionDrawerRow(
     archived: Boolean = false,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    var menuOpen by remember(session.id) { mutableStateOf(false) }
-    val pressAnchor = remember(session.id) { ContextMenuPressAnchor() }
-    var menuAnchor by remember(session.id) { mutableStateOf<IntOffset?>(null) }
+    var menuOpen by remember(session.id, LocalSessionOverlayEpoch.current) { mutableStateOf(false) }
+    val pressAnchor = remember(session.id, LocalSessionOverlayEpoch.current) { ContextMenuPressAnchor() }
+    var menuAnchor by remember(session.id, LocalSessionOverlayEpoch.current) { mutableStateOf<IntOffset?>(null) }
     Box(Modifier.fillMaxWidth().clip(SyShapes.row)) {
         Row(
             modifier = pressAnchor.observe(Modifier)

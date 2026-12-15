@@ -88,6 +88,23 @@ class WorkAutomationApprovalResumeLedgerTest {
         blocked(log, trigger = LocalAutomationTrigger("task", 5L, "original"))
         assertFalse("会话不能替代本次执行身份", ledger.authorize("session"))
     }
+    @Test fun theReadOnlyReviewSummaryRequiresTheOriginalStepAndNeverLeaksArgumentsOrGrants() = withLog { log, ledger ->
+        val execution = LocalAutomationTrigger("task", 5L, "original")
+        blocked(log, trigger = execution)
+        val seq = requireNotNull(ledger.blockedSequence("session", execution))
+        val review = execution.copy(approvalBlockSequence = seq)
+        val summary = requireNotNull(ledger.reviewSummary("session", review))
+        assertTrue(summary.targetLabel.matches(Regex("文件 #[a-f0-9]{8}")))
+        assertEquals(com.labteto.dshmobile.uicontract.UiTaskEffect.WORKSPACE_WRITE, summary.effect)
+        assertFalse(summary.toString().contains("notes.txt"))
+        assertFalse(summary.toString().contains("keep"))
+        assertNull(ledger.reviewSummary("session", review.copy(approvalBlockSequence = seq + 1L)))
+        assertNull(ledger.reviewSummary("session", review.copy(executionId = "another")))
+        assertNull(ledger.reviewSummary("session", review.copy(generation = 6L)))
+        assertNull(log.latest("approval/resume-authorized"))
+        assertNull(ledger.authorized("session", review))
+    }
+
     @Test fun onlyThisTriggerAndThisReviewMayContinueTheOriginalCall() = withLog { log, ledger ->
         val execution = LocalAutomationTrigger("task", 5L, "original")
         blocked(log, trigger = execution)

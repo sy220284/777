@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,14 +15,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.SyMetric
 
 /**
  * Seamless scene top bar: the host owns the background; business navigation stays caller-owned.
@@ -53,54 +53,49 @@ fun SyTopBar(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
     ) {
         Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(
-                min = if (LocalConfiguration.current.screenWidthDp >= 600) 64.dp else 56.dp,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                Icon(backIcon, contentDescription = backContentDescription, tint = tokens.text,
-                    modifier = Modifier.size(24.dp))
-            }
-            Column(
-                Modifier.weight(1f).padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Row(
+                Modifier.fillMaxWidth().heightIn(
+                    min = if (LocalConfiguration.current.screenWidthDp >= 600) 64.dp else 56.dp,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    title,
-                    modifier = Modifier.fillMaxWidth().alpha(titleAlpha)
-                        .then(if (titleAlpha < .5f) Modifier.clearAndSetSemantics { } else Modifier),
-                    style = if (largeTitle) MaterialTheme.typography.titleLarge
-                        else MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tokens.text,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                SyIconButton(
+                    icon = backIcon, contentDescription = backContentDescription, onClick = onBack,
+                    tint = tokens.text, iconSize = 24.dp, bare = true,
                 )
-            }
-            if ((actionIcon != null || actionPainter != null) && onAction != null) {
-                IconButton(onClick = onAction, enabled = actionEnabled,
-                    modifier = Modifier.size(48.dp)) {
-                    if (actionPainter != null) {
-                        Icon(actionPainter, contentDescription = actionContentDescription,
-                            tint = tokens.text, modifier = Modifier.size(24.dp))
-                    } else if (actionIcon != null) {
-                        Icon(actionIcon, contentDescription = actionContentDescription,
-                            tint = tokens.text, modifier = Modifier.size(24.dp))
-                    }
+                Column(
+                    Modifier.weight(1f).padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        title,
+                        modifier = Modifier.fillMaxWidth().alpha(titleAlpha)
+                            .then(if (titleAlpha < .5f) Modifier.clearAndSetSemantics { }
+                                else Modifier.semantics { heading() }),
+                        style = if (largeTitle) MaterialTheme.typography.titleLarge
+                            else MaterialTheme.typography.titleMedium,
+                        color = tokens.text,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-            } else {
-                Box(Modifier.size(48.dp))
+                if ((actionIcon != null || actionPainter != null) && onAction != null) {
+                    SyIconButton(
+                        icon = actionIcon, iconPainter = actionPainter,
+                        contentDescription = actionContentDescription, onClick = onAction,
+                        enabled = actionEnabled, tint = tokens.text, iconSize = 24.dp, bare = true,
+                    )
+                } else {
+                    Box(Modifier.size(SyMetric.touch))
+                }
             }
-        }
-        if (!subtitle.isNullOrBlank()) {
-            Text(subtitle, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                color = tokens.textSecondary, style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        }
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapSm),
+                    color = tokens.textSecondary, style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

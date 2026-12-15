@@ -4,19 +4,40 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.labteto.dshmobile.R
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.labteto.dshmobile.local.LocalUsageMode
+import com.labteto.dshmobile.local.interaction.LocalQuestion
+import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
 import com.labteto.dshmobile.local.presentation.LocalToolActivityUiItem
 import com.labteto.dshmobile.local.presentation.LocalToolUiPhase
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
+import com.labteto.dshmobile.ui.components.LocalFileOpener
+import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.theme.DshTheme
+import com.labteto.dshmobile.ui.theme.LocalWallpaperReadingFill
 import com.labteto.dshmobile.ui.theme.ThemePreference
+import com.labteto.dshmobile.ui.theme.controlsAtEmphasis
+import com.labteto.dshmobile.ui.theme.resolveV6ThemePalette
+import com.labteto.dshmobile.ui.theme.wallpaperReadingPlan
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.syInkContrastRatio
 import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -164,5 +185,154 @@ class WorkReplyTimelineVisualTest {
         File(directory, "$name.png").outputStream().use {
             check(compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
         }
+    }
+
+    @Test fun approvalBandProtectsTheExpandedScopeAndLeavesRevokeReachable() {
+        val granted = mutableStateOf(true)
+        val dark = ThemePreference.MATTE_BLACK
+        val base = resolveV6ThemePalette(dark, null, false).controlsAtEmphasis(.5f)
+        val plan = wallpaperReadingPlan(base, hasImage = true, scene = null)
+        compose.setContent {
+            DshTheme(preference = dark, backgroundAdaptiveContrast = false) {
+                CompositionLocalProvider(
+                    LocalWallpaperReadingFill provides plan.fill,
+                    LocalSyColors provides plan.palette,
+                ) {
+                    ConversationPage(
+                        modifier = Modifier.size(320.dp, 480.dp).background(Color.White),
+                        state = LocalConversationSurfaceState(
+                            loading = false, configured = true, sessionId = "approval",
+                            usageMode = LocalUsageMode.WORK, deviceApprovalLease = granted.value,
+                        ),
+                        onRevoke = { granted.value = false }, onOpenQueue = null,
+                        header = {}, transcript = {}, notices = {}, composer = {},
+                    )
+                }
+            }
+        }
+        // Sample the empty start padding, not a glyph or the disclosure's pressed state.
+        fun verifyBackdrop(tag: String, ink: Color) {
+            val pixels = compose.onNodeWithTag(tag).assertIsDisplayed().captureToImage().toPixelMap()
+            val contrast = syInkContrastRatio(ink, pixels[2, pixels.height / 2])
+            assertTrue("$tag contrast: $contrast", contrast >= 4.5f)
+        }
+        verifyBackdrop("conversation-approval-toggle", plan.palette.approvalNoticeInk())
+        compose.onNodeWithTag("conversation-approval-toggle").performClick()
+        verifyBackdrop("conversation-approval-scope", plan.palette.text)
+        compose.onNodeWithTag("conversation-revoke").assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("conversation-approval-scope").assertDoesNotExist()
+        compose.onNodeWithTag("conversation-revoke").assertDoesNotExist()
+    }
+
+    @Test fun longPlanOpensAtItsTitleAndBothDecisionsStayReachableAt320Dp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val decisions = mutableListOf<String>()
+        val review = requireNotNull(localPlanReviewOf(LocalQuestion(
+            callId = "plan", requestId = "review-7",
+            question = "Harness 已完成计划，是否批准并进入执行模式？\n\n" +
+                (1..24).joinToString("\n\n") { "步骤 $it：检查原始资料，记录需要核实的内容。" },
+            options = listOf("批准并进入执行模式", "继续规划", "重新生成方案"),
+        )))
+        val frame = LocalTranscriptFrame(reviewRequestId = "review-7")
+        val key = frame.tailKey("session", "history")
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    val list = rememberLazyListState()
+                    LocalTranscriptInitialPositioner(
+                        "session", frame.lastIndex(72), key, true,
+                        onPosition = { index -> list.positionConversationTail(index, frame.reviewRequestId != null) },
+                        onReady = {},
+                    )
+                    LazyColumn(modifier = Modifier.size(320.dp, 340.dp), state = list) {
+                        items(72) { androidx.compose.material3.Text("历史内容 $it", Modifier.height(48.dp)) }
+                        item(key = key) {
+                            LocalPlanReviewCard(
+                                review, busy = false, onApprove = { decisions += review.approve },
+                                onDecline = { decisions += requireNotNull(review.decline) },
+                                onRegenerate = { decisions += review.regenerate },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.plan_review_title)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.local_plan_review_copy)).assertIsDisplayed()
+        assertEquals("退回继续规划", context.getString(R.string.local_plan_review_decline))
+        compose.onNodeWithText("退回继续规划")
+            .performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.local_plan_review_regenerate))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText(context.getString(R.string.local_plan_review_confirm))
+            .performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        compose.runOnIdle { assertEquals(listOf("继续规划", "重新生成方案", "批准并进入执行模式"), decisions) }
+    }
+
+    @Test fun waitingForUserDoesNotAnnounceAnIndeterminateOperation() {
+        compose.setContent {
+            DshTheme {
+                LocalStreamingWorkPreview(
+                    sessionId = "waiting", waitingForUser = true,
+                    streamingState = kotlinx.coroutines.flow.MutableStateFlow(
+                        com.labteto.dshmobile.local.model.LocalHarnessStreamingState()),
+                )
+            }
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(context.getString(R.string.local_work_waiting_for_user)).assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo,
+        )).assertCountEquals(0)
+    }
+
+    @Test fun markdownOffersHeadingAndIndividualLinkWithoutMakingPlainProseClickable() {
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(
+                    LocalFileOpener provides { path -> opened += path },
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    MarkdownText(
+                        "## 核查结果\n\n普通段落\n\n[查看资料](report.md#part) 和 [说明](custom:opaque)",
+                        modifier = Modifier.width(320.dp),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("核查结果").assert(SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.Heading,
+        ))
+        compose.onNodeWithText("普通段落").assertHasNoClickAction()
+        compose.onNodeWithText("查看资料 和 说明").performFirstLinkClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf("report.md"), opened) }
+    }
+
+    @Test fun historicalReplyKeepsImageCreationInOverflowUsingOnlyTheVisibleAnswer() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val created = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                LocalMessageRow(
+                    message = LocalHarnessMessage("historical", "assistant", "旧投影", createdAt = 1L,
+                        blocks = listOf(com.labteto.dshmobile.local.session.LocalMessageBlock.Text(
+                            "<think>不显示</think>## 公开标题\n\n正文",
+                        ))),
+                    canEdit = false, canRegenerate = false, onEdit = {}, onRegenerate = { false },
+                    onCreateMedia = { source, kind -> created += "${kind.name}:${source.content}" },
+                    showCreationShortcut = false,
+                )
+            }
+        }
+        compose.onNodeWithTag("messageActionSurface:historical").assertHasNoClickAction()
+        compose.onNodeWithText("公开标题").assert(SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.Heading,
+        ))
+        compose.onNodeWithTag("messageCreate:historical").assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_copy_answer)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.fluid_message_actions)).performClick()
+        compose.onNodeWithText(context.getString(R.string.fluid_message_media_image)).performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf("IMAGE:## 公开标题\n\n正文"), created) }
     }
 }

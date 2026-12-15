@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.shenyan.SySearchField
 import com.labteto.dshmobile.ui.theme.SyType
 import com.shenyan.designsystem.foundation.LocalSyColors
@@ -80,9 +79,11 @@ internal fun SettingsSearchResults(
             items(results, key = { it.id }) { entry ->
                 val page = settingsPageEntry(entry.destination)
                 AppSettingsRow(
-                    icon = FeatherIcons.Search,
+                    icon = entry.destination.settingsIcon,
                     title = stringResource(entry.titleRes),
-                    subtitle = page?.let { stringResource(R.string.settings_search_path, stringResource(it.titleRes)) },
+                    subtitle = page?.takeUnless { it.id == entry.id }?.let {
+                        stringResource(R.string.settings_search_path, stringResource(it.titleRes))
+                    },
                     onClick = { focus.clearFocus(); onSelect(entry) },
                     compact = true,
                 )

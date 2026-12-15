@@ -199,6 +199,17 @@ class PageEvidenceTest(unittest.TestCase):
         'diary': ['返回', '人物手记', '写给自己的一点心里话'],
     }
 
+    # Only development builds use the new labels. Published snapshots are immutable.
+    candidate = {
+        'home': ['打开侧栏', '对话操作', '执行选项', '发送消息'],
+        'sidebar': ['会话首页', '项目与文件', '任务与自动化', '管理'],
+        'management': ['能力与连接', '设置'],
+        'workspace': ['返回', '项目与文件', '刷新', '搜索文件名或路径', '任务文件', '交付成果'],
+        'tasks-work': ['返回', '任务与自动化', '待处理', '运行中', '定时', '历史', '新建自动化'],
+        'tools': ['返回', '能力与连接', '刷新能力状态', '发现'],
+        'settings-root': ['返回', '设置', '搜索设置', 'API 模型配置'],
+    }
+
     @classmethod
     def setUpClass(cls):
         import importlib.util
@@ -210,8 +221,9 @@ class PageEvidenceTest(unittest.TestCase):
         import xml.etree.ElementTree as ET
         root = ET.Element('hierarchy')
         app = ET.SubElement(root, 'node', package=package or self.package, bounds='[0,0][320,640]')
-        for i, text in enumerate(self.screens[screen] + list(extra)):
-            desc = text in ('打开侧栏', '新建会话', '对话操作', '返回', '刷新', '新建自动化', '搜索设置', '刷新能力状态')
+        labels = self.screens if package == self.audit.PACKAGES[0] else {**self.screens, **self.candidate}
+        for i, text in enumerate(labels[screen] + list(extra)):
+            desc = text in ('打开侧栏', '新建会话', '对话操作', '返回', '刷新', '新建自动化', '搜索设置', '刷新能力状态', '执行选项', '发送消息')
             top = 10 + 50*i + offset
             ET.SubElement(app, 'node', {
                 'package': package or self.package, 'content-desc' if desc else 'text': text,
@@ -231,19 +243,77 @@ class PageEvidenceTest(unittest.TestCase):
                 chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
 
     def test_route_anchors_distinguish_each_screen_from_the_drawer_and_all_others(self):
-        for screen in self.screens:
+        for screen in self.candidate:
             with self.subTest(screen=screen):
                 self.assertEqual(self.audit.identify(self.frame(screen), self.package), screen)
         for bad in (self.frame('sidebar', extra=['返回', '新建自动化']),
-                    self.frame('workspace', extra=['定时任务', '设置']),
+                    self.frame('workspace', extra=['任务与自动化', '设置']),
                     self.frame('diary', extra=['打开侧栏', '对话操作', '新建会话'])):
             self.assertNotIn(self.audit.identify(bad, self.package), self.audit.PAGES)
 
+    def test_retired_entries_are_not_allowed_even_when_disabled_or_merged(self):
+        for route in ('sidebar', 'management'):
+            for field in ('content-desc', 'text'):
+                for label in ('人设图集', '人物日记', '人物手记', '人物图库'):
+                    tree = self.frame(route, extra=[''])
+                    tree[0][-1].set(field, '旧入口\n' + label)
+                    tree[0][-1].set('enabled', 'false')
+                    with self.assertRaisesRegex(RuntimeError, 'Retired library entry'):
+                        self.audit.identify(tree, self.package)
+                    tree[0][-1].set('visible-to-user', 'false')
+                    self.assertEqual(self.audit.identify(tree, self.package), route)
+        menu = self.frame('sidebar', extra=self.candidate['management'])
+        self.assertEqual(self.audit.identify(menu, self.package), 'management')
+
+    def test_model_group_is_not_a_clickable_settings_destination(self):
+        for key in ('visible-to-user', 'enabled'):
+            tree = self.frame('settings-root', extra=['模型与账户'])
+            tree[0][-2].set(key, 'false')
+            self.assertIsNone(self.audit.identify(tree, self.package))
+        published = self.audit.PACKAGES[0]
+        self.assertEqual(self.audit.identify(self.frame('settings-root', published), published,
+                                             strings=self.audit.UNIFIED_STRINGS,
+                                             pages=self.audit.PUBLISHED_PAGES), 'settings-root')
+
+    def test_current_home_accepts_disabled_draft_actions_not_labels_or_legacy_controls(self):
+        tree = self.frame('home')
+        for desc in ('执行选项', '发送消息'):
+            icon = next(n for n in tree[0] if n.get('content-desc') == desc)
+            icon.set('enabled', 'false')
+            self.assertEqual(self.audit.identify(tree, self.package), 'home')
+            icon.set('visible-to-user', 'false')
+            self.assertIsNone(self.audit.identify(tree, self.package))
+            icon.set('visible-to-user', 'true')
+            icon.attrib.pop('content-desc')
+            icon.set('text', desc)
+            self.assertIsNone(self.audit.identify(tree, self.package))
+            icon.set('content-desc', desc)
+            icon.attrib.pop('text')
+        old = self.frame('home', self.audit.PACKAGES[0])
+        for node in old.iter('node'):
+            node.set('package', self.package)
+        self.assertIsNone(self.audit.identify(old, self.package))
+        self.assertEqual(self.audit.identify(old, self.package, strings=self.audit.UNIFIED_STRINGS,
+                                             pages=self.audit.PUBLISHED_PAGES), 'home')
+
+    def test_current_task_board_rejects_an_empty_title_or_partial_set_of_tabs(self):
+        original = self.frame('tasks-work')
+        self.assertEqual(self.audit.identify(original, self.package), 'tasks-work')
+        for label in ('待处理', '定时'):
+            with self.subTest(label=label):
+                tree = self.frame('tasks-work', extra=['全部', '创建定时任务', '还没有定时任务'])
+                selector = next(n for n in tree[0] if n.get('text') == label)
+                selector.set('enabled', 'false')
+                self.assertIsNone(self.audit.identify(tree, self.package))
+                selector.set('enabled', 'true')
+                selector.set('visible-to-user', 'false')
+                self.assertIsNone(self.audit.identify(tree, self.package))
+
     def test_archive_or_shared_label_and_hidden_action_cannot_identify_destination(self):
-        for screen in self.screens:
+        for screen in self.candidate:
             tree = self.frame(screen)
             tree[0][-1].set('visible-to-user', 'false')
-            if screen in ('home', 'tasks-work', 'personas', 'diary'):
+            if screen in ('home', 'tasks-work', 'sidebar', 'management', 'settings-root', 'tools'):
                 self.assertNotEqual(self.audit.identify(tree, self.package), screen)
         loading = self.frame('tasks-work')
         loading[0][-1].set('enabled', 'false')
@@ -295,7 +365,7 @@ class PageEvidenceTest(unittest.TestCase):
     unified_commit = '12b17b29d7c38265a1d7b22bb71dc16e5e2220ed'
     unified_digest = 'd7d5d8b1fc40b1df0c1f990402d19d98a15d49d6804e056b4394c6f76e658b5c'
 
-    def unified_walk(self, out, package, *, version='0.12.0-777.425', lose_tools=False):
+    def unified_walk(self, out, package, *, version='0.12.0-777.425', lose_tools=False, fault=None):
         from contextlib import ExitStack
         from unittest.mock import patch
         from zipfile import ZipFile
@@ -310,11 +380,23 @@ class PageEvidenceTest(unittest.TestCase):
                     current = 'home'
                 elif current == 'home':
                     current = 'sidebar'
-                else:
+                elif release:
                     self.assertEqual(current, 'sidebar')
                     current = routes[(int(args[-1])-30)//50]
+                elif current == 'management':
+                    current = ('tools', 'settings-root')[(int(args[-1])-30)//50]
+                    if fault == 'wrong-menu-target':
+                        current = 'settings-root'
+                else:
+                    self.assertEqual(current, 'sidebar')
+                    current = ('home', 'workspace', 'tasks-work', 'management')[(int(args[-1])-30)//50]
             elif 'keyevent' in args:
-                current = 'sidebar' if release and current != 'sidebar' else 'home'
+                if current == 'management' and fault == 'stuck-management':
+                    pass
+                elif current == 'workspace' and fault == 'direct-home':
+                    current = 'home'
+                else:
+                    current = 'sidebar' if current != 'sidebar' else 'home'
             elif 'screencap' in args:
                 return self.png()
             elif 'force-stop' not in args:
@@ -349,10 +431,21 @@ class PageEvidenceTest(unittest.TestCase):
                                       baseline_commit=self.unified_commit)
             return self.audit.run(apk, package, out)
 
-    def test_full_synthetic_tour_requires_six_returns_and_publishes_once(self):
-        routes = {'workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary'}
-        for package, contract in zip(self.audit.PACKAGES, ('published-unified-v1', 'candidate-unified-v1')):
+    def test_workbench_requires_real_management_and_two_back_steps(self):
+        for fault in ('direct-home', 'stuck-management', 'wrong-menu-target'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaisesRegex(RuntimeError, 'No stable application route'):
+                    self.unified_walk(out, self.package, fault=fault)
+                self.assertFalse((out/'coverage.json').exists())
+                self.assertFalse(list(out.glob('*.png')))
+
+    def test_full_tours_preserve_six_published_destinations_but_four_workbench_pages(self):
+        for package, contract in zip(self.audit.PACKAGES, ('published-unified-v1', 'candidate-workbench-v3')):
             with self.subTest(package=package), tempfile.TemporaryDirectory() as tmp:
+                routes = {'workspace', 'tasks-work', 'settings-root', 'tools'}
+                if package == self.audit.PACKAGES[0]:
+                    routes.update({'personas', 'diary'})
                 out = Path(tmp)
                 actual = self.unified_walk(out, package)
                 self.assertEqual(actual, json.loads((out/'coverage.json').read_text()))
@@ -362,6 +455,14 @@ class PageEvidenceTest(unittest.TestCase):
                     expected.add('first-launch-0')
                     self.assertEqual(actual['baseline_tag'], self.unified_tag)
                     self.assertEqual(actual['runtime_manifests']['missing'], [])
+                else:
+                    expected.add('management')
+                    self.assertEqual(actual['routes']['management']['returned_to'], 'sidebar')
+                    self.assertEqual(actual['routes']['management']['home_entry'], 'home')
+                    for route in routes:
+                        source = 'management' if route in ('tools', 'settings-root') else 'sidebar'
+                        self.assertEqual(actual['routes'][route]['entered_via'], source)
+                        self.assertEqual(actual['routes'][route]['returned_via'], 'sidebar')
                 self.assertEqual(set(actual['captured']), expected)
                 for route in routes:
                     self.assertEqual(actual['routes'][route]['returned_to'], 'home')
@@ -392,6 +493,36 @@ class PageEvidenceTest(unittest.TestCase):
                                    baseline_tag=label, baseline_commit=source)
             install.assert_not_called()
             self.assertFalse((out/'coverage.json').exists())
+
+    def test_second_unified_release_keeps_its_own_identity_and_six_pages(self):
+        from unittest.mock import patch
+        tag = 'v0.12.0-777.426'
+        source = '459cefae19a4325a12046690dce47b7a37151f0b'
+        digest = '3039d769bf89a735fb030a9f8424320098848f091a82f77937f6b8a54c613a7f'
+        package = self.audit.PACKAGES[0]
+        self.assertEqual(self.audit.UNIFIED_RELEASES.get(tag), (source, digest))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.Tour, 'install') as install:
+            out = Path(tmp)
+            apk = out/'different.apk'
+            apk.write_bytes(b'fixture')
+            with self.assertRaisesRegex(RuntimeError, 'APK SHA256'):
+                self.audit.run(apk, package, out, digest, baseline_tag=tag, baseline_commit=source)
+            for label, commit, sha in ((self.unified_tag, source, digest),
+                                       (tag, self.unified_commit, digest),
+                                       (tag, source, self.unified_digest),
+                                       ('v0.12.0-777.427', source, digest)):
+                with self.subTest(label=label, commit=commit, sha=sha), self.assertRaisesRegex(
+                        RuntimeError, 'Unreviewed release'):
+                    self.audit.run(apk, package, out, sha, baseline_tag=label, baseline_commit=commit)
+            install.assert_not_called()
+            self.assertFalse((out/'coverage.json').exists())
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(self, unified_tag=tag, unified_commit=source):
+            actual = self.unified_walk(Path(tmp), package, version=tag.removeprefix('v'))
+            self.assertEqual(actual['contract'], 'published-unified-v1')
+            self.assertEqual((actual['baseline_tag'], actual['baseline_commit']), (tag, source))
+            for route in ('workspace', 'tasks-work', 'tools', 'settings-root', 'personas', 'diary'):
+                self.assertEqual(actual['routes'][route]['observed'], route)
+                self.assertEqual(actual['routes'][route]['returned_to'], 'home')
 
     def test_unified_release_does_not_publish_a_failed_visit_or_wrong_version(self):
         for kwargs, error in (({'lose_tools': True}, 'Foreground window'),
@@ -503,7 +634,7 @@ class PageEvidenceTest(unittest.TestCase):
                 for side in ('work', 'chat'):
                     for name in ('home', 'sidebar'):
                         self.assertEqual(result['routes'][name + '-' + side]['observed'], name)
-                for route in (*self.audit.PAGES, 'tasks-chat'):
+                for route in self.audit.LEGACY_PAGES:
                     self.assertEqual(result['routes'][route]['observed'], route)
                     self.assertEqual(result['routes'][route]['returned_to'], 'home')
 
@@ -539,7 +670,8 @@ class PageEvidenceTest(unittest.TestCase):
             self.assertIsNone(tour.route(self.frame('wrong', package)))
             self.assertIsNone(tour.route(self.frame('partial', package)))
             self.assertEqual(tour.route(self.frame('home', package)), 'home')
-            self.assertIsNone(self.audit.identify(self.frame('home'), self.package))
+            with patch.dict(self.candidate, {'home': self.screens['home']}):
+                self.assertIsNone(self.audit.identify(self.frame('home'), self.package))
             tour.mode = 'work'
             self.assertIsNone(tour.route(self.frame('home', package)))
             with self.assertRaises(RuntimeError):
@@ -643,7 +775,7 @@ class PageEvidenceTest(unittest.TestCase):
                     y = int(cmd[-1])
                     if state.screen == 'home':
                         state.screen = 'sidebar'
-                    elif y == 30:
+                    elif y == 80:
                         state.screen = 'workspace'
                     else:
                         state.title = {360: 'QA777A', 440: 'QA777B'}[y]

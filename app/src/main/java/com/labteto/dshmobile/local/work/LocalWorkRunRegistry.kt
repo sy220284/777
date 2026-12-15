@@ -31,6 +31,12 @@ import java.util.UUID
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import com.labteto.dshmobile.uicontract.UiActiveWork
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -65,6 +71,25 @@ class LocalWorkRunRegistry internal constructor(
     ) { bindApprovalPreferences(preferences) }
 
     private val bindings = java.util.concurrent.ConcurrentHashMap<String, LocalWorkRunBinding>()
+    private val taskOwners = MutableStateFlow<List<LocalWorkRunBinding>>(emptyList())
+
+    /** Only the task page collects live bindings. Registry membership is updated under the existing lock. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    internal val activeTasks = taskOwners.flatMapLatest { owners ->
+        if (owners.isEmpty()) flowOf(emptyList())
+        else combine(owners.map { it.taskUpdates }) { snapshots ->
+            snapshots.filterNotNull().sortedBy(UiActiveWork::sessionId)
+        }
+    }.distinctUntilChanged()
+
+    internal fun isCurrentTask(expected: UiActiveWork): Boolean {
+        val owner = bindings[expected.sessionId] ?: return false
+        val current = owner.currentTask() ?: return false
+        return current.activationId == expected.activationId && current.projectId == expected.projectId &&
+            current.approvalId == expected.approvalId && current.questionId == expected.questionId &&
+            bindings[expected.sessionId] === owner
+    }
+
     private val jobProjectionLock = Any()
     private val resourceProjectionLock = Any()
     private var approvalPreferences: LocalApprovalPreferences? = null
@@ -386,6 +411,7 @@ class LocalWorkRunRegistry internal constructor(
                         old?.runHandle?.job?.cancel()
                     }
                     approvalPreferences?.let(binding::observeApprovalMode)
+                    if (old !== binding) taskOwners.value = bindings.values.toList()
                 }
             }
         }
@@ -399,7 +425,10 @@ class LocalWorkRunRegistry internal constructor(
     internal fun detach(sessionId: String): LocalWorkRunBinding? =
         synchronized(runtimeStateStore.foregroundRunHandle.lock) {
             synchronized(approvalProjectionLock) {
-                bindings.remove(sessionId)?.also { it.stopApprovalProjection() }
+                bindings.remove(sessionId)?.also {
+                    it.stopApprovalProjection()
+                    taskOwners.value = bindings.values.toList()
+                }
             }
         }
 
@@ -407,7 +436,10 @@ class LocalWorkRunRegistry internal constructor(
         synchronized(runtimeStateStore.foregroundRunHandle.lock) {
             synchronized(approvalProjectionLock) {
                 bindings.remove(binding.sessionId, binding).also { removed ->
-                    if (removed) binding.stopApprovalProjection()
+                    if (removed) {
+                        binding.stopApprovalProjection()
+                        taskOwners.value = bindings.values.toList()
+                    }
                 }
             }
         }

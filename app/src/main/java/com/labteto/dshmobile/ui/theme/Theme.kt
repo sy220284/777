@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -247,6 +248,17 @@ internal fun resolveV6ThemePalette(
     return V6ThemeProjection(dark, page, controls, defaultAccent)
 }
 
+/** Keep the swatch and the actually drawn selection on the same emphasis curve. */
+internal fun V6ThemeProjection.controlsAtEmphasis(emphasis: Float): com.shenyan.designsystem.foundation.SyColors {
+    val weight = emphasis.coerceIn(0f, 1f)
+    val fill = if (weight <= .5f) {
+        androidx.compose.ui.graphics.lerp(controls.materialL5, controls.selected, weight * 2f)
+    } else {
+        androidx.compose.ui.graphics.lerp(controls.selected, controls.primary, (weight - .5f) * .4f)
+    }
+    return if (fill == controls.selected) controls else controls.copy(selected = fill)
+}
+
 /**
  * The 777 UI theme. It keeps platform light/dark behavior while applying the current interaction
  * palette and the user's optional appearance overrides.
@@ -267,17 +279,14 @@ fun DshTheme(
 ) {
     val systemDark = isSystemInDarkTheme()
     val reducedMotion = rememberSyReducedMotion()
-    val projected = resolveV6ThemePalette(preference, accentKey, systemDark)
+    val projected = remember(preference, accentKey, systemDark) {
+        resolveV6ThemePalette(preference, accentKey, systemDark)
+    }
     val dark = projected.dark
     val themed = projected.page
-    val standardColors = projected.controls
-    val weight = componentEmphasis.coerceIn(0f, 1f)
-    val emphasisFill = if (weight <= .5f) {
-        androidx.compose.ui.graphics.lerp(standardColors.materialL5, standardColors.selected, weight * 2f)
-    } else {
-        androidx.compose.ui.graphics.lerp(standardColors.selected, standardColors.primary, (weight - .5f) * .4f)
+    val controlPalette = remember(projected.controls, componentEmphasis) {
+        projected.controlsAtEmphasis(componentEmphasis)
     }
-    val controlPalette = standardColors.copy(selected = emphasisFill)
     val scheme = if (dark) materialDarkScheme(themed) else materialLightScheme(themed)
     val currentDensity = LocalDensity.current
     val clampedTextScale = textScale.coerceIn(AppDisplayLimits.MIN_READING_SCALE, AppDisplayLimits.MAX_READING_SCALE)
@@ -320,8 +329,14 @@ fun DshTheme(
                 reduceMotion = reducedMotion,
                 reduceTransparency = false,
             ) {
+                val wallpaper = LocalAppBackgroundState.current.hasImage
+                val scene = com.shenyan.designsystem.foundation.LocalSySceneBackdrop.current
+                val reading = remember(controlPalette, wallpaper, scene) {
+                    wallpaperReadingPlan(controlPalette, wallpaper, scene)
+                }
                 CompositionLocalProvider(
-                    com.shenyan.designsystem.foundation.LocalSyColors provides controlPalette,
+                    LocalWallpaperReadingFill provides reading.fill,
+                    com.shenyan.designsystem.foundation.LocalSyColors provides reading.palette,
                 ) {
                     SyThemeProvider(
                         mode = syMode,

@@ -149,7 +149,34 @@ data class AutomationTask(
     /** Distinct per delivery, even when WorkManager reuses a periodic request UUID. */
     val activeExecutionId: String? = null,
     val pendingApproval: AutomationPendingApproval? = null,
+    /** A durable request about later triggers, not a cancellation of the active delivery. */
+    val pauseAfterRun: Boolean = false,
 ) {
+    val delivery: AutomationDelivery?
+        get() {
+            if (isReadOnlyArchive) return null
+            val execution = activeExecutionId?.takeIf(String::isNotBlank) ?: return null
+            val start = when {
+                !activeManualRunId.isNullOrBlank() -> activeManualStartedAt
+                activeManualRunId == null && activeManualStartedAt == null && status == AutomationStatus.RUNNING -> lastRunAt
+                else -> null
+            } ?: return null
+            return AutomationDelivery(id, scheduleGeneration, execution, start, activeManualRunId)
+        }
+
+    val canPauseAfterRun: Boolean
+        get() = !pauseAfterRun && recurringMinutes != null && delivery != null &&
+            (status == AutomationStatus.RUNNING || status == AutomationStatus.SCHEDULED ||
+                status == AutomationStatus.BLOCKED && reviewableApproval?.manual == false)
+
+    /** Worker recovery still needs reviewableApproval, but queued and active requests are not actionable. */
+    val reviewKey: AutomationReviewKey?
+        get() = reviewableApproval?.takeIf {
+            status != AutomationStatus.QUEUED && status != AutomationStatus.RUNNING &&
+                activeExecutionId == null && activeManualRunId == null && activeManualStartedAt == null
+        }?.let { AutomationReviewKey(id, scheduleGeneration, it.executionId, it.sessionId, it.blockedSequence) }
+
+
     val reviewableApproval: AutomationPendingApproval?
         get() = pendingApproval?.takeIf {
             !isReadOnlyArchive && it.generation == scheduleGeneration && it.sessionId == workSessionId &&
@@ -163,4 +190,26 @@ data class AutomationTask(
             scheduleType == AutomationScheduleType.SILENCE || scheduleType == AutomationScheduleType.WINDOW ||
             silenceMinutes != null || windowStartMinuteOfDay != null || windowEndMinuteOfDay != null ||
             status == AutomationStatus.WAITING_USER || lastUserActivityAt != null
+}
+
+data class AutomationDelivery(
+    val taskId: String,
+    val generation: Long,
+    val executionId: String,
+    val startedAt: Long,
+    val manualRunId: String?,
+)
+
+@Serializable
+data class AutomationReviewKey(
+    val taskId: String,
+    val generation: Long,
+    val executionId: String,
+    val sessionId: String,
+    val blockedSequence: Long,
+) {
+    /** Opaque routing hint only. The owner always revalidates the full key before acting. */
+    val reference: String get() = java.security.MessageDigest.getInstance("SHA-256").digest(
+        kotlinx.serialization.json.Json.encodeToString(serializer(), this).encodeToByteArray(),
+    ).toHexString()
 }

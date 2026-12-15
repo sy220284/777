@@ -35,19 +35,9 @@ internal object SyEntryIcons {
         "M4 9.5a5.5 5.5 0 1 0 11 0 5.5 5.5 0 0 0-11 0Z",
         "m14 14 6 6M7 9.5A2.5 2.5 0 0 1 9.5 7") }
 
-    val Gallery: ImageVector by lazy { entryGlyph("Gallery",
-        "M7 6V4h13v13h-2",
-        "M4 8h13v12H4Z",
-        "m4 17 4-4 3 3 2-2 4 4",
-        "M13.5 11H14") }
-
     val GroupChat: ImageVector by lazy { entryGlyph("GroupChat",
         "M13 4H7a3 3 0 0 0-3 3v5a3 3 0 0 0 3 3v3l4-3h2a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3Z",
         "M19 8v8a2 2 0 0 1-2 2h-4l-3 2") }
-
-    val Diary: ImageVector by lazy { entryGlyph("Diary",
-        "M6 4h11a2 2 0 0 1 2 2v14H7a3 3 0 0 1-3-3V6a2 2 0 0 1 2-2Z",
-        "M4 17a3 3 0 0 1 3-3h12M8 8h7m-7 3h4") }
 
     val WorkspaceFiles: ImageVector by lazy { entryGlyph("WorkspaceFiles",
         "M3.5 9V7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1",

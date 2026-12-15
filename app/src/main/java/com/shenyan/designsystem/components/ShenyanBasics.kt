@@ -11,6 +11,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,12 +31,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,13 +86,13 @@ fun SyButton(
     val reduceMotion = LocalSyReduceMotion.current
     val tempo = LocalSyMotionTempo.current
     val scale by animateFloatAsState(
-        if (pressed && enabled && !reduceMotion) SyMotion.pressedScale else 1f,
+        if (pressed && enabled && !loading && !reduceMotion) SyMotion.pressedScale else 1f,
         animationSpec = tween(SyMotion.duration(SyMotion.pressMs, reduceMotion, tempo)),
         label = "syButtonPress",
     )
     val targetFill = if (!enabled) syMaterialColor(SyMaterialTier.L2_BAR) else when (style) {
         SyButtonStyle.PRIMARY -> if (pressed) c.primaryPressed else c.primary
-        SyButtonStyle.DANGER -> if (pressed) c.danger.copy(alpha = .88f) else c.danger
+        SyButtonStyle.DANGER -> if (pressed) lerp(c.danger, c.dangerInk, .16f) else c.danger
         SyButtonStyle.INFO -> if (pressed) c.primary.copy(alpha = .18f) else c.selected
         SyButtonStyle.SECONDARY -> syMaterialColor(SyMaterialTier.L2_BAR)
         SyButtonStyle.GHOST -> Color.Transparent
@@ -123,13 +124,14 @@ fun SyButton(
             }
             if (text.isNotEmpty()) {
                 Text(text, textAlign = TextAlign.Center,
-                    style = if (compact) MaterialTheme.typography.labelMedium else LocalTextStyle.current)
+                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
             }
         }
     }
     val buttonShape = RoundedCornerShape(SyMetric.radiusControl)
     val buttonBorder = when {
-        focused && enabled && !loading -> BorderStroke(1.dp, c.linkInk)
+        focused && enabled && !loading -> BorderStroke(2.dp,
+            if (style == SyButtonStyle.PRIMARY || style == SyButtonStyle.DANGER) foreground else c.linkInk)
         style == SyButtonStyle.SECONDARY || style == SyButtonStyle.OUTLINE || style == SyButtonStyle.INFO ->
             BorderStroke(1.dp, c.border)
         else -> null
@@ -178,29 +180,8 @@ fun SyInput(value: String, onValueChange: (String) -> Unit, modifier: Modifier =
 }
 
 @Composable
-fun SyTabs(tabs: List<SyOption>, selectedId: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
-    val c = LocalSyColors.current
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        tabs.forEach { tab ->
-            val fill by animateColorAsState(
-                if (tab.id == selectedId) c.selected else syMaterialColor(SyMaterialTier.L2_BAR),
-                tween(SyMotion.duration(SyMotion.selectMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current)), label = "tabSelection",
-            )
-            SyMaterialSurface(onClick = { onSelect(tab.id) }, enabled = tab.enabled,
-                modifier = Modifier.heightIn(min = SyMetric.touch).semantics {
-                    selected = tab.id == selectedId
-                    role = Role.Tab
-                },
-                tier = SyMaterialTier.L3_CARD,
-                shape = RoundedCornerShape(SyMetric.radiusControl),
-                tint = if (tab.id == selectedId) fill.copy(alpha = .16f) else Color.Unspecified) {
-                Box(Modifier.padding(horizontal = 15.dp, vertical = 11.dp), contentAlignment = Alignment.Center) {
-                    Text(tab.label, color = c.text)
-                }
-            }
-        }
-    }
-}
+fun SyTabs(tabs: List<SyOption>, selectedId: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) =
+    SySegmentedControl(tabs, selectedId, onSelect, modifier = modifier, role = Role.Tab)
 
 /**
  * Shared sheet structure for the entire Shenyan family. Only the outer container changes
@@ -225,8 +206,8 @@ fun SySheetScaffold(
     val palette = LocalSyColors.current
     Column(
         modifier.fillMaxWidth().navigationBarsPadding().imePadding()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 20.dp, vertical = SyMetric.gapLg),
+        verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
     ) {
         if (showDragHandle) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -238,7 +219,8 @@ fun SySheetScaffold(
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, color = palette.text)
+                    Text(title, modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge, color = palette.text)
                     if (!subtitle.isNullOrBlank()) {
                         Text(subtitle, style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary)
@@ -250,16 +232,18 @@ fun SySheetScaffold(
                 }
             }
         }
+        // Measure actions before the body. A short sheet still wraps its content, while
+        // the IME can shrink a long form without measuring its Save button at zero height.
+        val body = if (footer != null) Modifier.weight(1f, fill = false) else Modifier
         if (scrollable) {
-            Column(bodyViewport.fillMaxWidth().heightIn(max = maxBodyHeight)
+            Column(body.then(bodyViewport).fillMaxWidth().heightIn(max = maxBodyHeight)
                 .verticalScroll(bodyScrollState)
                 .testTag("bottomSheetScrollBody"),
-                verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+                verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd), content = content)
         } else {
-            Column(Modifier.fillMaxWidth(), content = content)
+            Column(body.fillMaxWidth(), content = content)
         }
         if (footer != null) Column(Modifier.fillMaxWidth(), content = footer)
-        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -319,9 +303,11 @@ fun SyConfirmDialog(title: String, body: String, dangerous: Boolean, onConfirm: 
                 Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(title, style = MaterialTheme.typography.titleLarge, color = palette.text)
+                Text(title, modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge, color = palette.text)
                 Text(body,
-                    modifier = Modifier.heightIn(max = maxBodyHeight).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(1f, fill = false).heightIn(max = maxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
                     style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary,
                 )
                 Row(Modifier.fillMaxWidth(),
@@ -373,7 +359,8 @@ fun SySearchBar(
         onValueChange = onQueryChange,
         modifier = modifier.fillMaxWidth(),
         placeholder = if (placeholder.isBlank()) null else {
-            { Text(placeholder, color = colors.textTertiary) }
+            { Text(placeholder, color = colors.textTertiary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis) }
         },
         leadingIcon = {
             Icon(searchIcon, contentDescription = null,
@@ -386,7 +373,7 @@ fun SySearchBar(
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(SyMetric.radiusControl),
 
     )
 }
@@ -443,14 +430,15 @@ fun SyAvatar(name: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun SySwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Row(modifier.fillMaxWidth().heightIn(min = SyMetric.touch), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = LocalSyColors.current.text)
-        SySwitchControl(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            modifier = Modifier.semantics { contentDescription = label },
-        )
+    Row(
+        modifier.fillMaxWidth().heightIn(min = SyMetric.touch)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val p = LocalSyColors.current
+        Text(label, Modifier.weight(1f), color = if (enabled) p.text else p.textTertiary)
+        SySwitchControl(checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -474,10 +462,10 @@ fun SySwitchControl(
         colors = SwitchDefaults.colors(
             checkedThumbColor = p.onPrimary,
             checkedTrackColor = p.primary,
-            checkedBorderColor = Color.Transparent,
+            checkedBorderColor = p.controlInk,
             uncheckedThumbColor = p.textTertiary,
             uncheckedTrackColor = syMaterialColor(SyMaterialTier.L2_BAR),
-            uncheckedBorderColor = p.border,
+            uncheckedBorderColor = p.textTertiary,
             disabledCheckedThumbColor = p.onPrimary.copy(alpha = .58f),
             disabledCheckedTrackColor = p.primary.copy(alpha = .36f),
             disabledCheckedBorderColor = Color.Transparent,

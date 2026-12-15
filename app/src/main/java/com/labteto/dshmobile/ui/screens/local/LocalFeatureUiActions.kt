@@ -3,16 +3,7 @@ package com.labteto.dshmobile.ui.screens.local
 import android.net.Uri
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
-import com.labteto.dshmobile.local.chat.ChatDiaryDelta
-import com.labteto.dshmobile.local.chat.ChatDiaryEntry
 import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.uicontract.UiPersonaSuggestion
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.uicontract.UiPersonaInspection
-import com.labteto.dshmobile.local.chat.PersonaPreset
-import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.chat.PersonaTransferDocument
-import com.labteto.dshmobile.local.chat.PersonaTransferFormat
 import com.labteto.dshmobile.local.model.LocalHarnessStreamingState
 import com.labteto.dshmobile.local.presentation.LocalArtifactUiItem
 import com.labteto.dshmobile.local.presentation.LocalToolActivityUiItem
@@ -45,7 +36,7 @@ internal data class LocalShellFeatureUiActions(
     val loadOlderTranscript: suspend (String) -> Result<Int>,
     val importAttachment: suspend (com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand) ->
         com.labteto.dshmobile.uicontract.UiAttachmentReceipt,
-    val stop: (UiSessionIdentity?) -> Unit,
+    val stop: (UiSessionIdentity?) -> com.labteto.dshmobile.uicontract.UiCommandReceipt,
     val toggleSessionPinned: (String) -> Unit,
     val renameSession: (String, String) -> Boolean,
     val deleteSessions: suspend (Set<String>) -> Int,
@@ -61,27 +52,6 @@ internal data class LocalShellFeatureUiActions(
     val turnUsageSummaries: (String) -> Map<String, com.labteto.dshmobile.local.TokenUsageAggregate> = { emptyMap() },
     val turnUsage: (String, String) -> com.labteto.dshmobile.local.TokenUsageGroupDetail? = { _, _ -> null },
     val requestUsage: (String) -> com.labteto.dshmobile.local.TokenUsageRecord? = { null },
-)
-
-/** Chat page actions only; no Feature contribution receives the aggregate ViewModel. */
-internal data class LocalLibraryFeatureUiActions(
-    val personaPresets: List<PersonaPreset>,
-    val diaryEntries: suspend (String) -> List<ChatDiaryEntry>,
-    val correctDiaryEntry: suspend (String, String, Long, ChatDiaryDelta) -> Boolean,
-    val deactivateDiaryEntry: suspend (String, String, Long) -> Boolean,
-    val reloadGallery: suspend () -> Result<Unit>,
-    val galleryHistory: suspend (String, String, String?) -> com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt,
-    val editGalleryStoryDetails: suspend (String, String, String, String) -> Result<Unit>,
-    val renameGalleryStory: suspend (String, String, String) -> Result<Unit>,
-    val inspectGalleryPersona: suspend (String, String?) -> Result<UiPersonaInspection>,
-    val applyGallerySuggestions: suspend (String, Long, List<UiPersonaSuggestion>) -> Result<Unit>,
-    val deleteGalleryEntry: suspend (String) -> Result<Unit>,
-    val deleteGalleryStory: suspend (String, String) -> Result<Unit>,
-    val exportGalleryPersona: suspend (String, PersonaTransferFormat) -> Result<PersonaTransferDocument>,
-    val importGalleryPersona: suspend (ByteArray, String?, String?) -> Result<String>,
-    val installPersonaPreset: suspend (String) -> Result<Unit>,
-    val setGalleryPortrait: suspend (String, Uri) -> Result<Unit>,
-    val removeGalleryPortrait: suspend (String) -> Result<Unit>,
 )
 
 internal data class LocalWorkUiActionResult(
@@ -130,6 +100,7 @@ internal data class LocalWorkFeatureUiActions(
     val linkRequirementEvidence: (String, com.labteto.dshmobile.local.presentation.LocalRequirementUiTarget, LocalArtifactUiItem) -> Boolean,
     val eventChanges: (String) -> kotlinx.coroutines.flow.Flow<Long>,
     val artifactFileChanges: (String, List<String>) -> kotlinx.coroutines.flow.Flow<Unit>,
+    val relocatedReadPath: suspend (sessionId: String, historicalPath: String) -> String? = { _, _ -> null },
 )
 
 internal data class LocalAutomationFeatureUiActions(

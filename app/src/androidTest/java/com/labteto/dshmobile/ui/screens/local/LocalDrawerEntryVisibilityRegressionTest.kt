@@ -1,19 +1,26 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -31,7 +38,11 @@ import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.audit.captureUiAudit
+import com.shenyan.designsystem.components.SyLiveGlassScene
+import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.syInkContrastRatio
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -40,13 +51,53 @@ class LocalDrawerEntryVisibilityRegressionTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun floatingDrawerKeepsConversationPixelsOutOfTheReadingArea() {
+        val theme = mutableStateOf(ThemePreference.LIGHT)
+        val conversation = mutableStateOf(Color.Black)
+        var ink = Color.Unspecified
+        compose.setContent {
+            DshTheme(preference = theme.value) {
+                ink = LocalSyColors.current.text
+                SyLiveGlassScene(
+                    modifier = Modifier.size(280.dp, 320.dp).testTag("drawer-reading-scene"),
+                    underlay = { Box(Modifier.fillMaxSize().background(conversation.value)) },
+                    glass = {
+                        Box(Modifier.width(224.dp).fillMaxHeight()) {
+                            DrawerReadingSurface(docked = false) { Box(Modifier.fillMaxSize()) }
+                        }
+                    },
+                )
+            }
+        }
+        fun sample(background: Color): List<Color> {
+            compose.runOnIdle { conversation.value = background }
+            val pixels = compose.onNodeWithTag("drawer-reading-scene").captureToImage().toPixelMap()
+            // The uncovered fifth must actually change. A frozen capture is not evidence of isolation.
+            val outside = pixels[pixels.width * 9 / 10, pixels.height / 2]
+            assertTrue(syInkContrastRatio(outside, background) < 1.1f)
+            return listOf(1, 5, 9).flatMap { y ->
+                listOf(1, 4, 7).map { x -> pixels[pixels.width * x / 10, pixels.height * y / 10] }
+            }
+        }
+        for (mode in listOf(ThemePreference.LIGHT, ThemePreference.MATTE_BLACK)) {
+            compose.runOnIdle { theme.value = mode }
+            val black = sample(Color.Black)
+            val white = sample(Color.White)
+            black.zip(white).forEach { (a, b) ->
+                assertTrue("$mode: underlying text bleeds through: $a / $b", syInkContrastRatio(a, b) < 1.03f)
+                assertTrue("$mode: drawer text contrast", syInkContrastRatio(ink, a) >= 4.5f)
+            }
+        }
+    }
+
+    @Test
     fun drawerDisplaysEntriesDirectlyWithoutExtraExpandButton() {
         var openToolsCount = 0
         compose.setContent {
             DshTheme {
                 DrawerQuickActions(
-                    onOpenPersonaGallery = {},
-                    onOpenDiary = {},
+                    onHome = {},
+                    onSettings = {},
                     onTasks = {},
                     onWorkspaceFiles = {},
                     onTools = { openToolsCount++ },
@@ -61,19 +112,21 @@ class LocalDrawerEntryVisibilityRegressionTest {
         compose.onNodeWithText(context.getString(R.string.local_drawer_projects_plain_hint)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.local_drawer_workspace_plain_hint)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.tasks_title)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.tools_title)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.drawer_management)).performClick()
         compose.onNodeWithText(context.getString(R.string.tools_title)).performClick()
         compose.runOnIdle { assertEquals(1, openToolsCount) }
     }
 
     @Test
-    fun oneDrawerKeepsAllFiveFeatureTargetsAtLargeTextWithoutAModeSwitch() {
+    fun oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch() {
         val opened = mutableListOf<String>()
         compose.setContent {
             DshTheme(textScale = 1.3f) {
                 Box(Modifier.width(248.dp)) {
                     DrawerQuickActions(
-                        onOpenPersonaGallery = { opened += "gallery" },
-                        onOpenDiary = { opened += "diary" },
+                        onHome = { opened += "home" },
+                        onSettings = { opened += "settings" },
                         onTasks = { opened += "tasks" },
                         onWorkspaceFiles = { opened += "workspace" },
                         onTools = { opened += "tools" },
@@ -85,9 +138,12 @@ class LocalDrawerEntryVisibilityRegressionTest {
             R.string.chatlist_workspace_files to "workspace",
             R.string.tasks_title to "tasks",
             R.string.tools_title to "tools",
-            R.string.persona_gallery_title to "gallery",
-            R.string.chat_diary_title to "diary",
+            R.string.drawer_workbench_home to "home",
+            R.string.settings_title to "settings",
         ).forEach { (label, action) ->
+            if (action == "tools" || action == "settings") {
+                compose.onNodeWithText(context.getString(R.string.drawer_management)).assertIsDisplayed().performClick()
+            }
             compose.onNodeWithText(context.getString(label)).assertIsDisplayed().performClick()
             compose.runOnIdle { assertEquals(action, opened.last()) }
         }

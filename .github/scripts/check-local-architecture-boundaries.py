@@ -259,35 +259,34 @@ def assembled_feature_factories(shell: str, expected: set[str]) -> set[str]:
     return set(calls)
 
 
-def gallery_transfer_connected(bindings: str, view_model: str, controller: str) -> bool:
-    """DI alone is not an entry point. Require both archive actions to reach the injected port."""
-    bindings, view_model, controller = [
-        re.sub(r'"(?:\\.|[^"\\])*"', '""', strip_comments(source))
-        for source in (bindings, view_model, controller)
-    ]
-    if not re.search(r'\bLocalPersonaTransferOwner\b\s*,?\s*\)\s*:\s*[\w.]*PersonaTransferUiPort\b', bindings):
-        return False
-    port = re.search(r'(\w+)\s*:\s*[\w.]*PersonaTransferUiPort\b', view_model)
-    if not port or not re.search(r'LocalPersonaGalleryUiController\s*\([^)]*\b' + re.escape(port[1]) + r'\b', view_model):
-        return False
-    if re.search(r'\b(?:LocalPersonaTransferCoordinator|preparePersonaDocumentImport|commitPersonaDocumentImport|exportPersonaDocument)\b', controller):
-        return False
-    return (
-        'PersonaTransferUiPort' in controller
-        and all(re.search(r'\b' + action + r'\s*\(', controller) for action in ('import', 'export'))
-        and all(re.search(r'\b' + command + r'\s*\(', controller)
-                for command in ('ImportPersonaDocumentCommand', 'ExportPersonaDocumentCommand'))
-    )
+def retired_library_reference(source: str) -> bool:
+    """Keep historical storage and shared portraits, but never reinstall library entry points."""
+    code = re.sub(r'"(?:\\.|[^"\\])*"', '""', strip_comments(source))
+    return bool(re.search(
+        r"\b(?:LocalPersonaGalleryUiController|LocalDiaryUiFacade|LocalPersonaTransferOwner|"
+        r"LocalChatUiFacade|LocalPersona(?:Archive|Authoring|Inspection|Portrait)Owner|"
+        r"Persona(?:AutoFill|Inspection)Service|LocalPersonaPresetInstaller|"
+        r"Persona(?:Authoring|Gallery|Portrait|Story|Transfer)UiPort|DiaryUiPort|"
+        r"ImportPersonaDocumentCommand|ExportPersonaDocumentCommand|"
+        r"localLibraryFeatureUiContribution|CharacterDiaryScreen|PersonaGalleryDialog|"
+        r"(?:LocalFeatureRoute|LocalFeatureDrawerEntry|LocalFeaturePage)\s*\.\s*(?:PERSONA_GALLERY|DIARY))\b",
+        code,
+    ))
 
 
 def self_test() -> None:
-    binding = "fun transfer(owner: LocalPersonaTransferOwner): PersonaTransferUiPort = owner"
-    vm = "val port: PersonaTransferUiPort; LocalPersonaGalleryUiController(transfer = port)"
-    both = "val transfer: PersonaTransferUiPort; transfer.import(ImportPersonaDocumentCommand()); transfer.export(ExportPersonaDocumentCommand())"
-    assert gallery_transfer_connected(binding, vm, both)
-    assert not gallery_transfer_connected(binding, "", "")
-    assert not gallery_transfer_connected(binding, vm, both.replace("transfer.import(", "// transfer.import("))
-    assert not gallery_transfer_connected(binding, vm, both + "; LocalPersonaTransferCoordinator()")
+    assert retired_library_reference("import com.labteto.dshmobile.uicontract.PersonaTransferUiPort as Legacy")
+    assert retired_library_reference("val c = LocalPersonaGalleryUiController()")
+    for retired in ("LocalChatUiFacade", "LocalPersonaArchiveOwner", "LocalPersonaAuthoringOwner",
+                    "LocalPersonaInspectionOwner", "LocalPersonaPortraitOwner", "PersonaAutoFillService",
+                    "PersonaInspectionService", "LocalPersonaPresetInstaller"):
+        assert retired_library_reference(f"import app.local.{retired} as Hidden")
+        assert retired_library_reference(f"val service = {retired}()")
+        assert not retired_library_reference(f'val legacyName = "{retired}"')
+    assert retired_library_reference("fun open() = LocalFeatureRoute . DIARY")
+    assert retired_library_reference("val command = ImportPersonaDocumentCommand()")
+    assert not retired_library_reference('val old = "LocalFeatureRoute.DIARY" // PersonaGalleryDialog()')
+    assert not retired_library_reference("val data: ChatDiaryEntry; val gallery: ChatPersonaGalleryStore")
     target = "com.labteto.dshmobile.local.work.LocalSubagentRunner"
     assert target in local_references("val runner = " + target + "()")
     assert target in local_references("import " + target + " as Runner")
@@ -900,13 +899,23 @@ for relative, request_type, result_type in (
             die(relative + " lost required execution lifecycle capability: " + required)
 
 feature_execution_composition = strip_comments(read(COMPOSITION_PATH))
-gallery_ui = UI_SOURCE_ROOT / "screens/local"
-if not gallery_transfer_connected(
-    feature_execution_composition,
-    (gallery_ui / "LocalHarnessViewModel.kt").read_text(encoding="utf-8"),
-    (gallery_ui / "LocalPersonaGalleryUiController.kt").read_text(encoding="utf-8"),
-):
-    die("Gallery transfers must consume the injected owner for both actions; DI alone is not a call path")
+for source_path, source_code in kotlin_sources_under(APP_SOURCE_ROOT):
+    if retired_library_reference(source_code):
+        die(f"{source_path.relative_to(ROOT)}: retired gallery/diary UI or transfer entry point")
+
+shell = strip_comments((UI_SOURCE_ROOT / "screens/local/LocalHarnessScreen.kt").read_text(encoding="utf-8"))
+try:
+    assembled_feature_factories(shell, {
+        "localShellFeatureUiContribution", "localWorkFeatureUiContribution",
+        "localAutomationFeatureUiContribution", "localToolsFeatureUiContribution", "localSettingsFeatureUiContribution",
+    })
+except ValueError as failure:
+    die(str(failure))
+avatar_picker = strip_comments((UI_SOURCE_ROOT / "sidebar/SidebarAvatarPicker.kt").read_text(encoding="utf-8"))
+for shared in ("PersonaPresetCatalog.presets", "parseSidebarAvatarSource(", "bundledSidebarAvatarSource(",
+               "SidebarAvatarSource.Bundled("):
+    if shared not in avatar_picker:
+        die("Sidebar must still resolve bundled avatars: " + shared)
 
 for adapter in (
     "LocalWorkAutomationExecutionAdapter",
@@ -945,6 +954,11 @@ def enum_entries(source: str, enum_name: str) -> set[str]:
 
 module_ids = enum_entries(feature_catalog, "LocalFeatureModuleId")
 route_ids = enum_entries(feature_catalog, "LocalFeatureRoute")
+if module_ids != {"SHELL", "WORK", "AUTOMATION", "TOOLS", "SETTINGS"}:
+    die("Feature catalog must contain exactly the five current product owners")
+if route_ids != {"HOME", "WORKSPACE", "TASKS", "TOOLS", "SETTINGS"}:
+    die("Keep the five active product routes; historical data is not a new destination")
+
 modules_block_start = feature_catalog.find("val modules: List<LocalFeatureModule>")
 modules_block_end = feature_catalog.find("private val ownerByRoute", modules_block_start)
 if modules_block_start < 0 or modules_block_end < 0:

@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cap_center_settings_group">能力设置</string>
-    <string name="cap_center_settings_group_hint">管理网络搜索、自动审批与智能体运行配置。</string>
-    <string name="cap_center_auto_approval">自动审批</string>
-    <string name="cap_center_auto_approval_hint">开启后会自动批准所有工具操作，包括高风险操作</string>
+    <string name="cap_center_settings_group_hint">在此配置网络搜索与智能体。点按工具执行审批，前往设置更改审批方式。</string>
     <string name="cap_center_extensions_group">技能与扩展</string>
     <string name="cap_center_view_tools">工具清单</string>
     <string name="cap_center_auto_approval_confirm_title">在本设备开启全自动审批？</string>

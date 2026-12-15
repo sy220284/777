@@ -44,8 +44,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import com.shenyan.designsystem.components.SyLiveGlassUnderlayHost
-import com.shenyan.designsystem.components.LocalSyLiveGlassBacking
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,10 +78,6 @@ import com.labteto.dshmobile.R
 import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
-import com.labteto.dshmobile.local.chat.LocalChatUserEditResult
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
-import com.labteto.dshmobile.local.chat.PersonaProfile
-import com.labteto.dshmobile.local.presentation.isUnboundChatPersona
 import com.labteto.dshmobile.local.feature.LocalFeatureCatalog
 import com.labteto.dshmobile.local.model.LocalHarnessStreamingState
 import com.labteto.dshmobile.local.model.LocalModelProfile
@@ -96,8 +90,6 @@ import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.ui.components.ConversationScrollShortcut
 import com.labteto.dshmobile.ui.components.ConversationScrollTarget
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.rememberConversationScrollHint
 import com.labteto.dshmobile.local.model.canQueryMiniMaxQuota
@@ -142,6 +134,8 @@ internal fun localSendRejectMessage(reason: LocalSendRejectReason, limit: Int?):
 @Composable
 fun LocalHarnessScreen(
     requestedSessionId: String? = null,
+    requestedReviewReference: String? = null,
+    notificationNonce: String? = null,
     onSessionRequestConsumed: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     updateStatus: String? = null,
@@ -154,7 +148,6 @@ fun LocalHarnessScreen(
     val activeModelProfile by viewModel.activeModelProfile.collectAsStateWithLifecycle()
     val networkSearchEnabled by viewModel.networkSearchEnabled.collectAsStateWithLifecycle()
     val sendFeedback by viewModel.sendFeedbackState.collectAsStateWithLifecycle()
-    val gallery by viewModel.gallery.collectAsStateWithLifecycle()
     val transcriptHistory by viewModel.transcriptHistory.collectAsStateWithLifecycle()
     val pinnedSessionIds by viewModel.pinnedSessionIds.collectAsStateWithLifecycle()
     val sessionTitleOverrides by viewModel.sessionTitleOverrides.collectAsStateWithLifecycle()
@@ -200,8 +193,12 @@ fun LocalHarnessScreen(
         onboardingPreferences.edit().putBoolean("completed", true).apply()
         presentFirstLaunch = false
     }
-    var showNewSessionMode by rememberSaveable { mutableStateOf(false) }
-    var newSessionOpenedFromDrawer by rememberSaveable { mutableStateOf(false) }
+    val overlays = remember { SessionOverlayOwner() }
+    val frameSource = overlays.capture(conversation.composerIdentity?.takeIf {
+        !shell.loading && conversation.sessionId == shell.sessionId && it.sessionId == shell.sessionId
+    })
+    fun ownsSource() = overlays.owns(frameSource, viewModel::isCurrentSource)
+    var newSessionRequest by remember { mutableStateOf<NewSessionRequest?>(null) }
     var archiveSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var featureStack by rememberSaveable { mutableStateOf(localFeatureHome()) }
     var settledSessionId by rememberSaveable { mutableStateOf("") }
@@ -225,22 +222,22 @@ fun LocalHarnessScreen(
     var filesMode by rememberSaveable { mutableStateOf(LocalFilesMode.WORKSPACE) }
     var filesEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var requestedFilePath by rememberSaveable(shell.sessionId) { mutableStateOf<String?>(null) }
+    var requestedFileOrigin by rememberSaveable(shell.sessionId, stateSaver = workspaceFileOriginSaver) {
+        mutableStateOf<WorkspaceFileOrigin?>(null)
+    }
     var settingsDestination by rememberSaveable { mutableStateOf(SettingsDestination.ROOT) }
     var settingsEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var memorySourceSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var memorySourceMessageId by rememberSaveable { mutableStateOf<String?>(null) }
-    var diarySourceSessionId by rememberSaveable { mutableStateOf("") }
-    var diarySourceMessageId by rememberSaveable { mutableStateOf("") }
-    var drawerGalleryTargetId by rememberSaveable { mutableStateOf<String?>(null) }
-    var drawerGalleryEntryVersion by rememberSaveable { mutableIntStateOf(0) }
     var taskMode by rememberSaveable { mutableStateOf<AutomationMode?>(null) }
+    var notificationReview by rememberSaveable { mutableStateOf<String?>(null) }
     var searchedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskEntryRequest by rememberSaveable { mutableIntStateOf(0) }
-    var composerHandoff by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var showNativeDocuments by rememberSaveable(shell.sessionId) { mutableStateOf(false) }
+    var composerHandoff by remember(shell.sessionId) { mutableStateOf<List<String>>(emptyList()) }
+    var evidenceOwner by remember(shell.sessionId) { mutableStateOf<SessionOverlaySource?>(null) }
+    var showNativeDocuments by remember(shell.sessionId) { mutableStateOf(false) }
     var installedSkillDisplayNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var capabilityDestination by rememberSaveable { mutableStateOf(CapabilityDestination.OVERVIEW) }
-    var showNewPersona by rememberSaveable { mutableStateOf(false) }
     val featurePage = localFeatureCurrent(featureStack)
     LaunchedEffect(featurePage, shell.sessionId) {
         if (featurePage == LocalFeaturePage.HOME) {
@@ -257,18 +254,40 @@ fun LocalHarnessScreen(
         featureStack = localFeaturePush(featureStack, page)
     }
 
+    fun retireOverlays() {
+        overlays.invalidate()
+        newSessionRequest = null
+        archiveSessionId = null
+        evidenceOwner = null
+        showNativeDocuments = false
+        composerHandoff = emptyList()
+    }
+
+    fun requestNewSession(fromDrawer: Boolean) {
+        val source = frameSource ?: return
+        if (!ownsSource() || newSessionRequest != null) return
+        newSessionRequest = NewSessionRequest(source, fromDrawer)
+        if (fromDrawer) scope.launch { closeDrawerPromptly() }
+    }
+
+    fun openConversationFile(owner: String, origin: WorkspaceFileOrigin?) {
+        if (!ownsSource() || !frameSource.acceptsFile(owner, origin)) return
+        requestedFilePath = origin?.path
+        requestedFileOrigin = origin
+        filesMode = LocalFilesMode.CONVERSATION
+        pushFeature(LocalFeaturePage.WORKSPACE)
+    }
+
     val requestedDocumentRoute by viewModel.documentRoute.collectAsStateWithLifecycle()
     LaunchedEffect(requestedDocumentRoute) {
         val route = requestedDocumentRoute ?: return@LaunchedEffect
-        val destination = when (route) {
-            "route.home" -> LocalFeaturePage.HOME
-            "route.persona_gallery" -> LocalFeaturePage.PERSONA_GALLERY
-            "route.diary" -> LocalFeaturePage.DIARY
-            "route.workspace" -> LocalFeaturePage.WORKSPACE
-            "route.tasks" -> LocalFeaturePage.TASKS
-            "route.tools" -> LocalFeaturePage.TOOLS
-            "route.settings" -> LocalFeaturePage.SETTINGS
-            else -> error("文档请求的页面不存在: $route")
+        val destination = LocalFeatureCatalog.resolveDocumentScene(route)
+        if (destination == null) {
+            viewModel.consumeDocumentRoute(route)
+            android.widget.Toast.makeText(
+                context, R.string.drawer_route_unavailable, android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return@LaunchedEffect
         }
         showNativeDocuments = false
         if (destination == LocalFeaturePage.SETTINGS) {
@@ -331,10 +350,6 @@ fun LocalHarnessScreen(
         ) { opened ->
             pendingSource = null
             if (!opened) {
-                if (diarySourceSessionId == request.sessionId) {
-                    diarySourceSessionId = ""
-                    diarySourceMessageId = ""
-                }
                 unavailableSource()
             } else if (request.sessionId == settledSessionId) {
                 // A second tap can return to the original session while a different restore was pending.
@@ -347,7 +362,6 @@ fun LocalHarnessScreen(
         sessionId: String,
         fromDrawer: Boolean = false,
         fromSource: Boolean = false,
-        sourceMessageId: String = "",
         draft: com.labteto.dshmobile.local.session.LocalPendingDraft? = null,
     ): Boolean {
         // A draft is not a historical summary. The lifecycle owner revalidates its ID on IO.
@@ -355,8 +369,7 @@ fun LocalHarnessScreen(
         // Offering a newer request can synchronously settle the old one.
         pendingSource = null
         if (shell.sessions.firstOrNull { it.id == sessionId }?.isArchivedRecord() == true) {
-            diarySourceSessionId = if (sourceMessageId.isNotBlank()) sessionId else ""
-            diarySourceMessageId = sourceMessageId
+            retireOverlays()
             archiveSessionId = sessionId
             scope.launch { closeDrawerPromptly() }
             return true
@@ -367,10 +380,9 @@ fun LocalHarnessScreen(
         } else null
         val accepted = viewModel.switchSession(sessionId, request?.settled)
         if (accepted) {
+            retireOverlays()
             if (fromSource) pendingSource = request
             conversationOpenedFromDrawer = fromDrawer
-            diarySourceSessionId = if (sourceMessageId.isNotBlank()) sessionId else ""
-            diarySourceMessageId = sourceMessageId
         }
         if (accepted && fromDrawer) {
             // Do not delay the drawer animation on Session IO, model-history replay,
@@ -390,13 +402,16 @@ fun LocalHarnessScreen(
     LaunchedEffect(shell.sessionId, shell.loading) {
         if (!shell.loading && shell.sessionId.isNotBlank()) {
             if (settledSessionId.isNotBlank() && settledSessionId != shell.sessionId) {
+                retireOverlays()
                 resetFeatureNavigation()
                 memorySourceSessionId = null
                 memorySourceMessageId = null
                 settingsDestination = SettingsDestination.ROOT
                 taskMode = null
                 searchedTaskId = null
+                notificationReview = null
                 requestedFilePath = null
+                requestedFileOrigin = null
                 filesMode = LocalFilesMode.WORKSPACE
                 composerHandoff = emptyList()
                 if (drawerState.isOpen) closeDrawerPromptly()
@@ -406,10 +421,14 @@ fun LocalHarnessScreen(
     }
 
     suspend fun deleteSessionsAndNavigate(ids: Set<String>): Int {
-        val currentId = shell.sessionId
+        val source = frameSource ?: return 0
+        if (!ownsSource()) return 0
+        val currentId = source.identity.sessionId
         return try {
             val deleted = viewModel.deleteSessions(ids)
+            if (source.epoch != overlays.epoch) return deleted.size
             if (currentId in deleted) {
+                retireOverlays()
                 resetFeatureNavigation()
                 memorySourceSessionId = null
                 memorySourceMessageId = null
@@ -417,10 +436,10 @@ fun LocalHarnessScreen(
                 taskMode = null
                 filesMode = LocalFilesMode.WORKSPACE
                 requestedFilePath = null
+                requestedFileOrigin = null
                 composerHandoff = emptyList()
-                showNewSessionMode = false
                 closeDrawerPromptly()
-            } else if (deleted.isEmpty()) {
+            } else if (deleted.isEmpty() && ownsSource()) {
                 android.widget.Toast.makeText(
                     context, R.string.local_delete_session_failed, android.widget.Toast.LENGTH_SHORT,
                 ).show()
@@ -429,6 +448,7 @@ fun LocalHarnessScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (!ownsSource()) return 0
             android.widget.Toast.makeText(
                 context, R.string.local_delete_session_failed, android.widget.Toast.LENGTH_SHORT,
             ).show()
@@ -437,8 +457,9 @@ fun LocalHarnessScreen(
     }
 
     fun useCapabilityInConversation(prompt: String) {
-        if (shell.loading || shell.sessionId.isBlank()) return
-        composerHandoff = listOf(shell.sessionId, prompt)
+        val source = frameSource ?: return
+        if (!ownsSource()) return
+        composerHandoff = listOf(source.identity.sessionId, prompt)
         taskMode = null
         capabilityDestination = CapabilityDestination.OVERVIEW
         resetFeatureNavigation()
@@ -475,25 +496,7 @@ fun LocalHarnessScreen(
         turnUsage = viewModel::turnUsage,
         requestUsage = viewModel::requestUsage,
     )
-    val libraryActions = LocalLibraryFeatureUiActions(
-        personaPresets = viewModel.personaPresets,
-        diaryEntries = viewModel::diaryEntries,
-        correctDiaryEntry = viewModel::correctDiaryEntry,
-        deactivateDiaryEntry = viewModel::deactivateDiaryEntry,
-        reloadGallery = viewModel::reloadGallery,
-        galleryHistory = viewModel::galleryHistory,
-        editGalleryStoryDetails = viewModel::editGalleryStoryDetails,
-        renameGalleryStory = viewModel::renameGalleryStory,
-        inspectGalleryPersona = viewModel::inspectGalleryPersona,
-        applyGallerySuggestions = viewModel::applyGallerySuggestions,
-        deleteGalleryEntry = viewModel::deleteGalleryEntry,
-        deleteGalleryStory = viewModel::deleteGalleryStory,
-        exportGalleryPersona = viewModel::exportGalleryPersona,
-        importGalleryPersona = viewModel::importGalleryPersona,
-        installPersonaPreset = viewModel::installPersonaPreset,
-        setGalleryPortrait = viewModel::setGalleryPortrait,
-        removeGalleryPortrait = viewModel::removeGalleryPortrait,
-    )
+    val workspaceOwner = shell.sessionId
     val workActions = LocalWorkFeatureUiActions(
         workState = viewModel.workState,
         agentAction = viewModel::controlAgent,
@@ -501,12 +504,12 @@ fun LocalHarnessScreen(
         queuedUserPort = viewModel.queuedUserPort,
         workspaceFiles = viewModel::workspaceFiles,
         saveWorkspaceFileToDownloads = { path ->
-            viewModel.saveWorkspaceFileToDownloadsForSession(shell.sessionId, path)
+            viewModel.saveWorkspaceFileToDownloadsForSession(workspaceOwner, path)
         },
         importWorkspaceFile = viewModel::importWorkspaceFile,
         exportWorkspaceArchive = viewModel::exportWorkspaceArchive,
         publishedWorkspaceFile = { path ->
-            viewModel.publishedWorkspaceFileForSession(shell.sessionId, path)
+            viewModel.publishedWorkspaceFileForSession(workspaceOwner, path)
         },
         workspaceDirectory = viewModel::workspaceDirectory,
         workspaceDirectoryPage = viewModel::workspaceDirectoryPage,
@@ -525,9 +528,9 @@ fun LocalHarnessScreen(
         runIndependentSecurityReview = viewModel::runIndependentSecurityReviewForUi,
         approveIndependentSecurityReview = viewModel::approveIndependentSecurityReviewForUi,
         conversationFiles = viewModel::conversationFiles,
-        previewWorkspaceFile = { path -> viewModel.previewWorkspaceFileForSession(shell.sessionId, path) },
+        previewWorkspaceFile = { path -> viewModel.previewWorkspaceFileForSession(workspaceOwner, path) },
         previewWorkspaceFilePage = { path, offset ->
-            viewModel.previewWorkspaceFilePageForSession(shell.sessionId, path, offset)
+            viewModel.previewWorkspaceFilePageForSession(workspaceOwner, path, offset)
         },
         artifactsForUi = viewModel::artifactsForUi,
         eventSequenceForUi = viewModel::eventSequenceForUi,
@@ -541,6 +544,10 @@ fun LocalHarnessScreen(
         toolEvidence = viewModel::toolEvidenceForUi,
         requirementEvidence = viewModel::requirementEvidenceForUi,
         linkRequirementEvidence = viewModel::linkRequirementEvidenceForUi,
+        relocatedReadPath = { owner, path ->
+            if (owner == workspaceOwner && owner.isNotBlank()) viewModel.relocatedWorkspaceReadPath(owner, path)
+            else null
+        },
     )
     val automationActions = LocalAutomationFeatureUiActions(
         switchSession = {
@@ -558,43 +565,28 @@ fun LocalHarnessScreen(
             activeModelProfile = activeModelProfile,
             sendFeedback = sendFeedback,
             transcriptHistory = transcriptHistory,
-            transcriptJumpTarget = diarySourceMessageId.takeIf { archiveSessionId == null && it.isNotBlank() }?.let { messageId ->
-                LocalTranscriptJumpTarget(diarySourceSessionId, messageId)
-            },
-            onTranscriptJumpConsumed = { target ->
-                if (diarySourceSessionId == target.sessionId && diarySourceMessageId == target.messageId) {
-                    diarySourceSessionId = ""
-                    diarySourceMessageId = ""
-                }
-            },
             pinnedSessionIds = pinnedSessionIds,
             sessionTitleOverrides = sessionTitleOverrides,
             actions = shellActions,
             workActions = workActions,
             nativeDocuments = viewModel.nativeDocuments,
-            onOpenWorkArtifact = { path ->
-                requestedFilePath = path
-                filesMode = LocalFilesMode.CONVERSATION
-                pushFeature(LocalFeaturePage.WORKSPACE)
+            ownsFrame = { it != null && it == frameSource?.identity && ownsSource() },
+            onOpenWorkArtifact = { identity, origin ->
+                if (identity != null) openConversationFile(identity.sessionId, origin)
             },
             onConfigureModel = { openLocalModelSettings(::prepareSettingsEntry, ::pushFeature) },
-            onNewSession = {
-                newSessionOpenedFromDrawer = false
-                showNewSessionMode = true
-            },
+            onNewSession = { requestNewSession(fromDrawer = false) },
             onOpenDrawer = { scope.launch { openDrawerPromptly() } },
             onOpenGlobalSearch = {
                 openGlobalSearchRequest++
                 scope.launch { openDrawerPromptly() }
             },
             onOpenNativeDocuments = { showNativeDocuments = true },
-            onOpenWorkspaceFiles = {
-                filesMode = LocalFilesMode.WORKSPACE
-                requestedFilePath = null
-                pushFeature(LocalFeaturePage.WORKSPACE)
+            onOpenWorkspaceFiles = { identity ->
+                if (identity != null) openConversationFile(identity.sessionId, null)
             },
             onLocateMemoryForMessage = { messageId ->
-                memorySourceSessionId = shell.sessionId
+                memorySourceSessionId = workspaceOwner
                 memorySourceMessageId = messageId
                 settingsDestination = SettingsDestination.MEMORY_MANAGEMENT
                 settingsEntryRequest++
@@ -604,31 +596,12 @@ fun LocalHarnessScreen(
             skillDisplayNames = installedSkillDisplayNames,
             onConsumeComposerHandoff = { composerHandoff = emptyList() },
         ),
-        localLibraryFeatureUiContribution(
-            gallery = gallery,
-            initialGalleryEntryId = drawerGalleryTargetId,
-            galleryEntryOpenVersion = drawerGalleryEntryVersion,
-            state = viewModel.workSurfaceState,
-            actions = libraryActions,
-            onOpenArchive = { id ->
-                shell.sessions.any { it.id == id && it.isArchivedRecord() } &&
-                    switchToSessionAndShowConversation(id)
-            },
-            onNewPersona = { showNewPersona = true },
-            onPopFeature = ::popFeature,
-            onSwitchSession = { sessionId, messageId ->
-                messageId.isNotBlank() && switchToSessionAndShowConversation(
-                    sessionId, sourceMessageId = messageId, fromSource = true,
-                )
-            },
-            onOpenFromDrawer = ::openFeatureFromDrawer,
-            onCloseDrawer = { scope.launch { closeDrawerPromptly() } },
-        ),
         localWorkFeatureUiContribution(
             filesMode = filesMode,
             requestedFilePath = requestedFilePath,
+            requestedFileOrigin = requestedFileOrigin,
             entryRequest = filesEntryRequest,
-            onRequestedFilePathChange = { requestedFilePath = it },
+            onRequestedFilePathChange = { requestedFileOrigin = null; requestedFilePath = it },
             onRequestedFilePathConsumed = { path ->
                 if (requestedFilePath == path) requestedFilePath = null
             },
@@ -646,7 +619,14 @@ fun LocalHarnessScreen(
         localAutomationFeatureUiContribution(
             taskMode = taskMode,
             searchedTaskId = searchedTaskId,
+            initialReviewReference = notificationReview,
             entryRequest = taskEntryRequest,
+            sessions = shell.sessions,
+            titleOverrides = sessionTitleOverrides,
+            projectActions = viewModel.projectActions,
+            onOpenEvidence = if (frameSource == null) null else {
+                { if (ownsSource() && featurePage == LocalFeaturePage.TASKS) evidenceOwner = frameSource }
+            },
             onCreateViaChat = ::useCapabilityInConversation,
             actions = automationActions,
             onTaskModeChange = { taskMode = it },
@@ -677,16 +657,11 @@ fun LocalHarnessScreen(
         ),
     )
 
-    fun openDrawerEntry(entry: LocalFeatureDrawerEntry, galleryTargetId: String? = null) {
+    fun openDrawerEntry(entry: LocalFeatureDrawerEntry) {
         if (entry == LocalFeatureDrawerEntry.TASKS) {
             searchedTaskId = null
+            notificationReview = null
             taskEntryRequest++
-        }
-        if (entry == LocalFeatureDrawerEntry.PERSONA_GALLERY) {
-            // All ordinary gallery entries must clear a previous search's selected persona.
-            // Only the explicit search-result entry carries its own target.
-            drawerGalleryTargetId = galleryTargetId
-            drawerGalleryEntryVersion++
         }
         val action = localFeatureDrawerAction(entry, featureContributions)
             ?: error("Missing Feature drawer contribution: $entry")
@@ -714,9 +689,33 @@ fun LocalHarnessScreen(
     val drawerVisible = drawerState.targetValue == DrawerValue.Open || drawerState.isOpen
     val coveredByDrawer = !syWideViewport && drawerVisible
 
-    LaunchedEffect(requestedSessionId, shell.sessions, shell.loading, shell.sessionId) {
+    LaunchedEffect(notificationNonce, requestedSessionId, requestedReviewReference, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        retireOverlays()
+        pendingDrawer = null
+        pendingSource = null
+        conversationOpenedFromDrawer = false
         if (shell.loading || shell.sessionId.isBlank()) return@LaunchedEffect
+        val epoch = overlays.epoch
+        if (requestedReviewReference != null) {
+            val taskId = searchTaskViewModel.findReview(target, requestedReviewReference)
+            if (epoch != overlays.epoch) {
+                onSessionRequestConsumed()
+                return@LaunchedEffect
+            }
+            if (taskId != null) {
+                onSessionRequestConsumed()
+                resetFeatureNavigation()
+                notificationReview = requestedReviewReference
+                searchedTaskId = taskId
+                taskMode = AutomationMode.WORK
+                taskEntryRequest++
+                pushFeature(LocalFeaturePage.TASKS)
+                if (drawerVisible) scope.launch { closeDrawerPromptly() }
+                return@LaunchedEffect
+            }
+            // Expired approvals are context links, not permission to act on a replacement.
+        }
         val accepted = acceptLocalSessionNavigation(
             currentSessionId = shell.sessionId,
             targetSessionId = target,
@@ -727,7 +726,8 @@ fun LocalHarnessScreen(
                 if (drawerState.isOpen) scope.launch { closeDrawerPromptly() }
             },
             onConsumed = onSessionRequestConsumed,
-            switchSession = { switchToSessionAndShowConversation(it) },
+            resolveUnlistedSource = true,
+            switchSession = { switchToSessionAndShowConversation(it, fromSource = true) },
         )
         if (!accepted) {
             android.widget.Toast.makeText(
@@ -791,12 +791,11 @@ fun LocalHarnessScreen(
     // V5: only the mobile/tablet presentation is modal. At >=1024dp, real
     // sessions and business routes remain reachable through a persistent 258dp rail.
     val syDrawerContent: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalSessionOverlayEpoch provides overlays.epoch) {
             LocalSessionDrawer(
                 currentSessionId = shell.sessionId,
                 sessions = shell.sessions,
-                gallery = gallery,
                 drawerOpen = syWideViewport || drawerVisible,
-                onReloadGallery = viewModel::reloadGallery,
                 globalSearchOpenRequest = openGlobalSearchRequest,
                 pinnedSessionIds = pinnedSessionIds,
                 sessionTitleOverrides = sessionTitleOverrides,
@@ -807,11 +806,7 @@ fun LocalHarnessScreen(
                 onMoveSection = viewModel::moveSessionSection,
                 onAssignSessionSection = viewModel::assignSessionSection,
                 running = shell.running,
-                onNewSession = {
-                    scope.launch { closeDrawerPromptly() }
-                    newSessionOpenedFromDrawer = true
-                    showNewSessionMode = true
-                },
+                onNewSession = { requestNewSession(fromDrawer = true) },
                 onSwitchSession = { sessionId ->
                     switchToSessionAndShowConversation(sessionId, fromDrawer = true)
                 },
@@ -819,10 +814,10 @@ fun LocalHarnessScreen(
                 onOpenDraft = { draft ->
                     switchToSessionAndShowConversation(draft.sessionId, fromDrawer = true, draft = draft)
                 },
-                onDiscardDraft = viewModel::discardDraft,
+                onDiscardDraft = { ownsSource() && viewModel.discardDraft(it) },
                 onDeleteSessions = ::deleteSessionsAndNavigate,
-                onRenameSession = viewModel::renameSession,
-                onTogglePinSession = viewModel::toggleSessionPinned,
+                onRenameSession = { id, title -> ownsSource() && viewModel.renameSession(id, title) },
+                onTogglePinSession = { if (ownsSource()) viewModel.toggleSessionPinned(it) },
                 onWorkspaceFiles = { openDrawerEntry(LocalFeatureDrawerEntry.WORKSPACE) },
                 searchTasks = searchTaskState.tasks,
                 searchWorkspaceFiles = viewModel::searchSidebarWorkspacePage,
@@ -836,15 +831,17 @@ fun LocalHarnessScreen(
                     // search target AFTER that action so the workspace preview opens it.
                     openDrawerEntry(LocalFeatureDrawerEntry.WORKSPACE)
                     filesMode = LocalFilesMode.WORKSPACE
+                    requestedFileOrigin = null
                     requestedFilePath = path
                 },
-                onOpenPersonaGallery = {
-                    openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY)
+                currentPage = featurePage,
+                onHome = {
+                    pendingDrawer = null
+                    pendingSource = null
+                    resetFeatureNavigation()
+                    conversationOpenedFromDrawer = true
+                    scope.launch { closeDrawerPromptly() }
                 },
-                onOpenPersonaSearchResult = { galleryId ->
-                    openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY, galleryId)
-                },
-                onOpenDiary = { openDrawerEntry(LocalFeatureDrawerEntry.DIARY) },
                 onTasks = { openDrawerEntry(LocalFeatureDrawerEntry.TASKS) },
                 onTools = {
                     capabilityDestination = CapabilityDestination.OVERVIEW
@@ -852,6 +849,7 @@ fun LocalHarnessScreen(
                 },
                 onSettings = { openDrawerEntry(LocalFeatureDrawerEntry.SETTINGS) },
             )
+        }
     }
     val sySceneContent: @Composable () -> Unit = {
         val waitingForSession = pendingDrawer?.sessionId?.takeIf {
@@ -927,7 +925,9 @@ fun LocalHarnessScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { renderedPage ->
                 featureStateHolder.SaveableStateProvider(renderedPage.name) {
-                    LocalFeaturePageContent(renderedPage, featureContributions)
+                    CompositionLocalProvider(LocalSessionOverlayEpoch provides overlays.epoch) {
+                        LocalFeaturePageContent(renderedPage, featureContributions)
+                    }
                 }
             }
         }
@@ -980,104 +980,83 @@ fun LocalHarnessScreen(
                         color = syInk.tertiaryText,
                         style = SyType.small13,
                     )
-                    SyButton(
-                        text = stringResource(R.string.sy_v5_persona_data),
-                        onClick = { openDrawerEntry(LocalFeatureDrawerEntry.PERSONA_GALLERY) },
-                        variant = SyButtonVariant.Ghost,
-                    )
                 }
             }
         }
     } else {
-        SyLiveGlassUnderlayHost(
-            enabled = drawerVisible,
-        ) { underlayModifier, liveBacking ->
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    // The drawer samples the actual conversation without drawing itself
-                    // into the capture; otherwise the optical lens would recursively echo.
-                    CompositionLocalProvider(LocalSyLiveGlassBacking provides liveBacking) {
-                        syDrawerContent()
-                    }
-                },
-                scrimColor = LocalSyPalette.current.scrim,
-            ) {
-                Box(Modifier.fillMaxSize().then(underlayModifier)) {
-                    sySceneContent()
-                }
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = { syDrawerContent() },
+            scrimColor = LocalSyPalette.current.scrim,
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                sySceneContent()
             }
         }
-    }
-
-    fun dismissNewSessionMode() {
-        showNewSessionMode = false
-        reopenDrawerWhenModalReturns(newSessionOpenedFromDrawer)
-        newSessionOpenedFromDrawer = false
     }
 
     archiveSessionId?.let { id ->
         fun closeArchive() {
-            if (archiveSessionId != id) return
-            if (diarySourceSessionId == id) {
-                diarySourceSessionId = ""
-                diarySourceMessageId = ""
-            }
+            if (archiveSessionId != id || overlays.epoch != frameSource?.epoch) return
             archiveSessionId = null
         }
         val record = shell.sessions.firstOrNull { it.id == id && it.isArchivedRecord() }
         if (record != null) {
-            val anchor = diarySourceMessageId.takeIf { diarySourceSessionId == id && it.isNotBlank() }
             ArchivedSessionSheet(
                 sessionId = id,
                 title = sessionTitleOverrides[id] ?: record.title,
-                sourceMessageId = anchor,
-                onBrowseArchive = {
-                    diarySourceSessionId = ""
-                    diarySourceMessageId = ""
-                },
-                read = { session, cursor, query -> viewModel.archivedPage(session, cursor, query, anchor) },
+                read = viewModel::archivedPage,
                 onDismiss = ::closeArchive,
                 onNewSession = {
-                    if (viewModel.createSession(LocalConversationMode.INDEPENDENT)) {
-                        closeArchive()
+                    if (archiveSessionId == id && ownsSource() &&
+                        viewModel.createSession(LocalConversationMode.INDEPENDENT)) {
+                        retireOverlays()
                         resetFeatureNavigation()
                     }
                 },
             )
         } else if (!shell.loading) {
             LaunchedEffect(id) {
-                if (diarySourceSessionId == id) {
-                    android.widget.Toast.makeText(
-                        context, R.string.chat_diary_source_unavailable, android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
                 closeArchive()
             }
         }
     }
-    if (showNewSessionMode) {
-        NewSessionModeDialog(
-            onDismiss = ::dismissNewSessionMode,
-            onSelect = { mode ->
-                if (viewModel.createSession(mode)) {
-                    showNewSessionMode = false
-                    conversationOpenedFromDrawer = newSessionOpenedFromDrawer
-                    newSessionOpenedFromDrawer = false
-                }
-            },
-        )
+    newSessionRequest?.let { request ->
+        fun active() = newSessionRequest === request && overlays.owns(request.source, viewModel::isCurrentSource)
+        if (request.source != frameSource) {
+            LaunchedEffect(request) { if (newSessionRequest === request) newSessionRequest = null }
+        } else {
+            NewSessionModeDialog(
+                onDismiss = {
+                    if (active()) {
+                        newSessionRequest = null
+                        reopenDrawerWhenModalReturns(request.fromDrawer)
+                    }
+                },
+                onSelect = { mode ->
+                    if (active() && viewModel.createSession(mode)) {
+                        retireOverlays()
+                        conversationOpenedFromDrawer = request.fromDrawer
+                    }
+                },
+            )
+        }
     }
 
-    if (showNewPersona) {
-        ChatPersonaDialog(
-            profile = remember { PersonaProfile(name = "") },
-            onSave = { profile -> viewModel.createGalleryPersona(profile).map { Unit } },
-            onAutoFill = viewModel::autoFillNewPersona,
-            onDismiss = {
-                showNewPersona = false
+    evidenceOwner?.takeIf { source ->
+        featurePage == LocalFeaturePage.TASKS && source == frameSource && ownsSource()
+    }?.let { source ->
+        LocalWorkEvidenceSheet(
+            sessionId = source.identity.sessionId,
+            workspacePath = shell.workspacePath,
+            actions = workActions,
+            onOpenOrigin = { origin ->
+                if (source == evidenceOwner && ownsSource() && source.acceptsFile(source.identity.sessionId, origin)) {
+                    evidenceOwner = null
+                    openConversationFile(source.identity.sessionId, origin)
+                }
             },
-            creatingNew = true,
+            onDismiss = { if (evidenceOwner == source) evidenceOwner = null },
         )
     }
 
@@ -1090,12 +1069,13 @@ fun LocalHarnessScreen(
             currentMessageId = viewModel::activeDocumentMessageId,
             workMode = shell.usageMode == LocalUsageMode.WORK,
             onPreparedDraft = {
-                viewModel.consumePreparedDocumentDraft(shell.sessionId)?.let { text ->
-                    composerHandoff = listOf(shell.sessionId, text)
+                if (!ownsSource()) return@NativeV6DocumentsSheet
+                viewModel.consumePreparedDocumentDraft(workspaceOwner)?.let { text ->
+                    composerHandoff = listOf(workspaceOwner, text)
                 }
                 showNativeDocuments = false
             },
-            onDismiss = { showNativeDocuments = false },
+            onDismiss = { if (ownsSource()) showNativeDocuments = false },
         )
     }
 

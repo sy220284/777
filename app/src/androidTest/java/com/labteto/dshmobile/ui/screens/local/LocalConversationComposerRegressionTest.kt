@@ -2,6 +2,11 @@ package com.labteto.dshmobile.ui.screens.local
 
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -846,4 +851,161 @@ class LocalConversationComposerRegressionTest {
         compose.runOnIdle { assertEquals(1, selected) }
     }
 
+    @Test fun shortConversationPageKeepsRevokeAndStopReachableWithQueueAndDoubleText() {
+        val draft = mutableStateOf("这一条还在编辑")
+        val frame = mutableStateOf(LocalConversationSurfaceState(
+            loading = false, configured = true, sessionId = "A", usageMode = LocalUsageMode.WORK,
+            running = true, queuedInputCount = 3, deviceApprovalLease = true,
+        ))
+        val stops = mutableListOf<String>()
+        var revoked = 0
+        var opened = 0
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    val state = frame.value
+                    ConversationPage(
+                        modifier = Modifier.size(320.dp, 220.dp),
+                        state = state,
+                        onRevoke = {
+                            revoked++
+                            frame.value = frame.value.copy(deviceApprovalLease = false)
+                        },
+                        onOpenQueue = { opened++ },
+                        header = {
+                            WorkSurfaceHeader(
+                                sessionTitle = "很长的会话名称需要换行显示",
+                                statusText = "助手正在执行多步骤任务", sessionPinned = false,
+                                onNewSession = {}, onTogglePin = {}, onRenameSession = {}, onDeleteSession = {},
+                            )
+                        },
+                        transcript = { LazyColumn { items(60) { Text("第 $it 条消息") } } },
+                        notices = { Text("上方的状态提示也可以滚动查看") },
+                    ) {
+                        LocalConversationComposer(
+                            state = state, activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                            onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                            onClearAttachments = {}, onOpenAttachmentPicker = {},
+                            onSend = { _, _ -> error("停止不能提交草稿") },
+                            onStop = { stops += state.sessionId }, onPlanModeChange = {},
+                        )
+                    }
+                }
+            }
+        }
+        fun checkTarget(tag: String) {
+            val bounds = compose.onNodeWithTag(tag).assertIsDisplayed().getBoundsInRoot()
+            assertTrue("clipped tap target $tag: $bounds",
+                bounds.bottom - bounds.top >= 47.5.dp && bounds.right - bounds.left >= 47.5.dp)
+        }
+        checkTarget("composer-stop")
+        checkTarget("conversation-revoke")
+        compose.onNodeWithTag("conversation-queue").performScrollTo().performClick()
+        compose.onNodeWithTag("conversation-approval-toggle").performClick()
+        checkTarget("conversation-revoke")
+        checkTarget("composer-stop")
+        val revoke = compose.onNodeWithTag("conversation-revoke").getBoundsInRoot()
+        val details = compose.onNodeWithTag("conversation-approval-scope").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("scope must follow the actions", details.top >= revoke.bottom)
+        compose.onNodeWithTag("composer-stop").performClick()
+        compose.onNodeWithText("同时取消 3 个待发项", substring = true).assertExists()
+        val stale = compose.captureAttachedClick(compose.onNodeWithTag("composer-stop-confirm"))
+        compose.runOnIdle { frame.value = frame.value.copy(sessionId = "B") }
+        compose.onNodeWithTag("composer-stop-confirm").assertDoesNotExist()
+        compose.runOnIdle { frame.value = frame.value.copy(sessionId = "A") }
+        compose.onNodeWithTag("composer-stop-confirm").assertDoesNotExist()
+        compose.runOnIdle { stale(); assertTrue(stops.isEmpty()) }
+        compose.onNodeWithTag("composer-stop").performClick()
+        compose.onNodeWithText(context.getString(R.string.common_cancel)).performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(stops.isEmpty()) }
+        compose.onNodeWithTag("composer-stop").performClick()
+        compose.onNodeWithTag("composer-stop-confirm").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("A"), stops)
+            assertEquals(1, opened)
+            assertEquals("这一条还在编辑", draft.value)
+        }
+        compose.onNodeWithTag("conversation-revoke").performClick()
+        compose.onNodeWithTag("conversation-revoke").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, revoked); frame.value = frame.value.copy(queuedInputCount = 0) }
+        checkTarget("composer-stop")
+        compose.onNodeWithTag("composer-stop").performClick()
+        compose.runOnIdle { assertEquals(listOf("A", "A"), stops) }
+    }
+
+    @Test fun executionOptionsAreScopedToOneDraftAndNeverUpgradeOrdinarySend() {
+        val draft = mutableStateOf("")
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    Box(Modifier.width(320.dp)) {
+                        LocalConversationComposer(
+                            state = LocalConversationSurfaceState(loading = false, configured = true, sessionId = "team"),
+                            activeModelProfile = null, input = draft.value, attachments = emptyList(),
+                            onInputChange = { draft.value = it }, onRemoveAttachment = {},
+                            onOpenAttachmentPicker = {}, onClearAttachments = {},
+                            onSend = { text, _ -> sent += "send:$text"; LocalSendResult.Started },
+                            onSendTask = { text, _ -> sent += "task:$text"; LocalSendResult.Started },
+                            onSendTeam = { text, _ -> sent += "team:$text"; LocalSendResult.Started },
+                            onStop = {}, onPlanModeChange = {},
+                        )
+                    }
+                }
+            }
+        }
+        val options = context.getString(R.string.local_execution_options)
+        fun open() = compose.onNodeWithContentDescription(options).assertWidthIsAtLeast(48.dp).performClick()
+        open()
+        compose.onNodeWithTag("composer-execute-team").assertIsNotEnabled()
+        compose.onNodeWithTag("composer-execute-task").assertIsNotEnabled()
+        compose.runOnIdle { draft.value = "第一份" }
+        compose.onNodeWithTag("composer-execute-team").assertDoesNotExist()
+        open()
+        compose.onNodeWithText(context.getString(R.string.local_execute_team_hint)).assertExists()
+        val stale = compose.captureAttachedClick(compose.onNodeWithTag("composer-execute-team"))
+        compose.runOnIdle { draft.value = "改写" }
+        compose.onNodeWithTag("composer-execute-team").assertDoesNotExist()
+        compose.runOnIdle { stale() }
+        compose.runOnIdle { assertTrue(sent.isEmpty()); assertEquals("改写", draft.value) }
+        open()
+        compose.onNodeWithTag("composer-execute-team").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("", draft.value); draft.value = "下一份" }
+        compose.onNodeWithTag("composer-send").performClick()
+        compose.runOnIdle { assertEquals(listOf("team:改写", "send:下一份"), sent) }
+    }
+
+    @Test fun modelPickerReleasesTheEditorWithoutDiscardingItsText() {
+        var opened = 0
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(loading = false, configured = true, sessionId = "model"),
+                    activeModelProfile = null, input = "新模型也需要这段文字", attachments = emptyList(),
+                    onInputChange = {}, onRemoveAttachment = {}, onOpenAttachmentPicker = {},
+                    onOpenModelPicker = { opened++ }, onClearAttachments = {},
+                    onSend = { _, _ -> error("不应发送") }, onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG).performClick().assertIsFocused()
+        compose.onNodeWithTag("composer-model-selection").performScrollTo().performClick()
+        compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG).assertIsNotFocused().assertTextContains("新模型也需要这段文字")
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test fun planSwitchAnnouncesCurrentStateRatherThanTheNextAction() {
+        val enabled = mutableStateOf(false)
+        compose.setContent {
+            DshTheme {
+                LocalComposerPlanAction(
+                    selected = enabled.value, enabled = true, waitingForApproval = false,
+                    onToggle = { enabled.value = !enabled.value },
+                )
+            }
+        }
+        val control = compose.onNodeWithTag("local-composer-plan-toggle")
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已关闭")).performClick()
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已启用"))
+    }
 }

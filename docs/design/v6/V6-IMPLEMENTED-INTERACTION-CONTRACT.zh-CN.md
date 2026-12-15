@@ -1,10 +1,10 @@
 # 777 V6.3 · 已实现交互与组件契约
 
-> **源码基点：** 本分支 `124ab5ee`。这里列出可复用的交互约束；同版本的设备运行结果另记，未来目标见 [V6.4](V6.4-VISUAL-MATERIAL-GUIDELINES.zh-CN.md)。
+> **源码基点：** 本分支基于 `af19d8a6` 的开发候选。这里列出可复用的交互约束；同版本的设备运行结果另记，未来目标见 [V6.4](V6.4-VISUAL-MATERIAL-GUIDELINES.zh-CN.md)。
 
 ## 1. 事实与设计职责
 
-- **路由来源**：`LocalFeatureCatalog` 的 7 条主路由，`SettingsScreen.kt#SettingsDestination` 的 20 个设置目的地（含根和搜索），见[机器清单](current-ui.json)。
+- **路由来源**：`LocalFeatureCatalog` 的 5 条主路由，`SettingsScreen.kt#SettingsDestination` 的 20 个设置目的地（含根和搜索），见[机器清单](current-ui.json)。
 - **共享视觉来源**：`SyColors`、`SyMetric`、`SyMaterialSurface`、`SyMotion`。会话、任务、人物、文件、媒体、工具和设置分别保留专用布局。
 - **文档角色**：[当前实现](V6-CURRENT-IMPLEMENTATION.zh-CN.md)与本文记录已经存在的行为，[V6.4](V6.4-VISUAL-MATERIAL-GUIDELINES.zh-CN.md)记录待实施目标，[STATUS](STATUS.zh-CN.md)分开记录代码、测试和 Android 实现状态。原型仅为交互投影。
 
@@ -51,7 +51,7 @@
 
 - `LocalFeatureAnimatedHost` 是唯一导航转场主机，承载 Predictive Back 的手势进度。Android 两侧边缘遵循返回，抽屉另由内容区手势控制。
 - 工作区文件共享元素由工作区+文件路径标识；两个不相关的文件不可共用过渡身份，系统减少动效时跳过非必要动画。
-- `LocalConversationComposer` 按焦点、换行、附件与运行状态展开；打开加号面板前处理 IME 焦点。普通发送只请求回复，「执行任务」显式请求本轮工具能力，团队分派单独选择。运行中主操作为停止，排队和立即调整在草稿操作区。
+- `LocalConversationComposer` 按焦点、换行、附件与运行状态展开；打开加号面板前处理 IME 焦点。普通发送只请求回复，「交给它执行」显式请求本轮工具能力，「执行选项」可提交本次任务或团队协作任务，不锁定后续发送方式。运行中主操作为停止，排队和立即调整在草稿操作区；有待发项时先确认哪些将被取消，未提交草稿保留。
 - `ArchivedSessionSheet` 只支持历史查阅和搜索，不显示输入操作。另开新会话不带入旧档内容。切换、取消、草稿恢复及迟到回执须按会话身份复核。
 - 使用 [SyMotion 的统一时序](V6-MOTION-EXPERIENCE.zh-CN.md)，不在页面另存一套参数。
 
@@ -65,7 +65,7 @@
 
 ## 7. 各场景既有的特色
 
-- 人设图集浏览态用双列人物卡，管理态支持置顶、排序和多选。人物手记支持来源核对、校正和停用。见[图集与手记](../../UI-UX.zh-CN.md#人设图集与人物手记)。
+- 人物图库与日记不再有现役入口；进程恢复跳过旧路由，返回不应停在同一页面。旧数据与共享头像按[旧资料兼容与只读归档](../../UI-UX.zh-CN.md#旧资料兼容与只读归档)处理。
 - 多模态：图像/视频/声音的真实成果状态、保存分享与模型归属，详见 [媒体能力说明](../../MEDIA-CAPABILITIES.zh-CN.md)。
 - 工作区：目录与搜索分页、文件预览、分享选择、路径层级和失败恢复保持完整。
 - 任务：列表筛选不改变业务事实；运行、暂停、拒绝、取消和结果仍从真实操作回执读取。

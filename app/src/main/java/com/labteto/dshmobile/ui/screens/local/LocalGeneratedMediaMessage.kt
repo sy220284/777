@@ -40,6 +40,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -88,7 +90,6 @@ import com.labteto.dshmobile.local.model.LocalMediaRevisionDraft
 import com.labteto.dshmobile.local.model.LocalMediaVideoPhase
 import com.labteto.dshmobile.local.model.LocalMediaVideoTask
 import com.labteto.dshmobile.local.presentation.LocalArtifactUiItem
-import com.labteto.dshmobile.local.tools.LocalWorkspaceFilePreview
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
@@ -1062,51 +1063,73 @@ internal fun LocalWorkArtifactMessageRow(
     onOpen: () -> Unit,
     sessionId: String? = null,
     inline: Boolean = false,
-) {
+) = androidx.compose.runtime.key(sessionId, workspacePath, artifact, actions?.workState) {
     val resources = LocalResources.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var inspected by remember(artifact.reference, artifact.fileObservation) { mutableStateOf<LocalArtifactUiItem?>(null) }
-    var inspecting by remember(artifact.reference, artifact.fileObservation) { mutableStateOf(false) }
+    var inspected by remember { mutableStateOf<LocalArtifactUiItem?>(null) }
+    var inspecting by remember { mutableStateOf(false) }
     val currentVersion = inspected?.versionNow ?: artifact.versionNow
-    val file = remember(workspacePath, artifact.reference, artifact.fileObservation, artifact.versionNow) {
+    val changed = currentVersion != null &&
+        (artifact.versionAtCreation?.let { it != currentVersion } == true ||
+            artifact.versionNow?.let { it != currentVersion } == true)
+    val source = sessionId?.takeIf { it.isNotBlank() }?.let { workspaceArtifactOrigin(it, artifact) }
+    val gate = remember(currentVersion) {
+        WorkArtifactPreviewGate(artifact.reference, changed, sessionId, source,
+            missingSource = artifact.currentlyAvailable == false,
+            relocatedReadPath = { owner, path -> actions?.relocatedReadPath?.invoke(owner, path) })
+    }
+    DisposableEffect(gate) { onDispose { gate.retire() } }
+    val shown = gate.state.collectAsState().value
+    val preview = shown.preview
+    val displayedPath = shown.target?.path ?: artifact.reference
+    val moved = displayedPath != artifact.reference
+    val file = remember(preview, displayedPath) {
         runCatching {
-            require(workspacePath.isNotBlank())
-            val root = File(workspacePath).canonicalFile
-            File(root, artifact.reference).canonicalFile.takeIf {
-                it.toPath().startsWith(root.toPath()) && it.isFile
-            }
+            require(workspacePath.isNotBlank() && artifact.category == "file")
+            resolveLocalWorkspaceShareFiles(File(workspacePath), listOf(displayedPath)).single()
         }.getOrNull()
     }
-    var preview by remember(artifact.reference, artifact.fileObservation, artifact.versionNow) {
-        mutableStateOf<LocalWorkspaceFilePreview?>(null)
-    }
-    var expanded by remember(artifact.reference) { mutableStateOf(false) }
-    var error by remember(artifact.reference) { mutableStateOf<String?>(null) }
-    var savingDownload by remember(artifact.reference) { mutableStateOf(false) }
-    var published by remember(artifact.reference, sessionId) {
-        mutableStateOf<com.labteto.dshmobile.uicontract.UiPublishedDownload?>(null)
-    }
+    val canRead = artifact.category == "file" && (artifact.currentlyAvailable != false || source != null) && actions != null
+    val canTransfer = canRead && !inspecting && file != null && shown.transferable
+    var expanded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var published by remember { mutableStateOf<com.labteto.dshmobile.uicontract.UiPublishedDownload?>(null) }
     val publicationRevision = if (actions != null && sessionId != null) actions.eventSequenceForUi(sessionId) else -1L
-    LaunchedEffect(artifact.reference, artifact.fileObservation, actions, publicationRevision) {
-        published = if (artifact.category == "file" && actions != null && file != null) {
-            withContext(Dispatchers.IO) { actions.publishedWorkspaceFile(artifact.reference) }
+    LaunchedEffect(file, publicationRevision, preview) {
+        published = if (actions != null && file != null) {
+            withContext(Dispatchers.IO) { actions.publishedWorkspaceFile(displayedPath) }
         } else null
     }
-    fun saveArtifact() {
-        if (savingDownload || actions == null || file == null) return
-        savingDownload = true
+    suspend fun readPreview() {
+        if (!canRead || inspecting) return
+        error = null
+        gate.read { path -> withContext(Dispatchers.IO) { actions.previewWorkspaceFile(path) } }
+    }
+    LaunchedEffect(gate) { if (!changed) readPreview() }
+    fun transferArtifact(share: Boolean) {
+        if (!canTransfer || inspecting) return
         scope.launch {
             try {
-                val saved = actions.saveWorkspaceFileToDownloads(artifact.reference)
-                published = withContext(Dispatchers.IO) { actions.publishedWorkspaceFile(artifact.reference) }
-                error = if (published == null) "已保存：手机存储/$saved" else null
+                gate.transfer(shown, { path, offset ->
+                    withContext(Dispatchers.IO) {
+                        require(resolveLocalWorkspaceShareFiles(File(workspacePath), listOf(path)).single() == file)
+                        actions.previewWorkspaceFilePage(path, offset)
+                    }
+                }) { verifiedPath ->
+                    error = null
+                    if (share) {
+                        shareMediaFile(context, file, localArtifactMime(file)) { error = it }
+                    } else {
+                        val saved = actions.saveWorkspaceFileToDownloads(verifiedPath)
+                        published = withContext(Dispatchers.IO) { actions.publishedWorkspaceFile(verifiedPath) }
+                        error = if (published == null) "已保存：手机存储/$saved" else null
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = "保存失败：${failure.message ?: "未知错误"}"
-            } finally {
-                savingDownload = false
+                error = (if (share) "分享失败：" else "保存失败：") + (failure.message ?: "未知错误")
             }
         }
     }
@@ -1122,38 +1145,29 @@ internal fun LocalWorkArtifactMessageRow(
             error = "无法打开下载成果：${failure.message ?: "请选择支持此文件的应用"}"
         }
     }
-    LaunchedEffect(artifact.reference, artifact.fileObservation, artifact.versionNow, artifact.currentlyAvailable, actions) {
-        preview = null
-        if (artifact.category == "file" && artifact.currentlyAvailable != false && actions != null) {
-            try {
-                preview = withContext(Dispatchers.IO) {
-                    actions.previewWorkspaceFile(artifact.reference)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                error = failure.message ?: resources.getString(R.string.media_chat_preview_failed)
-            }
-        }
-    }
     val isImage = artifact.category == "file" &&
         artifact.reference.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "webp")
     val name = artifact.reference.substringAfterLast('/').ifBlank { artifact.reference }
     MediaMessageCard(
         title = if (artifact.category == "file") resources.getString(R.string.media_chat_work_file, name) else resources.getString(R.string.media_chat_work_result),
-        subtitle = if (artifact.currentlyAvailable == false) resources.getString(R.string.media_chat_work_file_missing)
+        subtitle = if (artifact.currentlyAvailable == false && !moved) resources.getString(R.string.media_chat_work_file_missing)
             else if (inline) "" else resources.getString(R.string.media_chat_work_output_here),
         inline = inline,
-        modifier = if (artifact.category == "file" && artifact.currentlyAvailable != false) {
+        modifier = if (artifact.category == "file" && (artifact.currentlyAvailable != false || moved)) {
             Modifier.localArtifactSharedBounds(workspacePath, artifact.reference)
         } else Modifier,
     ) {
-        if (isImage && file != null) {
-            androidx.compose.runtime.key(artifact.fileObservation, currentVersion) {
+        if (moved) {
+            Text("当前文件：" + displayedPath + "\n来源路径：" + artifact.reference,
+                style = SyType.caption11.withReadingWeight(),
+                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary)
+        }
+        if (isImage && file != null && preview != null) {
+            androidx.compose.runtime.key(preview, currentVersion) {
                 MediaInlinePicture(file, null)
             }
         } else if (!preview?.text.isNullOrBlank()) {
-            val text = preview!!.text!!
+            val text = preview.text
             androidx.compose.foundation.text.selection.SelectionContainer {
                 Text(if (expanded) text.take(16_000) else text.take(2500),
                     style = SyType.small13.withReadingWeight().copy(fontFamily = SyType.contentFont),
@@ -1168,8 +1182,11 @@ internal fun LocalWorkArtifactMessageRow(
                 )
             }
         } else if (artifact.category == "file") {
-            Text(if (file != null) resources.getString(R.string.media_chat_work_file_ready)
-                else resources.getString(R.string.media_chat_work_no_preview),
+            Text(when {
+                shown.busy -> "正在核对文件…"
+                preview != null && file != null -> resources.getString(R.string.media_chat_work_file_ready)
+                else -> resources.getString(R.string.media_chat_work_no_preview)
+            },
                 style = SyType.caption11.withReadingWeight(), color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary)
         } else {
             Text(artifact.reference.take(160),
@@ -1182,47 +1199,62 @@ internal fun LocalWorkArtifactMessageRow(
                 style = SyType.caption11.withReadingWeight(),
                 color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary)
         }
-        if (artifact.versionAtCreation != null && currentVersion != null &&
-            artifact.versionAtCreation != currentVersion) {
-            Text(resources.getString(R.string.media_chat_work_file_changed), style = SyType.caption11.withReadingWeight(),
+        if (canRead && shown.issue != null) {
+            Text(if (shown.issue == WorkArtifactPreviewIssue.CHANGED) "文件已变化，请重新读取后再保存或分享。"
+                else "暂时无法读取，请重试后再保存或分享。",
+                style = SyType.caption11.withReadingWeight(),
+                color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk)
+            SyButton("重新读取文件", enabled = !inspecting && !shown.busy, size = SyButtonSize.Small,
+                variant = SyButtonVariant.Outline, onClick = { scope.launch { readPreview() } })
+        } else if (changed && preview != null) {
+            Text(resources.getString(R.string.media_chat_work_file_changed) + "，此处显示当前文件。",
+                style = SyType.caption11.withReadingWeight(),
                 color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary)
         }
         if (artifact.category == "file" && actions != null && sessionId != null && artifact.currentlyAvailable != false) {
             if (currentVersion == null) Text(resources.getString(R.string.work_evidence_not_checked),
                 style = SyType.caption11, color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary)
-            SyButton(resources.getString(R.string.work_evidence_current_version), enabled = !inspecting,
+            SyButton(resources.getString(R.string.work_evidence_current_version), enabled = !inspecting && !shown.busy,
                 variant = SyButtonVariant.Ghost, size = SyButtonSize.Small, onClick = {
+                    if (inspecting || gate.state.value.busy) return@SyButton
                     inspecting = true
+                    error = null
                     scope.launch {
                         try {
-                            inspected = withContext(Dispatchers.IO) { actions.inspectArtifact(sessionId, artifact) }
-                            if (inspected == null) error = resources.getString(R.string.work_evidence_link_failed)
+                            val result = withContext(Dispatchers.IO) { actions.inspectArtifact(sessionId, artifact) }
+                            if (result?.versionNow != null && result.currentlyAvailable != false) inspected = result
+                            else {
+                                gate.unavailable()
+                                error = resources.getString(R.string.work_evidence_link_failed)
+                            }
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { error = resources.getString(R.string.work_evidence_failed) }
+                        catch (_: Exception) {
+                            gate.unavailable()
+                            error = resources.getString(R.string.work_evidence_failed)
+                        }
                         finally { inspecting = false }
                     }
                 })
         }
         if (inline && artifact.category == "file") {
             InlineReplyArtifactActions(file, onOpen, onError = { error = it },
-                onSaveToDownloads = if (actions != null && file != null) ::saveArtifact else null,
+                onSaveToDownloads = if (canTransfer) ({ transferArtifact(false) }) else null,
+                onShare = if (canTransfer) ({ transferArtifact(true) }) else null,
                 published = published, onOpenPublished = ::openPublished)
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
                 if (artifact.category == "file") {
                     SyButton(resources.getString(R.string.media_chat_view_entire_file), onClick = onOpen,
                         size = SyButtonSize.Small)
                     if (file != null) {
                         SyButton(text = if (published?.currentVersion == true) "打开已保存"
                             else "保存到下载", onClick = {
-                                if (published?.currentVersion == true) openPublished() else saveArtifact()
-                            }, enabled = !savingDownload && actions != null, size = SyButtonSize.Small,
+                                if (published?.currentVersion == true) openPublished() else transferArtifact(false)
+                            }, enabled = canTransfer || published?.currentVersion == true, size = SyButtonSize.Small,
                             variant = SyButtonVariant.Outline)
                         SyButton(resources.getString(R.string.media_chat_share_save),
                             size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
-                            onClick = {
-                                shareMediaFile(context, file, localArtifactMime(file)) { error = it }
-                            })
+                            enabled = canTransfer, onClick = { transferArtifact(true) })
                     }
                 } else if (artifact.reference.startsWith("https://")) {
                     SyButton(resources.getString(R.string.media_chat_open_result),
@@ -1248,35 +1280,19 @@ internal fun InlineReplyArtifactActions(
     onSaveToDownloads: (() -> Unit)? = null,
     published: com.labteto.dshmobile.uicontract.UiPublishedDownload? = null,
     onOpenPublished: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val resources = LocalResources.current
     var open by remember { mutableStateOf(false) }
     val menu = buildList {
-        add(SyMenuItem(
-            text = resources.getString(R.string.media_chat_view_entire_file),
-            icon = FeatherIcons.FileText,
-            onClick = { open = false; onOpen() },
-        ))
+        add(SyActionEntry("open", resources.getString(R.string.media_chat_view_entire_file), icon = FeatherIcons.FileText))
         if (file?.isFile == true) {
-            if (onSaveToDownloads != null) add(SyMenuItem(
-                text = "保存到下载",
-                icon = FeatherIcons.Download,
-                onClick = { open = false; onSaveToDownloads() },
-            ))
-            if (published?.currentVersion == true && onOpenPublished != null) add(SyMenuItem(
-                text = "打开已保存文件",
-                icon = FeatherIcons.FileText,
-                onClick = { open = false; onOpenPublished() },
-            ))
-            add(SyMenuItem(
-                text = resources.getString(R.string.media_chat_share_save),
-                icon = FeatherIcons.ArrowUp,
-                onClick = {
-                    open = false
-                    shareMediaFile(context, file, localArtifactMime(file), onError)
-                },
-            ))
+            add(SyActionEntry("save", "保存到下载", icon = FeatherIcons.Download, enabled = onSaveToDownloads != null))
+            if (published?.currentVersion == true && onOpenPublished != null) {
+                add(SyActionEntry("saved", "打开已保存文件", icon = FeatherIcons.FileText))
+            }
+            add(SyActionEntry("share", resources.getString(R.string.media_chat_share_save),
+                icon = FeatherIcons.ArrowUp, enabled = onShare != null))
         }
     }
     Box {
@@ -1290,11 +1306,18 @@ internal fun InlineReplyArtifactActions(
         if (open) {
             SyRadialActionMenu(
                 title = resources.getString(R.string.fluid_message_actions),
-                entries = menu.mapIndexed { index, item ->
-                    SyActionEntry(index.toString(), item.text, icon = item.icon, destructive = item.danger)
-                },
+                entries = menu,
                 onDismiss = { open = false },
-                onChoose = { id -> menu[id.toInt()].onClick() },
+                onChoose = { id ->
+                    open = false
+                    when (id) {
+                        "open" -> onOpen()
+                        "save" -> onSaveToDownloads?.invoke()
+                        "saved" -> onOpenPublished?.invoke()
+                        "share" -> if (file?.isFile == true) onShare?.invoke()
+                            else onError(resources.getString(R.string.media_chat_work_file_missing))
+                    }
+                },
             )
         }
     }

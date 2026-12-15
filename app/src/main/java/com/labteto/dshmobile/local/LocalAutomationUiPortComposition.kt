@@ -46,6 +46,16 @@ class LocalAutomationUiPortComposition @Inject internal constructor(
         val tasks = scheduler.list()
         return UiAutomationSnapshot(context(), tasks)
     }
+    override fun reviewSummary(
+        review: com.labteto.dshmobile.automation.AutomationReviewKey,
+    ): com.labteto.dshmobile.uicontract.UiTaskApproval? {
+        if (scheduler.list().none { it.reviewKey == review }) return null
+        val trigger = com.labteto.dshmobile.local.runtime.LocalAutomationTrigger(
+            review.taskId, review.generation, review.executionId, review.blockedSequence,
+        )
+        return approvalLedger.reviewSummary(review.sessionId, trigger)
+    }
+
     override fun submit(command: AutomationUiCommand): AutomationUiReceipt = try {
         synchronized(state.foregroundRunHandle.lock) {
             val applied = when (command) {
@@ -70,28 +80,30 @@ class LocalAutomationUiPortComposition @Inject internal constructor(
                     if (task.isReadOnlyArchive || task.scheduleGeneration != command.expectedGeneration ||
                         task.mode != spec.mode) return AutomationUiReceipt.Rejected(UiAutomationRejection.STALE_TASK)
                     scheduler.updateTask(task.id, spec.prompt, spec.firstRunAt, spec.recurringMinutes,
-                        spec.scheduleType, spec.notify, command.expectedGeneration)
+                        spec.scheduleType, spec.notify, command.expectedGeneration, command.expectedNotify)
                 }
+                is AutomationUiCommand.SetNotification -> scheduler.updateNotification(
+                    command.id, command.expectedGeneration, command.expectedNotify, command.notify,
+                )
                 is AutomationUiCommand.Delete -> scheduler.cancelTask(command.id, command.expectedGeneration)
                 is AutomationUiCommand.Pause -> scheduler.pauseTask(command.id, command.expectedGeneration)
                 is AutomationUiCommand.Resume -> scheduler.resumeTask(command.id, command.expectedGeneration)
                 is AutomationUiCommand.RunNow -> scheduler.runTaskNow(command.id, command.expectedGeneration)
+                is AutomationUiCommand.PauseAfter -> scheduler.pauseAfter(command.delivery)
+                is AutomationUiCommand.StopDelivery -> scheduler.stopDelivery(command.delivery)
+                is AutomationUiCommand.RejectBlocked -> scheduler.rejectReview(command.review)
                 is AutomationUiCommand.ApproveBlocked -> {
-                    val task = scheduler.list().firstOrNull { it.id == command.id }
+                    val key = command.review
+                    val task = scheduler.list().firstOrNull { it.id == key.taskId }
                         ?: return AutomationUiReceipt.Rejected(UiAutomationRejection.MISSING)
-                    if (task.scheduleGeneration != command.expectedGeneration)
-                        return AutomationUiReceipt.Rejected(UiAutomationRejection.STALE_TASK)
+                    if (task.reviewKey != key) return AutomationUiReceipt.Rejected(UiAutomationRejection.STALE_TASK)
                     val review = task.reviewableApproval
                         ?: return AutomationUiReceipt.Rejected(UiAutomationRejection.INVALID_INPUT)
-                    if (review.executionId != command.expectedExecutionId ||
-                        review.blockedSequence != command.expectedBlockedSequence) {
-                        return AutomationUiReceipt.Rejected(UiAutomationRejection.STALE_TASK)
-                    }
                     val trigger = com.labteto.dshmobile.local.runtime.LocalAutomationTrigger(
                         task.id, task.scheduleGeneration, review.executionId, review.blockedSequence,
                     )
                     approvalLedger.authorize(review.sessionId, trigger) &&
-                        scheduler.runTaskNow(task.id, command.expectedGeneration, expectedApproval = review)
+                        scheduler.runTaskNow(task.id, key.generation, expectedApproval = review)
                 }
             }
             if (applied) AutomationUiReceipt.Applied()

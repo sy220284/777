@@ -14,7 +14,7 @@
 
 ## 使用方式
 
-客户端注入 [AppServerUiPort](../app/src/main/java/com/labteto/dshmobile/uicontract/AppServerUiPort.kt)，先读 `manifest()`。当前模块为 `SHELL / LIBRARY / WORK / AUTOMATION / TOOLS / SETTINGS`。会话入口是 `session` 与 `work`，队列入口是 `queuedUsers`；监听 `notices` 后按会话身份刷新对应快照。不为只读历史另建发送端口。
+客户端注入 [AppServerUiPort](../app/src/main/java/com/labteto/dshmobile/uicontract/AppServerUiPort.kt)，先读 `manifest()`。当前模块为 `SHELL / WORK / AUTOMATION / TOOLS / SETTINGS`。会话入口是 `session` 与 `work`，队列入口是 `queuedUsers`；监听 `notices` 后按会话身份刷新对应快照。不为只读历史另建发送端口。
 
 [会话命令](../app/src/main/java/com/labteto/dshmobile/local/LocalConversationUiPortComposition.kt)经 `submit(UiAppServerCommand)` 进入原运行链。`SendMessage` 默认普通回复；显式工具任务使用 `explicitTask = true`，团队指令为 `SendWithTeam`。工具任务仅获得申请操作的资格。`AnswerApproval` 的 `pendingId` 填写当前等待的 `requestId`，不应把工具调用 ID 当成一次审批身份。
 

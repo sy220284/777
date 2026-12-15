@@ -25,7 +25,13 @@ import com.labteto.dshmobile.local.session.LocalTranscriptStatePort
 import com.labteto.dshmobile.local.session.appendLocalTranscriptRuntimeIndex
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import com.labteto.dshmobile.local.interaction.redactedTarget
+import com.labteto.dshmobile.uicontract.UiActiveWork
+import com.labteto.dshmobile.uicontract.UiTaskApproval
+import com.labteto.dshmobile.uicontract.UiTaskEffect
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
@@ -50,12 +56,42 @@ internal class LocalWorkRunBinding(
     }
 
     /** Set only when the registry assigns the next turn. The running executor captures its own value. */
-    @Volatile internal var activeAction: LocalForegroundAction = LocalForegroundAction.REPLY
+    private val action = MutableStateFlow(LocalForegroundAction.REPLY)
+    internal var activeAction: LocalForegroundAction
+        get() = action.value
+        set(value) { action.value = value }
 
     /** Explicit user selection belongs to this Work run and never grants tool permission. */
     @Volatile internal var explicitlySelectedSkill: String? = null
 
     val state = MutableStateFlow(initialState)
+
+    // Assignment can change after a turn was sent. Never label old work with the current project.
+    private val runProject = initialState.projectId
+    private val activation = runHandle.activationId
+    val taskUpdates = combine(state, action, ::taskSnapshot).distinctUntilChanged()
+
+    fun currentTask() = taskSnapshot(state.value, activeAction)
+
+    private fun taskSnapshot(frame: LocalWorkRunState, operation: LocalForegroundAction): UiActiveWork? {
+        if (!frame.kernel.running || frame.sessionId != sessionId || runHandle.activationId != activation) return null
+        val pending = frame.work.pendingApproval
+        val approvalId = pending?.requestId?.takeIf(String::isNotBlank)
+        val questionId = frame.work.pendingQuestion?.requestId?.takeIf(String::isNotBlank)
+        if (operation == LocalForegroundAction.REPLY && approvalId == null && questionId == null) return null
+        val title = when {
+            approvalId != null -> "等待操作确认"
+            questionId != null -> "等待你的答复"
+            else -> frame.work.workflowProgress?.takeIf { it.sessionId == sessionId }?.task
+                ?: frame.work.goal?.takeIf { it.status == "active" }?.description
+                ?: frame.transcriptIndex.firstUserTitle.orEmpty()
+        }
+        val summary = pending?.takeIf { approvalId != null }?.let { approval ->
+            UiTaskEffect.fromAccess(approval.access)?.let { effect -> UiTaskApproval(approval.redactedTarget(), effect) }
+        }
+        return UiActiveWork(sessionId, activation, runProject, title.take(120), approvalId, questionId, summary)
+    }
+
     /** Exact live tool bodies, including question waits; settled by the shared execution boundary. */
     val executingToolCallIds = MutableStateFlow<Set<String>>(emptySet())
     val workState: LocalWorkStatePort = localWorkRunStatePort(state)

@@ -16,9 +16,7 @@ class PaperInkEntryIconsTest {
             "Tasks" to SyEntryIcons.Tasks,
             "Settings" to SyEntryIcons.Settings,
             "Search" to SyEntryIcons.Search,
-            "Gallery" to SyEntryIcons.Gallery,
             "GroupChat" to SyEntryIcons.GroupChat,
-            "Diary" to SyEntryIcons.Diary,
             "WorkspaceFiles" to SyEntryIcons.WorkspaceFiles,
             "Tools" to SyEntryIcons.Tools,
             "Usage" to SyEntryIcons.Usage,
@@ -39,7 +37,7 @@ class PaperInkEntryIconsTest {
             "Skills" to SyEntryIcons.Skills,
             "Plugins" to SyEntryIcons.Plugins,
         )
-        assertEquals(27, icons.size)
+        assertEquals(25, icons.size)
         icons.forEach { (name, icon) ->
             assertEquals("SyEntry.$name", icon.name)
             assertEquals(24f, icon.viewportWidth, 0.01f)

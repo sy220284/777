@@ -25,7 +25,17 @@ class CallgraphTest(unittest.TestCase):
     def test_aliased_policy_calls_still_reach_the_feature(self):
         local = "app/src/main/java/com/labteto/dshmobile/local/"
         caller = self.files[local + "presentation/LocalChatUiPolicies.kt"]
-        self.assertIn(local + "chat/PersonaGalleryMergePolicy.kt", caller["call_edges"])
+        src = (ROOT / caller["path"]).read_text(encoding="utf-8")
+        for alias in ("featureChatMessageHasAttachmentContext", "featureEditableChatUserText"):
+            self.assertIn(" as " + alias, src)
+            self.assertRegex(src, r"\b" + alias + r"\s*\(")
+        self.assertIn(local + "chat/LocalChatBranching.kt", caller["call_edges"])
+
+    def test_trailing_lambda_retains_the_network_policy_call(self):
+        di = "app/src/main/java/com/labteto/dshmobile/di/"
+        module = di + "AppModule.kt"
+        self.assertRegex((ROOT / module).read_text(encoding="utf-8"), r"\.enforceManagedNetworkDestinations\s*\{")
+        self.assertIn(di + "ManagedNetworkPolicyInterceptors.kt", self.files[module]["call_edges"])
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,6 +160,7 @@ internal fun LocalMessageRow(
     onCreateDocument: ((LocalHarnessMessage) -> Unit)? = null,
     onFeedback: ((String) -> Unit)? = null,
     onMessageLongClick: (() -> Unit)? = null,
+    showCreationShortcut: Boolean = true,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val pulse = rememberHapticPulse()
@@ -268,54 +272,67 @@ internal fun LocalMessageRow(
 
         else -> {
             var actionsOpen by remember(message.id) { mutableStateOf(false) }
-            val copyableContent = message.content
+            val visible = remember(message) { visibleReplyForActions(message) }
+            val copyableContent = visible.content
             // Primary actions live on the toolbar; the overflow contains only secondary actions.
             // Long-press and the overflow button open this SAME set of actions.
             val secondaryActions = buildList {
-                if (!streaming) onCreateDocument?.let { create ->
+                if (!streaming && visible.blocks.isNotEmpty()) onCreateDocument?.let { create ->
                     add(SyMenuItem(
                         text = "为此回复生成交互文档",
                         icon = FeatherIcons.FileText,
-                        onClick = { create(message) },
+                        onClick = { create(visible) },
                     ))
                 }
-                if (!streaming && editableGeneratedImage(message.visibleBlocks()) != null) {
+                if (!streaming && editableGeneratedImage(visible.blocks) != null) {
                     onEditGeneratedImage?.let { edit ->
                         add(SyMenuItem(
                             text = stringResource(R.string.media_chat_edit_generated_image),
                             icon = FeatherIcons.Edit3,
-                            onClick = { edit(message) },
+                            onClick = { edit(visible) },
                         ))
                     }
                 }
                 if (!streaming && copyableContent.isNotBlank()) onCreateMedia?.let { create ->
-                    // Image creation is the one-tap toolbar action; video and speech stay discoverable here.
-                    addAll(fluidMessageMediaItems(message.copy(content = copyableContent), create).drop(1))
+                    // Keep image creation available on old replies, without a primary button on each.
+                    val actions = fluidMessageMediaItems(visible, create)
+                    addAll(if (showCreationShortcut) actions.drop(1) else actions)
                 }
             }
-            val readingModifier = Modifier.fillMaxWidth()
+            val longPress = onMessageLongClick ?: if (secondaryActions.isNotEmpty()) {
+                {
+                    pulse()
+                    menuAnchor = pressAnchor.point
+                    actionsOpen = true
+                }
+            } else null
+            val currentLongPress by rememberUpdatedState(longPress)
+            val actionLabel = stringResource(R.string.fluid_message_actions)
+            // No click action or merged semantics on the whole reply: headings, links and native
+            // selection remain independently reachable. Unclaimed long presses open the same menu.
+            val readingModifier = Modifier.fillMaxWidth().testTag("messageActionSurface:${message.id}")
+                .then(if (longPress == null) Modifier else pressAnchor.observe(Modifier)
+                    .semantics {
+                        onLongClick(label = actionLabel) {
+                            currentLongPress?.invoke()
+                            true
+                        }
+                    }
+                    .pointerInput(message.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val press = awaitLongPressOrCancellation(down.id)
+                            if (press != null && !press.isConsumed) currentLongPress?.invoke()
+                        }
+                    })
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Column(
-                    pressAnchor.observe(readingModifier).testTag("messageActionSurface:${message.id}").combinedClickable(
-                    onClick = { actionsOpen = false },
-                        onLongClick = onMessageLongClick ?: if (secondaryActions.isNotEmpty()) {
-                            {
-                                pulse()
-                                menuAnchor = pressAnchor.point
-                                actionsOpen = true
-                            }
-                        } else null,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                    readingModifier, verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
                 ) {
-                LocalAssistantMessageContent(
-                    message = message,
-                    streaming = streaming,
-                    workspacePath = workspacePath,
-                )
+                    LocalAssistantMessageContent(visible.blocks, streaming, workspacePath)
                 }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth().testTag("messageActionToolbar:${message.id}"),
@@ -345,11 +362,11 @@ internal fun LocalMessageRow(
                         },
                     )
                     // 创作是独立的明确入口；正文长按继续保留原生选词能力。
-                    onCreateMedia?.takeIf { !streaming && copyableContent.isNotBlank() }?.let { create ->
+                    onCreateMedia?.takeIf { showCreationShortcut && !streaming && copyableContent.isNotBlank() }?.let { create ->
                         SyButton(
                             text = stringResource(R.string.fluid_message_create),
                             icon = FeatherIcons.Sparkles,
-                            onClick = { create(message.copy(content = copyableContent), LocalMediaKind.IMAGE) },
+                            onClick = { create(visible, LocalMediaKind.IMAGE) },
                             modifier = Modifier.testTag("messageCreate:${message.id}"),
                             variant = SyButtonVariant.Ghost,
                             size = SyButtonSize.Small,
@@ -440,6 +457,13 @@ private fun LocalUserMessageContent(
  * when the opening tag spans multiple persisted Text blocks. Media order is unchanged.
  */
 internal fun localVisibleAssistantBlocks(message: LocalHarnessMessage): List<LocalMessageBlock> = buildList {
+    val source = message.visibleBlocks()
+    // A saved image between two fragments must not prematurely end a legacy hidden prefix.
+    // Resolve its length across text blocks, then consume it in place without reordering media.
+    var hidden = if (source.size > 1 && source.any { it !is LocalMessageBlock.Text }) {
+        val combined = source.filterIsInstance<LocalMessageBlock.Text>().joinToString("") { it.text }
+        combined.length - visibleAssistantText(combined).length
+    } else 0
     val text = StringBuilder()
     fun flushText() {
         if (text.isEmpty()) return
@@ -447,9 +471,13 @@ internal fun localVisibleAssistantBlocks(message: LocalHarnessMessage): List<Loc
         if (visible.isNotBlank()) add(LocalMessageBlock.Text(visible))
         text.clear()
     }
-    message.visibleBlocks().forEach { block ->
+    source.forEach { block ->
         when (block) {
-            is LocalMessageBlock.Text -> text.append(block.text)
+            is LocalMessageBlock.Text -> {
+                val skip = minOf(hidden, block.text.length)
+                hidden -= skip
+                text.append(block.text, skip, block.text.length)
+            }
             else -> {
                 flushText()
                 add(block)
@@ -459,13 +487,20 @@ internal fun localVisibleAssistantBlocks(message: LocalHarnessMessage): List<Loc
     flushText()
 }
 
+/** Copy, image prompts and toolbar actions use exactly the displayed answer, never the raw fallback. */
+internal fun visibleReplyForActions(message: LocalHarnessMessage): LocalHarnessMessage {
+    val blocks = localVisibleAssistantBlocks(message)
+    val text = blocks.filterIsInstance<LocalMessageBlock.Text>().joinToString("\n\n") { it.text }
+    return message.copy(content = text, blocks = blocks)
+}
+
 @Composable
 private fun LocalAssistantMessageContent(
-    message: LocalHarnessMessage,
+    blocks: List<LocalMessageBlock>,
     streaming: Boolean,
     workspacePath: String,
 ) {
-    localVisibleAssistantBlocks(message).forEach { block ->
+    blocks.forEach { block ->
         when (block) {
             is LocalMessageBlock.Text -> {
                 val body = block.text
@@ -473,7 +508,7 @@ private fun LocalAssistantMessageContent(
                     SelectionContainer {
                         MarkdownText(
                             body,
-                        bodyStyle = SyType.workBody,
+                            bodyStyle = SyType.workBody,
                             streaming = streaming,
                         )
                     }

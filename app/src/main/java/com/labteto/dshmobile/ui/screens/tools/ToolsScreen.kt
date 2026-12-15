@@ -87,6 +87,7 @@ import com.labteto.dshmobile.ui.components.StateDot
 import com.labteto.dshmobile.ui.components.StateDotState
 import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import com.labteto.dshmobile.ui.screens.settings.SettingsDestination
+import com.labteto.dshmobile.ui.screens.settings.approvalTitleRes
 import com.labteto.dshmobile.ui.screens.settings.SettingsViewModel
 import com.labteto.dshmobile.ui.screens.settings.LocalAgentSettingsCard
 import com.labteto.dshmobile.ui.theme.SyShapes
@@ -100,7 +101,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
@@ -149,6 +152,13 @@ internal fun localToolConnectionErrorMessageRes(error: Throwable): Int {
         is IllegalArgumentException -> R.string.tools_error_config
         else -> R.string.tools_error_generic
     }
+}
+
+// true also covers a hand-entered token: no revocation request was made in that case.
+internal fun mcpRevocationFeedback(result: Boolean?): String = when (result) {
+    true -> "本机 MCP 凭据已清除。手动填写的令牌需到服务端另行撤销。"
+    false -> "本机 MCP 凭据已清除，服务端未确认撤销。请到服务账户页核实。"
+    null -> "MCP 凭据清理结果未确认。请检查本机凭据和服务端授权状态。"
 }
 
 internal class ToolsOperationGate {
@@ -306,25 +316,45 @@ class ToolsViewModel @Inject constructor(
             merge(localTools.skillChanges(), localTools.serverChanges()).collectLatest {
                 // A skill directory can be created before SKILL.md is written.
                 delay(220)
-                operationGate.run {
-                    val servers = localTools.servers()
-                    val skills = localTools.installedSkills()
-                    val presets = localTools.presetSkills()
-                    val plugins = localTools.installedPluginIds()
-                    val githubConfigured = localTools.githubConfigured()
-                    val activeIds = skills.map { it.name }.toSet()
-                    _state.value = _state.value.copy(
-                        servers = servers,
-                        skills = skills,
-                        presets = presets,
-                        localPlugins = plugins,
-                        githubConfigured = githubConfigured,
-                        pendingSkillUpdates = _state.value.pendingSkillUpdates.filterKeys { it in activeIds },
-                        upToDateSkills = _state.value.upToDateSkills.filterTo(mutableSetOf()) { it in activeIds },
-                    )
-                }
+                operationGate.run { refreshObservedInventory() }
             }
         }
+    }
+
+    // Fail one refresh, not the collector. Only publish a complete, still-current snapshot.
+    private suspend fun refreshObservedInventory() {
+        val inventory = try {
+            ToolsUiState(
+                servers = localTools.servers(),
+                skills = localTools.installedSkills(),
+                presets = localTools.presetSkills(),
+                localPlugins = localTools.installedPluginIds(),
+                githubConfigured = localTools.githubConfigured(),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            val current = _state.value
+            if (!current.loadFailed) {
+                _state.value = current.copy(loadFailed = true, notice = current.notice ?: ToolsNotice.LOAD_FAILED)
+            }
+            return
+        }
+        currentCoroutineContext().ensureActive()
+        val current = _state.value
+        val activeIds = inventory.skills.map { it.name }.toSet()
+        _state.value = current.copy(
+            loadFailed = false,
+            notice = current.notice?.takeUnless { it == ToolsNotice.LOAD_FAILED },
+            servers = inventory.servers,
+            skills = inventory.skills,
+            presets = inventory.presets,
+            localPlugins = inventory.localPlugins,
+            githubConfigured = inventory.githubConfigured,
+            pendingSkillUpdates = current.pendingSkillUpdates.filterKeys { it in activeIds },
+            upToDateSkills = current.upToDateSkills.filterTo(mutableSetOf()) { it in activeIds },
+        )
     }
 
     fun acknowledgeNotice(notice: ToolsNotice) {
@@ -770,13 +800,11 @@ class ToolsViewModel @Inject constructor(
         launchOperation {
             _state.value = _state.value.copy(loading = true, feedback = null, feedbackRes = null)
             try {
-                val remote = localTools.revokeMcpLogin(serverId, endpoint)
+                val result = localTools.revokeMcpLogin(serverId, endpoint)
                 synchronizeExtensionInventory()
-                _state.value = _state.value.copy(feedback = if (remote)
-                    "MCP 授权已撤销，本机凭据已清除。" else
-                    "已断开并清除本机凭据；服务未确认远程撤销，可前往服务账户页检查授权。")
+                _state.value = _state.value.copy(feedback = mcpRevocationFeedback(result))
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { _state.value = _state.value.copy(feedback = "MCP 授权清理未完成，请重试。") }
+            catch (_: Exception) { _state.value = _state.value.copy(feedback = mcpRevocationFeedback(null)) }
             finally { _state.value = _state.value.copy(loading = false) }
         }
     }
@@ -895,12 +923,35 @@ class ToolsViewModel @Inject constructor(
 
 internal enum class CapabilityDestination { OVERVIEW, SKILLS, PLUGINS, GITHUB, MCP, SETTINGS }
 
+/** Do not collapse MANUAL and DEFAULT into an ambiguous off position. */
+@Composable
+internal fun CapabilityApprovalLink(
+    mode: LocalApprovalMode,
+    onOpenSettings: (SettingsDestination) -> Unit,
+) {
+    ToolCapabilityRow(
+        icon = SyEntryIcons.Permissions,
+        title = stringResource(R.string.settings_approval_mode_title),
+        status = stringResource(mode.approvalTitleRes),
+        state = if (mode == LocalApprovalMode.AUTO) StateDotState.Warning else StateDotState.Idle,
+        onClick = { onOpenSettings(SettingsDestination.PERMISSIONS) },
+    )
+    if (mode == LocalApprovalMode.AUTO) {
+        Text(
+            "自动审批已开启：文件修改、命令执行和设备操作等高风险请求可能无需逐次确认。",
+            style = SyType.small13.withReadingWeight(),
+            color = com.shenyan.designsystem.foundation.LocalSyColors.current.warningInk,
+            modifier = Modifier.padding(horizontal = SyMetric.gapMd).testTag("auto-approval-warning"),
+        )
+    }
+}
+
 @Composable
 internal fun ToolsScreen(
     onClose: () -> Unit,
     destination: CapabilityDestination = CapabilityDestination.OVERVIEW,
     onUseCapability: ((String) -> Unit)? = null,
-    onOpenSettings: (SettingsDestination) -> Unit = {},
+    onOpenSettings: (SettingsDestination) -> Unit,
     handleRootSystemBack: Boolean = true,
     viewModel: ToolsViewModel = hiltViewModel(),
 ) {
@@ -946,13 +997,7 @@ internal fun ToolsScreen(
     val deepSeekSearchPreferred by viewModel.deepSeekSearchPreferred.collectAsStateWithLifecycle()
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val approvalMode by settingsViewModel.approvalMode.collectAsStateWithLifecycle()
-    val autoApprovalEnabled = approvalMode == LocalApprovalMode.AUTO
     val pulse = rememberHapticPulse()
-    val reviewApproval = com.labteto.dshmobile.ui.rememberApprovalPolicyPrompt(settingsViewModel.approvalPolicy)
-    val toggleAutoApproval: (Boolean) -> Unit = { enabled ->
-        pulse()
-        reviewApproval(if (enabled) LocalApprovalMode.AUTO else LocalApprovalMode.DEFAULT, null)
-    }
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val toast = rememberSyToast()
     var serverId by remember { mutableStateOf("") }
@@ -1176,34 +1221,7 @@ internal fun ToolsScreen(
                                             color = colors.textSecondary,
                                             modifier = Modifier.padding(horizontal = SyMetric.gapSm),
                                         )
-                                        ToolCapabilityRow(
-                                            icon = SyEntryIcons.Permissions,
-                                            title = stringResource(R.string.cap_center_auto_approval),
-                                            status = stringResource(
-                                                when (approvalMode) {
-                                                    LocalApprovalMode.AUTO -> R.string.common_enabled
-                                                    LocalApprovalMode.MANUAL -> R.string.settings_approval_mode_manual
-                                                    LocalApprovalMode.DEFAULT -> R.string.common_disabled
-                                                },
-                                            ),
-                                            state = if (autoApprovalEnabled) StateDotState.Done else StateDotState.Idle,
-                                            onClick = { toggleAutoApproval(!autoApprovalEnabled) },
-                                            trailing = {
-                                                SySwitchControl(
-                                                    checked = autoApprovalEnabled,
-                                                    onCheckedChange = toggleAutoApproval,
-                                                )
-                                            },
-                                        )
-                                        if (autoApprovalEnabled) {
-                                            Text(
-                                                "自动审批已开启：文件修改、命令执行和设备操作等高风险请求可能无需逐次确认。",
-                                                style = SyType.caption11.withReadingWeight(),
-                                                color = colors.warningInk,
-                                                modifier = Modifier.padding(horizontal = SyMetric.gapMd)
-                                                    .testTag("auto-approval-warning"),
-                                            )
-                                        }
+                                        CapabilityApprovalLink(approvalMode, onOpenSettings)
                                         ToolCapabilityRow(
                                             icon = SyEntryIcons.Advanced,
                                             title = stringResource(R.string.advanced_agent_settings),
@@ -1418,9 +1436,23 @@ internal fun ToolsScreen(
     }
 
     if (showExternalConfig) {
+        val credentialButton: @Composable (McpCredentialAction, Modifier) -> Unit = { action, modifier ->
+            McpCredentialButton(
+                action = action,
+                serverId = serverId,
+                endpoint = endpoint,
+                state = state,
+                permissionPending = pendingLocalNetworkAction != null,
+                withNetworkPermission = connectWithLocalNetworkPermission,
+                onRevoke = viewModel::revokeMcpLogin,
+                onClear = viewModel::clearMcpCredential,
+                modifier = modifier,
+            )
+        }
         SyResponsiveSheet(
             title = stringResource(R.string.tools_external_services),
             subtitle = stringResource(R.string.tools_external_services_hint),
+            scrollable = true,
             onDismiss = {
                 pendingLocalNetworkAction = null
                 viewModel.cancelMcpLogin()
@@ -1570,13 +1602,7 @@ internal fun ToolsScreen(
                 },
                     enabled = !state.loading && serverId.isNotBlank() && endpoint.isNotBlank(),
                     variant = SyButtonVariant.Ghost, modifier = Modifier.weight(1f))
-                SyButton(text = "撤销授权", onClick = {
-                    val id = serverId.trim()
-                    val url = endpoint.trim()
-                    connectWithLocalNetworkPermission(url) { viewModel.revokeMcpLogin(id, url) }
-                },
-                    enabled = !state.loading && serverId.isNotBlank() && endpoint.isNotBlank(),
-                    variant = SyButtonVariant.Ghost, modifier = Modifier.weight(1f))
+                credentialButton(McpCredentialAction.REVOKE, Modifier.weight(1f))
             }
             }
             if (showMcpAdvanced) {
@@ -1607,13 +1633,9 @@ internal fun ToolsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 icon = SyEntryIcons.Connections,
             )
-            if (showMcpAdvanced) SyButton(
-                text = "清除该 MCP 服务的认证信息",
-                onClick = { viewModel.clearMcpCredential(serverId.trim()) },
-                enabled = !state.loading && serverId.isNotBlank(),
-                variant = SyButtonVariant.Ghost,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (showMcpAdvanced) {
+                credentialButton(McpCredentialAction.CLEAR, Modifier.fillMaxWidth())
+            }
             SyButton(
                 text = if (showMcpStdio) "收起本机命令连接" else "通过本机命令连接（高级）",
                 onClick = { showMcpStdio = !showMcpStdio },

@@ -45,17 +45,31 @@ data class SyColors(
     val danger: Color = Color(0xFFD9705F),
     val selected: Color,
     val overlay: Color,
+    // Local reading column after the wallpaper's global veil and its own backing.
+    val readingBackdrop: Color? = null,
 ) {
     // Decoration and small status text have different contrast requirements.
     // Keep decorative accent fills independent from readable text colours.
     val actionFill: Color get() = primary
     val actionInk: Color get() = onPrimary
-    val linkInk: Color get() = syReadableInk(
-        lerp(primary, text, .18f), materialL5)
-    val personaInk: Color get() = syReadableInk(lilac, materialL5)
-    val successInk: Color get() = if (text.luminance() < .5f) Color(0xFF2E6755) else mint
-    val warningInk: Color get() = if (text.luminance() < .5f) Color(0xFF80511F) else warning
-    val dangerInk: Color get() = if (text.luminance() < .5f) Color(0xFF963B30) else Color(0xFFE89B8F)
+    // The same marks appear on a plain page, a card and a selected row. Resolve
+    // them once per immutable palette against the least forgiving of those surfaces.
+    private val readingSurface = listOfNotNull(canvas, materialL5, selected, readingBackdrop)
+        .minBy { syInkContrastRatio(text, it) }
+    val controlInk: Color = syReadableInk(primary, readingSurface, minimumRatio = 3f)
+    val linkInk: Color = syReadableInk(lerp(primary, text, .18f), readingSurface)
+    val personaInk: Color = syReadableInk(lilac, readingSurface)
+    val successInk: Color = syReadableInk(
+        if (text.luminance() < .5f) Color(0xFF2E6755) else mint, readingSurface)
+    val warningInk: Color = syReadableInk(
+        if (text.luminance() < .5f) Color(0xFF80511F) else warning, readingSurface)
+    val dangerInk: Color = syReadableInk(
+        if (text.luminance() < .5f) Color(0xFF963B30) else Color(0xFFE89B8F), readingSurface)
+
+    // Reading colours share polarity. Testing the two ends avoids walking every
+    // text role on every iteration of the wallpaper contrast search.
+    internal val weakestReadingInk = listOf(text, textSecondary, textTertiary, linkInk,
+        personaInk, successInk, warningInk, dangerInk).minBy { syInkContrastRatio(it, materialL5) }
 }
 
 /** Text foreground contrast over the opaque local reading surface. */

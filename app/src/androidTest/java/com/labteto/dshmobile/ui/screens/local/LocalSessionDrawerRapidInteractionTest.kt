@@ -42,17 +42,17 @@ class LocalSessionDrawerRapidInteractionTest {
         compose.runOnIdle { assertEquals(listOf("open:first", "open:files", "discard:files"), actions) }
     }
 
-    @Test fun repeatedGalleryWorkspaceAndTaskTapsRemainLiveTogether() {
+    @Test fun repeatedHomeWorkspaceAndTaskTapsRemainLiveTogether() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        var gallery = 0
+        var home = 0
         var workspace = 0
         var tasks = 0
         compose.setContent {
             DshTheme {
                 Column {
                     DrawerQuickActions(
-                        onOpenPersonaGallery = { gallery++ },
-                        onOpenDiary = {},
+                        onHome = { home++ },
+                        onSettings = {},
                         onTasks = { tasks++ },
                         onWorkspaceFiles = { workspace++ },
                         onTools = {},
@@ -61,12 +61,12 @@ class LocalSessionDrawerRapidInteractionTest {
             }
         }
         repeat(40) {
-            compose.onNodeWithText(context.getString(R.string.persona_gallery_title)).performClick()
+            compose.onNodeWithText(context.getString(R.string.drawer_workbench_home)).performClick()
             compose.onNodeWithText(context.getString(R.string.chatlist_workspace_files)).performClick()
             compose.onNodeWithText(context.getString(R.string.tasks_title)).performClick()
         }
         compose.runOnIdle {
-            assertEquals(40, gallery)
+            assertEquals(40, home)
             assertEquals(40, workspace)
             assertEquals(40, tasks)
         }

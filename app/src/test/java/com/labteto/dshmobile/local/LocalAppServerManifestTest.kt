@@ -420,7 +420,7 @@ class LocalAppServerManifestTest {
             pricingOwner = Provider { error("Pricing owner must stay lazy") },
             workReadOwner = Provider { error("work read unexpectedly initialized") },
         )
-        assertEquals(6, server.manifest().endpoints.size)
+        assertEquals(5, server.manifest().endpoints.size)
         // A request for one feature does not cause eager initialization of the other six.
     }
 

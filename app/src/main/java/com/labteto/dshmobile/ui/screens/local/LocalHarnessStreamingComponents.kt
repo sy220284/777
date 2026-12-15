@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import com.labteto.dshmobile.ui.components.FeatherIcons
+import com.shenyan.designsystem.foundation.LocalSyColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -74,7 +77,12 @@ internal fun LocalStreamingWorkPreview(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
         ) {
-            SyActivityIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            if (waitingForUser) {
+                Icon(FeatherIcons.Clock, contentDescription = null, modifier = Modifier.size(16.dp),
+                    tint = LocalSyColors.current.warningInk)
+            } else {
+                SyActivityIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
             Text(
                 stringResource(
                     if (waitingForUser) R.string.local_work_waiting_for_user
@@ -88,7 +96,7 @@ internal fun LocalStreamingWorkPreview(
                     stream.attempt,
                 ),
                 style = SyType.small13.withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary,
+                color = if (waitingForUser) LocalSyColors.current.warningInk else LocalSyColors.current.textSecondary,
             )
         }
         if (visiblePreview) {

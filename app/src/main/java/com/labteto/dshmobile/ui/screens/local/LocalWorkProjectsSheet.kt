@@ -2,7 +2,8 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -20,6 +21,7 @@ import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.theme.SyType
+import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.shenyan.designsystem.components.SyTextField
 import com.shenyan.designsystem.foundation.SyMetric
 import kotlinx.coroutines.flow.StateFlow
@@ -88,7 +90,8 @@ internal fun LocalWorkProjectsSheet(
         },
         scrollable = true,
     ) {
-        error?.let { Text(it, color = colors.dangerInk, style = SyType.caption11) }
+        val projectNote = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = SyMetric.gapXs)
+        error?.let { Text(it, modifier = projectNote, color = colors.dangerInk, style = SyType.caption11) }
         if (creating || editing != null) {
             SyTextField(
                 value = name,
@@ -105,7 +108,7 @@ internal fun LocalWorkProjectsSheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("重新关联只修改项目指向；下面的“移动实际文件夹”会迁移文件及 Git 历史。",
+                Text("重新关联只修改项目指向；下面的“移动实际文件夹”会迁移文件及 Git 历史。", modifier = projectNote,
                     style = SyType.caption11, color = colors.textSecondary)
                 SyButton(
                     text = "使用当前目录",
@@ -130,12 +133,12 @@ internal fun LocalWorkProjectsSheet(
                         modifier = Modifier.fillMaxWidth().testTag("work_project_move"),
                     )
                     Text(
-                        "目标目录需尚不存在，上级文件夹已创建；文件、子目录和 Git 历史将一起移动。",
+                        "目标目录需尚不存在，上级文件夹已创建；文件、子目录和 Git 历史将一起移动。", modifier = projectNote,
                         style = SyType.caption11, color = colors.textSecondary,
                     )
                 }
             } else {
-                Text("将自动创建独立的本地项目文件夹，直接保存即可。",
+                Text("将自动创建独立的本地项目文件夹，直接保存即可。", modifier = projectNote,
                     style = SyType.caption11, color = colors.textSecondary)
             }
             SyButton(
@@ -174,7 +177,7 @@ internal fun LocalWorkProjectsSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (snapshot.projects.isEmpty()) {
-                Text("尚无项目。新建一个项目后即可关联工作会话与文件夹。",
+                Text("尚无项目。新建一个项目后即可关联工作会话与文件夹。", modifier = projectNote,
                     style = SyType.small13, color = colors.textSecondary)
             }
             snapshot.projects.forEachIndexed { index, project ->
@@ -194,47 +197,33 @@ internal fun LocalWorkProjectsSheet(
                         variant = SyButtonVariant.Outline,
                         modifier = Modifier.fillMaxWidth().testTag("work_project_open"),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                        SyButton(
-                            text = if (associated) "移出会话" else "关联会话",
-                            onClick = {
-                                try {
-                                    actions.assignCurrentSession(sessionId, if (associated) null else project.id)
-                                    error = null
-                                } catch (failure: Exception) {
-                                    error = failure.message ?: "会话关联失败"
-                                }
-                            },
-                            enabled = sessionId.isNotBlank(),
-                            variant = SyButtonVariant.Outline,
-                            size = SyButtonSize.Small,
-                        )
-                        SyButton(
-                            text = "编辑",
-                            onClick = {
-                                editorId = project.id
-                                name = project.name
-                                folder = project.root
-                                moveDestination = ""
-                                error = null
-                            },
-                            variant = SyButtonVariant.Ghost,
-                            size = SyButtonSize.Small,
-                        )
-                        if (index > 0) SyButton(
-                            text = "上移", onClick = { try {
-                                actions.move(project.id, index - 1)
-                                error = null
-                            } catch (failure: Exception) { error = failure.message ?: "排序失败" } },
-                            variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
-                        )
-                        SyButton(
-                            text = "移除",
-                            onClick = { confirmDeleteId = project.id },
-                            variant = SyButtonVariant.Ghost,
-                            size = SyButtonSize.Small,
-                        )
-                    }
+                    WorkspaceProjectActions(
+                        associated = associated,
+                        canAssign = sessionId.isNotBlank(),
+                        onAssign = {
+                            try {
+                                val target = if (associated) null else project.id
+                                error = if (actions.assignCurrentSession(sessionId, target)) null else "会话关联未更新"
+                            } catch (failure: Exception) {
+                                error = failure.message ?: "会话关联失败"
+                            }
+                        },
+                        onEdit = {
+                            editorId = project.id
+                            name = project.name
+                            folder = project.root
+                            moveDestination = ""
+                            error = null
+                        },
+                        onMoveUp = if (index == 0) null else ({
+                            try {
+                                error = if (actions.move(project.id, index - 1)) null else "项目排序未更新"
+                            } catch (failure: Exception) {
+                                error = failure.message ?: "排序失败"
+                            }
+                        }),
+                        onRemove = { confirmDeleteId = project.id },
+                    )
                 }
             }
         }
@@ -262,7 +251,7 @@ internal fun LocalWorkProjectsSheet(
     }
     if (confirmDeleteId != null) {
         ConfirmDialog(
-            title = "移除项目",
+            title = "移除项目登记",
             body = "仅删除项目登记和会话关联，工作文件、Git 仓库与会话历史都会保留。",
             confirmLabel = "确认移除",
             onDismiss = { confirmDeleteId = null },
@@ -270,9 +259,10 @@ internal fun LocalWorkProjectsSheet(
                 val id = confirmDeleteId
                 if (id != null) {
                     try {
-                        actions.delete(id)
-                        if (editorId == id) editorId = null
-                        error = null
+                        if (actions.delete(id)) {
+                            if (editorId == id) editorId = null
+                            error = null
+                        } else error = "项目登记未移除"
                     } catch (failure: Exception) {
                         error = failure.message ?: "项目移除失败"
                     }
@@ -280,5 +270,34 @@ internal fun LocalWorkProjectsSheet(
                 confirmDeleteId = null
             },
         )
+    }
+}
+
+/** The four operations wrap as whole targets, including at large font sizes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WorkspaceProjectActions(
+    associated: Boolean,
+    canAssign: Boolean,
+    onAssign: () -> Unit,
+    onEdit: () -> Unit,
+    onMoveUp: (() -> Unit)?,
+    onRemove: () -> Unit,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+        verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+    ) {
+        SyButton(
+            text = if (associated) "取消关联" else "关联会话",
+            onClick = onAssign, enabled = canAssign,
+            variant = SyButtonVariant.Outline, size = SyButtonSize.Small,
+        )
+        SyButton(text = "编辑", onClick = onEdit, variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
+        if (onMoveUp != null) SyButton(
+            text = "上移", onClick = onMoveUp, variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
+        )
+        SyButton(text = "移除登记", onClick = onRemove, variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
     }
 }

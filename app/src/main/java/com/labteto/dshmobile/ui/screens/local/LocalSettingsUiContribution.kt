@@ -59,6 +59,6 @@ internal fun localSettingsFeatureUiContribution(
         onCheckUpdate = onCheckUpdate,
         updateStatus = updateStatus,
         // Settings subpages and the root use the same system Back navigation.
-        handleRootSystemBack = true,
+        handleRootSystemBack = false,
     )
 }

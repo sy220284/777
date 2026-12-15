@@ -508,6 +508,8 @@ fun SettingsScreen(
                 val usageSection = shownPage == SettingsDestination.USAGE ||
                     shownPage == SettingsDestination.USAGE_LOG ||
                     shownPage == SettingsDestination.USAGE_DETAIL
+                // AnimatedContent stacks siblings. Give the tabs and scrolling viewport one vertical layout.
+                Column(Modifier.fillMaxSize()) {
                 if (usageSection) {
                     SySegmented(
                         segments = listOf(
@@ -531,7 +533,8 @@ fun SettingsScreen(
                                 pageStack = parent + destination
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSection),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSection)
+                            .testTag("settings-usage-tabs"),
                         stretch = true,
                     )
                 }
@@ -540,7 +543,8 @@ fun SettingsScreen(
                 CompositionLocalProvider(LocalSettingsSearchFocus provides searchFocus) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth().weight(1f)
+                        .then(if (usageSection) Modifier.testTag("settings-usage-viewport") else Modifier)
                         .then(if (shownPage == SettingsDestination.SEARCH) Modifier
                             else Modifier.verticalScroll(rememberScrollState()))
                         .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapMd),
@@ -554,88 +558,35 @@ fun SettingsScreen(
                             pageStack = settingsNavigationPush(pageStack, entry.destination)
                         })
                     SettingsDestination.ROOT -> {
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_appearance_experience)) {
-                            AppSettingsRow(icon = SyEntryIcons.Appearance,
-                                title = stringResource(settingsPageEntry(SettingsDestination.APPEARANCE)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.APPEARANCE) }, compact = true)
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Notifications,
-                                title = stringResource(settingsPageEntry(SettingsDestination.NOTIFICATIONS)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.NOTIFICATIONS) },
-                                compact = true,
-                            )
-                        }
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_models_account)) {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Models,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MODELS)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.MODELS) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Account,
-                                title = stringResource(settingsPageEntry(SettingsDestination.ACCOUNT)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.ACCOUNT) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Performance,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MODEL_PERFORMANCE)!!.titleRes),
-                                reservedEntryHeight = 72.dp,
-                                onClick = { openPage(SettingsDestination.MODEL_PERFORMANCE) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Usage,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MODEL_USAGE)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.MODEL_USAGE) },
-                                compact = true,
-                            )
-                        }
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_memory_data)) {
-                            AppSettingsRow(icon = SyEntryIcons.Memory,
-                                title = stringResource(settingsPageEntry(SettingsDestination.MEMORY)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.MEMORY) }, compact = true)
-                            AppSettingsDivider()
-                            AppSettingsRow(icon = SyEntryIcons.SessionStorage,
-                                title = stringResource(R.string.fluid_settings_session_storage),
-                                onClick = { openPage(SettingsDestination.SESSION_STORAGE) }, compact = true)
-                        }
-                        AppSettingsMenuGroup(stringResource(R.string.settings_group_system_maintenance)) {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Permissions,
-                                title = stringResource(settingsPageEntry(SettingsDestination.PERMISSIONS)!!.titleRes),
-                                value = when {
-                                    deviceCapabilities.loading -> stringResource(R.string.common_loading)
-                                    deviceCapabilities.error != null -> stringResource(R.string.settings_permissions_check_failed)
-                                    else -> stringResource(
-                                        R.string.permission_setup_enabled_count,
-                                        listOf(
-                                            deviceCapabilities.accessibility,
-                                            deviceCapabilities.notifications,
-                                            deviceCapabilities.postingNotifications == true,
-                                        ).count { it },
+                        SettingsHomeSection.entries.forEach { section ->
+                            AppSettingsMenuGroup(stringResource(section.titleRes)) {
+                                section.destinations.forEachIndexed { index, destination ->
+                                    if (index > 0) AppSettingsDivider()
+                                    val status = when (destination) {
+                                        SettingsDestination.MODELS -> localHarness.apiProfileCount?.let {
+                                            stringResource(R.string.fluid_item_count, it)
+                                        }
+                                        SettingsDestination.PERMISSIONS -> when (val ready = deviceCapabilities.readyPermissionCount) {
+                                            null -> stringResource(if (deviceCapabilities.error != null)
+                                                R.string.settings_permissions_check_failed else R.string.common_loading)
+                                            PermissionSetupFeature.entries.size -> stringResource(R.string.advanced_device_status_ready)
+                                            else -> stringResource(R.string.permission_setup_enabled_count, ready)
+                                        }
+                                        else -> null
+                                    }
+                                    AppSettingsRow(
+                                        icon = destination.settingsIcon,
+                                        title = stringResource(checkNotNull(settingsPageEntry(destination)).titleRes),
+                                        value = status,
+                                        onClick = { openPage(destination) },
+                                        compact = true,
                                     )
-                                },
-                                onClick = { openPage(SettingsDestination.PERMISSIONS) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            AppSettingsRow(
-                                icon = SyEntryIcons.Advanced,
-                                title = stringResource(settingsPageEntry(SettingsDestination.ADVANCED)!!.titleRes),
-                                onClick = { openPage(SettingsDestination.ADVANCED) },
-                                compact = true,
-                            )
-                            AppSettingsDivider()
-                            UpdateCheckSettingsRow(
-                                updateStatus = updateStatus,
-                                onCheckUpdate = onCheckUpdate,
-                            )
+                                }
+                                if (section == SettingsHomeSection.SYSTEM) {
+                                    AppSettingsDivider()
+                                    UpdateCheckSettingsRow(updateStatus, onCheckUpdate)
+                                }
+                            }
                         }
                         Text(
                             "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
@@ -882,47 +833,7 @@ fun SettingsScreen(
                     }
 
                     SettingsDestination.PERMISSIONS -> {
-                        SettingsCard(stringResource(R.string.settings_approval_mode_title)) {
-                            Text(
-                                stringResource(R.string.settings_approval_mode_subtitle),
-                                style = SyType.small13.withReadingWeight(),
-                                color = colors.textSecondary,
-                            )
-                            Column(Modifier.selectableGroup()) {
-                                LocalApprovalMode.entries.forEach { mode ->
-                                    val title = when (mode) {
-                                        LocalApprovalMode.DEFAULT -> R.string.settings_approval_mode_default
-                                        LocalApprovalMode.MANUAL -> R.string.settings_approval_mode_manual
-                                        LocalApprovalMode.AUTO -> R.string.settings_approval_mode_auto
-                                    }
-                                    val detail = when (mode) {
-                                        LocalApprovalMode.DEFAULT -> R.string.settings_approval_default_hint
-                                        LocalApprovalMode.MANUAL -> R.string.settings_approval_manual_hint
-                                        LocalApprovalMode.AUTO -> R.string.settings_approval_auto_hint
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth()
-                                            .heightIn(min = SyMetric.touch)
-                                            .clip(RoundedCornerShape(SyMetric.radiusControl))
-                                            .selectable(selected = mode == approvalMode, role = Role.RadioButton,
-                                                onClick = { reviewApproval(mode, null) })
-                                            .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                                    ) {
-                                        SyRadioControl(selected = mode == approvalMode, onClick = null)
-                                        Column(Modifier.weight(1f)) {
-                                            Text(stringResource(title), style = SyType.std14Strong.withReadingWeight(),
-                                                color = colors.text)
-                                            if (mode == approvalMode) {
-                                                Text(stringResource(detail), style = SyType.small13.withReadingWeight(),
-                                                    color = colors.textSecondary)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        ApprovalModeEditor(approvalMode) { mode -> reviewApproval(mode, null) }
                         DeviceCapabilitiesCard(
                             deviceCapabilities, viewModel, requestPostingPermission,
                             onOpenPermissionGuide = { showPermissionSetup = true },
@@ -986,12 +897,6 @@ fun SettingsScreen(
 
                     SettingsDestination.ADVANCED -> {
                         AppSettingsSection {
-                            AppSettingsRow(
-                                icon = SyEntryIcons.SessionStorage,
-                                title = stringResource(R.string.settings_local_session_storage),
-                                onClick = { openPage(SettingsDestination.SESSION_STORAGE) },
-                            )
-                            AppSettingsDivider()
                             AppSettingsRow(
                                 icon = SyEntryIcons.Advanced,
                                 title = stringResource(R.string.settings_runtime_diagnostics),
@@ -1135,6 +1040,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(SyMetric.gapPage))
                 }
                 } // settings search focus
+                } // fixed controls and scrolling viewport
                 }
             }
             SyToastHost(toast, modifier = Modifier.fillMaxWidth())
@@ -1165,6 +1071,44 @@ fun SettingsScreen(
         )
     }
 
+}
+
+/** A tap requests review. Only the observed policy drives the selection. */
+@Composable
+internal fun ApprovalModeEditor(
+    approvalMode: LocalApprovalMode,
+    onReview: (LocalApprovalMode) -> Unit,
+) {
+    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    SettingsCard(stringResource(R.string.settings_approval_mode_title)) {
+        Text(
+            stringResource(R.string.settings_approval_mode_subtitle),
+            style = SyType.small13.withReadingWeight(),
+            color = colors.textSecondary,
+        )
+        Column(Modifier.selectableGroup()) {
+            LocalApprovalMode.entries.forEach { mode ->
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = SyMetric.touch)
+                        .clip(RoundedCornerShape(SyMetric.radiusControl))
+                        .selectable(selected = mode == approvalMode, role = Role.RadioButton,
+                            onClick = { onReview(mode) })
+                        .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                ) {
+                    SyRadioControl(selected = mode == approvalMode, onClick = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(mode.approvalTitleRes),
+                            style = SyType.std14Strong.withReadingWeight(), color = colors.text)
+                        Text(stringResource(mode.approvalHintRes),
+                            style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** The + menu's continuous scene is already behind this page.

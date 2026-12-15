@@ -24,6 +24,17 @@ class LocalNavigationAndTimelineStressTest {
         assertEquals(null, pending)
     }
 
+    @Test fun coldNotificationMayAskSessionOwnerToResolveWithoutTreatingTheCurrentPageAsItsSource() {
+        val submitted = mutableListOf<String>()
+        var consumed = 0
+        assertTrue(acceptLocalSessionNavigation(
+            "other", "cold", emptyList(), onShowCurrent = { error("wrong conversation") },
+            onConsumed = { consumed++ }, resolveUnlistedSource = true,
+        ) { submitted += it; true })
+        assertEquals(listOf("cold"), submitted)
+        assertEquals(1, consumed)
+    }
+
     @Test fun currentSessionNotificationRevealsConversationWithoutRebindingItOrTheArchive() {
         val archived = LocalSessionSummary("old", "archive", 1L, usageMode = LocalUsageMode.CHAT)
         var archiveId: String? = archived.id

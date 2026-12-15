@@ -82,21 +82,28 @@ internal fun TaskCard(
     onOpenSession: (String) -> Unit,
     enabled: Boolean = true,
     onApproveBlocked: () -> Unit = {},
+    onRejectBlocked: () -> Unit = {},
+    onStopDelivery: () -> Unit = {},
+    onPauseAfter: () -> Unit = {},
+    source: String? = null,
+    approval: com.labteto.dshmobile.uicontract.UiTaskApproval? = null,
+    checkingApproval: Boolean = false,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     if (task.isReadOnlyArchive) return // The read-only detail has no actions or session links.
-    var confirmDelete by remember(task.id, task.scheduleGeneration) { mutableStateOf(false) }
-    val review = task.reviewableApproval
-    var confirmApproval by remember(task.id, task.scheduleGeneration, review) { mutableStateOf(false) }
-    var actionsOpen by remember(task.id, task.scheduleGeneration) { mutableStateOf(false) }
+    val occupied = task.occurrenceOwnsPlan
+    val sensitive = task.pendingApproval != null || task.status == AutomationStatus.BLOCKED
+    val review = task.reviewKey
+    var confirmDelete by remember(task.id, task.scheduleGeneration, occupied) { mutableStateOf(false) }
+    var actionsOpen by remember(task.id, task.scheduleGeneration, occupied) { mutableStateOf(false) }
     val backgroundTaskLabel = stringResource(R.string.tasks_background_task)
     val scheduleLabel = taskScheduleLabel(task)
-    val title = task.prompt.lineSequence().firstOrNull()?.trim()?.take(56).orEmpty()
+    val title = if (sensitive) backgroundTaskLabel else task.prompt.lineSequence().firstOrNull()?.trim()?.take(56).orEmpty()
         .ifBlank { backgroundTaskLabel }
     val timing = taskTiming(task)
 
     val cardContent: @Composable () -> Unit = {
-        TaskCardSurface(status = task.status) {
+        TaskCardSurface(status = task.boardStatus) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
@@ -114,7 +121,7 @@ internal fun TaskCard(
                     color = colors.textTertiary,
                 )
             }
-            Box {
+            if (!occupied) Box {
                 SyIconButton(
                     icon = FeatherIcons.MoreVertical,
                     contentDescription = stringResource(R.string.tasks_actions),
@@ -128,11 +135,12 @@ internal fun TaskCard(
                         SyMenuItem(stringResource(R.string.tasks_edit), FeatherIcons.Edit3, onClick = onEdit),
                         if (review != null || task.status == AutomationStatus.BLOCKED) null else
                             SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = onRunNow),
-                        if (review != null || task.status == AutomationStatus.BLOCKED) null else SyMenuItem(
-                            stringResource(if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume else R.string.tasks_pause),
-                            FeatherIcons.Clock,
-                            onClick = if (task.status == AutomationStatus.PAUSED) onResume else onPause,
-                        ),
+                        if (task.status == AutomationStatus.SCHEDULED || task.status == AutomationStatus.PAUSED)
+                            SyMenuItem(
+                                stringResource(if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume else R.string.tasks_pause),
+                                FeatherIcons.Clock,
+                                onClick = if (task.status == AutomationStatus.PAUSED) onResume else onPause,
+                            ) else null,
                         SyMenuItem(stringResource(R.string.tasks_delete_confirm), FeatherIcons.Trash2, danger = true, onClick = { confirmDelete = true }),
                     ),
                 )
@@ -145,12 +153,20 @@ internal fun TaskCard(
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
         ) {
             SyStatusPill(
-                state = taskStatus(task.status),
-                label = taskStatusLabel(task.status),
+                state = taskStatus(task.boardStatus),
+                label = taskStatusLabel(task.boardStatus),
             )
             SyPill(text = scheduleLabel)
         }
 
+        source?.let {
+            Text(stringResource(R.string.tasks_source_session, it),
+                style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+        }
+        TaskOccurrenceControls(
+            task, source, approval, checkingApproval, enabled,
+            onApproveBlocked, onRejectBlocked, onStopDelivery, onPauseAfter,
+        )
         if (task.failureStreak > 0 && task.recurringMinutes != null) {
             Text(
                 stringResource(
@@ -166,14 +182,14 @@ internal fun TaskCard(
                 color = colors.dangerInk,
             )
         }
-        task.lastError?.takeIf(String::isNotBlank)?.let {
+        if (!sensitive) task.lastError?.takeIf(String::isNotBlank)?.let {
             Text(
                 stringResource(R.string.tasks_last_status, it.take(160)),
                 style = SyType.caption11.withReadingWeight(),
                 color = colors.dangerInk,
             )
         }
-        task.lastResult?.takeIf(String::isNotBlank)?.let {
+        if (!sensitive) task.lastResult?.takeIf(String::isNotBlank)?.let {
             Text(
                 stringResource(R.string.tasks_last_result, it.replace("\n", " ").take(180)),
                 style = SyType.caption11.withReadingWeight(),
@@ -182,7 +198,7 @@ internal fun TaskCard(
             )
         }
 
-        if (task.runReceipts.isNotEmpty()) {
+        if (!sensitive && task.runReceipts.isNotEmpty()) {
             Text(
                 stringResource(R.string.tasks_run_history, task.runReceipts.size),
                 style = SyType.caption11.withReadingWeight(),
@@ -214,77 +230,21 @@ internal fun TaskCard(
             }
         }
 
-        if (review != null && task.activeManualRunId == null) {
+        task.boardSourceSession?.takeIf(String::isNotBlank)?.let { sessionId ->
             SyButton(
-                text = stringResource(R.string.tasks_approve_resume),
-                onClick = { confirmApproval = true },
-                enabled = enabled,
-                size = SyButtonSize.Small,
+                text = stringResource(if (occupied || sensitive) R.string.tasks_open_source_session else R.string.tasks_open_result),
+                onClick = { onOpenSession(sessionId) },
                 variant = SyButtonVariant.Outline,
             )
         }
-
-        task.workSessionId?.takeIf(String::isNotBlank)?.let { sessionId ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                if (task.recurringMinutes != null && task.status != AutomationStatus.BLOCKED && review == null) {
-                    SyButton(
-                        text = stringResource(
-                            if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume
-                            else R.string.tasks_pause,
-                        ),
-                        onClick = if (task.status == AutomationStatus.PAUSED) onResume else onPause,
-                        enabled = enabled,
-                        size = SyButtonSize.Small,
-                        variant = SyButtonVariant.Ghost,
-                    )
-                }
-                SyButton(
-                    text = stringResource(R.string.tasks_open_result),
-                    onClick = { onOpenSession(sessionId) },
-                    size = SyButtonSize.Small,
-                    variant = SyButtonVariant.Outline,
-                )
-            }
-        }
         }
     }
-    if (enabled) {
+    if (enabled && !occupied) {
         SySwipeActionRow(
             actionLabel = stringResource(R.string.tasks_delete_confirm),
             onAction = { confirmDelete = true },
         ) { cardContent() }
     } else cardContent()
-
-    if (confirmApproval && review != null && task.activeManualRunId == null) {
-        SyDialog(
-            title = stringResource(R.string.tasks_approve_resume_title),
-            onDismiss = { confirmApproval = false },
-        ) {
-            Text(
-                review.detail.take(500),
-                style = SyType.std14.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            Text(
-                stringResource(R.string.tasks_approve_resume_warning),
-                style = SyType.std14.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                SyButton(stringResource(R.string.common_cancel),
-                    onClick = { confirmApproval = false }, variant = SyButtonVariant.Ghost)
-                SyButton(stringResource(R.string.tasks_approve_resume),
-                    onClick = { confirmApproval = false; onApproveBlocked() },
-                    enabled = enabled, variant = SyButtonVariant.Outline)
-            }
-        }
-    }
 
     if (confirmDelete) {
         SyDialog(
@@ -331,6 +291,7 @@ private fun receiptStatusLabel(receipt: AutomationRunReceipt): String {
         AutomationStatus.PAUSED -> stringResource(R.string.tasks_status_paused)
         AutomationStatus.WAITING_USER -> stringResource(R.string.tasks_status_waiting_user)
     }
+    if (receipt.status == AutomationStatus.BLOCKED) return state
     val detail = receipt.errorPreview ?: receipt.resultPreview
     return if (detail.isNullOrBlank()) state else "$state · $detail"
 }
@@ -344,7 +305,7 @@ private fun taskStatus(status: AutomationStatus): SyStatus = when (status) {
 }
 
 @Composable
-private fun taskStatusLabel(status: AutomationStatus): String = when (status) {
+internal fun taskStatusLabel(status: AutomationStatus): String = when (status) {
     AutomationStatus.RUNNING -> stringResource(R.string.tasks_status_running)
     AutomationStatus.QUEUED -> stringResource(R.string.tasks_status_queued)
     AutomationStatus.SCHEDULED -> stringResource(R.string.tasks_status_scheduled)
@@ -359,19 +320,19 @@ private fun taskStatusLabel(status: AutomationStatus): String = when (status) {
 
 @Composable
 private fun taskTiming(task: AutomationTask): String {
-    return when (task.status) {
+    return when (task.boardStatus) {
         AutomationStatus.WAITING_USER -> stringResource(R.string.tasks_waiting_user_timing)
         AutomationStatus.SCHEDULED -> stringResource(R.string.tasks_planned_run, taskDateTime(task.nextRunAt))
         AutomationStatus.QUEUED -> stringResource(R.string.tasks_status_queued)
-        AutomationStatus.RUNNING -> task.lastRunAt?.let { stringResource(R.string.tasks_started_at, taskDateTime(it)) }
-            ?: taskStatusLabel(task.status)
+        AutomationStatus.RUNNING -> (task.delivery?.startedAt ?: task.lastRunAt)?.let { stringResource(R.string.tasks_started_at, taskDateTime(it)) }
+            ?: taskStatusLabel(task.boardStatus)
         else -> task.lastRunAt?.let { stringResource(R.string.tasks_last_run, taskDateTime(it)) }
-            ?: taskStatusLabel(task.status)
+            ?: taskStatusLabel(task.boardStatus)
     }
 }
 
 @Composable
-internal fun TaskSummaryRow(task: AutomationTask, onClick: () -> Unit) {
+internal fun TaskSummaryRow(task: AutomationTask, source: String? = null, onClick: () -> Unit) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     Column(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(SyMetric.gapSection),
@@ -383,7 +344,7 @@ internal fun TaskSummaryRow(task: AutomationTask, onClick: () -> Unit) {
                 FeatherIcons.Clock,
                 contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
             if (task.isReadOnlyArchive) SyPill(text = stringResource(R.string.tasks_archive_read_only))
-            else SyStatusPill(state = taskStatus(task.status), label = taskStatusLabel(task.status))
+            else SyStatusPill(state = taskStatus(task.boardStatus), label = taskStatusLabel(task.boardStatus))
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -391,7 +352,14 @@ internal fun TaskSummaryRow(task: AutomationTask, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                Text(task.prompt.lineSequence().firstOrNull().orEmpty(), style = SyType.std14Strong.withReadingWeight(), color = colors.text, maxLines = 2)
+                val title = when {
+                    task.reviewKey != null -> stringResource(R.string.tasks_review_request)
+                    task.pendingApproval != null || task.status == AutomationStatus.BLOCKED ->
+                        stringResource(R.string.tasks_background_task)
+                    else -> task.prompt.lineSequence().firstOrNull().orEmpty()
+                }
+                Text(title, style = SyType.std14Strong.withReadingWeight(), color = colors.text, maxLines = 2)
+                if (source != null) Text(source, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
                 Text(if (task.isReadOnlyArchive) taskDateTime(task.createdAt) else taskTiming(task),
                     style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
             }

@@ -1,0 +1,122 @@
+package com.labteto.dshmobile.ui.screens.tasks
+
+import com.labteto.dshmobile.automation.AutomationRunReceipt
+import com.labteto.dshmobile.automation.AutomationStatus
+import com.labteto.dshmobile.automation.AutomationTask
+import com.labteto.dshmobile.uicontract.UiActiveWork
+import java.security.MessageDigest
+
+internal enum class TaskBoardSection { PENDING, RUNNING, SCHEDULED, HISTORY }
+
+internal val AutomationTask.occurrenceOwnsPlan: Boolean
+    get() = activeExecutionId != null || activeManualRunId != null || activeManualStartedAt != null ||
+        pendingApproval != null || status == AutomationStatus.RUNNING || status == AutomationStatus.QUEUED
+
+/** Old terminal plans can point at a different current session than their recorded outcome. */
+internal val AutomationTask.boardSourceSession: String?
+    get() = when {
+        isReadOnlyArchive -> null
+        reviewKey != null -> reviewKey?.sessionId
+        boardSection == TaskBoardSection.HISTORY ->
+            runReceipts.lastOrNull()?.sessionId?.takeIf(String::isNotBlank) ?: workSessionId
+        else -> workSessionId
+    }
+
+/** A manual run may leave the schedule itself paused or scheduled. Label its live occurrence. */
+internal val AutomationTask.boardStatus: AutomationStatus
+    get() = when {
+        isReadOnlyArchive -> status
+        delivery != null -> AutomationStatus.RUNNING
+        activeManualRunId != null -> AutomationStatus.QUEUED
+        reviewKey != null -> AutomationStatus.BLOCKED
+        else -> status
+    }
+
+internal val AutomationTask.boardSection: TaskBoardSection
+    get() = when {
+        isReadOnlyArchive -> TaskBoardSection.HISTORY
+        activeExecutionId != null || activeManualRunId != null || activeManualStartedAt != null ||
+            status == AutomationStatus.RUNNING || status == AutomationStatus.QUEUED -> TaskBoardSection.RUNNING
+        pendingApproval != null || status == AutomationStatus.WAITING_USER ||
+            status == AutomationStatus.BLOCKED -> TaskBoardSection.PENDING
+        status == AutomationStatus.SCHEDULED || status == AutomationStatus.PAUSED -> TaskBoardSection.SCHEDULED
+        else -> TaskBoardSection.HISTORY
+    }
+
+/** Read-only projections. A plan and a live foreground turn are not the same owner just because
+ * their session matches. A result row is a link to a settled receipt, never another plan control. */
+internal sealed interface TaskBoardRow {
+    val key: String
+    val section: TaskBoardSection
+
+    data class Live(val work: UiActiveWork) : TaskBoardRow {
+        override val key = "live:" + work.sessionId
+        override val section = if (work.needsUserAction) TaskBoardSection.PENDING else TaskBoardSection.RUNNING
+    }
+
+    data class Plan(val task: AutomationTask) : TaskBoardRow {
+        override val key = "plan:" + task.id
+        override val section = task.boardSection
+    }
+
+    data class Result(val taskId: String, val receipt: AutomationRunReceipt) : TaskBoardRow {
+        override val key = "result:" + taskId
+        override val section = TaskBoardSection.HISTORY
+    }
+}
+
+internal fun taskBoardRows(tasks: List<AutomationTask>, active: List<UiActiveWork>): List<TaskBoardRow> =
+    buildList {
+        active.distinctBy { it.sessionId }.forEach { add(TaskBoardRow.Live(it)) }
+        for (task in tasks) {
+            val plan = TaskBoardRow.Plan(task)
+            add(plan)
+            if (plan.section == TaskBoardSection.HISTORY) continue
+            // Most recent settled occurrence per continuing plan. The existing detail still owns all receipts.
+            val receipt = task.runReceipts.lastOrNull { receipt ->
+                !receipt.sessionId.isNullOrBlank() && receipt.status in terminalStatuses &&
+                    (receipt.executionId == null || receipt.executionId != task.activeExecutionId &&
+                        receipt.executionId != task.pendingApproval?.executionId)
+            }
+            if (receipt != null) add(TaskBoardRow.Result(task.id, receipt))
+        }
+    }
+
+private val terminalStatuses = setOf(
+    AutomationStatus.COMPLETED, AutomationStatus.FAILED, AutomationStatus.SKIPPED, AutomationStatus.CANCELLED,
+)
+
+private val safeTitle = Regex("[\\p{IsHan}]{1,20}")
+private val sensitiveTitle = Regex("密码|口令|密钥|秘钥|令牌|验证码|私钥|授权码|凭据")
+private val safeTarget = Regex("(文件|站点|应用|目标) #[0-9a-f]{8}")
+
+internal fun safeReviewTarget(value: String): String? = value.takeIf { safeTarget.matches(it) }
+
+private fun readableName(title: String?, kind: String, id: String): String {
+    val name = title?.trim()
+    if (name != null && safeTitle.matches(name) && !sensitiveTitle.containsMatchIn(name)) return name
+    val label = MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+        .take(4).joinToString("") { "%02x".format(it) }
+    return "$kind #$label"
+}
+
+/** The run's original project is immutable. An old receipt without a captured project can only
+ * describe a present-day association, and only for the receipt's own session. */
+data class TaskBoardSources(
+    val sessionTitles: Map<String, String> = emptyMap(),
+    val projectNames: Map<String, String> = emptyMap(),
+    val currentAssociations: Map<String, String> = emptyMap(),
+) {
+    private fun session(id: String) = readableName(sessionTitles[id], "会话", id)
+    private fun project(id: String) = readableName(projectNames[id], "项目", id)
+
+    internal fun live(work: UiActiveWork): String =
+        listOfNotNull(session(work.sessionId), work.projectId?.takeIf(String::isNotBlank)?.let(::project))
+            .joinToString(" · ")
+
+    internal fun record(sessionId: String?): String? {
+        if (sessionId.isNullOrBlank()) return null
+        val current = currentAssociations[sessionId]?.takeIf { it.isNotBlank() && it in projectNames }
+        return listOfNotNull(session(sessionId), current?.let { "当前关联：" + project(it) }).joinToString(" · ")
+    }
+}

@@ -88,5 +88,5 @@ internal fun AutomationTask.failedRunSnapshot(
         },
         nextRunAt = next,
         failureStreak = if (advance) failureStreak.saturatingIncrement() else failureStreak,
-    )
+    ).honorPauseAfterRun()
 }

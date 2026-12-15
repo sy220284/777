@@ -16,6 +16,7 @@ internal fun localWorkFeatureUiContribution(
     entryRequest: Int = 0,
     onRequestedFilePathChange: (String?) -> Unit = {},
     onRequestedFilePathConsumed: (String) -> Unit = { onRequestedFilePathChange(null) },
+    requestedFileOrigin: WorkspaceFileOrigin? = null,
 ): LocalFeatureUiContribution = LocalFeatureUiContribution(
     moduleId = LocalFeatureModuleId.WORK,
     drawerActions = mapOf(
@@ -58,8 +59,10 @@ internal fun localWorkFeatureUiContribution(
             loadConversation = actions.conversationFiles,
             loadPreview = actions.previewWorkspaceFile,
             loadPreviewPage = actions.previewWorkspaceFilePage,
+            relocatedReadPath = actions.relocatedReadPath,
             onDismiss = onPopFeature,
             initialFilePath = requestedFilePath,
+            initialFileOrigin = requestedFileOrigin,
             entryRequest = entryRequest,
             onInitialFilePathConsumed = onRequestedFilePathConsumed,
         )

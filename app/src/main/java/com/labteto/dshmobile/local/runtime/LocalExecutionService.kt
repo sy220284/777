@@ -10,7 +10,6 @@ import android.content.Intent
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.labteto.dshmobile.MainActivity
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.connection.HostsStore
 import com.labteto.dshmobile.local.jobs.LocalJobInfo
@@ -202,12 +201,7 @@ class LocalExecutionService : Service() {
             activeTurn?.label?.isNotBlank() == true -> activeTurn.label
             else -> getString(R.string.local_execution_notification_body)
         }
-        val open = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            sessionId?.takeIf(String::isNotBlank)?.let {
-                putExtra(DshNotifications.EXTRA_LOCAL_SESSION_ID, it)
-            }
-        }
+        val open = notifications.localSessionOpenIntent(sessionId, "foreground-execution")
         val pending = PendingIntent.getActivity(
             this,
             NOTIFICATION_ID,

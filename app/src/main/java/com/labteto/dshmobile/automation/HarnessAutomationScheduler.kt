@@ -124,6 +124,30 @@ class HarnessAutomationScheduler @Inject constructor(
             }.use { output -> output.write(bytes) }
         }
 
+    fun pauseAfter(delivery: AutomationDelivery): Boolean = store.pauseAfterDelivery(delivery) != null
+
+    fun stopDelivery(delivery: AutomationDelivery): Boolean {
+        // Commit first: a stale callback cannot interrupt a successor, and a stopped job cannot
+        // settle again even if the process dies between the durable write and cancellation.
+        val updated = store.stopDelivery(delivery, System.currentTimeMillis()) ?: return false
+        AutomationExecutionRegistry.stop(delivery)
+        rearmAfterOccurrence(updated)
+        return true
+    }
+
+    fun rejectReview(review: AutomationReviewKey): Boolean {
+        val updated = store.rejectReview(review, System.currentTimeMillis()) ?: return false
+        rearmAfterOccurrence(updated)
+        return true
+    }
+
+    private fun rearmAfterOccurrence(updated: AutomationTask) {
+        if (updated.status == AutomationStatus.SCHEDULED && updated.recurringMinutes != null &&
+            usesChainedAutomationScheduling(updated)) {
+            enqueueNextChained(updated.id, updated.nextRunAt, updated.scheduleGeneration)
+        }
+    }
+
     fun pauseTask(id: String, expectedGeneration: Long): Boolean {
         val task = store.get(id)?.takeIf { it.scheduleGeneration == expectedGeneration } ?: return false
         val paused = store.updateSchedule(id, expectedGeneration) {
@@ -225,6 +249,10 @@ class HarnessAutomationScheduler @Inject constructor(
         return true
     }
 
+    fun updateNotification(
+        id: String, generation: Long, expectedNotify: Boolean, notify: Boolean,
+    ): Boolean = store.updateNotification(id, generation, expectedNotify, notify) != null
+
     fun updateTask(
         id: String,
         prompt: String,
@@ -233,6 +261,7 @@ class HarnessAutomationScheduler @Inject constructor(
         scheduleType: AutomationScheduleType,
         notify: Boolean? = null,
         expectedGeneration: Long,
+        expectedNotify: Boolean? = null,
     ): Boolean {
         val current = store.get(id)?.takeUnless { it.isReadOnlyArchive } ?: return false
         if (current.scheduleGeneration != expectedGeneration) return false
@@ -263,7 +292,7 @@ class HarnessAutomationScheduler @Inject constructor(
             checkedAutomationMinutesToMillis(recurring, "任务周期", allowZero = false)
         }
         val nextRun = firstRunAtMillis.coerceAtLeast(System.currentTimeMillis())
-        val updated = store.updateSchedule(id, expectedGeneration) { latest ->
+        val updated = store.updateSchedule(id, expectedGeneration, expectedNotify = expectedNotify) { latest ->
             latest.copy(
                 prompt = prompt.trim(),
                 nextRunAt = nextRun,

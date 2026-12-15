@@ -33,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -808,11 +809,70 @@ class LocalWorkRunRegistryTest {
         }
     }
 
-    private fun binding(sessionId: String): LocalWorkRunBinding =
+    @Test
+    fun boardUsesOriginalRunProjectAndWaiterEvenWhileAnotherSessionIsVisible() = runTest {
+        val state = LocalRuntimeStateStore()
+        state.initialize(LocalHarnessState(sessionId = "viewing", usageMode = LocalUsageMode.WORK))
+        val registry = LocalWorkRunRegistry(state)
+        val a = binding("a", "project-a")
+        val b = binding("b", "project-b")
+        val next = binding("a", "project-b")
+        fun activate(owner: LocalWorkRunBinding) {
+            owner.state.value = owner.state.value.copy(kernel = owner.state.value.kernel.copy(running = true))
+            registry.attach(owner)
+        }
+        try {
+            activate(a)
+            activate(b)
+            // Ordinary sends do not become tasks just because their reply is streaming.
+            assertTrue(registry.activeTasks.first().isEmpty())
+            a.activeAction = LocalForegroundAction.TASK
+            b.activeAction = LocalForegroundAction.TEAM
+            val approval = com.labteto.dshmobile.local.interaction.LocalApproval(
+                "call", "write", "sensitive input", """{"path":"/private/token.txt"}""",
+                "workspace_write", requestId = "first",
+            )
+            a.state.value = a.state.value.copy(
+                projectId = "project-b", work = a.state.value.work.copy(pendingApproval = approval),
+            )
+            val rows = registry.activeTasks.first()
+            assertEquals(listOf("a", "b"), rows.map { it.sessionId })
+            val original = rows.first()
+            assertEquals("project-a", original.projectId)
+            assertEquals("project-b", rows.last().projectId)
+            assertTrue(original.needsUserAction)
+            assertTrue(registry.isCurrentTask(original))
+            assertTrue(requireNotNull(original.approval).targetLabel.startsWith("文件 #"))
+            assertFalse(original.toString().contains("token.txt"))
+            assertFalse(original.toString().contains("sensitive input"))
+            a.state.value = a.state.value.copy(work =
+                a.state.value.work.copy(pendingApproval = approval.copy(requestId = "second")))
+            assertFalse(registry.isCurrentTask(original))
+            val updated = registry.activeTasks.first().first()
+            assertEquals("second", updated.approvalId)
+            next.activeAction = LocalForegroundAction.TASK
+            activate(next)
+            assertFalse(registry.isCurrentTask(updated))
+            assertFalse(registry.detach(a))
+            assertEquals(2, registry.activeTasks.first().size)
+            assertTrue(registry.detach(next))
+            assertEquals("b", registry.activeTasks.first().single().sessionId)
+            assertTrue(registry.detach(b))
+            assertTrue(registry.activeTasks.first().isEmpty())
+        } finally {
+            for (binding in listOf(a, b, next)) {
+                registry.detach(binding)
+                binding.eventLog.close()
+            }
+        }
+    }
+
+    private fun binding(sessionId: String, projectId: String? = null): LocalWorkRunBinding =
         LocalWorkRunBinding(
             sessionId = sessionId,
             initialState = LocalHarnessState(
                 sessionId = sessionId,
+                projectId = projectId,
                 usageMode = LocalUsageMode.WORK,
             ).toLocalWorkRunState(),
             sessionBase = LocalHarnessSession(

@@ -19,12 +19,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.foundation.text.ClickableText
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,7 +90,10 @@ fun MarkdownText(
                         3 -> SyType.mdH3
                         else -> SyType.mdH4
                     }
-                    InlineMarkdown(block.text, style.copy(color = colors.text), Modifier.padding(top = 10.dp))
+                    InlineMarkdown(
+                        block.text, style.copy(color = colors.text),
+                        Modifier.padding(top = 10.dp).semantics { heading() },
+                    )
                 }
                 is MdBlock.Paragraph -> InlineMarkdown(
                     markdownParagraphDisplayText(block.lines, preserveSoftLineBreaks),
@@ -434,26 +442,23 @@ private fun InlineMarkdown(text: String, style: TextStyle, modifier: Modifier = 
         fontFamily = SyType.codeFont,
         color = colors.text,
     )
-    val result = remember(text, effectiveStyle, codeStyle, colors) {
-        buildInlineContent(text, codeStyle, colors)
+    val openFile by rememberUpdatedState(LocalFileOpener.current)
+    val uriHandler by rememberUpdatedState(LocalUriHandler.current)
+    val result = remember(text, codeStyle, colors) {
+        buildInlineContent(text, codeStyle, colors) { target ->
+            if (target.web) runCatching { uriHandler.openUri(target.value) }
+            else openFile(target.value)
+        }
     }
-    val openFile = LocalFileOpener.current
-    val uriHandler = LocalUriHandler.current
-    ClickableText(
-        result, modifier = modifier, style = effectiveStyle,
-        onClick = { offset ->
-            result.getStringAnnotations("url", offset, offset).firstOrNull()?.item?.let { url ->
-                if (url.startsWith("https://") || url.startsWith("http://")) runCatching { uriHandler.openUri(url) }
-                else localPreviewPath(url)?.let(openFile)
-            }
-        },
-    )
+    // Plain paragraphs are readable text, not a single misleading click target.
+    BasicText(result, modifier = modifier, style = effectiveStyle)
 }
 
 private fun buildInlineContent(
     text: String,
     codeStyle: TextStyle,
     colors: SyColors,
+    onLink: (MarkdownLinkTarget) -> Unit,
 ): AnnotatedString {
     val builder = AnnotatedString.Builder()
     parseInlineSegments(text).forEach { segment ->
@@ -466,9 +471,18 @@ private fun buildInlineContent(
                 SpanStyle(fontFamily = codeStyle.fontFamily, color = codeStyle.color, background = colors.materialL1),
             ) { append(segment.text) }
             is InlineSegment.Link -> {
-                builder.pushStringAnnotation("url", segment.url)
-                builder.withStyle(SpanStyle(color = colors.linkInk)) { append(segment.text) }
-                builder.pop()
+                val target = markdownLinkTarget(segment.url)
+                if (target == null || segment.text.isBlank()) {
+                    builder.append(segment.text)
+                } else {
+                    builder.pushLink(LinkAnnotation.Clickable(
+                        tag = segment.url, linkInteractionListener = { onLink(target) },
+                    ))
+                    builder.withStyle(SpanStyle(color = colors.linkInk, textDecoration = TextDecoration.Underline)) {
+                        append(segment.text)
+                    }
+                    builder.pop()
+                }
             }
         }
     }
@@ -498,7 +512,8 @@ private fun MdListBlock(block: MdBlock.MdList, bodyStyle: TextStyle) {
                     marker,
                     style = bodyStyle.withReadingWeight().copy(color = colors.textSecondary),
                     textAlign = if (ordered) TextAlign.End else TextAlign.Start,
-                    modifier = Modifier.width(if (ordered) 28.dp else 18.dp),
+                    softWrap = false,
+                    modifier = Modifier.widthIn(min = if (ordered) 28.dp else 18.dp),
                 )
                 Spacer(Modifier.width(6.dp))
                 InlineMarkdown(item, bodyStyle.copy(color = colors.text), Modifier.weight(1f))
@@ -596,12 +611,13 @@ private fun MdBlockquote(block: MdBlock.Blockquote, bodyStyle: TextStyle) {
 private fun MarkdownTable(block: MdBlock.Table) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val allRows = listOf(block.header) + block.rows
-    val widths = remember(block) {
+    val scale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val widths = remember(block, scale) {
         block.header.indices.map { column ->
             val maxUnits = allRows.maxOfOrNull { row ->
                 row.getOrElse(column) { "" }.sumOf { char -> if (char.code > 0x7f) 2 else 1 }
             } ?: 0
-            (maxUnits * 7 + 28).coerceIn(96, 240).dp
+            (maxUnits * 7 * scale + 28).coerceIn(96f * scale, 240f * scale).dp
         }
     }
 
@@ -751,6 +767,16 @@ private fun MarkdownTextPreview() {
             modifier = Modifier.padding(16.dp),
         )
     }
+}
+
+internal data class MarkdownLinkTarget(val value: String, val web: Boolean)
+
+/** Only expose links we can route through the same web or local preview handlers. */
+internal fun markdownLinkTarget(value: String): MarkdownLinkTarget? {
+    if (value.startsWith("https://") || value.startsWith("http://")) {
+        return MarkdownLinkTarget(value, web = true)
+    }
+    return localPreviewPath(value)?.takeIf { it.isNotBlank() }?.let { MarkdownLinkTarget(it, web = false) }
 }
 
 private fun localPreviewPath(value: String): String? {

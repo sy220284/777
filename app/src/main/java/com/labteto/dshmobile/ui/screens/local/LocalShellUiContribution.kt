@@ -2,7 +2,7 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
@@ -23,14 +23,13 @@ internal fun localShellFeatureUiContribution(
     activeModelProfile: LocalModelProfile?,
     sendFeedback: LocalSendFeedbackState,
     transcriptHistory: LocalTranscriptHistoryState,
-    transcriptJumpTarget: LocalTranscriptJumpTarget?,
-    onTranscriptJumpConsumed: (LocalTranscriptJumpTarget) -> Unit,
     pinnedSessionIds: Set<String>,
     sessionTitleOverrides: Map<String, String>,
     actions: LocalShellFeatureUiActions,
     workActions: LocalWorkFeatureUiActions,
     nativeDocuments: NativeV6Documents,
-    onOpenWorkArtifact: (String) -> Unit,
+    ownsFrame: (UiSessionIdentity?) -> Boolean,
+    onOpenWorkArtifact: (UiSessionIdentity?, WorkspaceFileOrigin) -> Unit,
     onConfigureModel: () -> Unit,
     onNewSession: () -> Unit,
     composerHandoff: List<String>,
@@ -39,7 +38,7 @@ internal fun localShellFeatureUiContribution(
     onConsumeComposerHandoff: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenGlobalSearch: () -> Unit,
-    onOpenWorkspaceFiles: () -> Unit,
+    onOpenWorkspaceFiles: (UiSessionIdentity?) -> Unit,
     onOpenNativeDocuments: () -> Unit,
 ): LocalFeatureUiContribution {
     val scope = rememberCoroutineScope()
@@ -62,24 +61,22 @@ internal fun localShellFeatureUiContribution(
             workActions = workActions,
             queuedUserPort = actions.queuedUserPort,
             nativeDocuments = nativeDocuments,
-            onOpenWorkArtifact = onOpenWorkArtifact,
+            onOpenWorkArtifact = { origin -> if (ownsFrame(binding)) onOpenWorkArtifact(binding, origin) },
             usageRevision = actions.usageRevision,
             loadTurnSummaries = actions.turnUsageSummaries,
             loadTurnUsage = actions.turnUsage,
             loadUsageRequest = actions.requestUsage,
             composerHandoff = composerHandoff,
             skillDisplayNames = skillDisplayNames,
-            onConsumeComposerHandoff = onConsumeComposerHandoff,
+            onConsumeComposerHandoff = { if (ownsFrame(binding)) onConsumeComposerHandoff() },
             onOpenDrawer = onOpenDrawer,
             onOpenGlobalSearch = onOpenGlobalSearch,
-            onOpenWorkspaceFiles = onOpenWorkspaceFiles,
-            onOpenNativeDocuments = onOpenNativeDocuments,
+            onOpenWorkspaceFiles = { if (ownsFrame(binding)) onOpenWorkspaceFiles(binding) },
+            onOpenNativeDocuments = { if (ownsFrame(binding)) onOpenNativeDocuments() },
             activeModelProfile = activeModelProfile,
             sendFeedback = sendFeedback,
             streamingState = actions.streamingState,
             transcriptHistory = transcriptHistory,
-            transcriptJumpTarget = transcriptJumpTarget,
-            onTranscriptJumpConsumed = onTranscriptJumpConsumed,
             onConfigure = onConfigureModel,
             onSelectModel = actions.selectModel,
             onSend = { text, files -> actions.send(binding, text, files, false) },
@@ -90,21 +87,23 @@ internal fun localShellFeatureUiContribution(
             onStopTeamMember = actions.stopTeamMember,
             onStopTeam = actions.stopTeam,
             onEditAndResend = actions.editAndResend,
-            onLocateMemoryForMessage = onLocateMemoryForMessage,
+            onLocateMemoryForMessage = { if (ownsFrame(binding)) onLocateMemoryForMessage(it) },
             onRegenerate = actions.regenerate,
             onSampleSession = actions.sampleSession,
             searchTranscript = actions.searchTranscript,
             onLoadOlderTranscript = actions.loadOlderTranscript,
             onImportAttachment = actions.importAttachment,
             onStop = { actions.stop(binding) },
-            onNewSession = onNewSession,
-            sessionTitle = sessionTitleOverrides[surface.sessionId]
-                ?: shell.sessions.firstOrNull { it.id == surface.sessionId }?.title
+            onNewSession = { if (ownsFrame(binding)) onNewSession() },
+            sessionTitle = sessionTitleOverrides[frame.sessionId]
+                ?: shell.sessions.firstOrNull { it.id == frame.sessionId }?.title
                 ?: stringResource(R.string.chatlist_new_session),
-            sessionPinned = surface.sessionId in pinnedSessionIds,
-            onTogglePinSession = { actions.toggleSessionPinned(surface.sessionId) },
-            onRenameSession = { title -> actions.renameSession(surface.sessionId, title) },
-            onDeleteSession = { scope.launch { actions.deleteSessions(setOf(frame.sessionId)) } },
+            sessionPinned = frame.sessionId in pinnedSessionIds,
+            onTogglePinSession = { if (ownsFrame(binding)) actions.toggleSessionPinned(frame.sessionId) },
+            onRenameSession = { title -> ownsFrame(binding) && actions.renameSession(frame.sessionId, title) },
+            onDeleteSession = {
+                scope.launch { if (ownsFrame(binding)) actions.deleteSessions(setOf(frame.sessionId)) }
+            },
             onPlanModeChange = actions.setPlanMode,
             onApprove = { approval.answer(it, true) },
             onDeny = { approval.answer(it, false) },

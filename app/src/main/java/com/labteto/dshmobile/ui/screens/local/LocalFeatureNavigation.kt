@@ -9,7 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 internal typealias LocalFeaturePage = LocalFeatureRoute
 
 internal fun localFeatureCurrent(stack: List<String>): LocalFeaturePage =
-    LocalFeatureCatalog.resolve(stack.lastOrNull()) ?: LocalFeaturePage.HOME
+    stack.asReversed().firstNotNullOfOrNull(LocalFeatureCatalog::resolve) ?: LocalFeaturePage.HOME
 
 internal fun localFeaturePush(
     stack: List<String>,
@@ -124,6 +124,7 @@ internal fun acceptLocalSessionNavigation(
     sessions: List<LocalSessionSummary>,
     onShowCurrent: () -> Unit,
     onConsumed: () -> Unit = {},
+    resolveUnlistedSource: Boolean = false,
     switchSession: (String) -> Boolean,
 ): Boolean {
     // Notification delivery is one-shot. A failed restore can leave A visible with B still listed.
@@ -133,6 +134,6 @@ internal fun acceptLocalSessionNavigation(
         onShowCurrent()
         return true
     }
-    if (sessions.none { it.id == targetSessionId }) return false
+    if (!resolveUnlistedSource && sessions.none { it.id == targetSessionId }) return false
     return switchSession(targetSessionId)
 }

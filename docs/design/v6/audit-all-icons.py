@@ -72,9 +72,13 @@ entry_matches = list(re.finditer(
 ))
 current = set(entry_catalog["official"])
 extra = set(entry_catalog["supplemental"])
-check(len(current) == 24 and len(extra) == 3, "expected 24 active and 3 supplemental glyphs")
-check("Projects" not in current and "RunCenter" not in current, "retired route became active")
-check(current | extra <= {m.group(1) for m in entry_matches}, "production entry glyph missing")
+check(len(current) == 22 and len(extra) == 3, "expected 22 active and 3 supplemental glyphs")
+retired = {"Projects", "RunCenter", "Gallery", "Diary"}
+check(not retired.intersection(current | extra), "retired route became active")
+# Projects is a compatibility alias; RunCenter keeps a historical standalone glyph.
+production = {m.group(1) for m in entry_matches}
+check(current | extra == production - {"Projects", "RunCenter"}, "unexpected or missing production entry glyph")
+check(not re.search(r"\bval\s+(?:Gallery|Diary)\s*:", entry_kotlin), "retired library icon alias restored")
 for m in entry_matches:
     name, declared, body = m.group(1), m.group(2), m.group(3)
     if name not in current | extra:
@@ -136,15 +140,23 @@ for preserved in ("ic_notification_butterfly.xml", "splash_icon_transparent.xml"
 # Independent assets: active semantic destinations vs archived non-route redraws.
 entry_dir = DESIGN / "assets/icons"
 legacy_dir = DESIGN / "assets/icons-legacy-redrawn"
-check(len(list(entry_dir.glob("*.svg"))) == 24, "24 active semantic SVGs required")
+check({p.stem for p in entry_dir.glob("*.svg")} == current, "22 active semantic SVGs required")
 check(len(list(legacy_dir.glob("*.svg"))) == 12, "12 redrawn legacy SVGs required")
 route_manifest = json.loads((DESIGN / "current-ui.json").read_text())
 check("PROJECT_MANAGEMENT" in route_manifest["retiredUI"], "retired project route was restored")
 check("RUN_CENTER_STANDALONE" in route_manifest["retiredUI"], "retired run center route was restored")
+
+check(set(route_manifest["iconInventory"]["retired"]) == retired, "retired glyph inventory drifted")
+retired_routes = {"PERSONA_GALLERY", "DIARY"}
+live_routes = {item["id"] for item in route_manifest["routes"]}
+check(retired_routes <= set(route_manifest["retiredUI"]), "missing retirement markers")
+check(not retired_routes.intersection(live_routes) and
+      not retired_routes.intersection(route_manifest["drawerActions"] + route_manifest["visibleDrawerShortcuts"]),
+      "retired route is reachable in the current manifest")
 
 if issues:
     print("V6.3 icon system contract failed:")
     for issue in issues:
         print("  -", issue)
     sys.exit(1)
-print("V6.3 icon contract passed: 24 active, 61 utility, 12 legacy, 20 file, 11 standalone = 128.")
+print("V6.3 icon contract passed: 22 active, 61 utility, 12 legacy, 20 file, 11 standalone = 126.")
