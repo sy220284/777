@@ -84,6 +84,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.WorkBackgroundReplyAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalWorkToolDisclosureAndroidTest',
  'com.labteto.dshmobile.ui.screens.settings.PermissionSetupFlowAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.TaskSourceReturnAndroidTest',
  'com.labteto.dshmobile.notify.NotificationRoutingAndroidTest',
 ]
 summary=[]

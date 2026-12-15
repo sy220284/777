@@ -31,6 +31,9 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.TaskSourceReturnAndroidTest": (
+        "taskDetailOpensTheStoredConversationAndSystemBackReturnsOnce",
+    ),
     "com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest": (
         "allMediaModesRemainReachableAndSelected",
         "imageRatiosRemainIndependentlySelectable",
