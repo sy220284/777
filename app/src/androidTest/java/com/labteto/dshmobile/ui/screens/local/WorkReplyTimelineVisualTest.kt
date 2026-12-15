@@ -34,6 +34,8 @@ import com.labteto.dshmobile.ui.theme.controlsAtEmphasis
 import com.labteto.dshmobile.ui.theme.resolveV6ThemePalette
 import com.labteto.dshmobile.ui.theme.wallpaperReadingPlan
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.trailColors
 import com.shenyan.designsystem.foundation.syInkContrastRatio
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -193,11 +195,14 @@ class WorkReplyTimelineVisualTest {
         val dark = ThemePreference.MATTE_BLACK
         val base = resolveV6ThemePalette(dark, null, false).controlsAtEmphasis(.5f)
         val plan = wallpaperReadingPlan(base, hasImage = true, scene = null)
+        val trail = trailColors(dark = true)
+        val planes = trail.deviceApprovalPlanes()
         compose.setContent {
             DshTheme(preference = dark, backgroundAdaptiveContrast = false) {
                 CompositionLocalProvider(
                     LocalWallpaperReadingFill provides plan.fill,
                     LocalSyColors provides plan.palette,
+                    LocalTrailColors provides trail,
                 ) {
                     ConversationPage(
                         modifier = Modifier.size(320.dp, 480.dp).background(Color.White),
@@ -217,9 +222,9 @@ class WorkReplyTimelineVisualTest {
             val contrast = syInkContrastRatio(ink, pixels[2, pixels.height / 2])
             assertTrue("$tag contrast: $contrast", contrast >= 4.5f)
         }
-        verifyBackdrop("conversation-approval-toggle", plan.palette.approvalNoticeInk())
+        verifyBackdrop("conversation-approval-toggle", planes.actionInk)
         compose.onNodeWithTag("conversation-approval-toggle").performClick()
-        verifyBackdrop("conversation-approval-scope", plan.palette.text)
+        verifyBackdrop("conversation-approval-scope", planes.scopeInk)
         compose.onNodeWithTag("conversation-revoke").assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
         compose.onNodeWithTag("conversation-approval-scope").assertDoesNotExist()
         compose.onNodeWithTag("conversation-revoke").assertDoesNotExist()
@@ -259,6 +264,7 @@ class WorkReplyTimelineVisualTest {
             }
         }
         compose.onNodeWithText(context.getString(R.string.plan_review_title)).assertIsDisplayed()
+        compose.onNodeWithText("等待你确认").assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(R.string.local_plan_review_copy)).assertIsDisplayed()
         assertEquals("退回继续规划", context.getString(R.string.local_plan_review_decline))
         compose.onNodeWithText("退回继续规划")
