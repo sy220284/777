@@ -18,6 +18,22 @@ def expected_frames(journeys):
         for method in journeys[root + suite]:
             scene, scale, width = method.split("[", 1)[1].removesuffix("dp]").rsplit("-", 2)
             frames[f"{prefix}-{scene}-{float(scale)}-{width}.png"] = (root + suite, method)
+    frames["warm-usage-subtotal.png"] = (
+        "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest",
+        "ledgerRoundTripPreservesMissingZeroAndKnownSubtotalAcrossModelFilters",
+    )
+    frames["warm-usage-model-unknown.png"] = (
+        "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest",
+        "ledgerRoundTripPreservesMissingZeroAndKnownSubtotalAcrossModelFilters",
+    )
+    frames["warm-usage-requests.png"] = (
+        "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest",
+        "logAndRequestDetailsDoNotInventMeasuredTokensOrZeroCost",
+    )
+    frames["warm-usage-report-missing.png"] = (
+        "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest",
+        "logAndRequestDetailsDoNotInventMeasuredTokensOrZeroCost",
+    )
     return frames
 
 

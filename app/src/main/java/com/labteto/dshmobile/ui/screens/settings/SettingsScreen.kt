@@ -788,6 +788,7 @@ fun SettingsScreen(
                                 }
                                 UsageGroupDetailPage(
                                     detail = detail,
+                                    selectedModel = selectedUsageModel,
                                     onOpenRequest = { requestId ->
                                         usageDetailBackSelection = selection
                                         usageDetailSelection = UsageDetailSelection.Request(requestId)

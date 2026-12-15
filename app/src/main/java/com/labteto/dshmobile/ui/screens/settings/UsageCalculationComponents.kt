@@ -53,9 +53,7 @@ import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.local.usage.saturatingUsageAdd
 import com.labteto.dshmobile.local.TokenPromptBreakdown
 import com.labteto.dshmobile.local.TokenUsageAction
-import com.labteto.dshmobile.local.TokenUsageAggregate
 import com.labteto.dshmobile.local.TokenUsageAnalyticsSnapshot
-import com.labteto.dshmobile.local.TokenUsageDailyBucket
 import com.labteto.dshmobile.local.TokenUsageGroupDetail
 import com.labteto.dshmobile.local.TokenUsageGroupKind
 import com.labteto.dshmobile.local.TokenUsageGroupSummary
@@ -77,36 +75,33 @@ import java.util.Locale
 import kotlin.math.max
 
 @Composable
-internal fun DeviceUsageHero(
-    usage: DeepSeekUsageSnapshot,
-    showEstimatedCost: Boolean = true,
-    selectedModel: Boolean = false,
-) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(SyMetric.gapSection),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            Text(
-                stringResource(if (selectedModel) R.string.usage_selected_model_total else R.string.usage_device_total),
-                style = SyType.small13Strong.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            Text(
-                formatTokens(usage.totalTokens),
-                style = SyType.display24.withReadingWeight(),
-                color = colors.text,
-            )
-            Text(
-                "${stringResource(R.string.usage_calculation_input)} ${formatTokens(usage.inputTokens)} · " +
-                    "${stringResource(R.string.usage_calculation_output)} ${formatTokens(usage.outputTokens)}" +
-                    if (showEstimatedCost) " · ${stringResource(R.string.usage_deepseek_cost_label)} ¥${String.format(Locale.US, "%.4f", usage.estimatedCostCny)}" else "",
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-        }
-    }
+internal fun UsageReading.totalLabel(): String = when (report) {
+    UsageReport.EMPTY -> stringResource(R.string.usage_no_records)
+    UsageReport.UNREPORTED -> stringResource(R.string.usage_report_missing)
+    UsageReport.PARTIAL -> stringResource(R.string.usage_reported_only, formatTokens(totalTokens))
+    UsageReport.REPORTED -> formatTokens(totalTokens)
+}
+
+@Composable
+internal fun UsageReading.priceLabel(): String? = when (val amount = price) {
+    UsagePrice.NoUsage -> null
+    UsagePrice.Unknown -> stringResource(R.string.usage_price_unknown)
+    UsagePrice.Unpriced -> stringResource(R.string.usage_price_unpriced)
+    is UsagePrice.Amount -> stringResource(
+        if (amount.subtotal) R.string.usage_price_subtotal else R.string.usage_price_estimate,
+        amount.text,
+    )
+}
+
+@Composable
+internal fun UsageReading.breakdownLabel(): String {
+    if (report == UsageReport.EMPTY || report == UsageReport.UNREPORTED) return totalLabel()
+    val breakdown = "${stringResource(R.string.usage_calculation_input)} ${formatTokens(inputTokens)} · " +
+        "${stringResource(R.string.usage_calculation_output)} ${formatTokens(outputTokens)}"
+    val usage = if (report == UsageReport.PARTIAL) {
+        stringResource(R.string.usage_reported_only, breakdown)
+    } else breakdown
+    return listOfNotNull(usage, priceLabel()).joinToString(" · ")
 }
 
 @Composable
@@ -124,7 +119,7 @@ internal fun UsageEfficiency(usage: DeepSeekUsageSnapshot, analytics: TokenUsage
 
     // Different denominators: retain recorded turn and task averages without mixing them.
     val turns = analytics.chat
-    if (turns.turnCount > 0) {
+    if (turns.turnCount > 0 && turns.aggregate.unreportedRequestCount == 0L) {
         UsageMetricPair(
             firstLabel = stringResource(R.string.usage_avg_sent),
             firstValue = formatTokens(turns.averageInputPerTurn),
@@ -136,7 +131,7 @@ internal fun UsageEfficiency(usage: DeepSeekUsageSnapshot, analytics: TokenUsage
         )
     }
     val tasks = analytics.work
-    if (tasks.turnCount > 0) {
+    if (tasks.turnCount > 0 && tasks.aggregate.unreportedRequestCount == 0L) {
         UsageMetricPair(
             firstLabel = stringResource(R.string.usage_avg_task_input),
             firstValue = formatTokens(tasks.averageInputPerTurn),
@@ -144,7 +139,16 @@ internal fun UsageEfficiency(usage: DeepSeekUsageSnapshot, analytics: TokenUsage
             secondValue = formatTokens(tasks.averageOutputPerTurn),
         )
     }
-    if (tasks.mainTokens > 0L || tasks.subagentTokens > 0L) {
+    if ((turns.turnCount > 0 && turns.aggregate.unreportedRequestCount > 0L) ||
+        (tasks.turnCount > 0 && tasks.aggregate.unreportedRequestCount > 0L)
+    ) {
+        Text(
+            stringResource(R.string.usage_partial_averages),
+            style = SyType.caption11.withReadingWeight(),
+            color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+        )
+    }
+    if (tasks.aggregate.unreportedRequestCount == 0L && (tasks.mainTokens > 0L || tasks.subagentTokens > 0L)) {
         UsageMetricPair(
             firstLabel = stringResource(R.string.usage_main_agent),
             firstValue = formatTokens(tasks.mainTokens),
@@ -169,7 +173,7 @@ internal fun UsageRangeSelector(selectedIndex: Int, onSelect: (Int) -> Unit) {
 }
 @Composable
 internal fun UsageDayChart(
-    days: List<Pair<Long, UsageDayTokens>>,
+    days: List<Pair<Long, UsageReading>>,
     selectedEpochDay: Long,
     onSelect: (Long) -> Unit,
 ) {
@@ -189,6 +193,11 @@ internal fun UsageDayChart(
     ) {
         items(days, key = { it.first }) { (epochDay, aggregate) ->
             val selected = epochDay == selectedEpochDay
+            val label = aggregate.totalLabel()
+            val spokenUsage = when (aggregate.report) {
+                UsageReport.EMPTY, UsageReport.UNREPORTED -> label
+                else -> "$label Token"
+            }
             val totalFraction = aggregate.totalTokens.toFloat() / maxTokens.toFloat()
             val totalHeight = 92.dp * totalFraction.coerceIn(0.04f, 1f)
             val inputFraction = if (aggregate.totalTokens > 0L) {
@@ -203,7 +212,7 @@ internal fun UsageDayChart(
                     .background(if (selected) colors.selected else Color.Transparent)
                     .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(epochDay) })
                     .semantics {
-                        contentDescription = "${LocalDate.ofEpochDay(epochDay)}，${formatTokens(aggregate.totalTokens)} Token"
+                        contentDescription = "${LocalDate.ofEpochDay(epochDay)}，$spokenUsage"
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
@@ -260,6 +269,7 @@ internal fun UsageDayChart(
 
 @Composable
 internal fun UsageGroupRow(group: TokenUsageGroupSummary, onClick: () -> Unit) {
+    val reading = group.aggregate.reading()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     Row(
         modifier = Modifier
@@ -282,7 +292,8 @@ internal fun UsageGroupRow(group: TokenUsageGroupSummary, onClick: () -> Unit) {
             )
             Text(
                 when {
-                    group.mainTokens > 0L || group.subagentTokens > 0L -> stringResource(
+                    group.aggregate.unreportedRequestCount == 0L &&
+                        (group.mainTokens > 0L || group.subagentTokens > 0L) -> stringResource(
                         R.string.usage_main_sub_summary, formatTokens(group.mainTokens), formatTokens(group.subagentTokens),
                     )
                     group.turnCount > 0 -> stringResource(R.string.usage_turn_count, group.turnCount)
@@ -295,9 +306,12 @@ internal fun UsageGroupRow(group: TokenUsageGroupSummary, onClick: () -> Unit) {
                 color = colors.textTertiary,
                 maxLines = 1,
             )
+            reading.priceLabel()?.let {
+                Text(it, style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+            }
         }
         Text(
-            formatTokens(group.aggregate.totalTokens),
+            reading.totalLabel(),
             style = SyType.small13Strong.withReadingWeight(),
             color = colors.text,
         )
@@ -313,6 +327,7 @@ internal fun UsageGroupRow(group: TokenUsageGroupSummary, onClick: () -> Unit) {
 
 @Composable
 internal fun UsageRequestRow(record: TokenUsageRecord, onClick: () -> Unit) {
+    val reading = record.reading()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     Row(
         modifier = Modifier
@@ -340,14 +355,19 @@ internal fun UsageRequestRow(record: TokenUsageRecord, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            reading.priceLabel()?.let {
+                Text(it, style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+            }
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(formatTokens(record.totalTokens), style = SyType.small13Strong.withReadingWeight(), color = colors.text)
-            Text(
-                "↓${formatTokens(record.inputTokens)}  ↑${formatTokens(record.outputTokens)}",
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.textSecondary,
-            )
+            Text(reading.totalLabel(), style = SyType.small13Strong.withReadingWeight(), color = colors.text)
+            if (record.reported) {
+                Text(
+                    "↓${formatTokens(record.inputTokens)}  ↑${formatTokens(record.outputTokens)}",
+                    style = SyType.caption11.withReadingWeight(),
+                    color = colors.textSecondary,
+                )
+            }
         }
     }
 }
@@ -401,7 +421,7 @@ internal fun PromptLine(label: String, value: Int) {
 @Composable
 internal fun UsageAggregateHero(
     title: String,
-    aggregate: TokenUsageAggregate,
+    reading: UsageReading,
     badge: String? = null,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
@@ -416,21 +436,27 @@ internal fun UsageAggregateHero(
                     style = SyType.small13Strong.withReadingWeight(),
                     color = colors.textSecondary,
                     modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 badge?.let {
                     Text(it, style = SyType.caption11.withReadingWeight(), color = colors.linkInk)
                 }
             }
-            Text(formatTokens(aggregate.totalTokens), style = SyType.display24.withReadingWeight(), color = colors.text)
             Text(
-                "${stringResource(R.string.usage_calculation_input)} ${formatTokens(aggregate.inputTokens)} · " +
-                    "${stringResource(R.string.usage_calculation_output)} ${formatTokens(aggregate.outputTokens)} · " +
-                    "¥${String.format(Locale.US, "%.4f", aggregate.estimatedCostCny)}",
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
+                reading.totalLabel(),
+                style = SyType.display24.withReadingWeight(),
+                color = colors.text,
+                modifier = Modifier.testTag("usage-hero-total"),
             )
+            if (reading.report != UsageReport.EMPTY) {
+                Text(
+                    if (reading.report == UsageReport.UNREPORTED) {
+                        stringResource(R.string.usage_report_missing_note)
+                    } else reading.breakdownLabel(),
+                    style = SyType.small13.withReadingWeight(),
+                    color = colors.textSecondary,
+                    modifier = Modifier.testTag("usage-hero-breakdown"),
+                )
+            }
         }
     }
 }
@@ -553,24 +579,6 @@ internal fun actionLabel(action: TokenUsageAction): String = stringResource(
         TokenUsageAction.OTHER -> R.string.usage_action_other
     },
 )
-
-/** Only the two reported dimensions in the chart. Cache and reasoning are subsets. */
-internal data class UsageDayTokens(val inputTokens: Long = 0L, val outputTokens: Long = 0L) {
-    val totalTokens: Long get() = saturatingUsageAdd(inputTokens, outputTokens)
-}
-
-internal fun TokenUsageDailyBucket.combinedTokens(): UsageDayTokens = UsageDayTokens(
-    inputTokens = saturatingUsageAdd(saturatingUsageAdd(chat.inputTokens, work.inputTokens), other.inputTokens),
-    outputTokens = saturatingUsageAdd(saturatingUsageAdd(chat.outputTokens, work.outputTokens), other.outputTokens),
-)
-
-internal fun dailyWindow(
-    source: List<TokenUsageDailyBucket>,
-    days: LongRange,
-): List<Pair<Long, UsageDayTokens>> {
-    val byDay = source.associateBy(TokenUsageDailyBucket::epochDay)
-    return days.map { epochDay -> epochDay to (byDay[epochDay]?.combinedTokens() ?: UsageDayTokens()) }
-}
 
 internal data class UsageHistoryGroup(val kind: TokenUsageGroupKind, val summary: TokenUsageGroupSummary)
 

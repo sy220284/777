@@ -31,6 +31,19 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest": (
+        "searchTabShowsOnlyRecordedRequestsAndCostsWithoutInventingTokens",
+        "historyIsOneListWithDistinctSourceDestinationsAndNoModePicker",
+        "modelSwitcherUpdatesHeroAndKeepsModelsSeparated",
+        "requestDetailShowsCacheWriteAndReasoningWithoutInflatingTotals",
+        "providerStreamPersistsSixCountersAndRendersFromRealLedger",
+        "ledgerRoundTripPreservesMissingZeroAndKnownSubtotalAcrossModelFilters",
+        "logAndRequestDetailsDoNotInventMeasuredTokensOrZeroCost",
+        "conversationUsageAndSamplesRetainMissingAndTinyMeasurements",
+        "compactMetricsRemainReadableWithoutNestedMaterialTiles",
+        "recordedUsageShowsMeasuredHitRateAndOpensPricing",
+        "freshInstallationShowsNoMeasuredHitRateOrWarning",
+    ),
     "com.labteto.dshmobile.ui.screens.local.WorkspacePreviewTargetUiTest": (
         "locatedMovedFileReturnsToOriginalReceiptAndRejectsAnExpiredMappingBeforeSave",
     ),

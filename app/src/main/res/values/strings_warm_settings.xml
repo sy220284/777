@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="usage_no_records">暂无记录</string>
+    <string name="usage_report_missing">未上报</string>
+    <string name="usage_report_missing_note">服务商未返回用量，Token 和费用均未计入。</string>
+    <string name="usage_reported_only">已上报 %1$s</string>
+    <string name="usage_price_unknown">计价未知</string>
+    <string name="usage_price_unpriced">未计价</string>
+    <string name="usage_price_estimate">估算费用 %1$s</string>
+    <string name="usage_price_subtotal">已知小计 %1$s</string>
+    <string name="usage_model_in_scope">当前模型：%1$s</string>
+    <string name="usage_partial_averages">有请求未上报用量，相关平均值暂不显示。</string>
+    <string name="usage_turn_missing">本轮用量 · 未上报</string>
+    <string name="usage_sample_summary">%1$s · 输入 %2$d / 输出 %3$d Token · %4$s</string>
+</resources>

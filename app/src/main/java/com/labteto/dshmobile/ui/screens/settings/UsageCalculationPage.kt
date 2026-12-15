@@ -140,8 +140,8 @@ internal fun UsageCalculationPage(
     val days = remember(visibleAnalytics.days, startDay, endDay) {
         dailyWindow(visibleAnalytics.days, startDay..endDay)
     }
-    val todayTokens = visibleAnalytics.days.firstOrNull { it.epochDay == today }
-        ?.combinedTokens()?.totalTokens ?: 0L
+    val todayUsage = visibleAnalytics.days.firstOrNull { it.epochDay == today }
+        ?.combinedTokens() ?: UsageReading()
     val selectedDay = days.firstOrNull { it.first == selectedEpochDay } ?: days.lastOrNull()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val allModelsLabel = stringResource(R.string.usage_model_all)
@@ -174,10 +174,11 @@ internal fun UsageCalculationPage(
             )
         }
     }
-    DeviceUsageHero(
-        visibleUsage,
-        showEstimatedCost = selectedModel == null || visibleUsage.estimatedCostCny > 0.0,
-        selectedModel = selectedModel != null,
+    UsageAggregateHero(
+        title = stringResource(
+            if (selectedModel == null) R.string.usage_device_total else R.string.usage_selected_model_total,
+        ),
+        reading = visibleUsage.reading(deviceTotal = selectedModel == null),
     )
     if (selectedModel != null && analytics.modelHistoryPartial) {
         Text(
@@ -191,7 +192,7 @@ internal fun UsageCalculationPage(
         firstLabel = stringResource(R.string.usage_calculation_requests),
         firstValue = formatNumber(visibleUsage.totalRequestCount),
         secondLabel = stringResource(R.string.usage_today),
-        secondValue = formatTokens(todayTokens),
+        secondValue = todayUsage.totalLabel(),
         testTag = "usagePrimaryMetric",
     )
 
@@ -209,6 +210,7 @@ internal fun UsageCalculationPage(
             ) {
                 analytics.byModel.entries.sortedByDescending { it.value.tracked.totalTokens }.forEach { entry ->
                     item(key = entry.key) {
+                        val reading = entry.value.tracked.reading()
                         // Design #04: the model-composition rows are functional filter
                         // entrances backed by the same selectedModel source as the menu.
                         SyFlatSurface(
@@ -230,14 +232,17 @@ internal fun UsageCalculationPage(
                                         color = colors.text,
                                     )
                                     Text(
-                                        formatTokens(entry.value.tracked.totalTokens),
+                                        reading.totalLabel(),
                                         style = SyType.caption11.copy(fontFeatureSettings = "tnum"),
                                         color = colors.textSecondary,
                                     )
                                 }
-                                SyProgressBar(
-                                    (entry.value.tracked.totalTokens.toDouble() / total).toFloat(),
-                                )
+                                reading.priceLabel()?.let {
+                                    Text(it, style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+                                }
+                                if (reading.report == UsageReport.REPORTED || reading.report == UsageReport.PARTIAL) {
+                                    SyProgressBar((reading.totalTokens.toDouble() / total).toFloat())
+                                }
                             }
                         }
                     }
@@ -320,8 +325,7 @@ internal fun UsageCalculationPage(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "${stringResource(R.string.usage_calculation_input)} ${formatTokens(aggregate.inputTokens)} · " +
-                            "${stringResource(R.string.usage_calculation_output)} ${formatTokens(aggregate.outputTokens)}",
+                        aggregate.breakdownLabel(),
                         style = SyType.caption11.withReadingWeight(),
                         color = colors.textSecondary,
                     )
@@ -466,6 +470,7 @@ internal fun UsageLogPage(
         }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
+        UsageModelScope(selectedModel)
         Text(stringResource(R.string.usage_log_retention), style = SyType.caption11)
         records.forEachIndexed { index, record ->
             UsageRequestRow(record = record, onClick = { onOpenRequest(record.requestId) })
@@ -485,10 +490,21 @@ internal fun UsageLogPage(
 }
 
 @Composable
+private fun UsageModelScope(selectedModel: String?) {
+    Text(
+        stringResource(R.string.usage_model_in_scope, selectedModel ?: stringResource(R.string.usage_model_all)),
+        style = SyType.small13Strong.withReadingWeight(),
+        color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
+    )
+}
+
+@Composable
 internal fun UsageGroupDetailPage(
     detail: TokenUsageGroupDetail?,
     onOpenRequest: (String) -> Unit,
+    selectedModel: String? = null,
 ) {
+    if (selectedModel != null) UsageModelScope(selectedModel)
     if (detail == null) {
         EmptyUsageDetail()
         return
@@ -496,7 +512,7 @@ internal fun UsageGroupDetailPage(
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     UsageAggregateHero(
         title = detail.title,
-        aggregate = detail.aggregate,
+        reading = detail.aggregate.reading(),
     )
 
     if (detail.agents.size > 1 || detail.agents.any { it.runKind.isNotBlank() }) {
@@ -504,7 +520,7 @@ internal fun UsageGroupDetailPage(
         Column(modifier = Modifier.fillMaxWidth()) {
             Column {
                 detail.agents.forEachIndexed { index, agent ->
-                    UsageValueLine(agent.title, formatTokens(agent.aggregate.totalTokens))
+                    UsageValueLine(agent.title, agent.aggregate.reading().totalLabel())
                     if (index != detail.agents.lastIndex) UsageDivider()
                 }
             }
@@ -516,7 +532,7 @@ internal fun UsageGroupDetailPage(
         Column(modifier = Modifier.fillMaxWidth()) {
             Column {
                 detail.actions.forEachIndexed { index, item ->
-                    UsageValueLine(actionLabel(item.action), formatTokens(item.aggregate.totalTokens))
+                    UsageValueLine(actionLabel(item.action), item.aggregate.reading().totalLabel())
                     if (index != detail.actions.lastIndex) UsageDivider()
                 }
             }
@@ -544,21 +560,11 @@ internal fun UsageRequestDetailPage(record: TokenUsageRecord?) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     UsageAggregateHero(
         title = actionLabel(record.context.action),
-        aggregate = TokenUsageAggregate(
-            inputTokens = record.inputTokens,
-            cacheHitTokens = record.cacheHitTokens,
-            cacheMissTokens = record.cacheMissTokens,
-            cacheWriteTokens = record.cacheWriteTokens,
-            outputTokens = record.outputTokens,
-            reasoningTokens = record.reasoningTokens,
-            requestCount = if (record.reported) 1 else 0,
-            unreportedRequestCount = if (record.reported) 0 else 1,
-            estimatedCostCny = record.estimatedCostCny,
-        ),
-        badge = stringResource(R.string.usage_exact_badge),
+        reading = record.reading(),
+        badge = if (record.reported) stringResource(R.string.usage_exact_badge) else null,
     )
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    if (record.reported) {
         Column(
             modifier = Modifier.padding(SyMetric.gapLg),
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
