@@ -6,7 +6,7 @@ import com.shenyan.designsystem.foundation.SyMetric
 
 
 
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -203,7 +203,7 @@ private fun WorkTasksScreen(
             else -> onClose()
         }
     }
-    BackHandler(enabled = showCreate || selectedTaskId != null || showArchive || handleRootSystemBack) { navigateBack() }
+    FeatureBackHandler(enabled = showCreate || selectedTaskId != null || showArchive || handleRootSystemBack) { navigateBack() }
 
     val toast = rememberSyToast()
     val archiveExportFailure = stringResource(R.string.tasks_archive_export_failed)

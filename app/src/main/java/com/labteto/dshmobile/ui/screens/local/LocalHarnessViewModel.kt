@@ -126,7 +126,7 @@ class LocalHarnessViewModel @Inject constructor(
         appContext = appContext,
         scope = viewModelScope,
     )
-    val gallery = personaGalleryController.gallery
+    internal val gallery = personaGalleryController.gallery
     val personaPresets: List<PersonaPreset> = personaGalleryController.personaPresets
     private val transcriptHistoryController = LocalTranscriptHistoryController(
         session = sessionUi,

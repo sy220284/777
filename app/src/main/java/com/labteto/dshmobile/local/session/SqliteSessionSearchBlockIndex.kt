@@ -70,7 +70,7 @@ internal class SqliteSessionSearchBlockIndex(private val json: Json) {
                 arrayOf(id, from.toString()),
             ).use { rows ->
                 while (rows.moveToNext()) {
-                    check(rows.getInt(3) == 1) { "索引重建遇到不支持的事件格式" }
+                    check(rows.getInt(3) == EVENT_SCHEMA_VERSION) { "索引重建遇到不支持的事件格式" }
                     val event = SessionEvent(
                         sequence = rows.getLong(0),
                         type = rows.getString(1),

@@ -39,16 +39,24 @@ internal class LocalSessionRepository(
     private val summaryIndex = LocalSessionSummaryIndex(root, json)
     private val lock = Any()
     private val deletedIds = mutableSetOf<String>()
-    private val pending = linkedMapOf<String, LocalHarnessSession>()
+    // Separate admission identity from the value: writeNow can receive the exact
+    // same snapshot object that the coalescing writer has already dequeued.
+    private class Save(val snapshot: LocalHarnessSession)
+
+    // Retain the last queued save until a commit supersedes it. A failed explicit
+    // save may resume this queue entry, never another failed explicit save.
+    private val pending = linkedMapOf<String, Save>()
     /**
      * Newest accepted snapshot that is not yet known to be durable.
      *
      * Reads prefer this snapshot so switching away and immediately reopening a session cannot
      * observe an older disk image while the coalescing writer is still catching up.
      */
-    private val latestSnapshots = mutableMapOf<String, LocalHarnessSession>()
+    private val latestSnapshots = mutableMapOf<String, Save>()
     private val summaryCache = linkedMapOf<String, LocalSessionSummary>()
     private var summariesLoaded = false
+    // A cold read can outlive a deletion barrier. Invalidate that read, not subsequent saves.
+    private var catalogGeneration = 0L
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
 
     init {
@@ -56,52 +64,21 @@ internal class LocalSessionRepository(
             var consecutiveFailures = 0
             for (ignored in wakeups) {
                 while (true) {
-                    val snapshot = synchronized(lock) {
-                        pending.keys.firstOrNull()?.let { pending.remove(it) }
+                    val save = synchronized(lock) {
+                        pending.values.firstOrNull { latestSnapshots[it.snapshot.id] === it }
                     } ?: break
                     try {
-                        val sourceModifiedAt = synchronized(sessionLock(snapshot.id)) {
-                            val stillLatest = synchronized(lock) {
-                                snapshot.id !in deletedIds && latestSnapshots[snapshot.id] === snapshot
-                            }
-                            if (!stillLatest) {
-                                null
-                            } else {
-                                val store = storeFor(snapshot.id)
-                                store.write(
-                                    snapshot.id,
-                                    json.encodeToJsonElement(LocalHarnessSession.serializer(), snapshot).jsonObject,
-                                    updatedAt = snapshot.updatedAt,
-                                )
-                                if (snapshotStore.nativeSummaries) 1L else store.lastModified(snapshot.id)
-                            }
-                        }
-                        if (sourceModifiedAt != null) {
-                            persistSummaryIndex(snapshot, sourceModifiedAt)
-                            synchronized(lock) {
-                                if (snapshot.id !in deletedIds) {
-                                    cacheSummaryLocked(projectSummary(snapshot))
-                                    if (latestSnapshots[snapshot.id] === snapshot) {
-                                        latestSnapshots.remove(snapshot.id)
-                                    }
-                                }
-                            }
-                            onWritten()
-                        }
+                        if (commitIfCurrent(save)) onWritten()
                         consecutiveFailures = 0
                     } catch (cancelled: CancellationException) {
-                        synchronized(lock) {
-                            if (snapshot.id !in deletedIds && latestSnapshots[snapshot.id] === snapshot) {
-                                pending.putIfAbsent(snapshot.id, snapshot)
-                            }
-                        }
                         throw cancelled
                     } catch (error: Exception) {
-                        // Keep the newest snapshot for this session. A failed disk write must not
-                        // silently remove the only queued copy or spin at full speed on a bad disk.
+                        // Move a failed entry to the tail so other sessions can still commit.
+                        val id = save.snapshot.id
                         synchronized(lock) {
-                            if (snapshot.id !in deletedIds && latestSnapshots[snapshot.id] === snapshot) {
-                                pending.putIfAbsent(snapshot.id, snapshot)
+                            if (pending[id] === save) {
+                                pending.remove(id)
+                                pending[id] = save
                             }
                         }
                         onError(error)
@@ -116,73 +93,68 @@ internal class LocalSessionRepository(
     fun enqueue(snapshot: LocalHarnessSession) {
         synchronized(lock) {
             if (snapshot.id in deletedIds) return
-            latestSnapshots[snapshot.id] = snapshot
-            pending[snapshot.id] = snapshot
+            val save = Save(snapshot)
+            latestSnapshots[snapshot.id] = save
+            pending[snapshot.id] = save
         }
         wakeups.trySend(Unit)
     }
 
     /**
-     * Persist one explicit user save before reporting success.
-     *
-     * The newest marker also prevents an older snapshot that was already dequeued from overwriting
-     * this save after it acquires the storage lock.
+     * Keep the durable write and its summary publication in the same per-session order.
+     * updatedAt is a display timestamp, not a revision: the device clock can move backwards.
+     * Never hold the queue lock during disk I/O or call observers under the session lock.
      */
-    suspend fun writeNow(snapshot: LocalHarnessSession) = withContext(Dispatchers.IO) {
-        val previousLatest = synchronized(lock) {
-            check(snapshot.id !in deletedIds) { "会话已删除，无法保存" }
-            latestSnapshots.put(snapshot.id, snapshot)
+    private fun commitIfCurrent(save: Save): Boolean = synchronized(sessionLock(save.snapshot.id)) {
+        val snapshot = save.snapshot
+        val id = snapshot.id
+        val queuedBeforeCommit = synchronized(lock) {
+            if (id in deletedIds || latestSnapshots[id] !== save) return false
+            pending[id]
+        }
+        val summary = projectSummary(snapshot)
+        val store = storeFor(id)
+        store.write(
+            id,
+            json.encodeToJsonElement(LocalHarnessSession.serializer(), snapshot).jsonObject,
+            updatedAt = snapshot.updatedAt,
+        )
+        if (!store.nativeSummaries) {
+            val generation = requireNotNull(store.lastModified(id)) { "会话写入后无法读取文件代际：$id" }
+            persistSummaryIndex(summary, generation)
+        }
+        synchronized(lock) {
+            summaryCache[id] = summary
+            if (latestSnapshots[id] === save) latestSnapshots.remove(id)
+            if (pending[id] === queuedBeforeCommit) pending.remove(id)
+        }
+        true
+    }
+
+    /** Reserve before dispatch so a later queue entry or deletion cannot be overtaken. */
+    suspend fun writeNow(snapshot: LocalHarnessSession) {
+        val id = snapshot.id
+        val save = Save(snapshot)
+        synchronized(lock) {
+            check(id !in deletedIds) { "会话已删除，无法保存" }
+            latestSnapshots[id] = save
         }
         try {
-            val sourceModifiedAt = synchronized(sessionLock(snapshot.id)) {
-                check(snapshot.id !in deletedIds) { "会话已删除，无法保存" }
-                val store = storeFor(snapshot.id)
-                store.write(
-                    snapshot.id,
-                    json.encodeToJsonElement(LocalHarnessSession.serializer(), snapshot).jsonObject,
-                    updatedAt = snapshot.updatedAt,
-                )
-                if (snapshotStore.nativeSummaries) 1L else requireNotNull(store.lastModified(snapshot.id)) {
-                    "会话写入后无法读取文件代际：${snapshot.id}"
-                }
+            withContext(Dispatchers.IO) {
+                check(commitIfCurrent(save)) { "会话已删除或有更新的保存请求，旧快照未写入" }
+                onWritten()
             }
-            persistSummaryIndex(snapshot, sourceModifiedAt)
-            synchronized(lock) {
-                if (snapshot.id !in deletedIds) {
-                    cacheSummaryLocked(projectSummary(snapshot))
-                    if (latestSnapshots[snapshot.id] === snapshot) {
-                        latestSnapshots.remove(snapshot.id)
-                        pending.remove(snapshot.id)
-                    }
-                }
-            }
-            onWritten()
-        } catch (cancelled: CancellationException) {
-            synchronized(lock) {
-                if (latestSnapshots[snapshot.id] === snapshot) {
-                    if (previousLatest != null) {
-                        latestSnapshots[snapshot.id] = previousLatest
-                        pending[snapshot.id] = previousLatest
-                        wakeups.trySend(Unit)
-                    } else {
-                        latestSnapshots.remove(snapshot.id)
-                    }
-                }
-            }
-            throw cancelled
         } catch (error: Exception) {
             synchronized(lock) {
-                if (latestSnapshots[snapshot.id] === snapshot) {
-                    if (previousLatest != null) {
-                        latestSnapshots[snapshot.id] = previousLatest
-                        pending[snapshot.id] = previousLatest
+                if (latestSnapshots[id] === save) {
+                    latestSnapshots.remove(id)
+                    pending[id]?.let {
+                        latestSnapshots[id] = it
                         wakeups.trySend(Unit)
-                    } else {
-                        latestSnapshots.remove(snapshot.id)
                     }
                 }
             }
-            onError(error)
+            if (error !is CancellationException) onError(error)
             throw error
         }
     }
@@ -191,19 +163,21 @@ internal class LocalSessionRepository(
     fun delete(id: String): Boolean = synchronized(sessionLock(id)) {
         // Fence all previous writers BEFORE the durable deletion. If it fails while
         // recoverable bytes remain, the fence must not hide those bytes indefinitely.
-        val (wasDeleted, cachedSummary, acceptedBeforeDelete) = synchronized(lock) {
-            val old = Triple(id in deletedIds, summaryCache[id], latestSnapshots[id] ?: pending[id])
-            deletedIds += id
+        // Keep pending saves in place until the deletion commits. This lock prevents a
+        // writer from claiming them while the store decides whether the row survives.
+        val (newBarrier, cachedSummary) = synchronized(lock) {
+            deletedIds.add(id) to summaryCache.remove(id)
+        }
+        fun discardSaves() = synchronized(lock) {
             pending.remove(id)
             latestSnapshots.remove(id)
-            summaryCache.remove(id)
-            old
         }
         val store = storeFor(id)
         try {
             val removed = store.delete(id)
             check(store.read(id) == null) { "会话文件删除失败：$id" }
             summaryIndex.delete(id)
+            discardSaves()
             removed
         } catch (failure: Exception) {
             val recoverable = try {
@@ -214,23 +188,20 @@ internal class LocalSessionRepository(
             }
             if (recoverable) {
                 synchronized(lock) {
-                    if (!wasDeleted) {
+                    if (newBarrier) {
                         deletedIds.remove(id)
-                        // A failed deletion must not silently drop an already accepted,
-                        // newer write which was still pending when deletion began.
-                        acceptedBeforeDelete?.let { accepted ->
-                            latestSnapshots[id] = accepted
-                            pending[id] = accepted
-                            wakeups.trySend(Unit)
-                        }
-                        cachedSummary?.let(::cacheSummaryLocked)
+                        if (id in pending) wakeups.trySend(Unit)
+                        cachedSummary?.let { summaryCache[id] = it }
                     }
                     // Even if this session wasn't in cache, the next list must rescan
                     // authoritative durable data, not expose an incomplete deletion.
                     summariesLoaded = false
+                    catalogGeneration++
                 }
+            } else {
+                // No readable primary/backup: retain tombstone against stale writers.
+                discardSaves()
             }
-            // No readable primary/backup: retain tombstone against stale writers.
             throw failure
         }
     }
@@ -244,7 +215,7 @@ internal class LocalSessionRepository(
         synchronized(lock) {
             ids.forEach { id ->
                 if (id !in pending && id !in latestSnapshots) {
-                    deletedIds.remove(id)
+                    if (deletedIds.remove(id)) catalogGeneration++
                     snapshotStore.evict(id)
                 }
             }
@@ -276,7 +247,7 @@ internal class LocalSessionRepository(
         return synchronized(sessionLock(id)) {
             if (synchronized(lock) { id in deletedIds }) emptyList()
             else {
-                val latest = synchronized(lock) { latestSnapshots[id] }
+                val latest = synchronized(lock) { latestSnapshots[id]?.snapshot }
                 if (latest != null) latest.transcriptWindow.ifEmpty { latest.messages }
                     .asReversed().asSequence()
                     .filter { it.role == "user" || it.role == "assistant" }
@@ -288,7 +259,7 @@ internal class LocalSessionRepository(
 
     fun readWithLegacyApproval(id: String): LocalSessionRead? = synchronized(sessionLock(id)) {
         val (deleted, latest) = synchronized(lock) {
-            (id in deletedIds) to latestSnapshots[id]
+            (id in deletedIds) to latestSnapshots[id]?.snapshot
         }
         if (deleted) return@synchronized null
         // A new SQLite snapshot has no legacy auto-approval bit. When a newer
@@ -316,22 +287,21 @@ internal class LocalSessionRepository(
     }
 
     fun summaries(): List<LocalSessionSummary> {
-        val needsLoad = synchronized(lock) { !summariesLoaded }
-        if (needsLoad) {
+        while (true) {
+            val generation = synchronized(lock) {
+                if (summariesLoaded) return summaryCache.values.sortedByDescending(LocalSessionSummary::updatedAt)
+                catalogGeneration
+            }
             val loaded = loadSummaries()
             synchronized(lock) {
-                if (!summariesLoaded) {
-                    // Fresh writes may have populated entries while the disk scan was running.
-                    // Keep those newer in-memory summaries and fill only missing sessions from disk.
+                if (!summariesLoaded && generation == catalogGeneration) {
+                    // A concurrent commit already owns its cache entry, regardless of wall time.
                     loaded.forEach { summary ->
                         if (summary.id !in deletedIds) summaryCache.putIfAbsent(summary.id, summary)
                     }
                     summariesLoaded = true
                 }
             }
-        }
-        return synchronized(lock) {
-            summaryCache.values.sortedByDescending(LocalSessionSummary::updatedAt)
         }
     }
 
@@ -402,24 +372,17 @@ internal class LocalSessionRepository(
         )
     }
 
-    private fun persistSummaryIndex(snapshot: LocalHarnessSession, sourceModifiedAt: Long) {
+    private fun persistSummaryIndex(summary: LocalSessionSummary, sourceModifiedAt: Long) {
         if (snapshotStore.nativeSummaries) return
-        runCatching { summaryIndex.write(projectSummary(snapshot), sourceModifiedAt) }
+        runCatching { summaryIndex.write(summary, sourceModifiedAt) }
             .onFailure { error ->
                 // The sidecar is derivative. A failed index write must not roll back a durable Session.
                 AppLog.warn(
                     "LocalSessionRepository",
-                    "session/summary-index-write-failed id=${snapshot.id}",
+                    "session/summary-index-write-failed id=${summary.id}",
                     error,
                 )
             }
-    }
-
-    private fun cacheSummaryLocked(summary: LocalSessionSummary) {
-        val current = summaryCache[summary.id]
-        if (current == null || current.updatedAt <= summary.updatedAt) {
-            summaryCache[summary.id] = summary
-        }
     }
 
     private fun sessionLock(id: String): Any {

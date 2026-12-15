@@ -2,7 +2,7 @@ package com.labteto.dshmobile.ui.screens.tools
 
 import com.shenyan.designsystem.foundation.SyMetric
 
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
@@ -993,7 +993,7 @@ internal fun ToolsScreen(
         )
     }
 
-    BackHandler(enabled = showGitHubBrowser || showGitHubConfig || showAgentSettings || showCapabilitySettings || handleRootSystemBack) {
+    FeatureBackHandler(enabled = showGitHubBrowser || showGitHubConfig || showAgentSettings || showCapabilitySettings || handleRootSystemBack) {
         when {
             showGitHubBrowser -> showGitHubBrowser = false
             showGitHubConfig -> {

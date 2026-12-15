@@ -117,14 +117,15 @@ internal class LocalWorkAgentTurnExecutor(
     internal suspend fun run(
         input: String,
         memoryInput: String = input,
-        sourceMessageId: String? = null,
+        inputId: String? = null,
         binding: LocalWorkRunBinding,
         preownedLease: LocalSessionRuntimeLease? = null,
-        continuation: com.labteto.dshmobile.harness.agent.AgentContinuationRef? = null,
     ) {
         // Capture once before suspension. finishTurn can bind a successor before this finally exits.
         val runState = LocalBoundWorkTurn(binding)
         val action = binding.activeAction
+        val continuation = binding.activeContinuation
+        val sourceMessageId = continuation?.sourceMessageId ?: inputId
         val runPolicy = action.policy
         val canExecute = runPolicy.allowToolExecution
         val ownerJob = currentCoroutineContext()[Job]
@@ -239,8 +240,6 @@ internal class LocalWorkAgentTurnExecutor(
                     kind = LocalAgentRunKind.FOREGROUND,
                 )
             } else 1
-            val continuationParentRunId = binding.continuationParentRunId
-            binding.continuationParentRunId = null
             // PR928's two model gateways are immutable for the whole run.
             // Build them once and share that same surface with run metadata and all steps.
             val modelToolSchemas = workTurnToolRuntime.schemas(runPolicy)
@@ -266,7 +265,7 @@ internal class LocalWorkAgentTurnExecutor(
                 ),
                 toolNames = workTurnToolRuntime.names(modelToolSchemas),
                 contextChars = runSnapshot.kernel.contextChars,
-                parentRunId = continuationParentRunId,
+                parentRunId = continuation?.sourceRunId,
             )
             settledRunId = runContext.runId
             var lastModelError: LocalModelException? = null
@@ -1158,9 +1157,8 @@ internal class LocalWorkAgentTurnExecutor(
                                 run(
                                     input = next.content,
                                     memoryInput = next.memoryInput,
-                                    sourceMessageId = next.continuation?.sourceMessageId ?: next.id,
+                                    inputId = next.id,
                                     binding = ownedBinding,
-                                    continuation = next.continuation,
                                 )
                             }
                         }?.start()

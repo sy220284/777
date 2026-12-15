@@ -65,8 +65,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -183,8 +181,6 @@ fun LocalHarnessScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val resources = LocalResources.current
-    val drawerFocusManager = LocalFocusManager.current
-    val drawerKeyboard = LocalSoftwareKeyboardController.current
     val onboardingPreferences = remember(context) {
         context.getSharedPreferences("shenyan_first_launch", android.content.Context.MODE_PRIVATE)
     }
@@ -714,13 +710,9 @@ fun LocalHarnessScreen(
         viewModel.prepareTranscriptHistory(shell.sessionId)
     }
 
-    // Swiping the drawer open must release the composer focus as well as its IME.
-    LaunchedEffect(drawerState.isOpen) {
-        if (drawerState.isOpen) {
-            drawerFocusManager.clearFocus(force = true)
-            drawerKeyboard?.hide()
-        }
-    }
+    // During either direction of the slide, the modal drawer still covers the feature.
+    val drawerVisible = drawerState.targetValue == DrawerValue.Open || drawerState.isOpen
+    val coveredByDrawer = !syWideViewport && drawerVisible
 
     LaunchedEffect(requestedSessionId, shell.sessions, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
@@ -744,12 +736,12 @@ fun LocalHarnessScreen(
         }
     }
 
-    BackHandler(enabled = !syWideViewport && drawerState.isOpen) {
+    BackHandler(enabled = coveredByDrawer) {
         scope.launch { closeDrawerPromptly() }
     }
     BackHandler(
         enabled = localConversationShouldReturnToDrawer(
-            featurePage, drawerState.isOpen, syWideViewport, conversationOpenedFromDrawer,
+            featurePage, drawerVisible, syWideViewport, conversationOpenedFromDrawer,
         ),
     ) {
         conversationOpenedFromDrawer = false
@@ -758,7 +750,7 @@ fun LocalHarnessScreen(
 
     val reduceMotionForBackGesture = com.shenyan.designsystem.foundation.LocalSyReduceMotion.current
     PredictiveBackHandler(
-        enabled = (syWideViewport || !drawerState.isOpen) && featurePage != LocalFeaturePage.HOME,
+        enabled = !coveredByDrawer && featurePage != LocalFeaturePage.HOME,
     ) { progress ->
         var swipeEdge: Int? = null
         try {
@@ -803,7 +795,8 @@ fun LocalHarnessScreen(
                 currentSessionId = shell.sessionId,
                 sessions = shell.sessions,
                 gallery = gallery,
-                drawerOpen = syWideViewport || drawerState.targetValue == DrawerValue.Open || drawerState.isOpen,
+                drawerOpen = syWideViewport || drawerVisible,
+                onReloadGallery = viewModel::reloadGallery,
                 globalSearchOpenRequest = openGlobalSearchRequest,
                 pinnedSessionIds = pinnedSessionIds,
                 sessionTitleOverrides = sessionTitleOverrides,
@@ -930,6 +923,7 @@ fun LocalHarnessScreen(
             LocalFeatureAnimatedHost(
                 stack = featureStack,
                 predictiveBackProgress = predictiveBackProgress.value,
+                coveredByDrawer = coveredByDrawer,
                 modifier = Modifier.fillMaxSize(),
             ) { renderedPage ->
                 featureStateHolder.SaveableStateProvider(renderedPage.name) {
@@ -996,7 +990,7 @@ fun LocalHarnessScreen(
         }
     } else {
         SyLiveGlassUnderlayHost(
-            enabled = drawerState.targetValue == DrawerValue.Open || drawerState.isOpen,
+            enabled = drawerVisible,
         ) { underlayModifier, liveBacking ->
             ModalNavigationDrawer(
                 drawerState = drawerState,

@@ -6,7 +6,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.ensureActive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -219,9 +218,7 @@ class LocalToolsUiFacade @Inject internal constructor(
             }
             com.labteto.dshmobile.uicontract.UiSkillSnapshot(
                 item.name, item.description, item.modelInvocable, item.displayName,
-                sourceUrl = sourceIdentity?.let {
-                    "https://github.com/${it.owner}/${it.repository}/tree/${it.commit}/${it.directory}"
-                },
+                sourceUrl = result.getOrNull()?.let { (source, commit) -> source.pinnedUrl(commit) },
                 sourceWarning = if (result.isFailure) "技能来源记录校验失败，请检查或重新安装此技能" else null,
                 sourceIdentity = sourceIdentity,
                 rollbackAvailable = gitHubSkillImporter.canRollback(item.name),
@@ -252,22 +249,10 @@ class LocalToolsUiFacade @Inject internal constructor(
     override suspend fun installPreset(id: String) = tools.installPreset(id)
     override suspend fun createSkill(id: String, displayName: String, description: String, instructions: String) =
         tools.createSkill(id, displayName, description, instructions)
-    override suspend fun importSkill(filename: String, bytes: ByteArray) = tools.importSkill(filename, bytes)
+    override suspend fun importSkill(filename: String, bytes: ByteArray): String =
+        importSkillStream(filename, bytes.inputStream())
     override suspend fun importSkillStream(filename: String, input: java.io.InputStream): String =
-        withContext(Dispatchers.IO) {
-            val owner = kotlinx.coroutines.currentCoroutineContext()
-            val stream = object : java.io.FilterInputStream(input) {
-                override fun read(): Int {
-                    owner.ensureActive()
-                    return super.read().also { owner.ensureActive() }
-                }
-                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                    owner.ensureActive()
-                    return `in`.read(bytes, offset, length).also { owner.ensureActive() }
-                }
-            }
-            skillManager.importSkill(filename, stream) { owner.ensureActive() }
-        }
+        withContext(Dispatchers.IO) { skillManager.importSkill(filename, input) }
     suspend fun exportSkillPackage(id: String): ByteArray = tools.exportSkillPackage(id)
     override suspend fun exportSkillPackageToFile(id: String, destination: java.io.File) =
         withContext(Dispatchers.IO) { skillManager.exportSkillPackageToFile(id, destination) }
@@ -297,11 +282,10 @@ class LocalToolsUiFacade @Inject internal constructor(
         return mcpConnectionGates.computeIfAbsent(serverId) { kotlinx.coroutines.sync.Mutex() }
     }
 
-    private suspend fun switchMcpHttpConnection(
-        serverId: String, endpoint: String,
-        prepare: suspend () -> PreparedMcpCredential,
-    ): String = mcpConnectionGate(serverId).withLock {
-        val existing = tools.servers().firstOrNull { it.id == serverId }
+    private fun requireCompatibleHttpTarget(
+        existing: com.labteto.dshmobile.interop.mcp.McpServerSnapshot?,
+        endpoint: String,
+    ) {
         if (existing != null) {
             val uri = java.net.URI(endpoint)
             val advertised = java.net.URI(uri.scheme, null, uri.host, uri.port,
@@ -310,6 +294,14 @@ class LocalToolsUiFacade @Inject internal constructor(
                 "服务标识已被不同连接占用；请先在连接器中管理原服务"
             }
         }
+    }
+
+    private suspend fun switchMcpHttpConnection(
+        serverId: String, endpoint: String,
+        prepare: suspend () -> PreparedMcpCredential,
+    ): String = mcpConnectionGate(serverId).withLock {
+        val existing = tools.servers().firstOrNull { it.id == serverId }
+        requireCompatibleHttpTarget(existing, endpoint)
         val prepared = prepare()
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         val afterPreparation = tools.servers().firstOrNull { it.id == serverId }
@@ -376,7 +368,10 @@ class LocalToolsUiFacade @Inject internal constructor(
     override suspend fun revokeMcpLogin(serverId: String, endpoint: String): Boolean {
         mcpOAuth.cancel(serverId)
         return mcpConnectionGate(serverId).withLock {
-            disconnectMcpIfConnected(serverId)
+            val existing = tools.servers().firstOrNull { it.id == serverId }
+            requireCompatibleHttpTarget(existing, endpoint)
+            mcpCredentials.requireRevocationTarget(serverId, endpoint)
+            if (existing != null) tools.disconnect(serverId)
             mcpCredentials.revoke(serverId, endpoint)
         }
     }

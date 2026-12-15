@@ -101,7 +101,7 @@ internal fun queueAutomaticWorkContinuation(
         return false
     }
 
-    if (outputLimitProgress && (binding.runHandle.cancellationRequested || binding.runHandle.pendingInputs.size() != 0)) return false
+    if (binding.runHandle.cancellationRequested || (outputLimitProgress && binding.runHandle.pendingInputs.size() != 0)) return false
     // An unsettled write/effect must be reconciled before any autonomous continuation.
     binding.state.value.work.goal?.let { goal ->
         if (hasUnresolvedWorkGoalToolEffects(binding.eventLog, goal)) return false
@@ -132,7 +132,7 @@ internal fun queueAutomaticWorkContinuation(
     val queued = command.toQueueInput(binding.activeAction)
     // The user may queue a new instruction after the earlier pending-count check.
     // Keep failure recovery behind the same atomic user-priority gate as Goal progress.
-    val accepted = binding.runHandle.pendingInputs.offerIfEmpty(queued) {
+    val accepted = binding.offerContinuation(queued) {
         // One authoritative inbox snapshot is committed while the queue is locked.
         // A process restart can reconstruct the typed continuation before running it.
         binding.eventLog.append(
@@ -158,7 +158,6 @@ internal fun queueAutomaticWorkContinuation(
     })
 
     if (!outputLimitProgress) binding.automaticContinuationCount = command.index
-    binding.continuationParentRunId = command.sourceRunId
     binding.state.update {
         it.copy(
             kernel = it.kernel.copy(queuedInputCount = binding.runHandle.pendingInputs.size()),

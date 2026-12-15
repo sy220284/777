@@ -73,8 +73,12 @@ class AgentInputQueue(
      * behind a newer request. Admission and durability share the same queue lock.
      */
     fun offerIfEmpty(input: QueuedAgentInput, commit: () -> Unit = {}): Boolean =
+        offerIfEmpty(input, canAdmit = { true }, commit = commit)
+
+    /** Check the owner's current eligibility under the same lock as cancellation's drain. */
+    fun offerIfEmpty(input: QueuedAgentInput, canAdmit: () -> Boolean, commit: () -> Unit): Boolean =
         synchronized(lock) {
-            if (items.isNotEmpty()) false else offer(input, commit)
+            if (items.isNotEmpty() || !canAdmit()) false else offer(input, commit)
         }
 
     fun drain(): List<QueuedAgentInput> = synchronized(lock) {

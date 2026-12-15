@@ -31,32 +31,18 @@ class ChatGptAccountStore @Inject constructor(
         alias = "dsh_chatgpt_accounts_v1",
     )
 
-    suspend fun list(): List<ChatGptAccountRecord> {
-        val ids = accountIds()
-        return ids.mapNotNull { id ->
-            secret(id).get()?.let { raw ->
-                runCatching { json.decodeFromString<ChatGptAccountRecord>(raw) }
-                    .onFailure { error ->
-                        // Never log raw deserialization text from encrypted account records.
-                        AppLog.error("ChatGptAccountStore",
-                            "operation=decode_account_record account_tail=${id.takeLast(8)} " +
-                                "cause_type=${error.javaClass.simpleName} status=invalid_private_record")
-                    }
-                    .getOrNull()
-            }
-        }
-    }
+    suspend fun list(): List<ChatGptAccountRecord> = accountIds().mapNotNull { get(it) }
 
     suspend fun get(id: String): ChatGptAccountRecord? =
         secret(id).get()?.let { raw ->
-            runCatching { json.decodeFromString<ChatGptAccountRecord>(raw) }
-                    .onFailure { error ->
-                        // Never log raw deserialization text from encrypted account records.
-                        AppLog.error("ChatGptAccountStore",
-                            "operation=decode_account_record account_tail=${id.takeLast(8)} " +
-                                "cause_type=${error.javaClass.simpleName} status=invalid_private_record")
-                    }
-                    .getOrNull()
+            runCatching {
+                json.decodeFromString<ChatGptAccountRecord>(raw).also { require(it.id == id) }
+            }.onFailure { error ->
+                // Never log raw deserialization text from encrypted account records.
+                AppLog.error("ChatGptAccountStore",
+                    "operation=decode_account_record account_tail=${id.takeLast(8)} " +
+                        "cause_type=${error.javaClass.simpleName} status=invalid_private_record")
+            }.getOrNull()
         }
 
     suspend fun selectedId(): String? = dataStore.data.first()[selectedKey]
@@ -98,6 +84,24 @@ class ChatGptAccountStore @Inject constructor(
     suspend fun clearCredentials(id: String, expected: ChatGptAccountRecord? = null) = mutex.withLock {
         val current = get(id) ?: return@withLock
         if (expected != null && current != expected) return@withLock
+        clearCredentialsLocked(current)
+    }
+
+    /** Account management may pick a replacement for the panel, never for inference. */
+    suspend fun disconnect(id: String) = mutex.withLock {
+        val current = get(id) ?: return@withLock
+        clearCredentialsLocked(current)
+        val replacement = replacementIfSelected(id) ?: return@withLock
+        dataStore.edit { it[selectedKey] = replacement }
+        Unit
+    }
+
+    private suspend fun replacementIfSelected(id: String): String? {
+        if (selectedId() != id) return null
+        return accountIds().firstOrNull { it != id && isUsableChatGptPlanBinding(it, get(it)) }
+    }
+
+    private suspend fun clearCredentialsLocked(current: ChatGptAccountRecord) {
         val disconnected = current.copy(
             email = null,
             displayName = null,
@@ -108,17 +112,18 @@ class ChatGptAccountStore @Inject constructor(
             accessTokenExpiresAtEpochSeconds = 0L,
             savedAtEpochSeconds = System.currentTimeMillis() / 1_000L,
         )
-        secret(id).put(json.encodeToString(disconnected))
+        secret(current.id).put(json.encodeToString(disconnected))
     }
 
     suspend fun remove(id: String) = mutex.withLock {
+        val replacement = replacementIfSelected(id)
         secret(id).clear()
         dataStore.edit { preferences ->
             val remaining = parseIds(preferences[idsKey]).filterNot { it == id }
             preferences[idsKey] = remaining.joinToString(",")
             if (preferences[selectedKey] == id) {
                 if (remaining.isEmpty()) preferences.remove(selectedKey)
-                else preferences[selectedKey] = remaining.first()
+                else preferences[selectedKey] = replacement ?: remaining.first()
             }
         }
     }

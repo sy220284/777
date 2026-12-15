@@ -16,6 +16,8 @@
 
 ```sh
 python3 tools/audit/check-docs.py
+python3 tools/audit/test_scan_callgraph.py
+python3 -m unittest discover -s tools/ci
 python3 docs/design/v6/build-standalone.py --check
 bash tools/dev/ai-toolchain.sh gradle :app:testDebugUnitTest
 bash tools/dev/ai-toolchain.sh gradle :app:assembleDebug
@@ -26,6 +28,7 @@ bash tools/dev/ai-toolchain.sh gradle :app:assembleOptimized
 
 - [文档与设计源一致性](../.github/workflows/docs-consistency.yml)按路径触发。仅改根协作规范、Issue 表单等不一定触发；链接检查不判断说法是否仍符合产品。
 - [Android 能力契约](../.github/workflows/android-capability-contract.yml)对匹配的 PR 执行共享模块与应用单测、Debug 和测试 APK 构建。[选择器](../tools/ci/select_android_checks.py)按变更选择设备组，手动触发此工作流时全选。UI 组为 API 36 与 37.0，市场和存储组为 API 36，使用 x86_64 模拟器。
+- 冷启动装配和前台会话恢复改动也选择迁移组。界面、扩展与迁移使用[同一校验入口](../tools/ci/run_prebuilt_android_tests.py)，按应用包、测试包的顺序安装，并用实测 SHA-256 生成回执。设备组只执行各自登记的测试，不等同于整个 AndroidTest 源集。
 - 聚合检查允许未选组跳过；查看本次计划、运行日志、实际用例和结果，不能从作业名“完整验收”推断所有测试或全部设备已跑。手动专项工作流也不是每个 PR 都会执行。
 
 ## 构建、设备与发版分开判断

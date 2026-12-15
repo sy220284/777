@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.local.tools
 
+import com.labteto.dshmobile.core.net.checkingCancellation
 import com.labteto.dshmobile.local.files.LocalWorkspace
 import com.labteto.dshmobile.local.files.parseLocalSkillMetadata
 import java.io.ByteArrayInputStream
@@ -10,16 +11,24 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.zip.ZipInputStream
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * 单一技能包导入边界。文件和资源按流写入同一文件系统的临时目录，校验完成后
  * 才原子公布技能；大小只受设备实际可用存储空间约束。
  */
-internal class LocalSkillPackageImporter(private val workspace: LocalWorkspace) {
+internal class LocalSkillPackageImporter(
+    private val workspace: LocalWorkspace,
+    private val owner: CoroutineContext = EmptyCoroutineContext,
+) {
     fun install(filename: String, bytes: ByteArray): String =
         ByteArrayInputStream(bytes).use { install(filename, it) }
 
-    fun install(filename: String, input: InputStream, beforePublish: () -> Unit = {}): String {
+    fun install(filename: String, input: InputStream): String {
+        owner.ensureActive()
+        val stream = input.checkingCancellation(owner)
         require(filename.endsWith(".zip", true) || filename.endsWith(".md", true)) {
             "请选择 SKILL.md 或 ZIP 技能包"
         }
@@ -31,9 +40,9 @@ internal class LocalSkillPackageImporter(private val workspace: LocalWorkspace) 
         try {
             val unpacked = File(temporary, "unpacked").apply { mkdirs() }
             val selected = if (filename.endsWith(".zip", true)) {
-                extractZip(input, unpacked)
+                extractZip(stream, unpacked)
             } else {
-                input.use { source -> File(unpacked, "SKILL.md").outputStream().use { target -> source.copyTo(target) } }
+                stream.use { source -> File(unpacked, "SKILL.md").outputStream().use { target -> source.copyTo(target) } }
                 unpacked
             }
             val document = File(selected, "SKILL.md")
@@ -51,10 +60,11 @@ internal class LocalSkillPackageImporter(private val workspace: LocalWorkspace) 
             }
             require(skillsRoot.isDirectory || skillsRoot.mkdirs()) { "无法创建技能目录" }
             require(!destination.exists()) { "同名技能已经存在：$id" }
-            beforePublish()
+            owner.ensureActive()
             try {
                 Files.move(selected.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
+                owner.ensureActive()
                 Files.move(selected.toPath(), destination.toPath())
             }
             return id
@@ -84,7 +94,8 @@ internal class LocalSkillPackageImporter(private val workspace: LocalWorkspace) 
                     require(target.isDirectory || target.mkdirs()) { "无法创建技能目录" }
                 } else {
                     require(files.add(name)) { "技能包存在重复文件：$name" }
-                    require(target.parentFile.isDirectory || target.parentFile.mkdirs()) {
+                    val parent = requireNotNull(target.parentFile)
+                    require(parent.isDirectory || parent.mkdirs()) {
                         "无法创建技能文件目录"
                     }
                     target.outputStream().use { output ->

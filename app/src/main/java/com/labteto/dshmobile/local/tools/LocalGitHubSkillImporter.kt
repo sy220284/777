@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.util.zip.ZipInputStream
+import com.labteto.dshmobile.core.net.checkingCancellation
 import com.labteto.dshmobile.core.net.withCancellableHttpResponse
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -22,8 +23,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -36,6 +35,11 @@ import okhttp3.Request
 internal data class PublicGitHubSkillLocation(
     val owner: String, val repository: String, val ref: String, val directory: String,
 ) {
+    fun pinnedUrl(commit: String): String {
+        require(commit.matches(Regex("[0-9a-f]{40}"))) { "GitHub 固定提交无效" }
+        return "https://github.com/$owner/$repository/tree/$commit/$directory"
+    }
+
     companion object {
         fun parse(link: String, advertisedRefs: Set<String> = emptySet()): PublicGitHubSkillLocation {
             val input = link.trim()
@@ -105,7 +109,7 @@ internal fun githubSkillSourceEvidence(source: PublicGitHubSkillLocation, commit
         put("source_ref", source.ref)
         put("directory", source.directory)
         put("commit", commit.lowercase())
-        put("source_url", "https://github.com/${source.owner}/${source.repository}/tree/${commit.lowercase()}/${source.directory}")
+        put("source_url", source.pinnedUrl(commit.lowercase()))
     }.toString().toByteArray(Charsets.UTF_8)
 }
 
@@ -113,7 +117,11 @@ internal fun githubSkillSourceEvidence(source: PublicGitHubSkillLocation, commit
  * Validate the immutable source receipt before constructing a share URL. The untrusted JSON
  * cannot choose a different host, revision, repository, or directory for a share action.
  */
-internal fun parseGitHubSkillSourceLink(document: String): String {
+internal fun parseGitHubSkillSourceLink(document: String): String =
+    parseGitHubSkillUpdateSource(document).let { (source, commit) -> source.pinnedUrl(commit) }
+
+/** The installed identity and the share link must always come from the same checked receipt. */
+internal fun parseGitHubSkillUpdateSource(document: String): Pair<PublicGitHubSkillLocation, String> {
     require(document.toByteArray(Charsets.UTF_8).size in 1..8192) { "技能来源记录长度无效" }
     val value = Json.parseToJsonElement(document).jsonObject
     fun field(name: String): String =
@@ -129,26 +137,13 @@ internal fun parseGitHubSkillSourceLink(document: String): String {
         repository.matches(Regex("[A-Za-z0-9_.-]{1,100}")) &&
         repository !in setOf(".", "..") &&
         validGitHubSkillRef(ref) &&
-        commit.matches(Regex("[0-9a-f]{40}")) &&
-        directory.isNotBlank() && directory.split('/').all {
-            it.matches(Regex("[A-Za-z0-9._-]{1,100}")) && it !in setOf(".", "..")
-        }) { "GitHub 技能来源字段无效" }
-    val canonical = "https://github.com/$owner/$repository/tree/$commit/$directory"
-    require(field("source_url") == canonical) { "技能来源链接与固定版本不符" }
-    return canonical
+        directory.isNotBlank() && directory.split('/').all(::validGitHubSkillPathSegment)) {
+        "GitHub 技能来源字段无效"
+    }
+    val source = PublicGitHubSkillLocation(owner, repository, ref, directory)
+    require(field("source_url") == source.pinnedUrl(commit)) { "技能来源链接与固定版本不符" }
+    return source to commit
 }
-
-/** Re-reads and validates the installed origin before any network check or replacement. */
-internal fun parseGitHubSkillUpdateSource(document: String): Pair<PublicGitHubSkillLocation, String> {
-    parseGitHubSkillSourceLink(document)
-    val fields = Json.parseToJsonElement(document).jsonObject
-    fun value(key: String) = fields.getValue(key).jsonPrimitive.content
-    val source = PublicGitHubSkillLocation(
-        value("owner"), value("repository"), value("source_ref"), value("directory"),
-    )
-    return source to value("commit")
-}
-
 
 /**
  * Resolve an immutable public Git revision from GitHub's advertised Git refs, which are not
@@ -312,18 +307,8 @@ internal class LocalGitHubSkillImporter @Inject constructor(
             }
             owner.ensureActive()
             return scratch.inputStream().use { input ->
-                val stream = object : java.io.FilterInputStream(input) {
-                    override fun read(): Int {
-                        owner.ensureActive()
-                        return super.read().also { owner.ensureActive() }
-                    }
-                    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                        owner.ensureActive()
-                        return `in`.read(bytes, offset, length).also { owner.ensureActive() }
-                    }
-                }
-                if (replaceId == null) skills.importSkill("github-skill.zip", stream) { owner.ensureActive() }
-                else skills.replaceSkillPackage(replaceId, stream) { owner.ensureActive() }
+                if (replaceId == null) skills.importSkill("github-skill.zip", input)
+                else skills.replaceSkillPackage(replaceId, input.checkingCancellation(owner)) { owner.ensureActive() }
             }
         } finally {
             if (scratch.exists()) require(scratch.delete()) { "临时技能包清理失败" }
@@ -342,17 +327,7 @@ internal class LocalGitHubSkillImporter @Inject constructor(
             }
             val body = response.body ?: throw IOException("GitHub 仓库压缩包为空")
             body.byteStream().use { raw ->
-                val stream = object : java.io.FilterInputStream(raw) {
-                    override fun read(): Int {
-                        owner.ensureActive()
-                        return super.read().also { owner.ensureActive() }
-                    }
-                    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                        owner.ensureActive()
-                        return `in`.read(bytes, offset, length).also { owner.ensureActive() }
-                    }
-                }
-                consume(stream).also { owner.ensureActive() }
+                consume(raw.checkingCancellation(owner)).also { owner.ensureActive() }
             }
         }
     }
@@ -399,27 +374,6 @@ internal class LocalGitHubSkillImporter @Inject constructor(
         }
     }
 
-    private suspend fun get(path: String, source: PublicGitHubSkillLocation): JsonElement {
-        val encoded = path.split('/').joinToString("/") {
-            java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
-        }
-        val url = "https://api.github.com/repos/${source.owner}/${source.repository}/contents/$encoded?ref=${source.ref}"
-        val token = credentials.get()?.takeIf(String::isNotBlank)
-        val builder = Request.Builder().url(url)
-            .header("Accept", "application/vnd.github+json")
-        if (token != null) builder.header("Authorization", "Bearer $token")
-        return http.newCall(builder.get().build()).execute().use { response ->
-            if (!response.isSuccessful) throw GitHubSkillApiException(response.code)
-            val body = response.body?.byteStream() ?: throw IOException("GitHub 返回空目录")
-            val bytes = body.use { it.readNBytes(4 * 1024 * 1024 + 1) }
-            require(bytes.size <= 4 * 1024 * 1024) { "GitHub 目录元数据异常庞大" }
-            json.parseToJsonElement(bytes.toString(Charsets.UTF_8))
-        }
-    }
-
     private fun JsonObject.string(key: String): String =
         this[key]?.jsonPrimitive?.contentOrNull ?: error("GitHub 技能缺少 $key")
 }
-
-private class GitHubSkillApiException(val status: Int) :
-    IOException("GitHub 目录请求失败（HTTP $status）")

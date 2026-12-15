@@ -2,7 +2,7 @@ package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.foundation.SyMetric
 import android.content.Context
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -93,7 +93,7 @@ internal fun personaPresetAddUiState(
 
 @Composable
 internal fun PersonaGalleryOverviewV3(
-    entries: List<PersonaGalleryEntry>,
+    gallery: PersonaGalleryUiState,
     presets: List<PersonaPreset>,
     hiddenPresetIds: Set<String>,
     busy: Boolean,
@@ -107,6 +107,7 @@ internal fun PersonaGalleryOverviewV3(
     animateCards: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val entries = gallery.entries
     val context = LocalContext.current
     val prefs = remember(context) {
         context.getSharedPreferences(PERSONA_GALLERY_V3_PREFS, Context.MODE_PRIVATE)
@@ -140,13 +141,12 @@ internal fun PersonaGalleryOverviewV3(
     val scope = rememberCoroutineScope()
     val deleteSelectedFailed = stringResource(R.string.persona_gallery_delete_selected_failed)
 
-    // Inner gallery modes own Back before the parent gallery can exit.
-    BackHandler(enabled = adding || managing) {
-        if (adding) adding = false
-        else {
+    // The add panel owns its own Back. Management and search close one level at a time.
+    FeatureBackHandler(enabled = !adding && (managing || query.isNotEmpty())) {
+        if (managing) {
             managing = false
             selectedIds.clear()
-        }
+        } else query = ""
     }
 
     fun persistOrder(next: List<String>) {
@@ -239,6 +239,13 @@ internal fun PersonaGalleryOverviewV3(
     }
 
     if (adding) {
+        errorMessage?.takeIf(String::isNotBlank)?.let {
+            Text(
+                it,
+                style = SyType.small13.withReadingWeight(),
+                color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk,
+            )
+        }
         PersonaGalleryAddPanel(
             presets = presets.filter { preset ->
                 personaPresetAddUiState(
@@ -248,7 +255,9 @@ internal fun PersonaGalleryOverviewV3(
                 ).visible
             },
             installedPresetIds = installedPresetIds,
-            busy = busy,
+            // A save may have committed even when the read-back failed. Retry the read,
+            // never the install, until the exact preset IDs are known again.
+            busy = busy || gallery.status != GalleryReadStatus.READY,
             onBack = { adding = false },
             onCreate = onCreate,
             onImport = onImport,
@@ -259,6 +268,7 @@ internal fun PersonaGalleryOverviewV3(
         return
     }
 
+    if (!gallery.hasContentOrConfirmedEmpty) return
     Column(
         modifier = modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),

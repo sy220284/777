@@ -9,6 +9,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -29,15 +30,22 @@ internal class OnDemandLanguageServerManager(
     private val processEnvironment: () -> Map<String, String>,
     private val fetchArchive: (String, File) -> Unit = ::downloadArchive,
 ) {
-    internal enum class Component(val id: String, val version: String, val entry: String) {
-        TYPESCRIPT("typescript", "6.0.1", "node_modules/typescript-language-server/lib/cli.mjs"),
-        PYRIGHT("pyright", "1.1.410", "node_modules/pyright/langserver.index.js"),
+    internal enum class Component(
+        val id: String, val version: String, packageName: String, entryPoint: String, vararg dependencies: String,
+    ) {
+        TYPESCRIPT("typescript", "6.0.1", "typescript-language-server", "lib/cli.mjs", "typescript@5.9.3"),
+        PYRIGHT("pyright", "1.1.410", "pyright", "langserver.index.js");
+
+        val entry = "node_modules/$packageName/$entryPoint"
+        val packages = listOf("$packageName@$version", *dependencies)
+        val identity = "$id@$version"
     }
 
     private val installationMutex = Mutex()
 
-    internal fun processReadRoots(): List<File> = Component.entries.map(::installedDirectory)
-        .filter(File::isDirectory)
+    internal fun processReadRoots(): List<File> = Component.entries.mapNotNull { component ->
+        installedDirectory(component).takeIf { validInstallation(component, it) }
+    }
 
     internal fun componentFor(path: String?): Component? {
         val extension = path?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase()
@@ -53,7 +61,7 @@ internal class OnDemandLanguageServerManager(
         if (!commandAvailable("node")) return emptyList()
         val directory = installedDirectory(component)
         val entry = File(directory, component.entry)
-        if (!validInstallation(component, directory) || !entry.isFile) return emptyList()
+        if (!validInstallation(component, directory)) return emptyList()
         return resolveCommand(listOf("node", entry.absolutePath, "--stdio"))
     }
 
@@ -85,10 +93,15 @@ internal class OnDemandLanguageServerManager(
 
     private fun validInstallation(component: Component, directory: File): Boolean {
         val marker = File(directory, ".ready")
-        val entry = File(directory, component.entry)
+        if (!marker.isFile) return false
         val actual = runCatching { marker.readText().trim() }.getOrNull()
-        return actual == component.id + "@" + component.version && entry.isFile &&
-            entry.length() > 0L && File(directory, "package-lock.json").isFile
+        return actual == component.identity && isComplete(component, directory)
+    }
+
+    private fun isComplete(component: Component, directory: File): Boolean {
+        val entry = File(directory, component.entry)
+        val lockFile = File(directory, "package-lock.json")
+        return entry.isFile && entry.length() > 0L && lockFile.isFile && lockFile.length() > 0L
     }
 
     private fun install(component: Component) {
@@ -102,23 +115,20 @@ internal class OnDemandLanguageServerManager(
         if (stage.exists()) check(stage.deleteRecursively()) { "无法清理中断的组件安装" }
         check(stage.mkdirs()) { "无法创建安装暂存目录" }
         try {
-            val packages = when (component) {
-                Component.TYPESCRIPT -> listOf("typescript-language-server@6.0.1", "typescript@5.9.3")
-                Component.PYRIGHT -> listOf("pyright@1.1.410")
-            }
             val node = resolveCommand(listOf("node")).first()
-            val args = listOf(node, npmCli.absolutePath, "install") + packages + listOf(
+            val args = listOf(node, npmCli.absolutePath, "install") + component.packages + listOf(
                 "--prefix", stage.absolutePath,
                 "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund",
                 "--save-exact", "--registry=https://registry.npmjs.org/",
             )
+            ensureInstalling()
             runProcess(args, stage)
-            check(File(stage, component.entry).isFile) {
-                "下载的 " + component.id + " 包缺少 LSP 入口"
+            ensureInstalling()
+            check(isComplete(component, stage)) {
+                "下载的 " + component.id + " 包缺少有效的 LSP 入口或 npm 依赖锁文件"
             }
-            check(File(stage, "package-lock.json").isFile) { "缺少 npm 依赖锁文件" }
-            // Mark ready only after dependency extraction and entry validation.
-            File(stage, ".ready").writeText(component.id + "@" + component.version)
+            File(stage, ".ready").writeText(component.identity)
+            ensureInstalling()
             if (finalDir.exists()) check(finalDir.deleteRecursively()) { "旧组件目录无法清理" }
             check(stage.renameTo(finalDir)) { "组件安装提交失败" }
             // A newer pinned version replaces the old one only after successful installation.
@@ -128,6 +138,10 @@ internal class OnDemandLanguageServerManager(
                     AppLog.warn("LspInstaller", "stale component cleanup failed: " + old.name)
                 } }
             AppLog.info("LspInstaller", "installed " + component.id + "@" + component.version)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
         } catch (error: Exception) {
             AppLog.failure("LspInstaller", "install_" + component.id, error)
             throw error
@@ -152,8 +166,9 @@ internal class OnDemandLanguageServerManager(
         try {
             var valid = false
             var lastError: Exception? = null
-            repeat(3) { attempt ->
+            repeat(3) {
                 if (valid) return@repeat
+                ensureInstalling()
                 try {
                     fetchArchive("https://registry.npmjs.org/npm/-/npm-11.6.2.tgz", archive)
                     check(fileDigest(archive, "SHA-512") == NPM_SHA512) {
@@ -161,7 +176,8 @@ internal class OnDemandLanguageServerManager(
                     }
                     valid = true
                 } catch (error: Exception) {
-                    if (error is InterruptedException) throw error
+                    if (error is InterruptedException || error is CancellationException) throw error
+                    ensureInstalling()
                     lastError = error
                     archive.delete()
                     // Retrying is bounded; keep this synchronous IO path free of thread sleeps.
@@ -172,6 +188,7 @@ internal class OnDemandLanguageServerManager(
             extractVerifiedTar(archive, extracted)
             val entry = File(extracted, "package/bin/npm-cli.js")
             check(entry.isFile && entry.length() > 0) { "npm 引导入口缺失" }
+            ensureInstalling()
             val finalDir = File(home, "bootstrap/npm-11.6.2")
             if (finalDir.exists()) check(finalDir.deleteRecursively())
             check(extracted.renameTo(finalDir)) { "npm 引导组件提交失败" }
@@ -226,6 +243,12 @@ internal class OnDemandLanguageServerManager(
     }
 
     companion object {
+        // runInterruptible signals cancellation through the IO thread. A synchronous
+        // download can return normally after that signal; never retry or commit it.
+        private fun ensureInstalling() {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("语言组件安装已取消")
+        }
+
         // npm 11.6.2 registry dist.integrity, pinned independently of the network.
         const val NPM_SHA512 =
             "ee22b335fcbc95662cdf3ab8a053daf045d9cf9c6df6040d28965abb707512b2c16fa6c5eec049d34c74f78f390cebd14f697919eadb97756564d4f9eccc4954"
@@ -249,6 +272,7 @@ internal class OnDemandLanguageServerManager(
                     connection.inputStream.use { input ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
+                            ensureInstalling()
                             val n = input.read(buffer)
                             if (n < 0) break
                             received += n
@@ -271,6 +295,7 @@ internal class OnDemandLanguageServerManager(
             file.inputStream().use { input ->
                 val buffer = ByteArray(16 * 1024)
                 while (true) {
+                    ensureInstalling()
                     val n = input.read(buffer)
                     if (n < 0) break
                     digest.update(buffer, 0, n)
@@ -302,6 +327,7 @@ internal class OnDemandLanguageServerManager(
                     }
                 }
                 while (true) {
+                    ensureInstalling()
                     readExactly(header)
                     if (header.all { it == 0.toByte() }) return
                     fun field(start: Int, length: Int) =
@@ -347,7 +373,8 @@ internal class OnDemandLanguageServerManager(
                     if (kind == '5') {
                         check(target.isDirectory || target.mkdirs()) { "创建目录失败" }
                     } else {
-                        check(target.parentFile.isDirectory || target.parentFile.mkdirs())
+                        val parent = requireNotNull(target.parentFile)
+                        check(parent.isDirectory || parent.mkdirs())
                         target.outputStream().use { output ->
                             val buffer = ByteArray(16 * 1024)
                             var remaining = size

@@ -3,7 +3,7 @@ package com.labteto.dshmobile.ui.screens.local
 import com.shenyan.designsystem.components.SyDivider
 import com.shenyan.designsystem.components.SyActivityIndicator
 import com.shenyan.designsystem.foundation.SyMetric
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 
 import java.text.DateFormat
 import java.util.Calendar
@@ -220,7 +220,8 @@ internal fun characterDiaryDayNarrative(entries: List<ChatDiaryEntry>): String {
 
 @Composable
 internal fun CharacterDiaryScreen(
-    gallery: List<PersonaGalleryEntry>,
+    gallery: PersonaGalleryUiState,
+    onReload: suspend () -> Result<Unit>,
     loadEntries: suspend (String) -> List<ChatDiaryEntry>,
     onCorrectEntry: suspend (String, String, Long, ChatDiaryDelta) -> Boolean,
     onDeactivateEntry: suspend (String, String, Long) -> Boolean,
@@ -230,15 +231,12 @@ internal fun CharacterDiaryScreen(
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val subjects = remember(gallery) { characterDiarySubjects(gallery) }
+    val subjects = remember(gallery.entries) { characterDiarySubjects(gallery.entries) }
     var requestedSubjectKey by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedSubjectKey = subjects.firstOrNull { it.key == requestedSubjectKey }?.key
         ?: subjects.firstOrNull()?.key
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilterIndex by rememberSaveable { mutableIntStateOf(0) }
-    var entries by remember { mutableStateOf<List<ChatDiaryEntry>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var loadFailed by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var editingEntry by remember { mutableStateOf<ChatDiaryEntry?>(null) }
     var deactivatingEntry by remember { mutableStateOf<ChatDiaryEntry?>(null) }
@@ -246,64 +244,60 @@ internal fun CharacterDiaryScreen(
     var mutating by remember { mutableStateOf(false) }
     var mutationError by remember { mutableStateOf(false) }
     var sourceError by remember { mutableStateOf(false) }
-    var expandedDayKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedDayKey by rememberSaveable(selectedSubjectKey) { mutableStateOf<String?>(null) }
     var browseExpanded by rememberSaveable { mutableStateOf(false) }
-    // Keep modal confirmation and editing Back actions within their own dialog.
-    BackHandler(enabled = editingEntry == null && deactivatingEntry == null) { onDismiss() }
+    fun finishBrowse() {
+        focusManager.clearFocus()
+        query = ""
+        selectedFilterIndex = 0
+        browseExpanded = false
+    }
+
+    // A subject/retry owns its entire receipt. A late result can only update the
+    // previous (now detached) state, not overwrite the current subject's loading flag.
+    var receipt by remember(selectedSubjectKey, reloadNonce) {
+        mutableStateOf<Result<List<ChatDiaryEntry>>?>(null)
+    }
     LaunchedEffect(selectedSubjectKey) {
         editingEntry = null
         deactivatingEntry = null
         sourceError = false
-        expandedDayKey = null
     }
-
-    // Subject changes must never expose a previous character's diary while the new
-    // projection is loading. Cancellation is not a load failure; let Compose stop it.
-    var loadedSubjectKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(selectedSubjectKey, reloadNonce) {
-        val key = selectedSubjectKey
-        loadedSubjectKey = null
-        entries = emptyList()
-        loadFailed = false
-        if (key == null) {
-            loading = false
-        } else {
-            loading = true
-            try {
-                val fresh = loadEntries(key)
-                entries = fresh.filter { it.subjectKey == key }
-                loadedSubjectKey = key
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                entries = emptyList()
-                loadFailed = true
-            } finally {
-                loading = false
-            }
+        val key = selectedSubjectKey ?: return@LaunchedEffect
+        receipt = runSuspendResult { loadEntries(key).filter { it.subjectKey == key } }
+    }
+    val entries = receipt?.getOrNull().orEmpty()
+    val selectedFilter = CharacterDiaryFilter.entries.getOrElse(selectedFilterIndex) { CharacterDiaryFilter.ALL }
+    val visibleEntries = remember(entries, query, selectedFilter) {
+        filterCharacterDiaryEntries(entries, query, selectedFilter)
+    }
+    val diaryDays = remember(visibleEntries) { groupCharacterDiaryDays(visibleEntries) }
+    val hasExpandedDay = expandedDayKey != null && diaryDays.any { it.key == expandedDayKey }
+    fun navigateBack() {
+        when {
+            hasExpandedDay -> expandedDayKey = null
+            browseExpanded -> finishBrowse()
+            else -> onDismiss()
         }
     }
-
-    val filters = CharacterDiaryFilter.entries
-    val selectedFilter = filters.getOrElse(selectedFilterIndex) { CharacterDiaryFilter.ALL }
-    val visibleEntries = remember(entries, query, selectedFilter, selectedSubjectKey, loadedSubjectKey) {
-        if (loadedSubjectKey == selectedSubjectKey && selectedSubjectKey != null) {
-            filterCharacterDiaryEntries(entries, query, selectedFilter)
-        } else emptyList()
-    }
-
-    val diaryDays = remember(visibleEntries) { groupCharacterDiaryDays(visibleEntries) }
+    FeatureBackHandler(
+        enabled = editingEntry == null && deactivatingEntry == null && (browseExpanded || hasExpandedDay),
+        onBack = ::navigateBack,
+    )
 
     SyFlatSurface(modifier = Modifier.fillMaxSize(), color = colors.rootSurface()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             SyTopBar(
                 title = stringResource(R.string.chat_diary_title),
                 subtitle = stringResource(R.string.chat_diary_subtitle),
-                onBack = onDismiss,
+                onBack = ::navigateBack,
                 backContentDescription = stringResource(R.string.common_back),
                 largeTitle = true,
             )
 
+            GalleryReadFeedback(gallery, onReload)
+            if (!gallery.hasContentOrConfirmedEmpty) return@Column
             if (subjects.isEmpty()) {
                 SyEmptyState(
                     icon = null,
@@ -351,12 +345,7 @@ internal fun CharacterDiaryScreen(
                                 else R.string.chat_diary_start_browse,
                             ),
                             onClick = {
-                                if (browseExpanded) {
-                                    focusManager.clearFocus()
-                                    query = ""
-                                    selectedFilterIndex = 0
-                                }
-                                browseExpanded = !browseExpanded
+                                if (browseExpanded) finishBrowse() else browseExpanded = true
                             },
                             variant = SyButtonVariant.Ghost,
                             modifier = Modifier.testTag("diary_browse_toggle"),
@@ -402,14 +391,14 @@ internal fun CharacterDiaryScreen(
                 }
 
                 when {
-                    loading -> item(key = "diary-loading") {
+                    receipt == null -> item(key = "diary-loading") {
                         SyLoadingState(
                             icon = FeatherIcons.BookOpen,
                             label = stringResource(R.string.chat_diary_loading),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    loadFailed -> item(key = "diary-load-failed") {
+                    receipt?.isFailure == true -> item(key = "diary-load-failed") {
                         SyEmptyState(
                             icon = null,
                             title = stringResource(R.string.chat_diary_load_failed_title),
@@ -423,11 +412,11 @@ internal fun CharacterDiaryScreen(
                         SyEmptyState(
                             icon = null,
                             title = stringResource(
-                                if (query.isNotBlank()) R.string.chat_diary_no_match_title
+                                if (entries.isNotEmpty()) R.string.chat_diary_no_match_title
                                 else R.string.chat_diary_empty_title,
                             ),
                             body = stringResource(
-                                if (query.isNotBlank()) R.string.chat_diary_no_match_body
+                                if (entries.isNotEmpty()) R.string.chat_diary_no_match_body
                                 else R.string.chat_diary_empty_body,
                             ),
                             modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapHero),

@@ -19,23 +19,13 @@ class BundledGitRuntime @Inject constructor(
     private val runtimeHome = File(context.noBackupFilesDir, "runtime/git")
     val binDir: File = File(context.noBackupFilesDir, "runtime/bin")
 
-    @Volatile
-    private var activeLibraryDir: File? = null
+    private data class Installation(
+        val version: String, val libraryDir: File,
+        val helperDir: File, val templateDir: File, val certFile: File,
+    )
 
     @Volatile
-    private var activeHelperDir: File? = null
-
-    @Volatile
-    private var activeTemplateDir: File? = null
-
-    @Volatile
-    private var activeCertFile: File? = null
-
-    @Volatile
-    private var runtimeVersion: String? = null
-
-    @Volatile
-    private var prepared = false
+    private var active: Installation? = null
 
     suspend fun prepare() = withContext(Dispatchers.IO) {
         // Multiple runtime instances may be created by startup, instrumentation and recovery.
@@ -50,29 +40,6 @@ class BundledGitRuntime @Inject constructor(
             val libraryDir = File(versionRoot, "lib")
             val homeDir = File(versionRoot, "home")
             val helperDir = File(versionRoot, "libexec/git-core")
-            BundledRuntimeInstallation.prepareVersion(context, "git", versionRoot, version, abi) {
-                homeDir.mkdirs()
-                helperDir.mkdirs()
-                BundledRuntimeInstallation.copyAssetDirectory(context, "$ASSET_ROOT/$abi/home", homeDir)
-            }
-            helperDir.mkdirs()
-
-            val nativeGit = File(context.applicationInfo.nativeLibraryDir, NATIVE_GIT_NAME)
-            require(nativeGit.isFile && nativeGit.canExecute()) {
-                "内置 Git 可执行文件未从 APK 提取：${nativeGit.path}"
-            }
-
-            BundledRuntimeInstallation.linkExecutable(nativeGit, File(binDir, "git"))
-            // rg/curl/jq share Git's signed Termux dependency closure and TLS store.
-            for (command in listOf("rg", "curl", "jq")) {
-                val nativeCommand = File(context.applicationInfo.nativeLibraryDir, "libdsh_$command.so")
-                require(nativeCommand.isFile && nativeCommand.canExecute()) {
-                    "内置 CLI 未从 APK 提取：$command"
-                }
-                BundledRuntimeInstallation.linkExecutable(nativeCommand, File(binDir, command))
-            }
-
-            helperDir.listFiles()?.forEach { it.delete() }
             val helpers = context.assets.open("$ASSET_ROOT/$abi/helpers.tsv")
                 .bufferedReader()
                 .useLines { lines ->
@@ -87,37 +54,39 @@ class BundledGitRuntime @Inject constructor(
                 }
             require(helpers.any { it.first == "git-remote-http" }) { "缺少 git-remote-http helper" }
             require(helpers.any { it.first == "git-remote-https" }) { "缺少 git-remote-https helper" }
-            helpers.forEach { (command, nativeName) ->
-                val nativeHelper = File(context.applicationInfo.nativeLibraryDir, nativeName)
-                require(nativeHelper.isFile && nativeHelper.canExecute()) {
-                    "内置 Git helper 未从 APK 提取：$nativeName"
-                }
-                BundledRuntimeInstallation.linkExecutable(nativeHelper, File(helperDir, command))
-            }
-
             val templateDir = File(homeDir, "share/git-core/templates")
-            require(templateDir.isDirectory) { "内置 Git 模板目录未打包" }
             val certFile = File(homeDir, "etc/tls/cert.pem")
-            require(certFile.isFile) { "内置 Git CA 证书未打包" }
-
-            BundledRuntimeInstallation.removeOldVersions(runtimeHome, version)
-
-            activeLibraryDir = libraryDir
-            activeHelperDir = helperDir
-            activeTemplateDir = templateDir
-            activeCertFile = certFile
-            runtimeVersion = version
-            prepared = true
+            active = BundledRuntimeInstallation.prepareVersion(
+                context, "git", versionRoot, version, abi, "$ASSET_ROOT/$abi/home", homeDir,
+                listOf("etc/tls/cert.pem"), listOf("share/git-core/templates"),
+            ) {
+                val nativeDir = context.applicationInfo.nativeLibraryDir
+                // rg/curl/jq share Git's signed Termux dependency closure and TLS store.
+                for (command in listOf("git", "rg", "curl", "jq")) {
+                    val native = File(nativeDir, "libdsh_$command.so")
+                    BundledRuntimeInstallation.linkExecutable(native, File(binDir, command))
+                }
+                helpers.forEach { (command, nativeName) ->
+                    BundledRuntimeInstallation.linkExecutable(File(nativeDir, nativeName), File(helperDir, command))
+                }
+                val currentHelpers = helpers.mapTo(mutableSetOf()) { it.first }
+                helperDir.listFiles()?.filterNot { it.name in currentHelpers }?.forEach { stale ->
+                    check(stale.delete()) { "无法清理旧版 Git helper：${stale.name}" }
+                }
+                BundledRuntimeInstallation.removeOldVersions(runtimeHome, version)
+                Installation(version, libraryDir, helperDir, templateDir, certFile)
+            }
         }
     }
 
-    fun searchPaths(): List<File> = if (prepared) listOf(binDir) else emptyList()
+    fun searchPaths(): List<File> = if (active != null) listOf(binDir) else emptyList()
 
     fun environment(): Map<String, String> {
-        val libraryDir = activeLibraryDir ?: return emptyMap()
-        val helperDir = activeHelperDir ?: return emptyMap()
-        val templateDir = activeTemplateDir ?: return emptyMap()
-        val certFile = activeCertFile ?: return emptyMap()
+        val installed = active ?: return emptyMap()
+        val libraryDir = installed.libraryDir
+        val helperDir = installed.helperDir
+        val templateDir = installed.templateDir
+        val certFile = installed.certFile
         val nativeDir = context.applicationInfo.nativeLibraryDir
         return mapOf(
             "LD_LIBRARY_PATH" to listOf(libraryDir.path, nativeDir).joinToString(File.pathSeparator),
@@ -142,8 +111,7 @@ class BundledGitRuntime @Inject constructor(
         )
     }
 
-    fun status(): String = when {
-        prepared -> "Git ${runtimeVersion.orEmpty()} 已就绪"
+    fun status(): String = active?.let { "Git ${it.version} 已就绪" } ?: when {
         Build.SUPPORTED_ABIS.none(SUPPORTED_ABIS::contains) ->
             "当前 ABI 不支持内置 Git：${Build.SUPPORTED_ABIS.joinToString()}"
         else -> "Git 尚未完成初始化"
@@ -153,7 +121,6 @@ class BundledGitRuntime @Inject constructor(
         private val prepareMutex = Mutex()
         const val ASSET_ROOT = "runtime/git"
         const val VERSION_ASSET = "$ASSET_ROOT/git-version.txt"
-        const val NATIVE_GIT_NAME = "libdsh_git.so"
         val SUPPORTED_ABIS = setOf("arm64-v8a", "x86_64")
     }
 }

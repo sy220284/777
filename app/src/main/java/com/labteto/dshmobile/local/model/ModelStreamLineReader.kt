@@ -1,19 +1,17 @@
 package com.labteto.dshmobile.local.model
 
-import com.labteto.dshmobile.local.io.NetworkInputTooLargeException
-import com.labteto.dshmobile.local.io.readBoundedLine
 import java.io.BufferedReader
 import java.io.IOException
+import okio.utf8Size
 
 /** Stream framing limits only; each provider retains its own event and billing protocol. */
 internal enum class ModelStreamLimitKind { LINE, STREAM }
 
 internal class ModelStreamLimitException(
     val kind: ModelStreamLimitKind,
-    cause: Throwable? = null,
-) : IOException("模型流式响应超过限额", cause)
+) : IOException("模型流式响应超过限额")
 
-/** Tracks UTF-8 line bytes plus one delimiter, exactly as the original clients did. */
+/** SSE permits CRLF, CR and LF. Count one normalized delimiter per line as before. */
 internal class ModelStreamLineReader(
     private val reader: BufferedReader,
     private val maxLineChars: Int,
@@ -22,40 +20,61 @@ internal class ModelStreamLineReader(
     init { require(maxLineChars > 0 && maxStreamBytes > 0) }
 
     private var bytesRead = 0L
+    private var atStart = true
+    private var afterCr = false
 
     fun readLine(): String? {
-        val line = try {
-            readBoundedLine(reader, maxLineChars)
-        } catch (error: NetworkInputTooLargeException) {
-            throw ModelStreamLimitException(ModelStreamLimitKind.LINE, error)
-        } ?: return null
-        val count = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
-        if (bytesRead + count > maxStreamBytes.toLong()) {
-            throw ModelStreamLimitException(ModelStreamLimitKind.STREAM)
+        val line = StringBuilder()
+        while (true) {
+            val value = reader.read()
+            if (value == -1) {
+                if (line.isEmpty()) return null
+                break
+            }
+            val char = value.toChar()
+            if (atStart) {
+                atStart = false
+                if (char == '\uFEFF') continue
+            }
+            // A bare CR is already a delimiter. Never wait for another byte to dispatch it.
+            if (afterCr) {
+                afterCr = false
+                if (char == '\n') continue
+            }
+            if (char == '\r' || char == '\n') {
+                afterCr = char == '\r'
+                break
+            }
+            if (line.length >= maxLineChars) throw ModelStreamLimitException(ModelStreamLimitKind.LINE)
+            line.append(char)
         }
-        bytesRead += count
-        return line
+        val text = line.toString()
+        bytesRead += text.utf8Size() + 1L
+        if (bytesRead > maxStreamBytes) throw ModelStreamLimitException(ModelStreamLimitKind.STREAM)
+        return text
     }
 }
 
-
 /**
- * Parses SSE records at their blank-line boundary. Also accepts adjacent standalone JSON
- * data records without a blank delimiter, as emitted by some OpenAI-compatible endpoints.
- * Unknown non-SSE content can be passed to a protocol-specific fallback decoder.
+ * Model endpoints may omit the blank SSE separator. Dispatch an entire JSON object or [DONE]
+ * as soon as its line ends, before a subsequent connection reset can hide it. This is framing
+ * only: the provider decoder still validates JSON, tool arguments and terminal status.
  */
 internal class ModelSseDataReader(
     private val lines: ModelStreamLineReader,
     private val onNonEventLine: (String) -> Unit = {},
 ) {
     private var exhausted = false
-    private var pendingLine: String? = null
 
     fun readData(): String? {
         if (exhausted) return null
         val data = StringBuilder()
+        var depth = 0
+        var started = false
+        var quoted = false
+        var escaped = false
         while (true) {
-            val line = pendingLine?.also { pendingLine = null } ?: lines.readLine()
+            val line = lines.readLine()
             if (line == null) {
                 exhausted = true
                 return data.toString().takeIf(String::isNotEmpty)
@@ -71,31 +90,25 @@ internal class ModelSseDataReader(
                     !line.startsWith("retry:")) onNonEventLine(line)
                 continue
             }
-            if (data.isNotEmpty() && isCompleteModelEvent(data.toString())) {
-                // Some provider proxies omit the mandatory blank line between events.
-                pendingLine = line
-                return data.toString()
-            }
             if (data.isNotEmpty()) data.append('\n')
-            val value = line.substring(5)
-            data.append(if (value.startsWith(' ')) value.substring(1) else value)
-            // A complete terminal event is authoritative even if the provider omits
-            // the SSE blank delimiter and closes the connection with an error.
-            // Do not consume transport bytes after a terminal model response.
-            if (isTerminalModelEvent(data.toString())) return data.toString()
+            val start = if (line.getOrNull(5) == ' ') 6 else 5
+            data.append(line, start, line.length)
+            // Inspect only this fragment, never copy and parse every growing JSON prefix.
+            for (i in start until line.length) {
+                val c = line[i]
+                when {
+                    escaped -> escaped = false
+                    quoted && c == '\\' -> escaped = true
+                    c == '"' -> quoted = !quoted
+                    quoted -> continue
+                    c == '{' || c == '[' -> {
+                        started = true
+                        depth++
+                    }
+                    c == '}' || c == ']' -> depth--
+                }
+            }
+            if (started && depth == 0 && !quoted) return data.toString()
         }
     }
-
-    private fun isTerminalModelEvent(data: String): Boolean {
-        if (data == "[DONE]") return true
-        val event = runCatching {
-            kotlinx.serialization.json.Json.parseToJsonElement(data) as? kotlinx.serialization.json.JsonObject
-        }.getOrNull() ?: return false
-        val type = (event["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-        return type in setOf("message_stop", "response.completed", "response.failed", "response.incomplete", "error")
-    }
-
-    private fun isCompleteModelEvent(data: String): Boolean =
-        data == "[DONE]" ||
-            runCatching { kotlinx.serialization.json.Json.parseToJsonElement(data) }.isSuccess
 }

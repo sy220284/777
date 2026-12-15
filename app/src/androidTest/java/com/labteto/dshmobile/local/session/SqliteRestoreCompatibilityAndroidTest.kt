@@ -140,6 +140,18 @@ class SqliteRestoreCompatibilityAndroidTest {
             }
         }
 
+        val studioFiles get() = root.resolve("media-studio")
+
+        fun addOriginal(name: String, content: String): File {
+            studioFiles.mkdirs()
+            val file = studioFiles.resolve(name).apply { writeText(content) }
+            val row = """{"id":"$name","result":{"id":"$name","fileName":"$name","kind":"image","createdAtMillis":1,"provider":"test","model":"test"}}"""
+            SQLiteDatabase.openDatabase(studio.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+                it.execSQL("INSERT INTO media VALUES(?,NULL,1,0,0,?)", arrayOf(name, row))
+            }
+            return file
+        }
+
         fun zip(): ByteArray = ByteArrayOutputStream().apply {
             ZipOutputStream(this).use { zip ->
                 fun put(name: String, file: File) {
@@ -159,9 +171,14 @@ class SqliteRestoreCompatibilityAndroidTest {
                 zip.closeEntry()
                 if (studio.isFile) {
                     put("media-studio/media-studio.sqlite", studio)
+                    val studioManifest = StringBuilder("media-studio-v1\ndatabase\t${studio.length()}\t" +
+                        "${SqliteSessionMediaArchive.hash(studio)}\n")
+                    studioFiles.listFiles().orEmpty().forEach { file ->
+                        put("media-studio/media/${file.name}", file)
+                        studioManifest.append("${file.name}\t${file.length()}\t${SqliteSessionMediaArchive.hash(file)}\n")
+                    }
                     zip.putNextEntry(ZipEntry("media-studio/media-studio.manifest"))
-                    zip.write(("media-studio-v1\ndatabase\t${studio.length()}\t" +
-                        "${SqliteSessionMediaArchive.hash(studio)}\n").toByteArray())
+                    zip.write(studioManifest.toString().toByteArray())
                     zip.closeEntry()
                     zip.putNextEntry(ZipEntry("backup.scope.json"))
                     zip.write("""{"version":2,"scope":"sessions-attachments-and-media-studio","mediaStudio":true}""".toByteArray())
@@ -179,6 +196,83 @@ class SqliteRestoreCompatibilityAndroidTest {
             assertEquals(1, manage { it.applyPendingRestore() })
             assertEquals(0, manage { it.applyPendingRestore() })
         }
+    }
+
+    @Test fun admissionRequiresContiguousEventsEvenIfTheSnapshotCursorIsInRange() = devices { source, target ->
+        source.populate("incoming")
+        target.populate("local")
+        val original = listOf(target.log, target.snap).map(SqliteSessionMediaArchive::hash)
+        source.writeLog { db ->
+            db.execSQL("INSERT INTO session_events(session_id,sequence,event_type,created_at,schema_version,payload) " +
+                "VALUES('same',2,'future/event',24,1,'{}')")
+            db.execSQL("UPDATE session_event_cursors SET next_sequence=3")
+        }
+        assertTrue(runCatching { target.manage { it.stageRestore(source.zip()) } }.isFailure)
+        assertFalse(target.pending.exists())
+        assertEquals(original, listOf(target.log, target.snap).map(SqliteSessionMediaArchive::hash))
+
+        // Repair the gap but keep an unknown event type. Its envelope is still supported.
+        source.writeLog { db ->
+            db.execSQL("INSERT INTO session_events(session_id,sequence,event_type,created_at,schema_version,payload) " +
+                "VALUES('same',1,'future/event',24,1,'{}')")
+            db.execSQL("INSERT INTO session_event_cursors VALUES('empty',0,'empty-instance')")
+        }
+        target.restore(source)
+        assertEquals(listOf("2"), target.read(target.log,
+            "SELECT count(*) FROM session_events WHERE event_type='future/event'"))
+    }
+
+    @Test fun aFutureEventVersionOrMismatchedSnapshotCannotReplaceAnEmptyStore() = devices { source, target ->
+        source.populate("incoming")
+        source.writeLog { it.execSQL("UPDATE session_events SET schema_version=2") }
+        assertTrue(runCatching { target.manage { it.stageRestore(source.zip()) } }.isFailure)
+        source.writeLog { it.execSQL("UPDATE session_events SET schema_version=1") }
+        SQLiteDatabase.openDatabase(source.snap.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("UPDATE session_snapshots SET payload=json_set(payload,'$.id','different')")
+        }
+        assertTrue(runCatching { target.manage { it.stageRestore(source.zip()) } }.isFailure)
+        assertFalse(target.pending.exists())
+        assertFalse(target.snap.exists())
+        assertFalse(target.log.exists())
+    }
+
+    @Test fun twoSurvivingBranchesDoNotShareTheirDeletedParentAcrossDevices() = devices { source, target ->
+        source.populate("incoming")
+        target.populate("local")
+        for (device in listOf(source, target)) {
+            SQLiteDatabase.openDatabase(device.snap.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+                it.execSQL("UPDATE session_snapshots SET payload=json_set(payload," +
+                    "'$.parentSessionId','removed-root','$.lineageId','removed-root')")
+                it.execSQL("UPDATE session_summaries SET lineage_id='removed-root'")
+            }
+        }
+        target.restore(source)
+        val imported = target.read(target.snap,
+            "SELECT lineage_id FROM session_summaries WHERE title='incoming'").single()
+        assertNotEquals("removed-root", imported)
+        assertEquals(listOf("removed-root"), target.read(target.snap,
+            "SELECT lineage_id FROM session_summaries WHERE title='local'"))
+        for (key in listOf("parentSessionId", "lineageId")) {
+            assertEquals(listOf(imported), target.read(target.snap,
+                "SELECT json_extract(payload,'$.$key') FROM session_snapshots WHERE id!='same'"))
+        }
+    }
+
+    @Test fun generatedMediaAliasesNeverOccupyAnotherOriginalsName() = devices { source, target ->
+        source.populate("incoming")
+        source.studioReceipt()
+        val first = source.addOriginal("photo", "first")
+        val reserved = "photo-" + SqliteSessionMediaArchive.hash(first).take(16)
+        source.addOriginal(reserved, "second")
+        target.populate("local")
+        target.studioFiles.mkdirs()
+        target.studioFiles.resolve("photo").writeText("local")
+        target.restore(source)
+        val names = target.read(target.studio,
+            "SELECT json_extract(payload,'$.result.fileName') FROM media WHERE session_id IS NULL ORDER BY id")
+        assertEquals(2, names.distinct().size)
+        assertEquals(listOf("first", "second"), names.map { target.studioFiles.resolve(it).readText() })
+        assertEquals("local", target.studioFiles.resolve("photo").readText())
     }
 
     @Test fun unsupportedTableIsRejectedBeforeReadyWithoutOpeningDestinationHelpers() = devices { source, target ->

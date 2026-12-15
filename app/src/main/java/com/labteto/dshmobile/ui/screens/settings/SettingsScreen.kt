@@ -14,7 +14,7 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import java.io.File
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -409,7 +409,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = !showPermissionSetup && (handleRootSystemBack || page != SettingsDestination.ROOT)) { navigateBack() }
+    FeatureBackHandler(enabled = !showPermissionSetup && (handleRootSystemBack || page != SettingsDestination.ROOT)) { navigateBack() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (page == SettingsDestination.ACCOUNT) viewModel.refreshChatGpt()
     }

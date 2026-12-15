@@ -22,7 +22,7 @@ STRINGS = {
 }
 PACKAGES = ('com.sy220284.dshmobile', 'com.sy220284.dshmobile.debug')
 # First key: sidebar entry. Remaining keys: actual title and page-specific controls.
-PAGES = {
+PUBLISHED_PAGES = {
     'workspace': ('chatlist_workspace_files', 'app_project_title', 'local_files_refresh', 'fluid_files_search'),
     'tasks-work': ('tasks_title', 'tasks_title', 'tasks_new'),
     'tools': ('tools_title', 'tools_title', 'tools_refresh', 'extension_discover'),
@@ -30,6 +30,8 @@ PAGES = {
     'personas': ('persona_gallery_title', 'persona_gallery_title', 'persona_gallery_add'),
     'diary': ('chat_diary_title', 'chat_diary_title', 'chat_diary_subtitle'),
 }
+# Candidate destinations may evolve without extending a reviewed release.
+PAGES = PUBLISHED_PAGES.copy()
 DRAWER = ('chatlist_workspace_files', 'tasks_title', 'settings_title')
 HOME = ('app_open_navigation', 'local_session_actions', 'local_team_mode_short')
 DESCRIPTIONS = {'app_open_navigation', 'local_session_actions', 'common_back', 'local_files_refresh',
@@ -47,13 +49,15 @@ LEGACY_RELEASES = {
     'v0.12.0-777.424': ('15437765368eecfbdbee7d9e372a74195efff0e4',
                         '9fbf392a26fafbbb52559cf75c00e0b0d84bcf554c58148a8f3f546bbd5c6f49'),
 }
-# Frozen release resource values. Never read retired labels from the candidate.
-LEGACY_STRINGS = {
-    'common_back': '返回', 'shenyan_onboarding_skip': '我之前用过',
-    'app_open_navigation': '打开侧栏', 'chatlist_new_session': '新建会话',
-    'local_session_actions': '对话操作', 'local_team_mode_short': '团队',
-    'local_chat_no_persona': '未选择角色', 'local_chat_composer_no_persona_hint': '发送消息…',
-    'local_usage_chat': '聊天', 'local_usage_work': '工作', 'local_group_chat_title': '群聊',
+# 425 is the first single-drawer release. Identity and labels are from the
+# signed APK, not the candidate checkout and not a range of future tags.
+UNIFIED_RELEASES = {
+    'v0.12.0-777.425': ('12b17b29d7c38265a1d7b22bb71dc16e5e2220ed',
+                        'd7d5d8b1fc40b1df0c1f990402d19d98a15d49d6804e056b4394c6f76e658b5c'),
+}
+UNIFIED_STRINGS = {
+    'common_back': '返回', 'shenyan_onboarding_skip': '跳过引导',
+    'app_open_navigation': '打开侧栏', 'local_session_actions': '对话操作', 'local_team_mode_short': '团队',
     'chatlist_workspace_files': '工作区文件', 'app_project_title': '工作区文件',
     'local_files_refresh': '刷新', 'fluid_files_search': '搜索文件名或路径',
     'tasks_title': '定时任务', 'tasks_new': '新建自动化',
@@ -61,16 +65,20 @@ LEGACY_STRINGS = {
     'settings_title': '设置', 'settings_search_title': '搜索设置', 'settings_page_models': '模型与账户',
     'persona_gallery_title': '人设图集', 'persona_gallery_add': '添加人物',
     'chat_diary_title': '人物手记', 'chat_diary_subtitle': '写给自己的一点心里话',
+}
+LEGACY_STRINGS = {
+    **UNIFIED_STRINGS,
+    'shenyan_onboarding_skip': '我之前用过', 'chatlist_new_session': '新建会话',
+    'local_chat_no_persona': '未选择角色', 'local_chat_composer_no_persona_hint': '发送消息…',
+    'local_usage_chat': '聊天', 'local_usage_work': '工作', 'local_group_chat_title': '群聊',
     'tasks_chat_title': '定时互动', 'tasks_chat_events': '事件',
 }
 LEGACY_GROUPS = {
     'work': ('workspace', 'tasks-work', 'tools', 'settings-root'),
     'chat': ('personas', 'diary', 'tasks-chat'),
 }
-# Only these anchors are shared with the current interface. New candidate
-# destinations do not implicitly become requirements of a historical release.
 LEGACY_PAGES = {
-    **{name: PAGES[name] for name in ('workspace', 'tasks-work', 'tools', 'settings-root', 'personas', 'diary')},
+    **PUBLISHED_PAGES,
     'tasks-chat': ('tasks_chat_title', 'tasks_chat_title', 'tasks_chat_events'),
 }
 
@@ -100,14 +108,14 @@ def candidates(nodes, key, strings=STRINGS):
             and any(n.get(field) == strings[key] for field in fields)}
 
 
-def identify(tree, package):
+def identify(tree, package, *, strings=STRINGS, pages=PAGES):
     nodes = visible(tree, package)
     def has(key):
-        return bool(candidates(nodes, key))
+        return bool(candidates(nodes, key, strings))
     if has('shenyan_onboarding_skip'):
         return 'intro' if not has('app_open_navigation') else None
     # A sheet still sliding out can show a page heading *and* adjacent drawer entries.
-    if sum(has(spec[0]) for spec in PAGES.values()) >= 2:
+    if sum(has(spec[0]) for spec in pages.values()) >= 2:
         return 'sidebar' if all(map(has, DRAWER)) and not has('common_back') else None
     if has('app_open_navigation'):
         editor = any(n.get('class') == 'android.widget.EditText' and n.get('enabled') == 'true'
@@ -115,7 +123,7 @@ def identify(tree, package):
         return 'home' if editor and all(map(has, HOME)) and not has('common_back') else None
     if not has('common_back'):
         return None
-    matches = [page for page, spec in PAGES.items() if all(map(has, spec[1:]))]
+    matches = [page for page, spec in pages.items() if all(map(has, spec[1:]))]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -146,9 +154,10 @@ def verify_png(data):
 
 class Tour:
     strings = STRINGS
+    pages = PAGES
 
     def route(self, tree):
-        return identify(tree, self.package)
+        return identify(tree, self.package, strings=self.strings, pages=self.pages)
 
     def __init__(self, package, out):
         self.package = package
@@ -302,20 +311,24 @@ class Tour:
         self.capture('sidebar-work', 'sidebar')
         self.back_home()
         home = self.capture('home-work', 'home')
-        for route, (entry, *_) in PAGES.items():
+        for route, (entry, *_) in self.pages.items():
             home = self.visit(home, route, entry)
         self.adb('shell', '-n', 'am', 'force-stop', self.package)
         expected = {'home-initial': 'home', 'sidebar-work': 'sidebar', 'home-work': 'home',
-                    **{route: route for route in PAGES}}
+                    **{route: route for route in self.pages}}
         if any(self.visited.get(name, {}).get('observed') != route for name, route in expected.items()):
             raise RuntimeError('Incomplete native tour')
 
 
-class LegacyReleaseTour(Tour):
-    """Only for verified, fresh dual-mode releases. Never used by Debug or optimized."""
-    strings = LEGACY_STRINGS
-    mode = None
+class PublishedReleaseTour(Tour):
+    pages = PUBLISHED_PAGES
     target_route = None
+
+    def visit(self, home, route, entry):
+        self.target_route = route
+        result = super().visit(home, route, entry)
+        self.target_route = None
+        return result
 
     def install(self, apk, digest):
         installed = super().install(apk, digest)
@@ -335,6 +348,20 @@ class LegacyReleaseTour(Tour):
                         for runtime, abis in packaged.items() if choice and choice not in abis],
         }
         return installed
+
+
+class UnifiedReleaseTour(PublishedReleaseTour):
+    contract = 'published-unified-v1'
+    releases = UNIFIED_RELEASES
+    strings = UNIFIED_STRINGS
+
+
+class LegacyReleaseTour(PublishedReleaseTour):
+    """Only for verified, fresh dual-mode releases. Never used by Debug or optimized."""
+    contract = 'published-dual-v1'
+    releases = LEGACY_RELEASES
+    strings = LEGACY_STRINGS
+    mode = None
 
     def route(self, tree):
         nodes = visible(tree, self.package)
@@ -387,9 +414,7 @@ class LegacyReleaseTour(Tour):
             self.back_home()
             home = self.capture('home-' + mode, 'home')
             for route in routes:
-                self.target_route = route
                 home = self.visit(home, route, LEGACY_PAGES[route][0])
-                self.target_route = None
                 self.visited[route]['drawer'] = mode
         self.adb('shell', '-n', 'am', 'force-stop', self.package)
         if any(self.visited.get(route, {}).get('returned_to') != 'home' for route in LEGACY_PAGES):
@@ -500,24 +525,25 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
         (out/marker).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
         release = package == PACKAGES[0]
-        if release:
-            tour = LegacyReleaseTour(package, Path(scratch))
-        elif optimized_abi is not None:
-            tour = OptimizedTour(package, Path(scratch), optimized_abi, serial, build_tree, aapt2)
-        else:
-            tour = Tour(package, Path(scratch))
+        tour = None
         receipt_info = {'run_id': uuid.uuid4().hex, 'package': package}
         try:
             if release:
                 receipt_info.update(baseline_tag=baseline_tag, baseline_commit=baseline_commit)
-                if (optimized_abi is not None or not expected or not baseline_tag
-                        or LEGACY_RELEASES.get(baseline_tag) != (baseline_commit, expected)):
+                profiles = [cls for cls in (LegacyReleaseTour, UnifiedReleaseTour)
+                            if cls.releases.get(baseline_tag) == (baseline_commit, expected)]
+                if optimized_abi is not None or not expected or not baseline_tag or len(profiles) != 1:
                     raise RuntimeError('Unreviewed release tag, source or digest; no baseline contract')
-                receipt_info['contract'] = 'published-dual-v1'
+                tour = profiles[0](package, Path(scratch))
+                receipt_info['contract'] = tour.contract
             elif baseline_tag is not None or baseline_commit is not None:
                 raise RuntimeError('A candidate cannot select a release contract')
+            elif optimized_abi is not None:
+                tour = OptimizedTour(package, Path(scratch), optimized_abi, serial, build_tree, aapt2)
+                receipt_info['contract'] = 'optimized-restart-v1'
             else:
-                receipt_info['contract'] = 'optimized-restart-v1' if optimized_abi else 'candidate-unified-v1'
+                tour = Tour(package, Path(scratch))
+                receipt_info['contract'] = 'candidate-unified-v1'
             if optimized_abi is not None and not expected:
                 raise RuntimeError('Optimized acceptance requires a build SHA-256')
             if optimized_abi is None and (serial or build_tree):
@@ -542,11 +568,11 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
             receipt.replace(out/receipt.name)
             return evidence
         except Exception as exc:
-            if release and tour.target_route is not None:
+            if isinstance(tour, PublishedReleaseTour) and tour.target_route is not None:
                 receipt_info['target_route'] = tour.target_route
                 exc.add_note(f"Published page visit: target={tour.target_route}; "
                              f"runtime_manifests={receipt_info['runtime_manifests']}")
-            if tour.last is not None:
+            if tour is not None and tour.last is not None:
                 ET.ElementTree(tour.last).write(out/'failure.xml', encoding='utf-8')
             (out/'failure.json').write_text(json.dumps({**receipt_info, 'error': str(exc)}, ensure_ascii=False))
             raise

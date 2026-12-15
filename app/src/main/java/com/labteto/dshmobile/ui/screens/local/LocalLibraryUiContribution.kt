@@ -3,14 +3,13 @@ package com.labteto.dshmobile.ui.screens.local
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.feature.LocalFeatureModuleId
 import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun localLibraryFeatureUiContribution(
-    gallery: List<PersonaGalleryEntry>,
+    gallery: PersonaGalleryUiState,
     initialGalleryEntryId: String?,
     galleryEntryOpenVersion: Int,
     state: StateFlow<LocalConversationSurfaceState>,
@@ -41,6 +40,7 @@ internal fun localLibraryFeatureUiContribution(
         when (page) {
             LocalFeaturePage.DIARY -> CharacterDiaryScreen(
                 gallery = gallery,
+                onReload = actions.reloadGallery,
                 loadEntries = actions.diaryEntries,
                 onCorrectEntry = actions.correctDiaryEntry,
                 onDeactivateEntry = actions.deactivateDiaryEntry,
@@ -50,7 +50,7 @@ internal fun localLibraryFeatureUiContribution(
                 onDismiss = onPopFeature,
             )
             LocalFeaturePage.PERSONA_GALLERY -> PersonaGalleryScreen(
-                entries = gallery,
+                gallery = gallery,
                 initialEntryId = initialGalleryEntryId,
                 entryOpenVersion = galleryEntryOpenVersion,
                 presets = actions.personaPresets,

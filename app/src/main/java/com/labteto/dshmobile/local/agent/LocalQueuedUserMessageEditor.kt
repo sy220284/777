@@ -46,7 +46,7 @@ internal class LocalQueuedUserMessageEditor(
     fun edit(queued: QueuedAgentInput, newText: String): LocalQueuedUserTimelineUpdate? {
         val messageId = queued.id
         require(messageId.isNotBlank()) { "排队消息编号不能为空" }
-        if (queued.kind != QueuedAgentInputKind.USER || queue.snapshot().none { it === queued }) return null
+        if (!queued.isEditableQueuedUser || queue.snapshot().none { it === queued }) return null
         val beforeSequence = eventLog.latestSequence()
         val timeline = LocalSessionTranscriptPager(eventLog).all()
         val index = timeline.indexOfFirst { it.id == messageId && it.role == "user" }
@@ -128,7 +128,7 @@ internal class LocalQueuedUserMessageEditor(
     fun remove(messageId: String): LocalQueuedUserTimelineUpdate? {
         require(messageId.isNotBlank()) { "排队消息编号不能为空" }
         val queued = queue.snapshot().firstOrNull {
-            it.id == messageId && it.kind == QueuedAgentInputKind.USER
+            it.id == messageId && it.isEditableQueuedUser
         } ?: return null
         val beforeSequence = eventLog.latestSequence()
         val timeline = LocalSessionTranscriptPager(eventLog).all()
@@ -165,11 +165,18 @@ internal class LocalQueuedUserMessageEditor(
         )
     }
 
-    fun reorder(orderedUserIds: List<String>): Boolean =
-        queue.reorderUsersCommitted(orderedUserIds) { pending ->
+    fun reorder(orderedUserIds: List<String>): Boolean {
+        // Reinsert recovery IDs in their original slots. The queue validates the full
+        // permutation under its commit lock, including changes since this snapshot.
+        val slots = queue.snapshot().filter { it.kind == QueuedAgentInputKind.USER }
+        if (orderedUserIds.size != slots.count { it.isEditableQueuedUser }) return false
+        val ordered = orderedUserIds.iterator()
+        val complete = slots.map { if (it.isEditableQueuedUser) ordered.next() else it.id }
+        return queue.reorderUsersCommitted(complete) { pending ->
             eventLog.append(
                 LOCAL_AGENT_INBOX_EVENT_TYPE,
                 encodeLocalAgentInboxEvent(action = "queued-user-reordered", pending = pending),
             )
         }
+    }
 }

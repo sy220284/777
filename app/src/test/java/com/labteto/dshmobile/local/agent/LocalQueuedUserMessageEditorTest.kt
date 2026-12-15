@@ -213,6 +213,26 @@ class LocalQueuedUserMessageEditorTest {
             assertTrue(rewritten.all { "transcript_delta" in it.data && "transcript" !in it.data })
         }
 
+    @Test fun recoveryCommandsStayInTheirOwnSlotsOutsideUserEditsAndReorder() =
+        withQueue { log, queue, editor ->
+            val users = queue.snapshot()
+            val recovery = QueuedAgentInput("恢复任务", memoryInput = "原始输入", id = "run-recovery:job")
+            val mixed = listOf(users.first(), recovery, users.last())
+            queue.restore(mixed)
+            val before = log.latestSequence()
+            assertEquals(users.map { it.id }, queue.userPreviews().map { it.id })
+            assertEquals(null, editor.edit(recovery, "替换"))
+            assertEquals(null, editor.remove(recovery.id))
+            assertFalse(editor.reorder(listOf(recovery.id, "user-1", "user-2")))
+            assertEquals(before, log.latestSequence())
+            assertEquals(mixed, queue.snapshot())
+            assertTrue(editor.reorder(listOf("user-2", "user-1")))
+            val expected = listOf(users.last(), recovery, users.first())
+            assertEquals(expected, queue.snapshot())
+            val saved = requireNotNull(log.latest(LOCAL_AGENT_INBOX_EVENT_TYPE))
+            assertEquals(expected, decodeLocalAgentInboxPending(saved.data))
+        }
+
     @Test fun reorderCommitsTheExactOrderAndDoesNotRewriteText() =
         withQueue { log, queue, editor ->
             val before = LocalSessionTranscriptPager(log).all()

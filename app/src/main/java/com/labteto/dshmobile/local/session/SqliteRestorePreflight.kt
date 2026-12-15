@@ -1,6 +1,7 @@
 package com.labteto.dshmobile.local.session
 
 import android.database.sqlite.SQLiteDatabase
+import com.labteto.dshmobile.harness.session.SessionMigrationRegistry
 import java.io.File
 
 /** One inventory for both admission and the additive installer. Only portable tables need a peer. */
@@ -101,6 +102,53 @@ internal object SqliteRestorePreflight {
                     "本机数据库尚未升级，不能合并此备份"
                 }
                 if (order == events) validateAssetIdentity(incoming, local)
+            }
+        }
+    }
+
+    /**
+     * quick_check and foreign_key_check cannot detect an interrupted logical history. The event
+     * owner writes a unique, zero-based sequence; both empty cursors and event-only sessions are
+     * legal. Check the actual rows before trusting next_sequence, on export as well as admission.
+     */
+    fun validateHistory(snapshot: File, events: File) {
+        SQLiteDatabase.openDatabase(events.path, null, SQLiteDatabase.OPEN_READONLY).use { log ->
+            log.rawQuery(
+                "SELECT 1 FROM session_events e LEFT JOIN session_event_cursors c ON c.session_id=e.session_id " +
+                    "WHERE c.session_id IS NULL OR e.schema_version IS NOT $EVENT_SCHEMA_VERSION " +
+                    "OR typeof(e.sequence)!='integer' OR e.sequence<0 OR e.sequence>=c.next_sequence LIMIT 1",
+                null,
+            ).use { check(!it.moveToFirst()) { "SQLite 备份的事件版本或序号不兼容" } }
+            log.rawQuery(
+                "SELECT 1 FROM session_event_cursors c WHERE c.next_sequence IS NOT " +
+                    "(SELECT COUNT(*) FROM session_events e WHERE e.session_id=c.session_id) LIMIT 1",
+                null,
+            ).use { check(!it.moveToFirst()) { "SQLite 备份的会话事件不连续" } }
+
+            SQLiteDatabase.openDatabase(snapshot.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                // Keep potentially large message windows in SQLite. Only owner fields are needed.
+                db.rawQuery(
+                    "SELECT id, format_version, json_extract(payload,'$.id'), " +
+                        "json_extract(payload,'$.transcriptProjectedThroughSequence'), " +
+                        "json_extract(payload,'$.controlProjectedThroughSequence') FROM session_snapshots",
+                    null,
+                ).use { rows ->
+                    while (rows.moveToNext()) {
+                        val id = rows.getString(0)
+                        check(rows.getInt(1) == SessionMigrationRegistry.CURRENT_FORMAT_VERSION &&
+                            rows.getString(2) == id) { "SQLite 备份的会话版本或身份不兼容：$id" }
+                        val latest = log.rawQuery(
+                            "SELECT next_sequence FROM session_event_cursors WHERE session_id=?", arrayOf(id),
+                        ).use { if (it.moveToFirst()) it.getLong(0) - 1L else -1L }
+                        for (column in 3..4) {
+                            if (rows.isNull(column)) continue
+                            val value = rows.getString(column).toLongOrNull()
+                            check(value != null && value in -1L..latest) {
+                                "SQLite 备份会话 $id 的投影游标无效（日志末尾 $latest）"
+                            }
+                        }
+                    }
+                }
             }
         }
     }

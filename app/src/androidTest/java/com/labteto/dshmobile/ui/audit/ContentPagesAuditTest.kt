@@ -34,6 +34,8 @@ import com.labteto.dshmobile.local.chat.PersonaProfile
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.screens.local.CharacterDiaryScreen
 import com.labteto.dshmobile.ui.screens.local.PersonaGalleryAddPanel
+import com.labteto.dshmobile.ui.screens.local.GalleryReadStatus
+import com.labteto.dshmobile.ui.screens.local.PersonaGalleryUiState
 import com.labteto.dshmobile.ui.screens.local.PersonaGalleryScreen
 import com.labteto.dshmobile.ui.screens.tasks.TaskCard
 import com.labteto.dshmobile.ui.screens.tools.ExtensionCatalogCard
@@ -70,7 +72,7 @@ class ContentPagesAuditTest(
                     Box(Modifier.width(width.dp).fillMaxHeight().testTag("content-audit-frame")) {
                         when (page) {
                             "persona-detail" -> PersonaGalleryScreen(
-                                entries = listOf(entry), initialEntryId = entry.id,
+                                gallery = PersonaGalleryUiState(listOf(entry), GalleryReadStatus.READY), initialEntryId = entry.id,
                                 presets = emptyList(),
                                 onReload = { Result.success(Unit) },
                                 onHistory = { _, _, _ -> com.labteto.dshmobile.uicontract.UiPersonaGalleryHistoryReceipt.Missing },
@@ -90,7 +92,8 @@ class ContentPagesAuditTest(
                                 onBack = {}, onCreate = {}, onImport = {}, onInstallPreset = {}, onRequestHidePreset = {},
                             )
                             "diary-content" -> CharacterDiaryScreen(
-                                gallery = listOf(entry),
+                                gallery = PersonaGalleryUiState(listOf(entry), GalleryReadStatus.READY),
+                                onReload = { Result.success(Unit) },
                                 loadEntries = { key -> listOf(ChatDiaryEntry(
                                     id = "ui-audit", subjectKey = key, personaName = persona.name,
                                     event = "我们一起走过雨后的长街，聊起各自仍然惦记的地方。",

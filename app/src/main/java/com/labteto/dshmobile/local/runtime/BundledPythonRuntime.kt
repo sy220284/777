@@ -19,17 +19,13 @@ class BundledPythonRuntime @Inject constructor(
     private val runtimeHome = File(context.noBackupFilesDir, "runtime/python")
     val binDir: File = File(context.noBackupFilesDir, "runtime/bin")
 
-    @Volatile
-    private var activeHomeDir: File? = null
+    private data class Installation(
+        val version: String, val libraryDir: File,
+        val homeDir: File,
+    )
 
     @Volatile
-    private var activeLibraryDir: File? = null
-
-    @Volatile
-    private var runtimeVersion: String? = null
-
-    @Volatile
-    private var prepared = false
+    private var active: Installation? = null
 
     suspend fun prepare() = withContext(Dispatchers.IO) {
         // Multiple runtime instances may be created by startup, instrumentation and recovery.
@@ -45,49 +41,34 @@ class BundledPythonRuntime @Inject constructor(
             val versionRoot = File(runtimeHome, "$version/$abi")
             val libraryDir = File(versionRoot, "lib")
             val homeDir = File(versionRoot, "home")
-            BundledRuntimeInstallation.prepareVersion(context, "python", versionRoot, "$version+pip-$pipVersion", abi) {
-                homeDir.mkdirs()
-                BundledRuntimeInstallation.copyAssetDirectory(context, "$ASSET_ROOT/$abi/home", homeDir)
-            }
-
-            require(File(homeDir, "lib/python$PYTHON_MAJOR_MINOR/site-packages/pip/__main__.py").isFile) {
-                "内置 pip 模块未打包"
-            }
-            check(File(context.filesDir, "python-packages").isDirectory ||
-                File(context.filesDir, "python-packages").mkdirs()) { "无法创建 Python 包目录" }
-            require(File(homeDir, "etc/tls/cert.pem").isFile) {
-                "内置 Python CA 证书未打包"
-            }
-            require(File(homeDir, "etc/tls/openssl.cnf").isFile) {
-                "内置 Python OpenSSL 配置未打包"
-            }
-
             val nativePython = File(context.applicationInfo.nativeLibraryDir, NATIVE_PYTHON_NAME)
-            require(nativePython.isFile && nativePython.canExecute()) {
-                "内置 Python 可执行文件未从 APK 提取：${nativePython.path}"
+            val stdlib = "lib/python$PYTHON_MAJOR_MINOR"
+            active = BundledRuntimeInstallation.prepareVersion(
+                context, "python", versionRoot, "$version+pip-$pipVersion", abi,
+                "$ASSET_ROOT/$abi/home", homeDir,
+                listOf("$stdlib/os.py", "$stdlib/site-packages/pip/__main__.py", "etc/tls/cert.pem", "etc/tls/openssl.cnf"),
+            ) {
+                val packages = File(context.filesDir, "python-packages")
+                check(packages.isDirectory || packages.mkdirs()) { "无法创建 Python 包目录" }
+                PYTHON_COMMANDS.forEach { name ->
+                    BundledRuntimeInstallation.linkExecutable(nativePython, File(binDir, name))
+                }
+                BundledRuntimeInstallation.removeOldVersions(runtimeHome, version)
+                Installation(version, libraryDir, homeDir)
             }
-
-            PYTHON_COMMANDS.forEach { name ->
-                BundledRuntimeInstallation.linkExecutable(nativePython, File(binDir, name))
-            }
-            BundledRuntimeInstallation.removeOldVersions(runtimeHome, version)
-
-            activeHomeDir = homeDir
-            activeLibraryDir = libraryDir
-            runtimeVersion = version
-            prepared = true
         }
     }
 
-    fun searchPaths(): List<File> = if (prepared) listOf(binDir) else emptyList()
+    fun searchPaths(): List<File> = if (active != null) listOf(binDir) else emptyList()
 
-    fun pipCommand(): List<String> = if (prepared) {
+    fun pipCommand(): List<String> = if (active != null) {
         listOf(File(binDir, "python3").absolutePath, "-m", "pip")
     } else emptyList()
 
     fun environment(): Map<String, String> {
-        val homeDir = activeHomeDir ?: return emptyMap()
-        val libraryDir = activeLibraryDir ?: return emptyMap()
+        val installed = active ?: return emptyMap()
+        val libraryDir = installed.libraryDir
+        val homeDir = installed.homeDir
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val stdlib = File(homeDir, "lib/python$PYTHON_MAJOR_MINOR")
         val userPackages = File(context.filesDir, "python-packages")
@@ -111,8 +92,7 @@ class BundledPythonRuntime @Inject constructor(
         )
     }
 
-    fun status(): String = when {
-        prepared -> "Python ${runtimeVersion.orEmpty()} 已就绪"
+    fun status(): String = active?.let { "Python ${it.version} 已就绪" } ?: when {
         Build.SUPPORTED_ABIS.none(SUPPORTED_ABIS::contains) ->
             "当前 ABI 不支持内置 Python：${Build.SUPPORTED_ABIS.joinToString()}"
         else -> "Python 尚未完成初始化"

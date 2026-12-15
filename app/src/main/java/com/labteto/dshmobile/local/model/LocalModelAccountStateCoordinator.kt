@@ -3,7 +3,10 @@ package com.labteto.dshmobile.local.model
 import com.labteto.dshmobile.local.LocalModelConfigurationCoordinator
 import com.labteto.dshmobile.local.LocalModelConfigurationResult
 import com.labteto.dshmobile.local.model.chatgpt.ChatGptModelOption
+import com.labteto.dshmobile.observability.AppLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -11,6 +14,22 @@ internal fun canStartChatGptAccountSelection(isBusy: Boolean): Boolean = !isBusy
 
 internal fun shouldDeferBackgroundChatGptModelSync(selectFirst: Boolean, isBusy: Boolean): Boolean =
     !selectFirst && isBusy
+
+/** A failed disk transaction must not terminate the application-lifetime observer. */
+internal suspend fun Flow<String>.collectChatGptInvalidations(
+    retire: suspend (String) -> Unit,
+    onFailure: (Exception) -> Unit,
+) {
+    collect { accountId ->
+        try {
+            retire(accountId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            onFailure(failure)
+        }
+    }
+}
 
 /** Account changes share the same durable mutation and UI projection boundary as API models. */
 internal class LocalModelAccountStateCoordinator(
@@ -22,9 +41,13 @@ internal class LocalModelAccountStateCoordinator(
 ) {
     fun observeInvalidations(scope: CoroutineScope) {
         scope.launch {
-            gateway.invalidatedChatGptAccounts.collect { accountId ->
-                retireChatGptAccountProfiles(accountId)
-            }
+            gateway.invalidatedChatGptAccounts.collectChatGptInvalidations(
+                retire = ::retireChatGptAccountProfiles,
+                onFailure = { failure ->
+                    AppLog.error("ModelConfiguration", "retire-plan-failed cause_type=${failure.javaClass.simpleName}")
+                    state.publishError("ChatGPT 授权已变更，清理模型配置失败，请刷新账户后重试")
+                },
+            )
         }
     }
 
@@ -54,11 +77,10 @@ internal class LocalModelAccountStateCoordinator(
 
     suspend fun retireChatGptAccountProfiles(accountId: String) {
         if (state.value.loading) state.awaitReady()
-        if (gateway.hasChatGptPlanAuthorization(accountId)) return
         val selected = gateway.activeProfile()
         val wasActive = selected?.authKind == LocalModelAuthKind.CHATGPT_PLAN &&
             selected.credentialRef == accountId
-        configuration.saveChatGptModels(accountId, emptyList()) { result ->
+        configuration.removeChatGptAccount(accountId, onlyIfUnauthorized = true) { result ->
             onCommitted(
                 result,
                 if (wasActive)
@@ -72,11 +94,8 @@ internal class LocalModelAccountStateCoordinator(
 
     suspend fun removeChatGptAccountProfiles(accountId: String) {
         check(!isBusy()) { "请先结束当前任务再断开模型账户" }
-        val before = state.value.modelState
         configuration.removeChatGptAccount(
             accountId = accountId,
-            currentModel = before.model,
-            currentBaseUrl = before.baseUrl,
             onCommitted = { onCommitted(it, null, true, null) },
         )
     }

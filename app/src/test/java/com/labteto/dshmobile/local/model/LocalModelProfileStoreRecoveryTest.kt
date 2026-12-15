@@ -183,6 +183,53 @@ class LocalModelProfileStoreRecoveryTest {
         assertEquals(second, store.active(second.model, second.baseUrl))
     }
 
+    @Test
+    fun committedUnconfiguredStateCannotReopenAnUnselectedApiKeyByDefaultUrl() {
+        val fixture = fakePreferences()
+        val store = LocalModelProfileStore(fixture.preferences, Json)
+        val api = LocalModelProfile("api", LocalModelConfigContract.DEFAULT_MODEL, LocalModelConfigContract.DEFAULT_BASE_URL)
+        val plan = LocalModelProfile("plan", "gpt", "https://api.openai.com/v1",
+            authKind = LocalModelAuthKind.CHATGPT_PLAN, protocol = LocalModelProtocol.RESPONSES)
+        store.commitConfiguration(listOf(api, plan), plan, "selected")
+        store.commitConfiguration(listOf(api), null, "plan-retired")
+        val reloaded = LocalModelProfileStore(fixture.preferences, Json)
+        assertEquals(listOf(api), reloaded.read())
+        assertEquals(null, reloaded.active(api.model, api.baseUrl))
+        reloaded.commitConfiguration(listOf(api), api, "user-selected")
+        assertEquals(api, reloaded.active(api.model, api.baseUrl))
+    }
+
+    @Test
+    fun legacyRouteWithoutASelectionStillRestoresOnlyTheUniqueMatchingProfile() {
+        val fixture = fakePreferences()
+        val store = LocalModelProfileStore(fixture.preferences, Json)
+        val api = LocalModelProfile("legacy", "m", "https://model.example")
+        store.write(listOf(api))
+        assertEquals(api, store.active(api.model, api.baseUrl))
+        store.write(listOf(api, api.copy(id = "other-account")))
+        assertEquals(null, store.active(api.model, api.baseUrl))
+    }
+
+    @Test
+    fun catalogRemovalPreservesOnlyThePreviouslySelectedIdentity() {
+        val fixture = fakePreferences()
+        val store = LocalModelProfileStore(fixture.preferences, Json)
+        val api = LocalModelProfile("api", "m", "https://model.example")
+        val plan = api.copy(id = "plan", authKind = LocalModelAuthKind.CHATGPT_PLAN, credentialRef = "user")
+        val other = plan.copy(id = "other-plan", credentialRef = "other")
+        val all = listOf(api, plan, other)
+        // Even a legacy ambiguous route must not become unambiguous by deleting accounts.
+        store.write(all)
+        fixture.values[LocalModelConfigContract.KEY_MODEL] = api.model
+        fixture.values[LocalModelConfigContract.KEY_BASE_URL] = api.baseUrl
+        assertEquals(null, store.retainedActive(all, listOf(api)))
+        store.commitConfiguration(all, plan, "selected")
+        assertEquals(null, store.retainedActive(all, listOf(api, other)))
+        val renamed = plan.copy(displayName = "new label")
+        assertEquals(renamed, store.retainedActive(all, listOf(api, renamed)))
+        assertEquals(plan, store.retainedActive(all, listOf(other, plan, api)))
+    }
+
     private data class PreferencesFixture(
         val preferences: SharedPreferences,
         val values: MutableMap<String, Any?>,

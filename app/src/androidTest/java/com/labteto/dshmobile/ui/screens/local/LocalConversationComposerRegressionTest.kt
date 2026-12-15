@@ -1,6 +1,14 @@
 package com.labteto.dshmobile.ui.screens.local
 
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
@@ -128,6 +136,54 @@ class LocalConversationComposerRegressionTest {
         compose.runOnIdle { receipt.complete(LocalSendResult.Started) }
         compose.waitForIdle()
         compose.runOnIdle { assertEquals("提交期间编辑的新稿", draft.value) }
+    }
+
+    @Test fun narrowPhoneWithLargeTextKeepsModelTaskAndSendTargets() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 1.6f)) {
+                DshTheme {
+                    Box(Modifier.width(320.dp)) {
+                        LocalConversationComposer(
+                            state = LocalConversationSurfaceState(loading = false, configured = true, sessionId = "narrow"),
+                            activeModelProfile = null, input = "保留这份草稿", attachments = emptyList(),
+                            onInputChange = {}, onRemoveAttachment = {}, onClearAttachments = {},
+                            onOpenAttachmentPicker = {}, onSend = { _, _ -> error("not sending") },
+                            onSendTask = { _, _ -> error("not executing") }, onStop = {}, onPlanModeChange = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("composer-model-selection").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithTag("composer-execute-once").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send))
+            .assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test fun pendingSubmissionDoesNotLockAnotherSessionOrClearReopenedDraft() {
+        val session = mutableStateOf("A")
+        val pending = kotlinx.coroutines.CompletableDeferred<LocalSendResult>()
+        val cleared = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(loading = false, configured = true, sessionId = session.value),
+                    activeModelProfile = null, input = "同一段文字", attachments = emptyList(),
+                    onInputChange = { cleared += it }, onRemoveAttachment = {},
+                    onClearAttachments = {}, onOpenAttachmentPicker = {},
+                    onSend = { _, _ -> pending.await() }, onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        val send = compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send))
+        send.performClick().assertIsNotEnabled()
+        compose.runOnIdle { session.value = "B" }
+        send.assertIsEnabled()
+        compose.runOnIdle { session.value = "A" }
+        send.assertIsEnabled()
+        compose.runOnIdle { pending.complete(LocalSendResult.Started) }
+        compose.runOnIdle { assertTrue(cleared.isEmpty()) }
     }
 
     @Test

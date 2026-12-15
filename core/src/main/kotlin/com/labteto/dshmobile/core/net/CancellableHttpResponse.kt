@@ -48,7 +48,7 @@ suspend fun <T> withCancellableHttpResponse(
 }
 
 /** Do not deliver bytes to a file consumer after cancellation, even from a buffered/cache source. */
-internal fun java.io.InputStream.checkingCancellation(
+fun java.io.InputStream.checkingCancellation(
     context: kotlin.coroutines.CoroutineContext,
 ): java.io.InputStream = object : java.io.FilterInputStream(this) {
     override fun read(): Int {

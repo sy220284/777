@@ -16,6 +16,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +25,37 @@ import org.junit.runner.RunWith
 /** Real Android executable, linker, interpreter and shell smoke for the five CLI tools. */
 @RunWith(AndroidJUnit4::class)
 class BundledCliAndroidTest {
+    @Test
+    fun warmStartRepairsIncompleteToolsAndCertificateWithoutAVersionChange() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = LocalBundledRuntimeManager(
+            BundledNodeRuntime(context), BundledPythonRuntime(context), BundledGitRuntime(context),
+        )
+        manager.prepare()
+        val environment = manager.environment()
+        val npm = File(environment.getValue("DSH_NPM_CLI"))
+        val pythonHome = File(environment.getValue("PYTHONHOME"))
+        val pip = File(pythonHome, "lib/python3.14/site-packages/pip/__main__.py")
+        val cert = File(environment.getValue("GIT_SSL_CAINFO"))
+        val original = listOf(npm, pip, cert).associateWith { it.readBytes() }
+        try {
+            check(npm.delete())
+            pip.writeBytes(byteArrayOf())
+            cert.writeBytes(ByteArray(original.getValue(cert).size))
+            manager.prepare()
+            original.forEach { (file, bytes) -> assertArrayEquals(file.name, bytes, file.readBytes()) }
+            assertEquals(npm.absolutePath, manager.commandAliases().getValue("npm").last())
+            assertEquals("pip", manager.commandAliases().getValue("pip3").last())
+        } finally {
+            original.forEach { (file, bytes) ->
+                if (!file.isFile || !bytes.contentEquals(file.readBytes())) {
+                    file.parentFile?.mkdirs()
+                    file.writeBytes(bytes)
+                }
+            }
+        }
+    }
+
     @Test
     fun allFiveCommandsExecuteFromProcessAndWorkspaceShell() = runBlocking {
         withTimeout(180_000L) {

@@ -1,6 +1,8 @@
 package com.labteto.dshmobile.local.runtime
 
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +10,42 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BundledRuntimeLibraryStoreTest {
+    @Test
+    fun executableAliasIsReusedAndRetargetedWhenTheNativeDirectoryChanges() {
+        val root = Files.createTempDirectory("runtime-link-validation-").toFile()
+        try {
+            val first = root.resolve("old.so").apply { createNewFile(); check(setExecutable(true)) }
+            val next = root.resolve("new.so").apply { createNewFile(); check(setExecutable(true)) }
+            val link = root.resolve("bin/git")
+            BundledRuntimeInstallation.linkExecutable(first, link)
+            val stamp = FileTime.fromMillis(1_600_000_000_000)
+            Files.setAttribute(link.toPath(), "basic:lastModifiedTime", stamp, LinkOption.NOFOLLOW_LINKS)
+            BundledRuntimeInstallation.linkExecutable(first, link)
+            assertEquals(stamp, Files.getLastModifiedTime(link.toPath(), LinkOption.NOFOLLOW_LINKS))
+            BundledRuntimeInstallation.linkExecutable(next, link)
+            assertEquals(next.toPath(), Files.readSymbolicLink(link.toPath()))
+            assertTrue(link.canExecute())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun anUnchangedVersionDoesNotMakeAStaleTrustFileReusable() {
+        val root = Files.createTempDirectory("runtime-payload-").toFile()
+        try {
+            val file = root.resolve("cert.pem")
+            val expected = "current".toByteArray()
+            assertFalse(runtimePayloadMatches(file, expected))
+            file.writeText("expired")
+            assertFalse(runtimePayloadMatches(file, expected))
+            file.writeBytes(expected)
+            assertTrue(runtimePayloadMatches(file, expected))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun manifestAllowsAliasesToShareOneDigest() {
         val digest = "a".repeat(64)

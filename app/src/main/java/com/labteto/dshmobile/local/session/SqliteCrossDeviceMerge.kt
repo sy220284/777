@@ -92,7 +92,22 @@ internal class SqliteCrossDeviceMerge(
      * placeholder records are created, and null owners stay in the global archive. */
     private fun identities(snapshot: File, events: File, studio: File?): Identities {
         val sessions = mutableSetOf<String>()
-        if (snapshot.exists()) sessions += ids(snapshot, "session_snapshots", "id")
+        // A continuation can outlive its parent. Both the live document and the catalog
+        // still use that lineage for history access, even if its root row was deleted.
+        if (snapshot.exists()) {
+            SQLiteDatabase.openDatabase(snapshot.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery(
+                    "SELECT s.id,json_extract(s.payload,'$.parentSessionId')," +
+                        "json_extract(s.payload,'$.lineageId'),c.lineage_id FROM session_snapshots s " +
+                        "LEFT JOIN session_summaries c ON c.id=s.id",
+                    null,
+                ).use { rows ->
+                    while (rows.moveToNext()) {
+                        for (i in 0..3) rows.getString(i)?.takeIf(String::isNotBlank)?.let(sessions::add)
+                    }
+                }
+            }
+        }
         if (events.exists()) sessions += ids(events, "session_event_cursors", "session_id")
         if (studio == null || !studio.exists()) return Identities(sessions, emptySet())
         val media = mutableSetOf<String>()
@@ -292,7 +307,10 @@ internal class SqliteCrossDeviceMerge(
 
     private fun studioFileNames(source: LocalMediaStudioBackupSnapshot.Prepared): Map<String,String> {
         val target = File(context.filesDir,"media-studio")
-        val occupied = target.listFiles().orEmpty().map(File::getName).toMutableSet()
+        // Reserve every incoming original up front. A generated alias may otherwise
+        // consume the name of a later file and silently bind both receipts to one original.
+        val occupied = target.listFiles().orEmpty().mapTo(mutableSetOf(), File::getName)
+        source.mediaFiles.mapTo(occupied, File::getName)
         return buildMap {
             source.mediaFiles.sortedBy(File::getName).forEach { file ->
                 val dst = File(target,file.name)
@@ -308,7 +326,7 @@ internal class SqliteCrossDeviceMerge(
                     }
                     put(file.name,choice)
                     occupied += choice
-                } else occupied += file.name
+                }
             }
         }
     }

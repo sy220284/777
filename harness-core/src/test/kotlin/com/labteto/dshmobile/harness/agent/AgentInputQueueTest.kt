@@ -48,6 +48,23 @@ class AgentInputQueueTest {
     }
 
     @Test
+    fun automaticAdmissionChecksTheOwnerBeforePublishingEvenWhenTheQueueIsEmpty() {
+        val queue = AgentInputQueue()
+        val followUp = QueuedAgentInput("继续", id = "auto")
+        var active = false
+        var commits = 0
+        fun admit() = queue.offerIfEmpty(followUp, canAdmit = { active }) { commits++ }
+        assertFalse(admit())
+        assertTrue(queue.snapshot().isEmpty())
+        assertEquals(0, commits)
+        active = true
+        assertTrue(admit())
+        assertFalse(admit())
+        assertEquals(listOf(followUp), queue.snapshot())
+        assertEquals(1, commits)
+    }
+
+    @Test
     fun failedAutonomousAdmissionRollsBackBeforeAnyConsumerSeesIt() {
         val queue = AgentInputQueue(capacity = 4)
         assertTrue(runCatching {

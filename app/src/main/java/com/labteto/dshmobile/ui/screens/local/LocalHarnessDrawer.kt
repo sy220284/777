@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
@@ -50,6 +53,10 @@ import androidx.compose.ui.graphics.compositeOver
 import com.labteto.dshmobile.ui.shenyan.SyDimensions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +73,6 @@ import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import com.labteto.dshmobile.local.chat.PersonaGalleryEntry
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
 import com.labteto.dshmobile.local.session.LocalSessionSection
@@ -107,7 +113,8 @@ private fun DrawerAdaptiveIconButton(
 internal fun LocalSessionDrawer(
     currentSessionId: String,
     sessions: List<LocalSessionSummary>,
-    gallery: List<PersonaGalleryEntry>,
+    gallery: PersonaGalleryUiState,
+    onReloadGallery: suspend () -> Result<Unit>,
     drawerOpen: Boolean,
     pinnedSessionIds: Set<String>,
     sessionTitleOverrides: Map<String, String>,
@@ -146,6 +153,16 @@ internal fun LocalSessionDrawer(
     val collapseLabel = stringResource(R.string.sy_v5_nav_collapse)
     val docked = LocalConfiguration.current.screenWidthDp >= 1024
     var syRailCollapsed by rememberSaveable { mutableStateOf(false) }
+    var historyQuery by rememberSaveable { mutableStateOf("") }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var handledSearchRequest by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(globalSearchOpenRequest) {
+        if (globalSearchOpenRequest > 0 && globalSearchOpenRequest != handledSearchRequest) {
+            handledSearchRequest = globalSearchOpenRequest
+            syRailCollapsed = false
+            searchOpen = true
+        }
+    }
     if (docked && syRailCollapsed) {
         // Compact rail shares the exact scene without drawing a solid vertical strip.
         SySceneBackgroundSurface(
@@ -176,11 +193,6 @@ internal fun LocalSessionDrawer(
         }
         return
     }
-    var historyQuery by rememberSaveable { mutableStateOf("") }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(globalSearchOpenRequest) {
-        if (globalSearchOpenRequest > 0) searchOpen = true
-    }
     var selectionOpen by remember { mutableStateOf(false) }
     // Never save a private preview to a Bundle, or scan the draft store on every model delta.
     var drafts by remember(drawerOpen, currentSessionId) { mutableStateOf(emptyList<LocalPendingDraft>()) }
@@ -210,10 +222,17 @@ internal fun LocalSessionDrawer(
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(searchOpen) {
-        if (searchOpen) {
+    val focusManager = LocalFocusManager.current
+    var searchFocused by remember { mutableStateOf(false) }
+    // One owner hands focus from the composer to search. A second host effect at
+    // the end of the drawer animation must not hide the newly opened keyboard.
+    LaunchedEffect(drawerOpen, searchOpen, handledSearchRequest) {
+        if (drawerOpen && searchOpen) {
             searchFocusRequester.requestFocus()
             keyboardController?.show()
+        } else if (searchFocused || (drawerOpen && !docked)) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
         }
     }
 
@@ -275,7 +294,8 @@ internal fun LocalSessionDrawer(
         }
         if (filePageRequest == 0) delay(300)
         fileSearchLoading = true
-        val offset = if (fileSearchFailed) 0 else nextFilePage ?: 0
+        // The cursor advances only on success; retry must not discard earlier pages.
+        val offset = nextFilePage ?: 0
         fileSearchFailed = false
         try {
             val page = searchWorkspaceFiles(fileQuery, offset)
@@ -320,8 +340,8 @@ internal fun LocalSessionDrawer(
     }
     val visibleSectionGroups = groupedHistory.groups
     val ungroupedRecent = groupedHistory.ungrouped
-    val matchedPersonas = remember(gallery, historyQuery, globalSearch) {
-        if (globalSearch) localDrawerMatchingPersonas(gallery, historyQuery) else emptyList()
+    val matchedPersonas = remember(gallery.entries, historyQuery, globalSearch) {
+        if (globalSearch) localDrawerMatchingPersonas(gallery.entries, historyQuery) else emptyList()
     }
     ModalDrawerSheet(
         drawerShape = androidx.compose.ui.graphics.RectangleShape,
@@ -393,12 +413,15 @@ internal fun LocalSessionDrawer(
                     SyTextField(
                         value = historyQuery,
                         onValueChange = { historyQuery = it },
-                        modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                        modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester)
+                            .onFocusChanged { searchFocused = it.hasFocus },
                         placeholder = { Text(stringResource(R.string.local_drawer_search_people_sessions)) },
                         leadingIcon = {
                             Icon(SyEntryIcons.Search, contentDescription = null, tint = colors.textTertiary)
                         },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
                         shape = SyShapes.pillFull,
                         flat = true,
                     )
@@ -443,6 +466,11 @@ internal fun LocalSessionDrawer(
                             onOpen = { if (!draftBusy) onOpenDraft(draft) },
                             onDiscard = { if (!draftBusy) draftToDiscard = draft },
                         )
+                    }
+                }
+                if (globalSearch && gallery.status != GalleryReadStatus.READY) {
+                    item(key = "drawer-persona-read-status") {
+                        GalleryReadFeedback(gallery, onReloadGallery)
                     }
                 }
                 if (matchedPersonas.isNotEmpty()) {
@@ -498,7 +526,8 @@ internal fun LocalSessionDrawer(
                             fileSearchLoading -> Text(stringResource(R.string.common_loading))
                             fileQueryTooLong -> Text(stringResource(R.string.sidebar_file_search_query_limit))
                             else -> SyButton(
-                                text = stringResource(if (fileSearchFailed) R.string.common_retry else R.string.sidebar_file_search_more),
+                                text = stringResource(if (fileSearchFailed) R.string.sidebar_file_search_retry else R.string.sidebar_file_search_more),
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 onClick = { filePageRequest++ },
                                 variant = SyButtonVariant.Ghost,
                                 size = SyButtonSize.Small,
@@ -695,7 +724,7 @@ internal fun LocalSessionDrawer(
                     matchedFiles.isEmpty() && !fileSearchLoading && nextFilePage == null && !fileSearchFailed &&
                     sessionSections.pinned.isEmpty() && ungroupedRecent.isEmpty() &&
                     visibleSectionGroups.all { it.second.isEmpty() } &&
-                    !fileSearchFailed) {
+                    !fileQueryTooLong && gallery.status == GalleryReadStatus.READY) {
                     item(key = "drawer-no-sessions") {
                         Text(
                             stringResource(R.string.local_drawer_search_empty_both),
@@ -704,7 +733,7 @@ internal fun LocalSessionDrawer(
                             modifier = Modifier.padding(
                                 horizontal = SyMetric.gapMd,
                                 vertical = SyMetric.gapLg,
-                            ),
+                            ).semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }

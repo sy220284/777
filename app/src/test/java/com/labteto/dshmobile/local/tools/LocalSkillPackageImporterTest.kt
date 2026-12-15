@@ -1,10 +1,13 @@
 package com.labteto.dshmobile.local.tools
 
+import com.labteto.dshmobile.core.net.checkingCancellation
 import com.labteto.dshmobile.local.files.LocalWorkspace
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -43,6 +46,37 @@ class LocalSkillPackageImporterTest {
         }
         return result.toByteArray()
     }
+
+    @Test fun cancelledSkipDoesNotAdvanceTheArchiveSource() {
+        val owner = Job()
+        val source = example.byteInputStream()
+        source.checkingCancellation(owner).use { checked ->
+            val before = source.available()
+            owner.cancel()
+            assertThrows(CancellationException::class.java) { checked.skip(1) }
+            assertEquals(before, source.available())
+        }
+    }
+
+    @Test fun cancelledBytesAndStreamNeverPublishAndCanBeRetried() =
+        runInWorkspace { retry, workspace, root ->
+            val data = archive("SKILL.md" to example.toByteArray())
+            val cancelled = Job().apply { cancel() }
+            val importer = LocalSkillPackageImporter(workspace, cancelled)
+            assertThrows(CancellationException::class.java) { importer.install("bundle.zip", data) }
+            assertThrows(CancellationException::class.java) { importer.install("bundle.zip", data.inputStream()) }
+            val reading = Job()
+            val source = object : java.io.ByteArrayInputStream(data) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    super.read(buffer, offset, length).also { reading.cancel() }
+            }
+            assertThrows(CancellationException::class.java) {
+                LocalSkillPackageImporter(workspace, reading).install("bundle.zip", source)
+            }
+            assertFalse(root.resolve(".dsh/skills/sample-skill").exists())
+            assertTrue(root.resolve(".dsh").listFiles().orEmpty().none { it.name.startsWith(".skill-import-") })
+            assertEquals("sample-skill", retry.install("bundle.zip", data))
+        }
 
     @Test fun installsMarkdownAndMakesItImmediatelyVisibleToModel() = runInWorkspace { importer, workspace, _ ->
         assertEquals("sample-skill", importer.install("SKILL.md", example.toByteArray()))

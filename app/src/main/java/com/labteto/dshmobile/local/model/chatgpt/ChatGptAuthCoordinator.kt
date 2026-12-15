@@ -385,14 +385,7 @@ class ChatGptAuthCoordinator @Inject constructor(
     }
     suspend fun disconnect(id: String): String? = authMutex.withLock {
         val revokeFailure = revokeFailure(id)
-        accounts.clearCredentials(id)
-        val next = accounts.list().firstOrNull { account ->
-            account.id != id &&
-                account.sharingEnabled &&
-                account.accessToken.isNotBlank() &&
-                account.refreshToken.isNotBlank()
-        }
-        next?.let { accounts.select(it.id) }
+        accounts.disconnect(id)
         refreshLocked()
         revokeFailure?.let {
             "已从本机断开 ChatGPT 账户，但 OpenAI 端撤销状态未能确认；请在 ChatGPT 设置中检查应用连接。"
@@ -402,12 +395,6 @@ class ChatGptAuthCoordinator @Inject constructor(
     suspend fun remove(id: String): String? = authMutex.withLock {
         val revokeFailure = revokeFailure(id)
         accounts.remove(id)
-        val next = accounts.list().firstOrNull { account ->
-            account.sharingEnabled &&
-                account.accessToken.isNotBlank() &&
-                account.refreshToken.isNotBlank()
-        }
-        next?.let { accounts.select(it.id) }
         refreshLocked()
         revokeFailure?.let {
             "本机授权记录已移除，但 OpenAI 端撤销状态未能确认；请在 ChatGPT 设置中检查应用连接。"

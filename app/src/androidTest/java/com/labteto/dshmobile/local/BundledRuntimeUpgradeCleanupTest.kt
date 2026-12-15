@@ -28,6 +28,7 @@ class BundledRuntimeUpgradeCleanupTest {
         data class RuntimeFixture(
             val name: String,
             val versionAsset: String,
+            val extraVersion: String? = null,
             val prepare: suspend () -> Unit,
         )
 
@@ -35,11 +36,13 @@ class BundledRuntimeUpgradeCleanupTest {
             RuntimeFixture(
                 name = "node",
                 versionAsset = "runtime/node/node-version.txt",
+                extraVersion = "npm",
                 prepare = { BundledNodeRuntime(context).prepare() },
             ),
             RuntimeFixture(
                 name = "python",
                 versionAsset = "runtime/python/python-version.txt",
+                extraVersion = "pip",
                 prepare = { BundledPythonRuntime(context).prepare() },
             ),
             RuntimeFixture(
@@ -99,8 +102,13 @@ class BundledRuntimeUpgradeCleanupTest {
             val version = requireNotNull(currentVersions[fixture.name])
             val versionRoot = File(runtimeRoot, "${fixture.name}/$version/$abi")
             val marker = File(versionRoot, ".ready")
+            val packageManager = fixture.extraVersion?.let { name ->
+                val revision = context.assets.open("runtime/${fixture.name}/$name-version.txt")
+                    .bufferedReader().use { it.readText().trim() }
+                "+$name-$revision"
+            }.orEmpty()
             assertEquals(
-                "$version|${BundledRuntimeLibraryStore.LAYOUT_VERSION}",
+                "$version$packageManager|${BundledRuntimeLibraryStore.LAYOUT_VERSION}",
                 marker.readText().trim(),
             )
             val libraries = File(versionRoot, "lib").listFiles().orEmpty().filter(File::isFile)

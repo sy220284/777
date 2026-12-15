@@ -47,8 +47,6 @@ class LocalToolsRuntime @Inject internal constructor(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             management.createSkill(id, displayName, description, instructions)
         }
-    internal suspend fun importSkill(filename: String, bytes: ByteArray): String =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { management.importSkill(filename, bytes) }
     internal suspend fun exportSkillPackage(id: String): ByteArray =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { management.exportSkillPackage(id) }
     internal suspend fun removeSkill(id: String) =

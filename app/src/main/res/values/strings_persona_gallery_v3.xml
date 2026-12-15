@@ -21,6 +21,10 @@
     <string name="persona_gallery_delete_selected_title">删除所选人物？</string>
     <string name="persona_gallery_delete_selected_body">将删除 %1$d 个人物及其故事记录。这个操作无法撤销。</string>
     <string name="persona_gallery_delete_selected_failed">部分人物删除失败，请重试</string>
+    <string name="persona_gallery_reading">正在读取人设图集…</string>
+    <string name="persona_gallery_read_failed">暂时读不到人设图集</string>
+    <string name="persona_gallery_refresh_failed">图集刷新失败，显示的是上次读取的内容。</string>
+    <string name="persona_gallery_retry_read">重新读取图集</string>
     <string name="persona_gallery_empty_title">还没有保存人物</string>
     <string name="persona_gallery_empty_body">新建人物或导入人物后，会在这里集中管理、排序和置顶。</string>
     <string name="persona_gallery_search_empty_title">没有找到人物</string>
