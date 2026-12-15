@@ -151,6 +151,7 @@ class WorkspacePreviewTargetUiTest {
                         LocalResourceOwner provides { owner },
                         LocalAttachmentInspection provides { request ->
                             assertEquals(owner, request.identity)
+                            assertEquals(item.importedAttachment(), request.attachment)
                             if (reads.incrementAndGet() == 1) UiAttachmentInspectionReceipt.Ready(
                                 UiAttachmentInspection(item.name, item.mediaType, item.bytes, true, "已核对附件正文", false),
                             ) else UiAttachmentInspectionReceipt.Unavailable("changed")
@@ -167,6 +168,9 @@ class WorkspacePreviewTargetUiTest {
             compose.runOnIdle { assertEquals(0, reads.get()) }
             compose.onNodeWithText(item.name).performClick()
             waitFor("已核对附件正文")
+            compose.onNodeWithText("正在核对附件…").assertDoesNotExist()
+            compose.onNodeWithText("已核对附件正文").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(1, reads.get()) }
             compose.onNodeWithText("用其他应用打开").performClick()
             compose.onNodeWithText("取消").performClick()
             compose.runOnIdle { assertEquals(1, reads.get()) }

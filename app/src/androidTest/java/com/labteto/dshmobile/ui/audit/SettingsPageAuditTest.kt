@@ -164,24 +164,16 @@ class SettingsPageAuditTest(
             editor.assertDoesNotExist()
         }
         if (destination == SettingsDestination.PRICING) {
+            val decimal = Regex("[0-9]+(\\.[0-9]+)?")
             val prices = compose.onAllNodes(SemanticsMatcher("complete numeric prices") { node ->
-                node.config.getOrNull(SemanticsProperties.Text)?.any {
-                    it.text.matches(Regex("[0-9]+(\\.[0-9]+)?"))
-                } == true
+                node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text?.matches(decimal) == true
             }, useUnmergedTree = true)
-            assertTrue("The real price table must contain values", prices.fetchSemanticsNodes().isNotEmpty())
-            // Text can fit its own layout while the right-hand column lies outside the viewport.
-            val hiddenBehindPan = hasAnyAncestor(SemanticsMatcher("requires horizontal panning") {
-                (it.config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)?.maxValue() ?: 0f) > 0f
-            })
-            for (index in prices.fetchSemanticsNodes().indices) {
-                assertFalse("A numeric price requires sideways scrolling",
-                    hiddenBehindPan.matches(prices[index].fetchSemanticsNode()))
-                val layouts = mutableListOf<TextLayoutResult>()
-                prices[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                assertTrue(layouts.isNotEmpty())
-                assertFalse("Prices must not be clipped", layouts.single().hasVisualOverflow)
-                assertEquals("A decimal price must stay on one reading line", 1, layouts.single().lineCount)
+            val labels = prices.fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].single().text }
+            assertEquals("Two models × two rate periods × three price categories", 12, labels.size)
+            val frame = compose.onNodeWithTag("settings-audit-frame")
+            for ((index, label) in labels.withIndex()) {
+                prices[index].assertReadablePrice(compose, label, frame, "$theme $fontScale× $width dp",
+                    scrollToPrice = true)
             }
         }
     }

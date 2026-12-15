@@ -19,7 +19,6 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -31,6 +30,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.components.SyEntryIcons
+import com.labteto.dshmobile.ui.audit.assertReadablePrice
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.theme.ThemePreference
@@ -76,20 +76,14 @@ class SettingsRowIconVisualTest {
                 scale.value = type
                 theme.value = if (type == 1f) ThemePreference.LIGHT else ThemePreference.MATTE_BLACK
             }
-            val frame = compose.onNodeWithTag("reading-column").getUnclippedBoundsInRoot()
-            for (value in offPeak.values + peak.values) {
-                val node = compose.onNodeWithText(value, useUnmergedTree = true)
-                val bounds = node.getUnclippedBoundsInRoot()
-                val detail = "$value $dp dp, $type×: $bounds vs $frame"
-                assertTrue(detail, bounds.left >= frame.left && bounds.right <= frame.right)
-                val results = mutableListOf<TextLayoutResult>()
-                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-                val layout = results.single()
-                assertFalse(detail, layout.hasVisualOverflow)
-                assertEquals(detail, 1, layout.lineCount)
+            if (dp == 320 && type >= 1.3f) {
+                // Retain native pixels even if a later assertion finds real clipping.
+                captureUiAudit(compose, "sample-prices-MATTE_BLACK-$type-$dp", "reading-column")
             }
-            if (dp == 320 && type == 2f) {
-                captureUiAudit(compose, "sample-prices-MATTE_BLACK-2.0-320", "reading-column")
+            val frame = compose.onNodeWithTag("reading-column")
+            for (value in offPeak.values + peak.values) {
+                compose.onNodeWithText(value, useUnmergedTree = true)
+                    .assertReadablePrice(compose, value, frame, "$dp dp, $type×")
             }
         }
     }

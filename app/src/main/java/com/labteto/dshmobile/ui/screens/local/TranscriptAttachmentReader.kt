@@ -66,22 +66,24 @@ internal fun TranscriptAttachmentReader(
     val context = LocalContext.current
     val inspect = LocalAttachmentInspection.current
     val activeOwner = LocalResourceOwner.current
-    val scope = rememberCoroutineScope()
-    var content by remember(owner, item) { mutableStateOf<InspectedAttachment?>(null) }
-    var warning by remember { mutableStateOf<String?>(null) }
-    var opening by remember { mutableStateOf(false) }
-    var retry by remember { mutableStateOf(0) }
-    suspend fun load(): InspectedAttachment? {
-        if (inspect == null || activeOwner() != owner) return null
-        return inspectAttachmentForReading(owner, item, workspacePath, inspect)?.takeIf { activeOwner() == owner }
-    }
-    LaunchedEffect(owner, item, workspacePath, retry) {
-        warning = null
-        content = try { load() } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
-        if (content == null) warning = "原附件无法核验，请重新读取或重新选择附件。"
-    }
+    // The sheet opens in a separate window. Start inspection only once its body is composed;
+    // the same window observes the result and cancels both reads when it leaves.
     SyResponsiveSheet(item.name, onDismiss = onDismiss, scrollable = true, scrollBodyHeightFraction = .82f) {
+        val scope = rememberCoroutineScope()
+        var content by remember(owner, item, workspacePath) { mutableStateOf<InspectedAttachment?>(null) }
+        var warning by remember { mutableStateOf<String?>(null) }
+        var opening by remember { mutableStateOf(false) }
+        var retry by remember { mutableStateOf(0) }
+        suspend fun load(): InspectedAttachment? {
+            if (inspect == null || activeOwner() != owner) return null
+            return inspectAttachmentForReading(owner, item, workspacePath, inspect)?.takeIf { activeOwner() == owner }
+        }
+        LaunchedEffect(owner, item, workspacePath, retry) {
+            warning = null
+            content = try { load() } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            if (content == null) warning = "原附件无法核验，请重新读取或重新选择附件。"
+        }
         val view = content
         warning?.let { Text(it, color = LocalSyColors.current.dangerInk) }
         if (view == null) {

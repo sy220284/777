@@ -2,7 +2,9 @@ package com.labteto.dshmobile.ui.screens.local
 
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
@@ -200,16 +202,29 @@ class LocalAttachmentSelectionRegressionTest {
                     }
                 }
             }
-            compose.waitUntil(8_000) { compose.onAllNodesWithTag("pdf-displayed-page").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("下一页").performScrollTo().performClick()
-            compose.onNodeWithText("2 / 3").assertIsDisplayed()
-            compose.onNodeWithTag("pdf-pages-input").performScrollTo().performTextReplacement("2,4")
+            // SyDialog's clickable scrim merges descendants. Verify the actual rendered Image,
+            // not the scrim or page counter, both before and after page navigation.
+            fun checkRenderedPage(number: Int) {
+                compose.waitUntil(8_000) {
+                    compose.onAllNodesWithTag("pdf-displayed-page", useUnmergedTree = true)
+                        .fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithTag("pdf-displayed-page", useUnmergedTree = true)
+                    .assertContentDescriptionEquals("第 $number 页，共 3 页").assertIsDisplayed()
+            }
+            checkRenderedPage(1)
+            compose.onNodeWithText("下一页").apply { if (!isDisplayed()) performScrollTo() }
+                .assertIsDisplayed().performClick()
+            compose.onNodeWithText("2 / 3", useUnmergedTree = true).assertIsDisplayed()
+            checkRenderedPage(2)
+            compose.onNodeWithTag("pdf-pages-input").apply { if (!isDisplayed()) performScrollTo() }
+                .assertIsDisplayed().performTextReplacement("2,4")
             compose.onNodeWithText("应用").performClick()
-            compose.onNodeWithText("只有 3 页，请修改超出的页码").assertIsDisplayed()
+            compose.onNodeWithText("只有 3 页，请修改超出的页码", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithTag("pdf-pages-input").assertTextContains("2,4")
             compose.runOnIdle { assertTrue(selected.isEmpty()); assertEquals(1, reads.get()) }
             com.labteto.dshmobile.ui.audit.captureUiAudit(
-                compose, "warm-pdf-selection", visibleTarget = compose.onNodeWithText("只有 3 页，请修改超出的页码"),
+                compose, "warm-pdf-selection", visibleTarget = compose.onNodeWithText("只有 3 页，请修改超出的页码", useUnmergedTree = true),
             )
             compose.onNodeWithTag("pdf-pages-input").assertTextContains("2,4").performTextReplacement("1,3")
             compose.onNodeWithText("应用").performClick()

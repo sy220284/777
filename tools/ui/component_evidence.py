@@ -78,10 +78,11 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest",
         "inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows",
     )
-    frames["sample-prices-MATTE_BLACK-2.0-320.png"] = (
-        "com.labteto.dshmobile.ui.screens.settings.SettingsRowIconVisualTest",
-        "sixPricesFitInsideTheReadingColumnAcrossPhoneWidthsAndTypeSizes",
-    )
+    for scale in ("1.3", "2.0"):
+        frames[f"sample-prices-MATTE_BLACK-{scale}-320.png"] = (
+            "com.labteto.dshmobile.ui.screens.settings.SettingsRowIconVisualTest",
+            "sixPricesFitInsideTheReadingColumnAcrossPhoneWidthsAndTypeSizes",
+        )
     frames["permission-choose-MATTE_BLACK-2.0-320.png"] = (
         "com.labteto.dshmobile.ui.screens.local.FirstLaunchOnboardingTest",
         "darkPermissionChoicesStepsAndSkippedSummaryKeepTheirTitlesReadable",

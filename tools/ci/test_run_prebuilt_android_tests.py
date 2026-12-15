@@ -445,7 +445,12 @@ class SharedApkDeviceTests(unittest.TestCase):
             with patch.object(sys, "path", [str(SCRIPT.parents[1] / "ui"), *sys.path]):
                 from component_evidence import expected_frames
             frames = expected_frames(tool.JOURNEY_METHODS)
-            self.assertGreaterEqual(len(frames), 119)
+            for scale in ("1.3", "2.0"):
+                self.assertEqual(frames.get(f"sample-prices-MATTE_BLACK-{scale}-320.png"), (
+                    "com.labteto.dshmobile.ui.screens.settings.SettingsRowIconVisualTest",
+                    "sixPricesFitInsideTheReadingColumnAcrossPhoneWidthsAndTypeSizes",
+                ))
+            self.assertGreaterEqual(len(frames), 120)
             ime = {"main-task-editor-keyboard.png": "visible:882",
                    "main-task-editor-keyboard-dismissed.png": "hidden:0"}
             def chunk(kind, data):
