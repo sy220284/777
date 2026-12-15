@@ -229,7 +229,7 @@ REQUIRED_ATLAS_FEATURES = {
     "screens/local/LocalConversationActionsMenu.kt": ("SyActionSheet",),
     "screens/local/ArchivedSessionSheet.kt": ("SyResponsiveSheet", "SyTextField", "SyButton"),
     "screens/local/FirstLaunchOnboarding.kt": ("SyOnboardingCarousel",),
-    "screens/local/LocalConversationComposer.kt": ("SyConversationComposer", "SyComposerField", "SyComposerAction"),
+    "screens/local/LocalConversationComposer.kt": ("TrailComposerDock", "TrailDraftField", "SyComposerAction"),
     "screens/local/LocalGeneratedMediaMessage.kt": ("SyMediaTransport", "SyMiniPlayer", "SyRadialActionMenu", "InlineVideoPlayer"),
     "screens/local/LocalInlineVideoPlayer.kt": ("SyMediaTransport",),
     "screens/local/LocalQueuedUserQueueSheet.kt": ("detectVerticalDragGestures", "SyResponsiveSheet"),
@@ -259,6 +259,20 @@ for relative, components in {**REQUIRED_ATLAS_FEATURES, **REQUIRED_MATERIAL_FEAT
     for component in components:
         if not re.search(r"\b" + re.escape(component) + r"\s*\(", actual_code):
             violations.append(f"{relative}: shared component {component} is no longer in production")
+
+# The now-active composer must keep both drawing APIs in the shared library,
+# not silently replace the old atlas requirement with a page-local alias.
+trail_composer = ROOT / "app/src/main/java/com/shenyan/designsystem/components/TrailComposerChrome.kt"
+composer_page = UI / "screens/local/LocalConversationComposer.kt"
+shared_composer = mask_non_code(trail_composer.read_text(encoding="utf-8"))
+page_composer = mask_non_code(composer_page.read_text(encoding="utf-8"))
+for name in ("TrailComposerDock", "TrailDraftField"):
+    if not re.search(r"\bfun\s+" + name + r"\s*\(", shared_composer):
+        violations.append(f"{trail_composer.name}: missing shared {name} declaration")
+    if not re.search(r"\bimport com\.shenyan\.designsystem\.components\." + name + r"\b", page_composer):
+        violations.append(f"{composer_page.name}: must call the shared {name}")
+if re.search(r"\b(?:SyConversationComposer|SyComposerField)\s*\(", page_composer):
+    violations.append(f"{composer_page.name}: retired composer drawing API still active")
 
 # Debug previews must follow the same spacing tokens as production Compose UI.
 for path in (ROOT / "app/src/debug/java").rglob("*.kt"):

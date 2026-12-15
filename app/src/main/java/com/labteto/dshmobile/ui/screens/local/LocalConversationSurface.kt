@@ -2,10 +2,15 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.runtime.rememberUpdatedState
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import com.shenyan.designsystem.components.LocalTrailChromeActions
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
 
-import com.shenyan.designsystem.components.SyMaterialTier
 
-import com.shenyan.designsystem.components.SyMaterialSurface
 
 
 import androidx.activity.compose.BackHandler
@@ -111,8 +116,6 @@ import com.shenyan.designsystem.components.SyQuickActionTile
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.components.rememberConversationScrollHint
-import com.labteto.dshmobile.ui.theme.SyHostMetrics
-import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.LocalAppBackgroundState
 import com.labteto.dshmobile.ui.shenyan.LocalSyPalette
@@ -375,8 +378,10 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         loadRequest = loadUsageRequest,
     )
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val rootSurfaceColor = colors.rootSurface()
-    // Background is painted once by the app scene, not in a separate header slab.
+    val trail = LocalTrailColors.current
+    val chrome = LocalTrailChromeActions.current
+    val pageInset = TrailSpace.pageInset(LocalConfiguration.current.screenWidthDp)
+    val rootSurfaceColor = if (LocalAppBackgroundState.current.hasImage) colors.rootSurface() else trail.paper
     val scope = rememberCoroutineScope()
     val appContext = LocalContext.current
     val draftPreferences = remember(appContext) {
@@ -797,83 +802,57 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     )
 
     val pageHeader: @Composable () -> Unit = {
-        SyMaterialSurface(
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = SyHostMetrics.screenHorizontal, vertical = SyMetric.gapMd)
-                .testTag("sy-global-glass-header"),
-            tier = SyMaterialTier.L2_BAR,
-            shape = SyShapes.row,
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onOpenDrawer != null) SyIconButton(
-                    icon = FeatherIcons.Menu,
-                    contentDescription = stringResource(R.string.app_open_navigation),
-                    onClick = onOpenDrawer,
-                    tint = colors.text,
-                    bare = true,
-                )
-                Column(Modifier.weight(1f)) {
-                    WorkSurfaceHeader(
-                        sessionId = state.sessionId,
-                        sessionBinding = state.composerIdentity,
-                        onOpenWorkspaceFiles = onOpenWorkspaceFiles.takeIf {
-                            state.sessionId.isNotBlank() && !state.loading
-                        },
-                        sessionTitle = sessionTitle,
-                        statusText = when {
-                            state.pendingApproval != null -> "等待工具授权"
-                            state.pendingQuestion != null -> "等待确认"
-                            workToolReadFailures > 0 -> "执行状态读取异常"
-                            state.running && currentActiveTool != null -> {
-                                val action = workToolActionLabel(
-                                    currentActiveTool.name, currentActiveTool.argumentsPreview,
-                                )
-                                if (currentActiveTool.phase ==
-                                    com.labteto.dshmobile.local.presentation.LocalToolUiPhase.DECLARED
-                                ) "等待执行 · $action"
-                                else if (currentRunningCount > 1) stringResource(
-                                    R.string.work_header_running_count, currentRunningCount, action,
-                                ) else stringResource(R.string.work_header_running_action, action)
-                            }
-                            state.running -> stringResource(R.string.work_header_running)
-                            state.loading -> "正在加载"
-                            !state.error.isNullOrBlank() -> "执行异常 · " + state.error
-                            workToolActivities.lastOrNull()?.phase ==
-                                com.labteto.dshmobile.local.presentation.LocalToolUiPhase.FAILED ->
-                                    "任务步骤失败 · 可查看工作记录"
-                            !state.configured -> "未配置模型"
-                            else -> "就绪"
-                        },
-                        onNewSession = onNewSession,
-                        sessionPinned = sessionPinned,
-                        onTogglePin = onTogglePinSession,
-                        onRenameSession = { renameSessionOpen = true },
-                        onDeleteSession = onDeleteSession,
-                        onOpenWorkEvidence = workActions?.let { { showWorkEvidence = true } },
-                        onOpenDocuments = if (state.sessionId.isNotBlank() && !state.loading) onOpenNativeDocuments else null,
-                        onSearchMessages = if (state.sessionId.isNotBlank() && !state.loading) {
-                            { loadedSearchState.open = true }
-                        } else null,
-                        onOpenSample = onSampleSession?.takeIf {
-                            state.configured && !state.running && !state.loading && state.messages.isNotEmpty()
-                        }?.let { { showSessionSample = true } },
+        WorkSurfaceHeader(
+            sessionId = state.sessionId,
+            sessionBinding = state.composerIdentity,
+            onOpenWorkspaceFiles = onOpenWorkspaceFiles.takeIf {
+                state.sessionId.isNotBlank() && !state.loading
+            },
+            sessionTitle = sessionTitle,
+            statusText = when {
+                state.pendingApproval != null -> "等待工具授权"
+                state.pendingQuestion != null -> "等待确认"
+                workToolReadFailures > 0 -> "执行状态读取异常"
+                state.running && currentActiveTool != null -> {
+                    val action = workToolActionLabel(
+                        currentActiveTool.name, currentActiveTool.argumentsPreview,
                     )
+                    if (currentActiveTool.phase ==
+                        com.labteto.dshmobile.local.presentation.LocalToolUiPhase.DECLARED
+                    ) "等待执行 · $action"
+                    else if (currentRunningCount > 1) stringResource(
+                        R.string.work_header_running_count, currentRunningCount, action,
+                    ) else stringResource(R.string.work_header_running_action, action)
                 }
-                // 隐藏大卡片后仍可从顶部直接查看，不占用聊天记录和输入区。
-                if (state.usageMode == LocalUsageMode.WORK &&
-                    teamCardDismissed && state.team.visible) {
-                    SyIconButton(
-                        icon = com.labteto.dshmobile.ui.components.SyEntryIcons.GroupChat,
-                        contentDescription = stringResource(R.string.local_team_reopen),
-                        onClick = { showTeamPanel = true },
-                        tint = colors.textSecondary,
-                    )
-                }
-            }
-        }
+                state.running -> stringResource(R.string.work_header_running)
+                state.loading -> "正在加载"
+                !state.error.isNullOrBlank() -> "执行异常"
+                workToolActivities.lastOrNull()?.phase ==
+                    com.labteto.dshmobile.local.presentation.LocalToolUiPhase.FAILED ->
+                        "任务步骤失败 · 可查看工作记录"
+                !state.configured -> "未配置模型"
+                else -> ""
+            },
+            onNewSession = onNewSession,
+            sessionPinned = sessionPinned,
+            onTogglePin = onTogglePinSession,
+            onRenameSession = { renameSessionOpen = true },
+            onDeleteSession = onDeleteSession,
+            onOpenWorkEvidence = workActions?.let { { showWorkEvidence = true } },
+            onOpenDocuments = if (state.sessionId.isNotBlank() && !state.loading) onOpenNativeDocuments else null,
+            onSearchMessages = if (state.sessionId.isNotBlank() && !state.loading) {
+                { loadedSearchState.open = true }
+            } else null,
+            onOpenSample = onSampleSession?.takeIf {
+                state.configured && !state.running && !state.loading && state.messages.isNotEmpty()
+            }?.let { { showSessionSample = true } },
+            onOpenHistory = chrome.onHistory ?: onOpenDrawer,
+            onOpenManage = chrome.onManage,
+            onOpenTeam = if (state.usageMode == LocalUsageMode.WORK &&
+                teamCardDismissed && state.team.visible) {
+                { showTeamPanel = true }
+            } else null,
+        )
     }
     val pageTranscript: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize().wallpaperReadingBand().nestedScroll(scrollConnection)) {
@@ -882,10 +861,10 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = SyMetric.gapLg,
-                    end = SyMetric.gapLg,
-                    top = SyMetric.gapSection,
-                    bottom = SyMetric.gapPage,
+                    start = pageInset,
+                    end = pageInset,
+                    top = TrailSpace.gap16,
+                    bottom = TrailSpace.gap24,
                 ),
                 verticalArrangement = Arrangement.spacedBy(
                     0.dp,
@@ -918,25 +897,22 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 if (showConnectGuide) {
                     item(key = "connect-conversation-model") {
                         Column(
-                            modifier = Modifier.fillParentMaxSize().padding(horizontal = SyMetric.gapLg),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd, Alignment.CenterVertically),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = TrailSpace.gap32),
+                            horizontalAlignment = Alignment.Start,
+                            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
                         ) {
                             Text(stringResource(R.string.local_work_start_title),
-                                style = SyType.large20.withReadingWeight(), color = colors.text,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                style = TrailType.display.withTrailReadingWeight(), color = trail.text)
                             Text(stringResource(R.string.local_work_start_connect),
-                                style = SyType.small13.withReadingWeight(), color = colors.textSecondary,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                modifier = Modifier.widthIn(max = 280.dp))
-                            SyButton(stringResource(R.string.local_model_choose), onClick = {
+                                style = TrailType.body.withTrailReadingWeight(), color = trail.supporting)
+                            TrailButton(stringResource(R.string.local_model_choose), onClick = {
                                 if (state.modelProfiles.isNotEmpty()) showModelPicker = true else onConfigure()
                             })
                         }
                     }
                 } else if (showEmptyWorkbench) {
                     item(key = "local-empty-guide") {
-                        Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopStart) {
                             EmptyLocalHarness(drafts, draftPreferences, state.sessionId, source)
                         }
                     }
@@ -944,11 +920,12 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 items(transcriptItems, key = { it.key }) { transcriptItem ->
                     when (transcriptItem) {
                         is LocalTranscriptItem.Message -> Column(
-                            modifier = Modifier.padding(vertical = SyMetric.gapMd),
+                            modifier = Modifier.padding(vertical = TrailSpace.gap12),
                         ) {
                             LocalMessageRow(
                                 message = transcriptItem.message,
                                 showCreationShortcut = transcriptItem.key == lastMessageKey,
+                                showTurnTime = true,
                                 workspacePath = state.workspacePath,
                                 onFeedback = toastFeedback.second,
                                 skillDisplayNames = skillDisplayNames,
@@ -1610,7 +1587,7 @@ internal fun EmptyLocalHarness(
     sessionId: String,
     source: ConversationActionOwner,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     val filesPrompt = stringResource(R.string.local_prompt_files)
     val researchPrompt = stringResource(R.string.local_prompt_research)
     val tasksPrompt = stringResource(R.string.local_prompt_tasks)
@@ -1622,22 +1599,19 @@ internal fun EmptyLocalHarness(
         }
     }
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        Modifier.fillMaxWidth().padding(vertical = TrailSpace.gap32),
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap16),
     ) {
         Text(
             stringResource(R.string.local_work_start_title),
-            style = SyType.large20.withReadingWeight(),
-            color = colors.text,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.widthIn(max = 280.dp),
+            style = TrailType.display.withTrailReadingWeight(),
+            color = palette.text,
         )
         Box {
-            SyButton(
-                text = stringResource(R.string.local_suggestions_title),
-                icon = FeatherIcons.Sparkles,
-                variant = SyButtonVariant.Outline,
+            TrailButton(
+                label = stringResource(R.string.local_suggestions_title),
+                kind = TrailButtonKind.SECONDARY,
                 onClick = { suggestionsOpen = true },
             )
             SyPopupMenu(

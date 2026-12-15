@@ -39,15 +39,17 @@ internal fun stopScopeFeedback(receipt: UiCommandReceipt, queued: Int): String {
     }
 }
 
-internal enum class ComposerArrangement { INLINE, MENU_WITH_EDITOR, STACKED }
+internal enum class ComposerArrangement { INLINE, STACKED }
 
-/** Reclaim the attachment slot before adding a third row. */
+/** The configuration may grow vertically, but must not claim space from the text editor. */
 internal fun composerArrangement(
     inlineModelWidth: Int,
-    menuSpace: Int,
     minimumLabelWidth: Int,
-): ComposerArrangement = when {
-    inlineModelWidth >= minimumLabelWidth -> ComposerArrangement.INLINE
-    inlineModelWidth + menuSpace >= minimumLabelWidth -> ComposerArrangement.MENU_WITH_EDITOR
-    else -> ComposerArrangement.STACKED
+): ComposerArrangement = if (inlineModelWidth >= minimumLabelWidth) {
+    ComposerArrangement.INLINE
+} else {
+    ComposerArrangement.STACKED
 }
+
+internal fun composerCanSubmit(configured: Boolean, ready: Boolean, hasContent: Boolean): Boolean =
+    configured && ready && hasContent

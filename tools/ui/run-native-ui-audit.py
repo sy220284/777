@@ -31,6 +31,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest',
  'com.labteto.dshmobile.ui.screens.local.LocalTranscriptPagingAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.WorkReplyTimelineVisualTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalReplyCompositionVisualTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceProjectActionsUiTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceDirectoryLocationUiTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceReadingBandUiTest',

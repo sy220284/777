@@ -4,6 +4,18 @@ import android.graphics.Bitmap
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.performScrollTo
+import com.labteto.dshmobile.local.session.LocalHarnessMessage
+import com.labteto.dshmobile.local.session.LocalMessageBlock
+import com.labteto.dshmobile.local.session.LocalMessageMediaSource
+import com.labteto.dshmobile.ui.components.LocalFileOpener
+import com.shenyan.designsystem.foundation.LocalTrailColors
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -49,6 +61,55 @@ class LocalReplyCompositionVisualTest {
         compose.onNodeWithText("报告结论：下一步验证移动端布局。").assertIsDisplayed()
         compose.onNodeWithTag("inline-media").assertWidthIsEqualTo(320.dp)
         saveScreenshot("inline-reply-media-light-320dp")
+    }
+
+    @Test fun longTextOnlyReplyAtTwiceTheTextSizeRetainsHeadingsAndTheLastParagraph() {
+        val body = "## 先判断根因\n\n已取消的读取不应留下转圈状态。本文解释何时取消、何时重试，" +
+            "以及系统返回后如何核对读取状态。不要把未完成的读取当成损坏。\n\n" +
+            "### 再核对恢复\n\n关闭预览只取消这一次等待，再打开会重新核对。" +
+            "审批范围从来没有改变。\n\n" +
+            "最后一步：回到原会话确认来源与版本。"
+        compose.setContent {
+            DshTheme(preference = ThemePreference.MATTE_BLACK) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    Column(Modifier.width(320.dp).height(370.dp).background(LocalTrailColors.current.paper)
+                        .verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        LocalMessageRow(LocalHarnessMessage("long", "assistant", body, createdAt = 1L),
+                            canEdit = false, canRegenerate = false, onEdit = {}, onRegenerate = { false })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("先判断根因").assertIsDisplayed()
+        compose.onNodeWithText("## 先判断根因").assertDoesNotExist()
+        compose.onNodeWithText("再核对恢复").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("最后一步：回到原会话确认来源与版本。").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun realReplyAttachmentStillUsesTheReadOnlyWorkspaceOwnerAndOriginalPath() {
+        val opened = mutableListOf<String>()
+        val name = "附录：海岸勘景记录.pdf"
+        val path = "results/scouting-original.pdf"
+        val message = LocalHarnessMessage(
+            "handoff", "assistant", "已经整理好文字报告。", createdAt = 1L,
+            blocks = listOf(LocalMessageBlock.Text("已经整理好文字报告。"),
+                LocalMessageBlock.File(path, "application/pdf", name, 2048,
+                    source = LocalMessageMediaSource.TOOL)),
+        )
+        compose.setContent {
+            DshTheme(preference = ThemePreference.LIGHT) {
+                CompositionLocalProvider(LocalFileOpener provides { reference: String -> opened.add(reference) }) {
+                    Column(Modifier.width(320.dp)) {
+                        LocalMessageRow(message, canEdit = false, canRegenerate = false,
+                            onEdit = {}, onRegenerate = { false })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("已经整理好文字报告。").assertIsDisplayed()
+        compose.runOnIdle { org.junit.Assert.assertTrue(opened.isEmpty()) }
+        compose.onNodeWithText(name).assertIsDisplayed().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf(path), opened) }
     }
 
     @Test fun imageGalleryKeepsFourImagesVisibleOnNarrowScreen() {

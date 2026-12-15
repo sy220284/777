@@ -172,6 +172,16 @@ JOURNEY_METHODS = {
         "restoredHistoricalSelectionKeepsOldDigestWhileOpeningCurrentBytes",
         "similarPathFromAnotherConversationCannotOpenAPreview",
     ),
+    "com.labteto.dshmobile.ui.screens.local.LocalReplyCompositionVisualTest": (
+        "narrowReplyEmbedsMediaAtFullReadingWidthWithoutDuplicateResultHeader",
+        "longTextOnlyReplyAtTwiceTheTextSizeRetainsHeadingsAndTheLastParagraph",
+        "realReplyAttachmentStillUsesTheReadOnlyWorkspaceOwnerAndOriginalPath",
+        "imageGalleryKeepsFourImagesVisibleOnNarrowScreen",
+        "threeImageGalleryHasBalancedLastRowInDarkTheme",
+        "inlineFileHasOneMenuAndOwnerControlsOpening",
+        "inlineAudioUsesOneContextualActionEntrance",
+        "standaloneMediaPreservesTheOriginalNarrowerContentLayoutInDarkMode",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest": (
         "quickStartAppendsToRestoredDraftAndUndoLeavesTheAttachmentInPlace",
         "archivedGroupDisplaysOldSpeakersButCannotSendOrResume",
@@ -316,6 +326,8 @@ JOURNEY_METHODS = {
         "sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest": (
+        "unconfiguredConversationKeepsDraftButCannotSubmitOrExecuteIt",
+        "recoveryRefillsOnlyThroughExplicitRestoreAndHidesAfterANewRejection",
         "bindingSyncBlocksSendAndBothStopControlsWithoutLosingDraft",
         "sendExceptionKeepsDraftAndReportsUnknownDelivery",
         "sendReceiptDoesNotClearDraftEditedWhileWaiting",

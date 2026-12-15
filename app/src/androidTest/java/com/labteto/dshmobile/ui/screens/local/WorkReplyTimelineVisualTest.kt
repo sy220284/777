@@ -73,6 +73,7 @@ class WorkReplyTimelineVisualTest {
         compose.setContent { DshTheme(preference = ThemePreference.LIGHT) { Timeline() } }
         compose.onNodeWithText("核查结果").assertIsDisplayed()
         compose.onNodeWithText("## 核查结果", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("已返回").assertIsDisplayed()
         compose.onNodeWithText(result.content).assertDoesNotExist()
         saveScreenshot("light-320dp")
         compose.onNodeWithTag("work-tool:read-1").performClick()

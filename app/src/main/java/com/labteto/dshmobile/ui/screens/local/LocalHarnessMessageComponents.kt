@@ -1,20 +1,19 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailListRow
 
-import com.shenyan.designsystem.components.SyMaterialTier
 
-import com.shenyan.designsystem.components.SyMaterialSurface
 
 
 import android.graphics.BitmapFactory
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,7 +23,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +44,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,7 +53,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -70,7 +66,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -83,35 +78,20 @@ import com.labteto.dshmobile.local.session.LocalHarnessMessage
 import com.labteto.dshmobile.local.session.LocalMessageBlock
 import com.labteto.dshmobile.local.session.LocalMessageMediaSource
 import com.labteto.dshmobile.local.session.visibleBlocks
-import com.labteto.dshmobile.ui.AgentOperationKind
-import com.labteto.dshmobile.ui.agentOperationKind
-import com.labteto.dshmobile.ui.agentOperationLabelRes
-import com.labteto.dshmobile.ui.agentOperationStatusRes
 import com.labteto.dshmobile.ui.components.rememberHapticPulse
 import com.labteto.dshmobile.local.model.LocalMediaKind
 import com.labteto.dshmobile.local.model.visibleAssistantText
 import com.labteto.dshmobile.ui.shenyan.SyContextActionMenu
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.components.SyEntryIcons
-import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.components.StateDot
 import com.labteto.dshmobile.ui.components.StateDotState
 import com.labteto.dshmobile.ui.components.ThinkingRow
-import com.labteto.dshmobile.ui.shenyan.SyUserBubble
-import com.labteto.dshmobile.ui.theme.SyAnimations
-import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
-import com.labteto.dshmobile.ui.theme.wallpaperSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -161,8 +141,9 @@ internal fun LocalMessageRow(
     onFeedback: ((String) -> Unit)? = null,
     onMessageLongClick: (() -> Unit)? = null,
     showCreationShortcut: Boolean = true,
+    showTurnTime: Boolean = false,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     val pulse = rememberHapticPulse()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -187,8 +168,9 @@ internal fun LocalMessageRow(
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+                verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
             ) {
+                if (showTurnTime) TrailConversationTurnTime(message.createdAt)
                 Box {
                     Box(
                         modifier = pressAnchor.observe(Modifier).combinedClickable(
@@ -262,8 +244,8 @@ internal fun LocalMessageRow(
 
         "system" -> Text(
             text = message.content,
-            style = SyType.workBody.withReadingWeight(),
-            color = if (message.content.startsWith("执行失败：")) colors.dangerInk else colors.textSecondary,
+            style = TrailType.body.withTrailReadingWeight(),
+            color = if (message.content.startsWith("执行失败：")) palette.danger else palette.supporting,
             modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapMd),
         )
 
@@ -330,7 +312,7 @@ internal fun LocalMessageRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Column(
-                    readingModifier, verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                    readingModifier, verticalArrangement = Arrangement.spacedBy(TrailSpace.gap16),
                 ) {
                     LocalAssistantMessageContent(visible.blocks, streaming, workspacePath)
                 }
@@ -363,13 +345,11 @@ internal fun LocalMessageRow(
                     )
                     // 创作是独立的明确入口；正文长按继续保留原生选词能力。
                     onCreateMedia?.takeIf { showCreationShortcut && !streaming && copyableContent.isNotBlank() }?.let { create ->
-                        SyButton(
-                            text = stringResource(R.string.fluid_message_create),
-                            icon = FeatherIcons.Sparkles,
+                        TrailButton(
+                            label = stringResource(R.string.fluid_message_create),
                             onClick = { create(visible, LocalMediaKind.IMAGE) },
                             modifier = Modifier.testTag("messageCreate:${message.id}"),
-                            variant = SyButtonVariant.Ghost,
-                            size = SyButtonSize.Small,
+                            kind = TrailButtonKind.QUIET,
                         )
                     }
                     // Shared anchored menu for both long press and the visible overflow.
@@ -431,6 +411,7 @@ private fun LocalUserMessageContent(
     showSkillNames: Boolean,
     skillDisplayNames: Map<String, String>,
 ) {
+    val palette = LocalTrailColors.current
     Column(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
@@ -438,11 +419,18 @@ private fun LocalUserMessageContent(
         message.visibleBlocks().forEach { block ->
             when (block) {
                 is LocalMessageBlock.Text -> if (block.text.isNotBlank()) {
-                    SyUserBubble(if (showSkillNames) localSkillCallDisplayText(block.text, skillDisplayNames) else block.text)
+                    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp,
+                        bottomStart = 18.dp, bottomEnd = 6.dp)
+                    Text(
+                        if (showSkillNames) localSkillCallDisplayText(block.text, skillDisplayNames) else block.text,
+                        color = palette.text, style = TrailType.body.withTrailReadingWeight(),
+                        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(.87f).clip(shape)
+                            .background(palette.input).padding(horizontal = TrailSpace.gap16, vertical = 10.dp),
+                    )
                 }
                 is LocalMessageBlock.Image -> LocalTranscriptImage(
                     image = block,
-                    workspacePath = workspacePath,
+                    workspacePath = workspacePath, wide = false,
                 )
                 is LocalMessageBlock.File -> LocalTranscriptFile(block, workspacePath)
                 is LocalMessageBlock.Unknown -> LocalTranscriptUnknown(block)
@@ -505,13 +493,7 @@ private fun LocalAssistantMessageContent(
             is LocalMessageBlock.Text -> {
                 val body = block.text
                 if (body.isNotBlank()) {
-                    SelectionContainer {
-                        MarkdownText(
-                            body,
-                            bodyStyle = SyType.workBody,
-                            streaming = streaming,
-                        )
-                    }
+                    TrailConversationMarkdown(body, streaming = streaming)
                 }
             }
             is LocalMessageBlock.Image -> LocalTranscriptImage(
@@ -528,8 +510,9 @@ private fun LocalAssistantMessageContent(
 internal fun LocalTranscriptImage(
     image: LocalMessageBlock.Image,
     workspacePath: String,
+    wide: Boolean = true,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     var showingImage by remember(workspacePath, image.relativePath) { mutableStateOf(false) }
     val file = remember(workspacePath, image.relativePath) {
         resolveLocalTranscriptFile(workspacePath, image.relativePath)
@@ -559,14 +542,12 @@ internal fun LocalTranscriptImage(
     } else {
         1f
     }
-    val modifier = Modifier
-        .fillMaxWidth(0.72f)
-        .widthIn(max = 440.dp)
-        .aspectRatio(ratio)
-        .clip(SyShapes.block)
-        .background(colors.wallpaperSurface(WallpaperSurfaceLevel.CARD))
-        .border(1.dp, colors.border, SyShapes.block)
-        .clickable(enabled = file != null) { showingImage = true }
+    val shape = RoundedCornerShape(TrailSpace.radiusMedia)
+    val openLabel = stringResource(R.string.media_chat_open_result)
+    val modifier = Modifier.widthIn(max = 480.dp)
+        .fillMaxWidth(if (wide) 1f else .80f).aspectRatio(ratio)
+        .clip(shape).background(palette.surface).border(1.dp, palette.divider, shape)
+        .clickable(enabled = file != null, role = Role.Button, onClickLabel = openLabel) { showingImage = true }
     val loaded = bitmap
     if (loaded != null) {
         Image(
@@ -587,14 +568,14 @@ internal fun LocalTranscriptImage(
                 Icon(
                     FeatherIcons.Image,
                     contentDescription = image.name,
-                    tint = colors.textTertiary,
+                    tint = palette.supporting,
                     modifier = Modifier.size(24.dp),
                 )
                 Text(
                     stringResource(if (loading) R.string.warm_image_loading
                         else R.string.warm_image_unavailable),
-                    color = colors.textSecondary,
-                    style = SyType.caption11.withReadingWeight(),
+                    color = palette.supporting,
+                    style = TrailType.metadata.withTrailReadingWeight(),
                 )
             }
         }
@@ -610,24 +591,18 @@ internal fun LocalTranscriptImage(
 
 @Composable
 private fun LocalTranscriptUnknown(block: LocalMessageBlock.Unknown) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    SyMaterialSurface(
-        shape = SyShapes.block,
-        tier = SyMaterialTier.L3_CARD,
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-    ) {
-        Text(
-            text = stringResource(R.string.local_unknown_message_block, block.kind),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textSecondary,
-        )
-    }
+    val palette = LocalTrailColors.current
+    Text(
+        text = stringResource(R.string.local_unknown_message_block, block.kind),
+        modifier = Modifier.clip(RoundedCornerShape(TrailSpace.radiusControl))
+            .background(palette.surface).padding(horizontal = 12.dp, vertical = 8.dp),
+        style = TrailType.support.withTrailReadingWeight(), color = palette.supporting,
+    )
 }
 
 @Composable
 internal fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: String) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     val owner = LocalAttachmentReaderOwner.current
     val openWorkspace = com.labteto.dshmobile.ui.components.LocalFileOpener.current
     val imported = remember(file) { file.importedAttachment() }
@@ -637,53 +612,31 @@ internal fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: St
     if (open && owner != null && imported != null) {
         TranscriptAttachmentReader(owner, imported, workspacePath) { open = false }
     }
-    SyMaterialSurface(
-        modifier = Modifier.widthIn(max = 316.dp).clickable(enabled = canRead) {
-            if (imported != null) open = true else openWorkspace?.invoke(file.relativePath)
+    val extension = file.name.substringAfterLast('.', "").take(8).uppercase()
+    val details = if (canRead) listOfNotNull(extension.takeIf(String::isNotBlank),
+        localAttachmentDisplaySize(file.bytes)).joinToString(" · ") else "当前会话暂时无法预览"
+    TrailListRow(
+        title = file.name, supporting = details,
+        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(TrailSpace.radiusMedia)).background(palette.surface)
+            .padding(horizontal = TrailSpace.gap12),
+        enabled = canRead,
+        onClick = if (canRead) {
+            { if (imported != null) open = true else openWorkspace?.invoke(file.relativePath) }
+        } else null,
+        leading = {
+            Box(
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(palette.trace),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(FeatherIcons.FileText, null, tint = palette.accentStrong, modifier = Modifier.size(18.dp))
+            }
         },
-        shape = SyShapes.block,
-        tier = SyMaterialTier.L3_CARD,
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-    ) {
-        Row(
-            modifier = Modifier.heightIn(min = 52.dp)
-                .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-        ) {
-            Icon(
-                FeatherIcons.FileText,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    file.name,
-                    style = SyType.small13Strong.withReadingWeight(),
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (!canRead) "当前会话暂时无法预览"
-                    else "${file.name.substringAfterLast('.', "").uppercase().take(7)} · ${localAttachmentDisplaySize(file.bytes)}",
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (canRead) {
-                Icon(
-                    FeatherIcons.ChevronRight,
-                    contentDescription = stringResource(R.string.media_chat_open_result),
-                    tint = colors.textTertiary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-    }
+        trailing = {
+            if (canRead) Icon(FeatherIcons.ChevronRight, null,
+                tint = palette.supporting, modifier = Modifier.size(16.dp))
+        },
+    )
 }
 
 @Composable
@@ -695,7 +648,7 @@ internal fun CompactMessageAction(
     iconSize: androidx.compose.ui.unit.Dp = 18.dp,
     iconRotation: Float = 0f,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     SyFlatSurface(
         onClick = onClick,
         enabled = enabled,
@@ -707,7 +660,7 @@ internal fun CompactMessageAction(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = if (enabled) colors.textTertiary else colors.textTertiary.copy(alpha = 0.38f),
+                tint = if (enabled) palette.accentStrong else palette.supporting,
                 modifier = Modifier.size(iconSize).rotate(iconRotation),
             )
         }

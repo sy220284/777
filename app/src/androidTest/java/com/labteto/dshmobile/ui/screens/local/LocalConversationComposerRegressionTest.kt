@@ -33,7 +33,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.LocalUsageMode
@@ -41,7 +44,6 @@ import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.model.LocalModelAuthKind
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.presentation.LocalConversationSurfaceState
-import com.labteto.dshmobile.local.send.LocalSendRejectReason
 import com.labteto.dshmobile.local.send.LocalSendResult
 import com.labteto.dshmobile.ui.shenyan.SY_COMPOSER_FIELD_TAG
 import com.labteto.dshmobile.ui.theme.DshTheme
@@ -164,6 +166,64 @@ class LocalConversationComposerRegressionTest {
         compose.onNodeWithTag("composer-execute-once").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
         compose.onNodeWithContentDescription(context.getString(R.string.chat_composer_send))
             .assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test fun recoveryRefillsOnlyThroughExplicitRestoreAndHidesAfterANewRejection() {
+        val rejection = mutableStateOf<String?>(null)
+        val restored = mutableListOf<String>()
+        compose.setContent {
+            DshTheme {
+                LocalConversationErrorCard(
+                    sendRejectMessage = rejection.value, stateError = "上次发送尚未完成",
+                    restoreRequest = "保留发送前的完整文字",
+                    onRestoreRequest = { restored.add(it) },
+                    onSwitchModelSource = { error("恢复不是连接模型") },
+                )
+            }
+        }
+        val restore = context.getString(R.string.local_restore_request)
+        compose.runOnIdle { assertTrue(restored.isEmpty()) }
+        compose.onNodeWithText(restore).assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("保留发送前的完整文字"), restored)
+            rejection.value = "当前输入没有发送"
+        }
+        compose.onNodeWithText(restore).assertDoesNotExist()
+        compose.onNodeWithText("当前输入没有发送").assertIsDisplayed()
+    }
+
+    @Test fun unconfiguredConversationKeepsDraftButCannotSubmitOrExecuteIt() {
+        val input = mutableStateOf("还没选模型的草稿")
+        val deliveries = mutableListOf<String>()
+        var modelOpened = 0
+        compose.setContent {
+            DshTheme {
+                LocalConversationComposer(
+                    state = LocalConversationSurfaceState(loading = false, configured = false,
+                        sessionId = "unconfigured"),
+                    activeModelProfile = null, input = input.value, attachments = emptyList(),
+                    onInputChange = { input.value = it }, onRemoveAttachment = {},
+                    onOpenAttachmentPicker = {}, onClearAttachments = {},
+                    onOpenModelPicker = { modelOpened++ },
+                    onSend = { _, _ -> deliveries += "message"; LocalSendResult.Started },
+                    onSendTask = { _, _ -> deliveries += "task"; LocalSendResult.Started },
+                    onSendTeam = { _, _ -> deliveries += "team"; LocalSendResult.Started },
+                    onStop = {}, onPlanModeChange = {},
+                )
+            }
+        }
+        compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG).performTextReplacement("继续写，但不执行")
+        compose.onNodeWithTag("composer-send").assertIsNotEnabled()
+        compose.onNodeWithTag("composer-execute-once").assertIsNotEnabled()
+        compose.onNodeWithTag("composer-model-selection").performScrollTo().performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.local_execution_options)).performClick()
+        compose.onNodeWithTag("composer-execute-task").assertIsNotEnabled()
+        compose.onNodeWithTag("composer-execute-team").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertTrue(deliveries.isEmpty())
+            assertEquals("继续写，但不执行", input.value)
+            assertEquals(1, modelOpened)
+        }
     }
 
     @Test fun pendingSubmissionDoesNotLockAnotherSessionOrClearReopenedDraft() {
@@ -526,7 +586,7 @@ class LocalConversationComposerRegressionTest {
                     onOpenAttachmentPicker = {},
                     onSend = { text, _ ->
                         sent += text
-                        LocalSendResult.rejected(LocalSendRejectReason.UNCONFIGURED)
+                        LocalSendResult.Started
                     },
                     onStop = {},
                     onPlanModeChange = {},
@@ -536,9 +596,9 @@ class LocalConversationComposerRegressionTest {
 
         compose.onNodeWithContentDescription(
             context.getString(R.string.chat_composer_send),
-        ).performClick()
+        ).assertIsNotEnabled().performTouchInput { click() }
         compose.runOnIdle {
-            assertEquals(listOf("来了"), sent)
+            assertTrue(sent.isEmpty())
             assertTrue(changedDrafts.isEmpty())
             assertEquals(0, attachmentsCleared)
         }
@@ -899,11 +959,17 @@ class LocalConversationComposerRegressionTest {
                 bounds.bottom - bounds.top >= 47.5.dp && bounds.right - bounds.left >= 47.5.dp)
         }
         checkTarget("composer-stop")
+        checkTarget("composer-model-selection")
         checkTarget("conversation-revoke")
+        val compactModel = compose.onNodeWithTag("composer-model-selection").getBoundsInRoot()
+        val compactStop = compose.onNodeWithTag("composer-stop").getBoundsInRoot()
+        val draftBounds = compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG).getBoundsInRoot()
+        assertTrue(compactModel.right <= draftBounds.left && draftBounds.right <= compactStop.left)
         compose.onNodeWithTag("conversation-queue").performScrollTo().performClick()
         compose.onNodeWithTag("conversation-approval-toggle").performClick()
         checkTarget("conversation-revoke")
         checkTarget("composer-stop")
+        checkTarget("composer-model-selection")
         val revoke = compose.onNodeWithTag("conversation-revoke").getBoundsInRoot()
         val details = compose.onNodeWithTag("conversation-approval-scope").assertIsDisplayed().getBoundsInRoot()
         assertTrue("scope must follow the actions", details.top >= revoke.bottom)
