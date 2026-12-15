@@ -94,6 +94,22 @@ WORKBENCH_PAGES = {
     'tools': PUBLISHED_PAGES['tools'],
     'settings-root': PUBLISHED_PAGES['settings-root'],
 }
+# The signed .428 warm-paper workbench retains the four-entry journey, but
+# its workspace uses the scoped search caption. Future candidate entry points
+# must not change this snapshot or the first four-entry release's snapshot.
+WARM_WORKBENCH_RELEASES = {
+    'v0.12.0-777.428': ('f2b89a3fb3eb960304ed00f111ff7977b1728fc3',
+                        '62571d73c11add64bfe19026c0c7383e2271f061cb8ea8119d8877dd42761ff0'),
+}
+WARM_WORKBENCH_STRINGS = {
+    **{key: text for key, text in WORKBENCH_STRINGS.items() if key != 'fluid_files_search'},
+    'journey_workspace_search': '整个工作区 · 文件名或路径',
+}
+WARM_WORKBENCH_PAGES = {
+    **WORKBENCH_PAGES,
+    'workspace': ('chatlist_workspace_files', 'app_project_title', 'local_files_refresh',
+                  'journey_workspace_search', 'local_workspace_tasks', 'local_workspace_deliverables'),
+}
 UNIFIED_STRINGS = {
     'common_back': '返回', 'shenyan_onboarding_skip': '跳过引导',
     'app_open_navigation': '打开侧栏', 'local_session_actions': '对话操作', 'local_team_mode_short': '团队',
@@ -438,6 +454,13 @@ class PublishedWorkbenchTour(PublishedReleaseTour, WorkbenchTour):
     pages = WORKBENCH_PAGES
 
 
+class PublishedWarmWorkbenchTour(PublishedWorkbenchTour):
+    contract = 'published-workbench-v2'
+    releases = WARM_WORKBENCH_RELEASES
+    strings = WARM_WORKBENCH_STRINGS
+    pages = WARM_WORKBENCH_PAGES
+
+
 class UnifiedReleaseTour(PublishedReleaseTour):
     contract = 'published-unified-v1'
     releases = UNIFIED_RELEASES
@@ -618,7 +641,8 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
         try:
             if release:
                 receipt_info.update(baseline_tag=baseline_tag, baseline_commit=baseline_commit)
-                profiles = [cls for cls in (LegacyReleaseTour, UnifiedReleaseTour, PublishedWorkbenchTour)
+                profiles = [cls for cls in (LegacyReleaseTour, UnifiedReleaseTour, PublishedWorkbenchTour,
+                                            PublishedWarmWorkbenchTour)
                             if cls.releases.get(baseline_tag) == (baseline_commit, expected)]
                 if optimized_abi is not None or not expected or not baseline_tag or len(profiles) != 1:
                     raise RuntimeError('Unreviewed release tag, source or digest; no baseline contract')

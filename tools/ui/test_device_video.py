@@ -211,11 +211,17 @@ class PageEvidenceTest(unittest.TestCase):
         'settings-root': ['返回', '设置', '搜索设置', 'API 模型配置'],
     }
 
-    candidate = {route: labels[:] for route, labels in workbench_427.items()}
-    candidate['workspace'] = ['返回', '项目与文件', '刷新', '整个工作区 · 文件名或路径', '任务文件', '交付成果']
+    workbench_428 = {
+        **workbench_427,
+        'workspace': ['返回', '项目与文件', '刷新', '整个工作区 · 文件名或路径', '任务文件', '交付成果'],
+    }
+    candidate = {route: labels[:] for route, labels in workbench_428.items()}
     workbench_tag = 'v0.12.0-777.427'
     workbench_commit = '17626c171e8440e42b97f44f1de3f61425a08dff'
     workbench_digest = 'e9621ce2fea6aae577c309fa29423a15401006b7d464dfb9bdcd4beac4ad2e44'
+    warm_tag = 'v0.12.0-777.428'
+    warm_commit = 'f2b89a3fb3eb960304ed00f111ff7977b1728fc3'
+    warm_digest = '62571d73c11add64bfe19026c0c7383e2271f061cb8ea8119d8877dd42761ff0'
 
     @classmethod
     def setUpClass(cls):
@@ -392,7 +398,7 @@ class PageEvidenceTest(unittest.TestCase):
         from zipfile import ZipFile
 
         release = package == self.audit.PACKAGES[0]
-        signed_workbench = release and self.unified_tag == self.workbench_tag
+        signed_workbench = release and self.unified_tag in (self.workbench_tag, self.warm_tag)
         current = 'intro' if release else 'home'
         routes = ('workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary')
         def adb(*args):
@@ -447,8 +453,9 @@ class PageEvidenceTest(unittest.TestCase):
                 # remain usable if candidate navigation and copy change independently.
                 registry = self.audit.UNIFIED_RELEASES
                 if signed_workbench:
-                    registry = self.audit.WORKBENCH_RELEASES
-                    stack.enter_context(patch.dict(self.screens, self.workbench_427))
+                    warm = self.unified_tag == self.warm_tag
+                    registry = self.audit.WARM_WORKBENCH_RELEASES if warm else self.audit.WORKBENCH_RELEASES
+                    stack.enter_context(patch.dict(self.screens, self.workbench_428 if warm else self.workbench_427))
                 stack.enter_context(patch.dict(registry, {self.unified_tag: (self.unified_commit, digest)}))
                 stack.enter_context(patch.dict(self.audit.STRINGS, {'tools_title': '新版工具'}))
                 stack.enter_context(patch.dict(self.audit.PAGES, {'future': ('future', 'future')}))
@@ -476,6 +483,31 @@ class PageEvidenceTest(unittest.TestCase):
                 with self.subTest(label=label, sha=sha, pkg=pkg, abi=abi), self.assertRaisesRegex(
                         RuntimeError, 'Unreviewed release|candidate cannot'):
                     self.audit.run(apk, pkg, out, sha, baseline_tag=label, baseline_commit=commit,
+                                   optimized_abi=abi)
+            install.assert_not_called()
+            self.assertFalse((out/'coverage.json').exists())
+
+    def test_published_428_requires_its_exact_identity_and_packaged_bytes(self):
+        from unittest.mock import patch
+        package, debug = self.audit.PACKAGES
+        tag, source, digest = self.warm_tag, self.warm_commit, self.warm_digest
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.Tour, 'install') as install:
+            out = Path(tmp)
+            apk = out/'not-the-published.apk'
+            apk.write_bytes(b'fixture')
+            with self.assertRaisesRegex(RuntimeError, 'APK SHA256'):
+                self.audit.run(apk, package, out, digest, baseline_tag=tag, baseline_commit=source)
+            for version, commit, sha, pkg, abi in (
+                (tag, self.workbench_commit, digest, package, None),
+                (tag, source, self.workbench_digest, package, None),
+                (self.workbench_tag, source, digest, package, None),
+                ('v0.12.0-777.429', source, digest, package, None),
+                (tag, source, digest, package, 'arm64-v8a'),
+                (tag, source, digest, debug, None),
+            ):
+                with self.subTest(version=version, commit=commit, pkg=pkg, abi=abi), \
+                        self.assertRaisesRegex(RuntimeError, 'Unreviewed release|candidate cannot'):
+                    self.audit.run(apk, pkg, out, sha, baseline_tag=version, baseline_commit=commit,
                                    optimized_abi=abi)
             install.assert_not_called()
             self.assertFalse((out/'coverage.json').exists())
@@ -518,6 +550,83 @@ class PageEvidenceTest(unittest.TestCase):
                         self.assertEqual(failure['target_route'], 'tools')
                     self.assertFalse((out/'coverage.json').exists())
                     self.assertFalse(list(out.glob('*.png')))
+
+    def test_published_428_walk_keeps_all_stable_pages_and_two_step_management_return(self):
+        from unittest.mock import patch
+        package = self.audit.PACKAGES[0]
+        for fault, outcome in (
+            ({}, None),
+            ({'version': self.workbench_tag[1:]}, 'versionName'),
+            ({'lose_tools': True}, 'Foreground window'),
+            ({'fault': 'direct-home'}, 'No stable application route'),
+            ({'fault': 'stuck-management'}, 'No stable application route'),
+            ({'fault': 'wrong-menu-target'}, 'No stable application route'),
+        ):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp, patch.multiple(
+                self, unified_tag=self.warm_tag, unified_commit=self.warm_commit,
+            ):
+                out = Path(tmp)
+                args = {'version': self.warm_tag[1:], **fault}
+                if outcome:
+                    with self.assertRaisesRegex(RuntimeError, outcome):
+                        self.unified_walk(out, package, **args)
+                    failed = json.loads((out/'failure.json').read_text())
+                    self.assertEqual(failed['contract'], 'published-workbench-v2')
+                    if 'lose_tools' in fault:
+                        self.assertEqual(failed['target_route'], 'tools')
+                    self.assertFalse((out/'coverage.json').exists())
+                    self.assertFalse(list(out.glob('*.png')))
+                    continue
+                result = self.unified_walk(out, package, **args)
+                self.assertEqual(result, json.loads((out/'coverage.json').read_text()))
+                self.assertEqual(result['contract'], 'published-workbench-v2')
+                self.assertEqual((result['baseline_tag'], result['baseline_commit']),
+                                 (self.warm_tag, self.warm_commit))
+                self.assertEqual(set(result['captured']), {
+                    'first-launch-0', 'home-initial', 'management', 'sidebar-work', 'home-work',
+                    'workspace', 'tasks-work', 'tools', 'settings-root'})
+                self.assertEqual(result['routes']['management']['returned_to'], 'sidebar')
+                self.assertEqual(result['routes']['management']['home_entry'], 'home')
+                for name in ('workspace', 'tasks-work', 'tools', 'settings-root'):
+                    visit = result['routes'][name]
+                    via = 'management' if name in ('tools', 'settings-root') else 'sidebar'
+                    self.assertEqual((visit['observed'], visit['entered_via'], visit['returned_via'],
+                                      visit['returned_to']), (name, via, 'sidebar', 'home'))
+                    self.assertEqual(hashlib.sha256((out/(name+'.png')).read_bytes()).hexdigest(),
+                                     visit['png_sha256'])
+
+    def test_428_has_frozen_scope_and_rejects_retired_or_partial_navigation(self):
+        from unittest.mock import patch
+        signed = self.audit.PACKAGES[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            warm = self.audit.PublishedWarmWorkbenchTour(signed, Path(tmp))
+            colder = self.audit.PublishedWorkbenchTour(signed, Path(tmp))
+            with patch.dict(self.screens, self.workbench_427):
+                obsolete = self.frame('workspace', signed)
+                self.assertEqual(colder.route(obsolete), 'workspace')
+                self.assertNotEqual(warm.route(obsolete), 'workspace')
+            with patch.dict(self.screens, self.workbench_428):
+                workspace = self.frame('workspace', signed)
+                self.assertEqual(warm.route(workspace), 'workspace')
+                self.assertNotEqual(colder.route(workspace), 'workspace')
+                for screen, required in (
+                    ('workspace', ('整个工作区 · 文件名或路径', '任务文件', '交付成果')),
+                    ('tasks-work', ('待处理', '运行中', '定时', '历史')),
+                    ('sidebar', ('会话首页', '项目与文件', '任务与自动化', '管理')),
+                    ('management', ('能力与连接', '设置')),
+                ):
+                    for label in required:
+                        with self.subTest(screen=screen, label=label):
+                            tree = self.frame(screen, signed)
+                            self.assertEqual(warm.route(tree), screen)
+                            next(n for n in tree[0] if n.get('text') == label).set('enabled', 'false')
+                            self.assertNotEqual(warm.route(tree), screen)
+                for screen in ('sidebar', 'management'):
+                    tree = self.frame(screen, signed, extra=[''])
+                    tree[0][-1].set('content-desc', '旧入口\n人物手记')
+                    tree[0][-1].set('enabled', 'false')
+                    with self.assertRaisesRegex(RuntimeError, 'Retired library entry'):
+                        warm.route(tree)
 
     def test_signed_workbench_rejects_missing_controls_and_disabled_retired_entries(self):
         from unittest.mock import patch
