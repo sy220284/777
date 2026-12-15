@@ -1,20 +1,29 @@
 package com.labteto.dshmobile.ui.theme
 
+import android.app.UiModeManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import com.labteto.dshmobile.connection.AppDisplayLimits
 import com.labteto.dshmobile.ui.shenyan.SyMode
 import com.labteto.dshmobile.ui.shenyan.SyThemeProvider
 import com.labteto.dshmobile.ui.shenyan.rememberSyReducedMotion
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.LocalTrailTextWeight
+import com.shenyan.designsystem.foundation.trailColors
 
 /** Theme preference exposed by the app Appearance row. */
 enum class ThemePreference { LIGHT, MATTE_BLACK, SYSTEM }
@@ -283,6 +292,8 @@ fun DshTheme(
         resolveV6ThemePalette(preference, accentKey, systemDark)
     }
     val dark = projected.dark
+    val highContrast = rememberTrailHighContrast()
+    val trail = remember(dark, highContrast) { trailColors(dark, highContrast) }
     val themed = projected.page
     val controlPalette = remember(projected.controls, componentEmphasis) {
         projected.controlsAtEmphasis(componentEmphasis)
@@ -301,6 +312,8 @@ fun DshTheme(
         com.shenyan.designsystem.foundation.LocalSyMotionTempo provides userMotionScale,
         LocalSyHostColors provides themed,
         LocalSyReadingPreferences provides readingPreferences,
+        LocalTrailColors provides trail,
+        LocalTrailTextWeight provides readingPreferences.textWeightAdjustment,
         LocalDensity provides Density(
             density = currentDensity.density,
             fontScale = effectiveFontScale,
@@ -357,4 +370,19 @@ fun DshTheme(
             }
         }
     }
+}
+
+
+/** Read and follow the native contrast preference without modifying the user's saved wallpaper settings. */
+@Composable
+private fun rememberTrailHighContrast(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(UiModeManager::class.java) }
+    var contrast by remember(manager) { mutableStateOf(manager?.contrast ?: 0f) }
+    DisposableEffect(manager, context) {
+        val listener = UiModeManager.ContrastChangeListener { contrast = it }
+        manager?.addContrastChangeListener(context.mainExecutor, listener)
+        onDispose { manager?.removeContrastChangeListener(listener) }
+    }
+    return contrast >= .5f
 }
