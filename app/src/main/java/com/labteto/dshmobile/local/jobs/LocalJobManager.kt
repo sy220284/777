@@ -3,6 +3,7 @@ package com.labteto.dshmobile.local.jobs
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.jobs.HarnessJobManager
 import com.labteto.dshmobile.harness.jobs.JobInfo
+import com.labteto.dshmobile.harness.jobs.ReviewedAgentInterrupt
 import com.labteto.dshmobile.harness.jobs.JobMessageAdmission
 import com.labteto.dshmobile.harness.jobs.JobStartResult
 import com.labteto.dshmobile.harness.jobs.JobSnapshot
@@ -141,7 +142,8 @@ internal class LocalJobManager(
     fun interruptContinuableAgents(
         ids: Set<String>,
         ownerSessionId: String? = null,
-    ): String = delegate.interruptContinuableAgents(ids, ownerSessionId)
+        reviewed: ReviewedAgentInterrupt? = null,
+    ): String = delegate.interruptContinuableAgents(ids, ownerSessionId, reviewed)
 
     fun kill(id: String, ownerSessionId: String? = null): String = delegate.kill(id, ownerSessionId)
 
@@ -196,6 +198,7 @@ private fun JobInfo.toLocalJobInfo(): LocalJobInfo = LocalJobInfo(
     continuable = continuable,
     pendingMessageCount = pendingMessageCount,
     updatedAt = updatedAt,
+    runtimeActivation = runtimeActivation,
 )
 
 internal fun JobStartResult.toToolReceipt(): String {

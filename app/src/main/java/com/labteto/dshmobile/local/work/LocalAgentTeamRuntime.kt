@@ -46,6 +46,7 @@ import com.labteto.dshmobile.local.work.LocalAgentTeamReducer.validateMemberTran
 import com.labteto.dshmobile.local.work.LocalAgentTeamReducer.validateTaskTransition
 import com.labteto.dshmobile.harness.agent.QueuedAgentInput
 import com.labteto.dshmobile.harness.jobs.JobInboxContract
+import com.labteto.dshmobile.harness.jobs.ReviewedAgentInterrupt
 import com.labteto.dshmobile.harness.session.SessionEvent
 import com.labteto.dshmobile.harness.session.SessionProjectionRegistry
 import com.labteto.dshmobile.harness.session.SessionReducer
@@ -765,19 +766,28 @@ internal class LocalAgentTeamRuntime(
         jobs.interruptContinuableAgent(member.jobId, sessionId)
     }
 
-    internal fun interruptAllUi(sessionId: String, expectedJobIds: Set<String>? = null): String = synchronized(commandLock) {
+    internal fun interruptAllUi(
+        sessionId: String,
+        expectedJobIds: Set<String>? = null,
+        expectedRunningActivations: Map<String, Long>? = null,
+    ): String = synchronized(commandLock) {
         synchronizeTeamRuntime(sessionId)
         val state = project(sessionId)
-        require(expectedJobIds == null || state.members.map { it.jobId }.toSet() == expectedJobIds) { "TEAM_CHANGED：团队成员已改变" }
+        require(expectedJobIds == null || state.members.map { it.jobId }.toSet() == expectedJobIds) {
+            "TEAM_CHANGED：团队成员已改变，请重新确认"
+        }
         val jobStatus = jobs.snapshotInfos().associateBy(LocalJobInfo::id)
-        val runningIds = state.members
-            .filter { member ->
-                member.phase == LocalTeamMemberPhase.ACTIVE &&
-                    jobStatus[member.jobId]?.status == "running"
-            }
+        val eligibleIds = state.members.filter { it.phase == LocalTeamMemberPhase.ACTIVE }
             .mapTo(linkedSetOf(), LocalTeamMemberSnapshot::jobId)
+        val runningIds = eligibleIds.filterTo(linkedSetOf()) { jobStatus[it]?.status == "running" }
+        val reviewed = expectedRunningActivations?.let { expected ->
+            require(expected.isNotEmpty() && expected.keys == runningIds &&
+                expected.all { (id, activation) -> jobStatus[id]?.runtimeActivation == activation }
+            ) { "TEAM_STOP_EXPIRED：运行目标已变化，请重新确认" }
+            ReviewedAgentInterrupt(eligibleIds, expected)
+        }
         if (runningIds.isEmpty()) "当前没有正在运行的助手"
-        else jobs.interruptContinuableAgents(runningIds, sessionId)
+        else jobs.interruptContinuableAgents(runningIds, sessionId, reviewed)
     }
 
     private fun stopAllMembers(sessionId: String): String =

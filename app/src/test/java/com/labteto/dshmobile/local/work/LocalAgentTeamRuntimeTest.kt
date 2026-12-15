@@ -2530,6 +2530,29 @@ class LocalAgentTeamRuntimeTest {
         assertEquals(LocalTeamMemberPhase.ACTIVE, f.runtime.project(session).members.single().phase)
     }
 
+    @Test fun teamStopReviewRejectsChangedRosterAndOldSameJobRunBeforeInterrupting() = runBlocking {
+        val session = "review-team-stop"
+        val f = fixture(session)
+        appendActiveMember(f.log, session)
+        startLiveChild(f, session)
+        val id = "job-team-1"
+        fun currentJob() = f.jobs.snapshotInfos().single { it.id == id }
+        val first = mapOf(id to requireNotNull(currentJob().runtimeActivation))
+        assertTrue(runCatching { f.runtime.interruptAllUi(session, emptySet(), first) }.isFailure)
+        assertTrue(runCatching { f.runtime.interruptAllUi(session, setOf(id), emptyMap()) }.isFailure)
+        assertEquals("running", currentJob().status)
+
+        f.jobs.interruptContinuableAgent(id, session)
+        f.jobs.resumePersistent(id, session) { _, _ -> awaitCancellation() }
+        val next = mapOf(id to requireNotNull(currentJob().runtimeActivation))
+        assertTrue(first != next)
+        assertTrue(runCatching { f.runtime.interruptAllUi(session, setOf(id), first) }.isFailure)
+        assertEquals("running", currentJob().status)
+        f.runtime.interruptAllUi(session, setOf(id), next)
+        assertEquals("interrupted", currentJob().status)
+        assertTrue(runCatching { f.runtime.interruptAllUi(session, setOf(id), next) }.isFailure)
+    }
+
     private fun teamBinding(fixture: Fixture, session: String) = LocalWorkRunBinding(
         sessionId = session,
         initialState = LocalHarnessState(sessionId = session, usageMode = LocalUsageMode.WORK).toLocalWorkRunState(),

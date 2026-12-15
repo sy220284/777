@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -67,6 +68,7 @@ import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.uicontract.UiWorkAgentOperation
+import com.labteto.dshmobile.uicontract.WorkTeamUiCommand
 import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialTier
 import com.shenyan.designsystem.components.SyTextField
@@ -140,7 +142,7 @@ internal fun LocalAgentTeamSheet(
     onMemberOutput: TeamOutputReader,
     onSendMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     onStopMember: suspend (String) -> LocalWorkUiActionResult,
-    onStopAll: suspend () -> LocalWorkUiActionResult,
+    onStopAll: suspend (WorkTeamUiCommand.StopTeam) -> LocalWorkUiActionResult,
     onAgentOperation: suspend (String, UiWorkAgentOperation, String?) -> LocalWorkUiActionResult,
     onLeadFollowup: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -150,8 +152,19 @@ internal fun LocalAgentTeamSheet(
     val toast = rememberSyToast()
     var selectedMemberId by rememberSaveable(identity?.activationId) { mutableStateOf<String?>(null) }
     var selectedJobId by rememberSaveable(identity?.activationId) { mutableStateOf<String?>(null) }
-    var confirmStopAll by remember { mutableStateOf(false) }
+    val stopCandidate = remember(identity, team.rebuilding, team.members) { team.reviewableStop(identity) }
+    val stopOwner = remember(stopCandidate, LocalSessionOverlayEpoch.current) { ConversationActionOwner() }
+    val stopFeedbackOwner = rememberConversationActionOwner(identity?.sessionId.orEmpty(), identity)
+    var pendingStop by remember { mutableStateOf<TeamStopReview?>(null) }
     var stopAllBusy by remember { mutableStateOf(false) }
+    DisposableEffect(stopOwner) { onDispose { stopOwner.retire() } }
+    val changedStopText = stringResource(R.string.trail_team_stop_changed)
+    LaunchedEffect(stopOwner) {
+        if (pendingStop?.owner?.let { it !== stopOwner } == true) {
+            pendingStop = null
+            toast.second(changedStopText)
+        }
+    }
     LaunchedEffect(team.rebuilding, team.members.map { it.id to it.jobId }, selectedMemberId, selectedJobId) {
         if (!team.rebuilding && selectedMemberId != null &&
             team.members.none { it.id == selectedMemberId && it.jobId == selectedJobId }
@@ -165,7 +178,7 @@ internal fun LocalAgentTeamSheet(
     val hasTeam = team.members.isNotEmpty() || team.tasks.isNotEmpty()
     SyResponsiveSheet(
         title = teamTitle(team),
-        onDismiss = onDismiss,
+        onDismiss = { pendingStop = null; onDismiss() },
         scrollable = true,
         showDragHandle = false,
         surfaceTier = SyMaterialTier.L5_SOLID,
@@ -178,7 +191,7 @@ internal fun LocalAgentTeamSheet(
             if (!team.rebuilding) {
                 TrailRule()
                 TrailButton(
-                    stringResource(R.string.trail_team_return), onCollapse,
+                    stringResource(R.string.trail_team_return), { pendingStop = null; onCollapse() },
                     modifier = Modifier.fillMaxWidth(), kind = TrailButtonKind.QUIET,
                 )
             }
@@ -202,8 +215,14 @@ internal fun LocalAgentTeamSheet(
                     TeamActions {
                         if (team.runningMemberCount > 0) {
                             TrailButton(
-                                stringResource(R.string.trail_team_stop_current), { confirmStopAll = true },
-                                modifier = Modifier.testTag("trail-team-stop"), kind = TrailButtonKind.DANGER,
+                                label = stringResource(R.string.trail_team_stop_current),
+                                onClick = {
+                                    stopOwner.ifCurrent {
+                                        if (!stopAllBusy && stopCandidate != null) pendingStop = TeamStopReview(stopOwner, stopCandidate)
+                                    }
+                                },
+                                modifier = Modifier.testTag("trail-team-stop"),
+                                enabled = !stopAllBusy && stopCandidate != null, kind = TrailButtonKind.DANGER,
                             )
                         }
                         TrailButton(
@@ -267,44 +286,60 @@ internal fun LocalAgentTeamSheet(
             TeamActivityFeed(team)
         }
     }
-    if (confirmStopAll) {
+    pendingStop?.takeIf { it.owner === stopOwner }?.let { review ->
+        fun discard() { if (pendingStop === review) pendingStop = null }
         SyDialog(
             title = stringResource(R.string.trail_team_stop_title),
-            onDismiss = { if (!stopAllBusy) confirmStopAll = false },
-            dismissOnScrimTap = !stopAllBusy,
+            onDismiss = ::discard,
         ) {
-            TeamNote(stringResource(R.string.local_team_stop_confirm_message))
+            TeamNote(stringResource(R.string.trail_team_stop_reviewed, review.command.expectedRunningActivations.size))
             TeamActions(end = true) {
                 TrailButton(
-                    stringResource(R.string.common_cancel), { confirmStopAll = false },
-                    modifier = Modifier.testTag("trail-team-stop-cancel"),
-                    enabled = !stopAllBusy, kind = TrailButtonKind.QUIET,
+                    stringResource(R.string.common_cancel), ::discard,
+                    modifier = Modifier.testTag("trail-team-stop-cancel"), kind = TrailButtonKind.QUIET,
                 )
                 TrailButton(
-                    label = stringResource(if (stopAllBusy) R.string.local_team_state_stopping else R.string.trail_team_stop_current),
+                    label = stringResource(R.string.trail_team_stop_current),
                     onClick = {
-                        if (stopAllBusy) return@TrailButton
-                        stopAllBusy = true
-                        scope.launch {
-                            val result = try {
-                                onStopAll()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                LocalWorkUiActionResult(false, actionFailedText)
-                            } finally {
-                                stopAllBusy = false
+                        review.owner.ifCurrent {
+                            if (pendingStop === review && !stopAllBusy) {
+                                // Consume this review before dispatch. A retained or repeated click cannot reuse it.
+                                pendingStop = null
+                                stopAllBusy = true
+                                scope.launch {
+                                    val result = try {
+                                        onStopAll(review.command)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        LocalWorkUiActionResult(false, actionFailedText)
+                                    } finally {
+                                        stopAllBusy = false
+                                    }
+                                    stopFeedbackOwner.ifCurrent { toast.second(result.message) }
+                                }
                             }
-                            toast.second(result.message)
-                            if (result.accepted) confirmStopAll = false
                         }
                     },
                     modifier = Modifier.testTag("trail-team-stop-confirm"),
-                    enabled = !stopAllBusy, kind = TrailButtonKind.DANGER,
+                    kind = TrailButtonKind.DANGER,
                 )
             }
         }
     }
+}
+
+private class TeamStopReview(val owner: ConversationActionOwner, val command: WorkTeamUiCommand.StopTeam)
+
+private fun LocalAgentTeamUiState.reviewableStop(identity: UiSessionIdentity?): WorkTeamUiCommand.StopTeam? {
+    if (identity == null || rebuilding) return null
+    val running = members.filter { it.phase == "active" && it.activity == "running" }
+    if (running.isEmpty() || running.any { (it.runtimeActivation ?: 0) <= 0 }) return null
+    return WorkTeamUiCommand.StopTeam(
+        identity,
+        members.mapTo(linkedSetOf(), LocalAgentTeamMemberUiState::jobId),
+        running.associate { it.jobId to requireNotNull(it.runtimeActivation) },
+    )
 }
 
 @Composable

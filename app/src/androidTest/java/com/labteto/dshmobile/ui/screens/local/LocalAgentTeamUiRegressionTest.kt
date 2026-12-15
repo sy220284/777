@@ -28,6 +28,7 @@ import com.labteto.dshmobile.uicontract.UiCommandReceipt
 import com.labteto.dshmobile.uicontract.UiCommandRejection
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.uicontract.UiWorkTeamResult
+import com.labteto.dshmobile.uicontract.WorkTeamUiCommand
 import com.labteto.dshmobile.uicontract.UiWorkAgentOperation
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import com.labteto.dshmobile.ui.theme.DshTheme
@@ -310,7 +311,7 @@ class LocalAgentTeamUiRegressionTest {
         compose.setContent {
             DshTheme {
                 LocalAgentTeamSheet(
-                    LocalAgentTeamUiState(members = listOf(member().copy(activity = "running"))),
+                    LocalAgentTeamUiState(members = listOf(member().copy(activity = "running", runtimeActivation = 1))),
                     identity, { output("") },
                     { _, _ -> LocalWorkUiActionResult(true, "已投递") },
                     { LocalWorkUiActionResult(true, "已停止") },
@@ -327,6 +328,68 @@ class LocalAgentTeamUiRegressionTest {
         entry.performScrollTo().performClick()
         compose.onNodeWithTag("trail-team-stop-confirm").performScrollTo().performClick()
         compose.waitUntil(5_000) { stops.get() == 1 }
+    }
+
+    @Test
+    fun teamStopConfirmationCannotMigrateAcrossSessionsOrJobActivations() {
+        val session = mutableStateOf(identity)
+        val initial = member().copy(activity = "running", runtimeActivation = 1)
+        val team = mutableStateOf(LocalAgentTeamUiState(members = listOf(initial)))
+        val calls = java.util.concurrent.CopyOnWriteArrayList<WorkTeamUiCommand.StopTeam>()
+        compose.setContent {
+            DshTheme {
+                LocalAgentTeamSheet(
+                    team.value, session.value, { output("") },
+                    { _, _ -> LocalWorkUiActionResult(true, "已投递") },
+                    { LocalWorkUiActionResult(true, "已停止") },
+                    { target -> calls += target; LocalWorkUiActionResult(true, "已停止") },
+                    { _, _, _ -> LocalWorkUiActionResult(true, "已执行") },
+                    onLeadFollowup = {}, onDismiss = {},
+                )
+            }
+        }
+        val entry = compose.onNodeWithTag("trail-team-stop")
+        val confirm = compose.onNodeWithTag("trail-team-stop-confirm")
+        fun open(): () -> Unit {
+            entry.performScrollTo().performClick()
+            return compose.captureAttachedClick(confirm.performScrollTo())
+        }
+        fun noOldAction(old: () -> Unit) {
+            confirm.assertDoesNotExist()
+            compose.runOnIdle { old(); assertEquals(emptyList<WorkTeamUiCommand.StopTeam>(), calls) }
+        }
+
+        val beforeSwitch = open()
+        compose.runOnIdle { session.value = UiSessionIdentity("B", "B-activation", 0, null, null) }
+        noOldAction(beforeSwitch)
+        compose.runOnIdle { session.value = identity.copy(activationId = "A-new-activation") }
+        noOldAction(beforeSwitch)
+
+        val beforePeerStarts = open()
+        val peer = initial.copy(id = "peer", jobId = "peer-job", activity = "idle", runtimeActivation = null)
+        compose.runOnIdle { team.value = team.value.copy(members = listOf(initial, peer)) }
+        noOldAction(beforePeerStarts)
+        val beforeSecondRun = open()
+        compose.runOnIdle { team.value = team.value.copy(members = listOf(initial, peer.copy(activity = "running", runtimeActivation = 1))) }
+        noOldAction(beforeSecondRun)
+        val beforeReplacement = open()
+        val current = initial.copy(runtimeActivation = 2)
+        compose.runOnIdle { team.value = LocalAgentTeamUiState(members = listOf(current)) }
+        noOldAction(beforeReplacement)
+        compose.runOnIdle { team.value = LocalAgentTeamUiState(members = listOf(current.copy(runtimeActivation = 0))) }
+        entry.performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { team.value = LocalAgentTeamUiState(members = listOf(current.copy(runtimeActivation = null))) }
+        entry.performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { team.value = LocalAgentTeamUiState(members = listOf(current)) }
+
+        val dismissed = open()
+        compose.onNodeWithTag("trail-team-stop-cancel").performScrollTo().performClick()
+        val upToDate = open()
+        compose.runOnIdle { dismissed(); upToDate(); upToDate() }
+        compose.waitUntil(5_000) { calls.size == 1 }
+        compose.runOnIdle {
+            assertEquals(WorkTeamUiCommand.StopTeam(session.value, setOf("job"), mapOf("job" to 2L)), calls.single())
+        }
     }
 
     private fun setSheet(

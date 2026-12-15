@@ -8,7 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -214,10 +217,12 @@ class TrailCapabilitiesPresentationTest {
         rollback.performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("skill-remove").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("skill-model-invocable").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("原说明仍可阅读").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("原说明仍可阅读") and hasAnyAncestor(isDialog()))
+            .performScrollTo().assertIsDisplayed()
         compose.runOnIdle { previous(); assertEquals(emptyList<String>(), writes) }
 
-        compose.onNodeWithText("重试").performScrollTo().performClick()
+        compose.onNode(hasText("重试") and hasAnyAncestor(hasTestTag("capability-inventory-state-detail-stale")))
+            .performScrollTo().performClick()
         compose.runOnIdle { previous(); assertEquals(emptyList<String>(), writes); assertEquals(1, retries) }
         val now = compose.captureAttachedClick(rollback.performScrollTo())
         // Owner state flips before the frame is rendered; the still-enabled callback may not start a review.

@@ -265,6 +265,7 @@ JOURNEY_METHODS = {
         "expandingOutputAndTaskDetailsRevealsHiddenContent",
         "doubleTextSeparatesActualTaskCompletionFromAnUnverifiedMemberResult",
         "stopCurrentRunUsesConfirmationAndNeverCallsTheBackendOnDismiss",
+        "teamStopConfirmationCannotMigrateAcrossSessionsOrJobActivations",
     ),
     "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest": (
         "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",

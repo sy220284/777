@@ -20,4 +20,6 @@
     <string name="trail_team_child_close_confirm">确认关闭</string>
     <string name="trail_team_child_failed">子智能体操作失败</string>
     <string name="trail_team_child_close_failed">关闭子智能体失败</string>
+    <string name="trail_team_stop_reviewed">将停止已确认的 %1$d 位助手本轮运行。助手与待处理消息会保留，已消耗的额度不会返还。</string>
+    <string name="trail_team_stop_changed">会话或助手运行已变化，本次确认已失效。</string>
 </resources>

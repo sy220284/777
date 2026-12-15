@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import com.labteto.dshmobile.uicontract.WorkTeamUiCommand
 import androidx.compose.runtime.rememberUpdatedState
 import com.shenyan.designsystem.foundation.SyMetric
 import com.shenyan.designsystem.foundation.LocalTrailColors
@@ -163,7 +164,7 @@ internal class LocalConversationSurfaceArgs(
     val onTeamMemberOutput: TeamOutputReader,
     val onSendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     val onStopTeamMember: suspend (String) -> LocalWorkUiActionResult,
-    val onStopTeam: suspend () -> LocalWorkUiActionResult,
+    val onStopTeam: suspend (WorkTeamUiCommand.StopTeam) -> LocalWorkUiActionResult,
     val onEditAndResend: suspend (String, String) -> LocalChatUserEditResult,
     val onLocateMemoryForMessage: (String) -> Unit,
     val onRegenerate: (String) -> Boolean,
@@ -217,7 +218,7 @@ internal fun LocalConversationSurface(
     onTeamMemberOutput: TeamOutputReader,
     onSendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     onStopTeamMember: suspend (String) -> LocalWorkUiActionResult,
-    onStopTeam: suspend () -> LocalWorkUiActionResult,
+    onStopTeam: suspend (WorkTeamUiCommand.StopTeam) -> LocalWorkUiActionResult,
     onEditAndResend: suspend (String, String) -> LocalChatUserEditResult,
     onLocateMemoryForMessage: (String) -> Unit = {},
     onRegenerate: (String) -> Boolean,
