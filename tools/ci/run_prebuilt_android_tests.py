@@ -76,10 +76,12 @@ JOURNEY_METHODS = {
         "pdfSelectionChecksRealPageCountAndPreservesInvalidInput",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest": (
+        "aMoveConfirmationCannotApplyAfterTheProjectRevisionChanges",
         "movingDirectoryIsSeparateFromChangingProjectAssociationAndNeedsConfirmation",
         "newProjectNeedsOnlyNameAndUsesAutomaticWorkspaceDirectory",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceBrowseLayoutTest": (
+        "projectChooserIsReachableWithoutEnumeratingWorkspaceOrWritingAssociation",
         "secondaryOperationsDoNotPushFoldersBelowTheFirstHalfOfThePhone",
     ),
     "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest": (
