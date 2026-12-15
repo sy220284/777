@@ -250,6 +250,9 @@ JOURNEY_METHODS = {
         "narrowDoubleTextKeepsThreeDistinctReachableAnchorsAndAReadableReviewStatus",
         "managementBackCancelsTheNativeOverlayWithoutSelectingEitherDestination",
     ),
+    "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest": (
+        "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest": (
         "physicalTapsDuringAnInterruptedEntranceBelongToTheLatestPageOnly",
         "predictivePreviewReversesAndIsStationaryWithReducedMotionOrDrawer",

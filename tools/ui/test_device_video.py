@@ -1134,7 +1134,7 @@ class PageEvidenceTest(unittest.TestCase):
             self.assertFalse((out/'coverage.json').exists())
 
     def optimized_fixture(self, out, *, badging='', serial='emulator-5554', abi='x86_64',
-                          wrong_session=False, active_after_stop=False, changed=False, digest=None, build_tree='a'*40):
+                          wrong_session=False, active_after_stop=False, changed=False, trail=False, digest=None, build_tree='a'*40):
         from unittest.mock import patch
         from types import SimpleNamespace
         from itertools import count
@@ -1182,12 +1182,19 @@ class PageEvidenceTest(unittest.TestCase):
                         state.title = 'QA777A'
                     body = 'Status: ok'
                 elif 'cat' in cmd:
-                    root = self.frame(state.screen)
+                    root = self.trail_frame(state.screen) if trail else self.frame(state.screen)
                     if state.screen == 'home':
-                        ET.SubElement(root[0], 'node', package=self.package, text=state.title, bounds='[120,8][220,46]')
+                        if trail:
+                            menu = next(node for node in root[0] if node.get('content-desc') ==
+                                        self.audit.STRINGS['app_open_navigation'])
+                            _, top, _, bottom = self.audit.bounds(menu)
+                            header_bounds = f'[120,{top}][220,{bottom}]'
+                        else:
+                            header_bounds = '[120,8][220,46]'
+                        ET.SubElement(root[0], 'node', package=self.package, text=state.title, bounds=header_bounds)
                         # The other title in transcript text is not a valid header match.
                         ET.SubElement(root[0], 'node', package=self.package, text='QA777B', bounds='[20,350][215,380]')
-                    elif state.screen == 'sidebar':
+                    elif state.screen in ('sidebar', 'history'):
                         for title, top in [('QA777A', 330), ('QA777B', 410)]:
                             ET.SubElement(root[0], 'node', package=self.package, text=title,
                                           clickable='true', bounds=f'[10,{top}][200,{top+60}]')
@@ -1197,7 +1204,7 @@ class PageEvidenceTest(unittest.TestCase):
                 elif 'tap' in cmd:
                     y = int(cmd[-1])
                     if state.screen == 'home':
-                        state.screen = 'sidebar'
+                        state.screen = ('workspace' if y == 52 else 'history') if trail else 'sidebar'
                     elif y == 80:
                         state.screen = 'workspace'
                     else:
@@ -1215,8 +1222,25 @@ class PageEvidenceTest(unittest.TestCase):
                 patch.object(self.audit.time, 'monotonic', side_effect=count()), \
                 patch.object(self.audit.time, 'sleep'):
             result = self.audit.run(apk, self.package, out, digest or sha, optimized_abi=abi,
-                                    serial=serial, build_tree=build_tree)
+                                    serial=serial, build_tree=build_tree, trail_candidate=trail)
         return result, state, commands
+
+    def test_optimized_trail_uses_history_and_project_anchor_without_looser_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            result, state, commands = self.optimized_fixture(out, trail=True)
+            self.assertEqual(result['contract'], 'optimized-trail-restart-v1')
+            self.assertEqual(result['routes']['workspace']['returned_to'], 'home')
+            self.assertEqual(result['routes']['optimized-reopened']['session'], 'QA777B')
+            self.assertEqual(state.stops, 2)
+            self.assertEqual(state.starts, 2)
+            self.assertTrue(any(argv[-3:] == ['tap','157','52'] for argv in commands))
+        for invalid in (dict(changed=True), dict(wrong_session=True), dict(badging='application-debuggable')):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(RuntimeError):
+                    self.optimized_fixture(out, trail=True, **invalid)
+                self.assertFalse((out/'coverage.json').exists())
 
     def test_optimized_artifact_preflight_rejects_wrong_build_before_install(self):
         for invalid in (dict(digest='0'*64), dict(serial=''), dict(build_tree='b'*40), dict(abi='arm64-v8a'),

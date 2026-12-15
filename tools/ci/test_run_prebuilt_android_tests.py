@@ -346,6 +346,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.UiPolishInteractionRegressionTest",
             "com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest",
+            "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest",
@@ -434,6 +435,7 @@ class SharedApkDeviceTests(unittest.TestCase):
         from unittest.mock import Mock
         invoked, tours, installed = [], [], []
         motion_class = "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest"
+        task_motion_class = "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest"
         with patch.object(sys, "path", [str(SCRIPT.parents[1] / "ui"), *sys.path]):
             from device_video import MOTION_SCALE_KEYS, normal_animation_scales
         original_motion = dict.fromkeys(MOTION_SCALE_KEYS, "0")
@@ -505,7 +507,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                 self.assertEqual(argv[10:], [tool.TEST_PACKAGE])
                 name = argv[9]
                 invoked.append(name)
-                if name == motion_class:
+                if name in (motion_class, task_motion_class):
                     self.assertEqual(motion, dict.fromkeys(MOTION_SCALE_KEYS, "1.0"))
                 else:
                     self.assertEqual(motion, original_motion)
@@ -575,9 +577,12 @@ class SharedApkDeviceTests(unittest.TestCase):
             self.assertEqual(motion_receipt["result"]["android_animation_scales"],
                              dict.fromkeys(MOTION_SCALE_KEYS, "1.0"))
             self.assertEqual(motion_receipt["result"]["motion_scope"], "compose-controls-and-injected-back-progress")
-            self.assertEqual(settings_mutations,
-                             [(k, "1.0") for k in MOTION_SCALE_KEYS] +
-                             [(k, "0") for k in reversed(MOTION_SCALE_KEYS)])
+            task_motion_receipt, = [s for s in steps if s["phase"] == task_motion_class.rsplit(".", 1)[1]]
+            self.assertEqual(task_motion_receipt["result"]["android_animation_scales"],
+                             dict.fromkeys(MOTION_SCALE_KEYS,"1.0"))
+            self.assertEqual(task_motion_receipt["result"]["motion_scope"], "native-task-row-detail-focus-return")
+            full_animation_cycle = [(k,"1.0") for k in MOTION_SCALE_KEYS] + [(k,"0") for k in reversed(MOTION_SCALE_KEYS)]
+            self.assertEqual(settings_mutations, full_animation_cycle * 2)
             self.assertEqual(motion, original_motion)
             measurement, = [s for s in steps if s["phase"] == "performance-sample-coverage"]
             if insufficient:

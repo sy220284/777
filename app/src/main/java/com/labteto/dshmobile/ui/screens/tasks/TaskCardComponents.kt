@@ -364,7 +364,12 @@ private fun taskTiming(task: AutomationTask): String {
 }
 
 @Composable
-internal fun TaskSummaryRow(task: AutomationTask, source: String? = null, onClick: () -> Unit) {
+internal fun TaskSummaryRow(
+    task: AutomationTask,
+    source: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val colors = LocalTrailColors.current
     val fallback = stringResource(R.string.tasks_background_task)
     val heading = when {
@@ -389,6 +394,7 @@ internal fun TaskSummaryRow(task: AutomationTask, source: String? = null, onClic
         )
         TrailListRow(
             title = summary,
+            modifier = modifier,
             supporting = listOfNotNull(source, timing, status.takeIf { it != timing && task.reviewKey == null })
                 .joinToString("\n"),
             trailing = {

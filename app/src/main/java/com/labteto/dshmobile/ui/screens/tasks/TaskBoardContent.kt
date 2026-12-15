@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +33,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -41,6 +50,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
+import kotlinx.coroutines.flow.first
 import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
@@ -61,13 +71,16 @@ internal fun TaskBoardContent(
     section: TaskBoardSection,
     sources: TaskBoardSources,
     onSelect: (TaskBoardSection) -> Unit,
-    onOpenPlan: (AutomationTask) -> Unit,
+    onOpenPlan: (AutomationTask, Rect?) -> Unit,
     onOpenWork: (UiActiveWork) -> Unit,
     onOpenResult: (TaskBoardRow.Result) -> Unit,
     onOpenEvidence: (() -> Unit)?,
     onManualCreate: () -> Unit,
     onCreateViaChat: (() -> Unit)?,
     createEnabled: Boolean,
+    entryRequest: Int,
+    restoreFocus: TrailTaskOrigin?,
+    onOriginReturned: (TrailTaskOrigin, Rect?, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTrailColors.current
@@ -76,7 +89,21 @@ internal fun TaskBoardContent(
     Column(modifier) {
         TaskBoardTabs(section, onSelect)
         histories.SaveableStateProvider(section.name) {
+            val listState = rememberLazyListState()
+            LaunchedEffect(restoreFocus, visible) {
+                val request = restoreFocus ?: return@LaunchedEffect
+                val item = visible.firstOrNull { row ->
+                    row is TaskBoardRow.Plan && request.matches(row.task.trailObjectKey(section, entryRequest))
+                }
+                val isVisible = item?.let { target ->
+                    snapshotFlow { listState.layoutInfo }.first { it.viewportSize.height > 0 }
+                        .visibleItemsInfo.any { it.key == target.key }
+                } == true
+                // Surviving scroll state owns the position; don't jump to a re-ordered or hidden row.
+                if (!isVisible) onOriginReturned(request, null, false)
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize().testTag("trail_task_board:" + section.name),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
             ) {
@@ -99,11 +126,28 @@ internal fun TaskBoardContent(
                 }
                 items(visible, key = { it.key }) { row ->
                     when (row) {
-                        is TaskBoardRow.Plan -> TaskSummaryRow(
-                            task = row.task,
-                            source = sources.forTask(row.task),
-                            onClick = { onOpenPlan(row.task) },
-                        )
+                        is TaskBoardRow.Plan -> {
+                            val key = row.task.trailObjectKey(section, entryRequest)
+                            val focus = remember(key) { FocusRequester() }
+                            val bounds = remember(key) { TrailTaskRowBounds() }
+                            val request = restoreFocus?.takeIf { it.matches(key) }
+                            var placed by remember(key, request) { mutableStateOf<Rect?>(null) }
+                            LaunchedEffect(request, placed) {
+                                val area = placed ?: return@LaunchedEffect
+                                if (request != null) onOriginReturned(request, area, focus.requestFocus(FocusDirection.Enter))
+                            }
+                            TaskSummaryRow(
+                                task = row.task,
+                                source = sources.forTask(row.task),
+                                modifier = Modifier.focusRequester(focus)
+                                    .testTag("trail-task-origin:" + row.task.id)
+                                    .onGloballyPositioned {
+                                        bounds.current = it.boundsInRoot()
+                                        if (request != null) placed = bounds.current
+                                    },
+                                onClick = { onOpenPlan(row.task, bounds.current) },
+                            )
+                        }
                         is TaskBoardRow.Live -> {
                             val work = row.work
                             val title = when {

@@ -636,6 +636,8 @@ class OptimizedTour(Tour):
     Build :app:assembleOptimized for the chosen ABI, record its tree and digest in the
     build job, and pass those values here. Never clear app data or send a model request.
     """
+    history_route = 'sidebar'
+
     def __init__(self, package, out, abi, serial, build_tree, aapt2):
         super().__init__(package, out)
         self.abi, self.build_tree, self.aapt2 = abi, build_tree, aapt2
@@ -699,7 +701,7 @@ class OptimizedTour(Tour):
 
     def switch(self, home, label, name):
         self.tap(home, 'app_open_navigation', 'home')
-        drawer = self.wait('sidebar')
+        drawer = self.wait(self.history_route)
         rows = [node for node in visible(drawer, self.package)
                 if node.get('clickable') == 'true' and node.get('enabled') != 'false'
                 and any(self.title(child, label) for child in node.iter('node'))]
@@ -709,14 +711,17 @@ class OptimizedTour(Tour):
         self.adb('shell', '-n', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
         return self.session_frame(name, label)
 
+    def workspace_visit(self, home):
+        self.tap(home, 'app_open_navigation', 'home')
+        self.tap(self.wait('sidebar'), 'chatlist_workspace_files', 'sidebar')
+        self.capture('workspace', 'workspace')
+        return self.back_home(from_page=True)
+
     def walk(self):
         self.stop()
         home = self.switch(self.start(), 'QA777A', 'optimized-session-a')
         home = self.switch(home, 'QA777B', 'optimized-session-b')
-        self.tap(home, 'app_open_navigation', 'home')
-        self.tap(self.wait('sidebar'), 'chatlist_workspace_files', 'sidebar')
-        self.capture('workspace', 'workspace')
-        if not self.has_header(self.back_home(from_page=True), 'QA777B'):
+        if not self.has_header(self.workspace_visit(home), 'QA777B'):
             raise RuntimeError('Did not return to QA777B')
         self.visited['workspace']['returned_to'] = 'home'
         self.stop()
@@ -725,6 +730,16 @@ class OptimizedTour(Tour):
         self.session_frame('optimized-reopened', 'QA777B')
         if self.installed_path(self.digest) != self.path:
             raise RuntimeError('Installed artifact changed during optimized acceptance')
+
+
+class OptimizedTrailTour(OptimizedTour, TrailTour):
+    """The same preflight and restart proof with Trail's real history and project anchor."""
+    history_route = 'history'
+
+    def workspace_visit(self, home):
+        self.tap_tag(home, TRAIL_ANCHORS['workspace'], 'home')
+        self.capture('workspace', 'workspace')
+        return self.back_to('home')
 
 
 def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
@@ -750,14 +765,13 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
                 receipt_info['contract'] = tour.contract
             elif baseline_tag is not None or baseline_commit is not None:
                 raise RuntimeError('A candidate cannot select a release contract')
+            elif optimized_abi is not None:
+                kind = OptimizedTrailTour if trail_candidate else OptimizedTour
+                tour = kind(package, Path(scratch), optimized_abi, serial, build_tree, aapt2)
+                receipt_info['contract'] = 'optimized-trail-restart-v1' if trail_candidate else 'optimized-restart-v1'
             elif trail_candidate:
-                if optimized_abi is not None:
-                    raise RuntimeError('Use the separate optimized-device acceptance entry')
                 tour = TrailTour(package, Path(scratch))
                 receipt_info['contract'] = 'candidate-trail-v1'
-            elif optimized_abi is not None:
-                tour = OptimizedTour(package, Path(scratch), optimized_abi, serial, build_tree, aapt2)
-                receipt_info['contract'] = 'optimized-restart-v1'
             else:
                 tour = WorkbenchTour(package, Path(scratch))
                 receipt_info['contract'] = 'candidate-workbench-v3'
@@ -808,7 +822,7 @@ if __name__ == '__main__':
     parser.add_argument('--serial', help='Authorized isolated test device with the two fixture sessions')
     parser.add_argument('--build-tree', help='Git tree recorded alongside --expected-sha256 by the build job')
     parser.add_argument('--aapt2', default='aapt2')
-    parser.add_argument('--trail-candidate', action='store_true', help='Only for the Trail debug APK')
+    parser.add_argument('--trail-candidate', action='store_true', help='Use Trail navigation for a debug APK or an explicitly selected optimized build')
     args = parser.parse_args()
     print(json.dumps(run(args.apk, args.package, args.output, args.expected_sha256,
                          optimized_abi=args.optimized_abi, serial=args.serial, build_tree=args.build_tree,

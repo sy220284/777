@@ -54,6 +54,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.LocalColdStartupRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest',
  'com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest',
@@ -159,10 +160,14 @@ for name in CLASSES:
   if name in PERFORMANCE:performance_outputs[name]=text
   return {'class':name,'tests':len(cases),'methods':[method for _,method,_,_ in cases]}
  def run_at_selected_scale(run=run_class,name=name):
-  if name != 'com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest':
+  motion_scope = {
+   "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest": "compose-controls-and-injected-back-progress",
+   "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest": "native-task-row-detail-focus-return",
+  }.get(name)
+  if not motion_scope:
    return run()
   with normal_animation_scales(checked) as scales:
-   return {**run(), 'android_animation_scales': scales, 'motion_scope': 'compose-controls-and-injected-back-progress'}
+   return {**run(), 'android_animation_scales': scales, 'motion_scope': motion_scope}
  phase(name.rsplit('.',1)[1],run_at_selected_scale,record=True)
  # Bundled CLI startup is a prerequisite for every subsequent Work/Agent UI
  # journey. If its real Android smoke fails, preserve its video and manifest,

@@ -5,6 +5,7 @@ import com.shenyan.designsystem.foundation.SyMetric
 import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,12 +24,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -130,6 +137,13 @@ private fun WorkTasksScreen(
         reviewReference = null
         selectedTaskId = id
     }
+    var taskOrigin by remember(entryRequest) { mutableStateOf<TrailTaskOrigin?>(null) }
+    var detailBounds by remember(entryRequest) { mutableStateOf<Rect?>(null) }
+    var taskTrace by remember(entryRequest) { mutableStateOf<TrailTaskTrace?>(null) }
+    var restoreTaskFocus by remember(entryRequest) { mutableStateOf<TrailTaskOrigin?>(null) }
+    val visualSample = remember(entryRequest) { TrailTaskVisualSample() }
+    val boardHeadingFocus = remember { FocusRequester() }
+    var boardHeadingRequest by remember(entryRequest) { mutableIntStateOf(0) }
     // Drawer search may arrive before the first snapshot. Never erase a pending deep link
     // during loading or silently translate an old target into a live conversation.
     val selectedTask = state.tasks.firstOrNull {
@@ -144,7 +158,14 @@ private fun WorkTasksScreen(
     }
     LaunchedEffect(state.loading, state.listLoadFailed, selectedTask, selectedTaskId) {
         if (!state.loading && !state.listLoadFailed) {
-            if (selectedTaskId != null && selectedTask == null) selectTask(null)
+            if (selectedTaskId != null && selectedTask == null) {
+                taskOrigin = null
+                detailBounds = null
+                taskTrace = null
+                restoreTaskFocus = null
+                boardHeadingRequest++
+                selectTask(null)
+            }
             if (selectedTask != null && chosenSection == null) chosenSection = selectedTask.boardSection
         }
     }
@@ -212,7 +233,18 @@ private fun WorkTasksScreen(
     val navigateBack = {
         when {
             showCreate -> if (frameVisit === editorVisit) resetEditor() else Unit
-            selectedTaskId != null -> selectTask(null)
+            selectedTaskId != null -> {
+                val current = selectedTask?.trailObjectKey(boardSection, entryRequest)
+                restoreTaskFocus = taskOrigin?.takeIf { it.matches(current) }
+                detailBounds = visualSample.current(taskTrace) ?: detailBounds
+                if (restoreTaskFocus == null) {
+                    taskOrigin = null
+                    detailBounds = null
+                    boardHeadingRequest++
+                }
+                taskTrace = null
+                selectTask(null)
+            }
             else -> onClose()
         }
     }
@@ -231,6 +263,15 @@ private fun WorkTasksScreen(
 
     val chrome = LocalTrailChromeActions.current
     val isChild = showCreate || selectedTaskId != null
+    LaunchedEffect(isChild, boardHeadingRequest) {
+        if (!isChild && boardHeadingRequest != 0) {
+            boardHeadingFocus.requestFocus()
+            boardHeadingRequest = 0
+        }
+    }
+    val detailOrigin = taskOrigin?.takeIf {
+        !showCreate && it.matches(selectedTask?.trailObjectKey(boardSection, entryRequest))
+    }
     val directEntry = initialMode != null || initialSection != null || initialSelectedTaskId != null ||
         initialReviewReference != null
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -248,6 +289,12 @@ private fun WorkTasksScreen(
                         } else if (selectedTaskId != null) R.string.tasks_details
                         else R.string.trail_tasks_anchor_title,
                     ),
+                    modifier = if (detailOrigin == null) Modifier else Modifier.onGloballyPositioned { layout ->
+                        // The active detail's heading is the actual destination. Do not retain controls as an exit layer.
+                        val nextBounds = layout.boundsInRoot()
+                        if (detailBounds == null) taskTrace = trailTaskTrace(detailOrigin.bounds, nextBounds, closing = false)
+                        detailBounds = nextBounds
+                    },
                     onBack = if (isChild || directEntry || (handleRootSystemBack && !chrome.isAnchorRoot)) navigateBack else null,
                     actions = {
                         if (!isChild) {
@@ -273,7 +320,7 @@ private fun WorkTasksScreen(
                 ) {
                     if (!isChild) Text(
                         stringResource(R.string.tasks_title),
-                        modifier = Modifier.semantics { heading() },
+                        modifier = Modifier.focusRequester(boardHeadingFocus).focusable().semantics { heading() },
                         color = colors.text, style = TrailType.display.withTrailReadingWeight(),
                     )
                     // A late failure from a previous visit must not be attributed to this draft.
@@ -353,10 +400,20 @@ private fun WorkTasksScreen(
                                     rows = rows,
                                     section = boardSection,
                                     sources = sources,
-                                    onSelect = { chosenSection = it },
-                                    onOpenPlan = {
+                                    onSelect = {
+                                        chosenSection = it
+                                        restoreTaskFocus = null
+                                        taskOrigin = null
+                                        detailBounds = null
+                                        taskTrace = null
+                                    },
+                                    onOpenPlan = { task, bounds ->
                                         chosenSection = boardSection
-                                        selectTask(it.id)
+                                        restoreTaskFocus = null
+                                        detailBounds = null
+                                        taskTrace = null
+                                        taskOrigin = TrailTaskOrigin(task.trailObjectKey(boardSection, entryRequest), bounds)
+                                        selectTask(task.id)
                                     },
                                     onOpenWork = { work ->
                                         if (viewModel.isCurrentTask(work)) enterSession(work.sessionId)
@@ -374,6 +431,17 @@ private fun WorkTasksScreen(
                                     onManualCreate = ::startCreate,
                                     onCreateViaChat = onCreateViaChat?.let { createFromChat },
                                     createEnabled = !state.awaitingCreate,
+                                    entryRequest = entryRequest,
+                                    restoreFocus = restoreTaskFocus,
+                                    onOriginReturned = { origin, bounds, focused ->
+                                        if (restoreTaskFocus === origin) {
+                                            taskTrace = trailTaskTrace(detailBounds, bounds, closing = true)
+                                            restoreTaskFocus = null
+                                            taskOrigin = null
+                                            detailBounds = null
+                                            if (!focused) boardHeadingRequest++
+                                        }
+                                    },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -382,6 +450,7 @@ private fun WorkTasksScreen(
                 }
             }
         }
+        TrailTaskSharedTrace(taskTrace, visualSample, Modifier.matchParentSize())
         SyToastHost(toast, Modifier.safeDrawingPadding())
     }
 }

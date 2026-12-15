@@ -140,6 +140,14 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest",
         "multipleDocumentsShareOneLauncherAndSwitchInsideSheet",
     )
+    frames["trail-task-detail-arrival.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
+        "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",
+    )
+    frames["trail-task-row-return.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
+        "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",
+    )
     return frames
 
 
