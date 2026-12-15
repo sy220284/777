@@ -30,7 +30,7 @@ class WorkArtifactTransferUiTest {
     private val second = first.copy(text = "v2")
     private val saves = AtomicInteger()
     private val opened = AtomicInteger()
-    private val share get() = text(R.string.media_chat_share_save)
+    private val share get() = text(R.string.media_action_share)
     private fun text(res: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(res)
 
     @Test fun changedVersionAndFailedRefreshRequireAnotherReadBeforeANewSave() {
@@ -79,6 +79,7 @@ class WorkArtifactTransferUiTest {
         show(actions(load = { error("unavailable") }), inline = true)
         waitFor("重新读取文件")
         compose.onNodeWithTag("inlineArtifactActions").performClick()
+        compose.onNodeWithText("文件尚未核验，请重新读取后再保存或分享。").assertExists()
         blocked()
         compose.onNodeWithText(text(R.string.media_chat_view_entire_file)).performClick()
         compose.runOnIdle {

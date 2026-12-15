@@ -9,8 +9,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +77,7 @@ import kotlinx.coroutines.launch
 internal fun LocalMediaStudioSheetContent(
     profiles: List<LocalModelProfile>,
     sessionId: String,
+    sessionBinding: com.labteto.dshmobile.uicontract.UiSessionIdentity?,
     onInsertTranscript: (String) -> Unit,
     onDelivered: () -> Unit = {},
     viewModel: LocalMediaStudioViewModel = hiltViewModel(),
@@ -90,6 +89,7 @@ internal fun LocalMediaStudioSheetContent(
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val context = LocalContext.current
+    val activeOwner = LocalResourceOwner.current
     val scope = rememberCoroutineScope()
     val models = remember(profiles) { LocalMediaCatalog.offers(profiles) }
     val archive by viewModel.archive.collectAsStateWithLifecycle()
@@ -153,8 +153,6 @@ internal fun LocalMediaStudioSheetContent(
     var busy by remember { mutableStateOf(false) }
     var error by remember(selected?.id) { mutableStateOf<String?>(null) }
     var viewedVideoTaskId by rememberSaveable(selected?.id) { mutableStateOf("") }
-    var transcript by remember(selected?.id) { mutableStateOf<String?>(null) }
-    var audioFile by remember(selected?.id) { mutableStateOf<File?>(null) }
     var voices by remember(selected?.id) { mutableStateOf<List<LocalMediaVoice>>(emptyList()) }
     var showVoices by remember(selected?.id) { mutableStateOf(false) }
     var showCustomVoiceId by rememberSaveable(selected?.id) { mutableStateOf(false) }
@@ -205,16 +203,6 @@ internal fun LocalMediaStudioSheetContent(
                 routeSaveError = failure.message
             } finally {
                 savingRoute = false
-            }
-        }
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && selected != null) {
-            val chosen = selected
-            submit(chosen) {
-                viewModel.submitTranscribe(chosen, uri, sessionId, if (matchingRevision != null) matchingRevision.sourceMessageId else sourceMessageId, matchingRevision?.originId)
-                if (chosen.id == activeOfferId) onDelivered()
             }
         }
     }
@@ -508,28 +496,23 @@ internal fun LocalMediaStudioSheetContent(
                             viewModel.submitSpeech(selected, prompt, voiceId, sessionId, if (matchingRevision != null) matchingRevision.sourceMessageId else sourceMessageId, matchingRevision?.originId)
                             if (selected.id == activeOfferId) onDelivered()
                         } })
-                    audioFile?.let { file ->
-                        SyButton(text = stringResource(R.string.minimax_media_share_speech),
-                            onClick = { shareMediaFile(context, file, "audio/mpeg") { error = it } },
-                            modifier = Modifier.fillMaxWidth())
-                    }
                 }
                 LocalMediaKind.TRANSCRIBE -> {
-                    SyButton(text = stringResource(R.string.minimax_media_pick_audio),
-                        enabled = !busy, modifier = Modifier.fillMaxWidth(),
-                        onClick = { picker.launch(arrayOf("audio/*")) })
-                    transcript?.let { text ->
-                        Text(text, color = colors.text, style = SyType.std14.withReadingWeight())
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                            SyButton(text = stringResource(R.string.minimax_media_insert_text),
-                                onClick = { onInsertTranscript(text) }, size = SyButtonSize.Small)
-                            SyButton(text = stringResource(R.string.minimax_media_copy_text),
-                                onClick = { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                                    .setPrimaryClip(ClipData.newPlainText("transcription", text)) },
-                                size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
-                        }
-                    }
+                    val owner = sessionBinding?.takeIf { it.sessionId == sessionId }
+                    val message = if (matchingRevision != null) matchingRevision.sourceMessageId else sourceMessageId
+                    val revisionId = matchingRevision?.originId
+                    if (owner == null) Text("会话尚未就绪，请稍后选择录音")
+                    else RecordingUploadPanel(
+                        owner, selected, message, revisionId, enabled = !busy && !savingRoute,
+                        prepare = {
+                            if (matchingRevision != null && chosenId.isBlank()) {
+                                check(viewModel.matchesOriginalCredential(matchingRevision, selected))
+                            }
+                            viewModel.prepareRecording(owner, selected, message, revisionId, activeOwner)
+                        },
+                        upload = viewModel::uploadReviewedRecording,
+                        onBusy = { busy = it }, onAccepted = onDelivered,
+                    )
                 }
             }
             if (busy) Text(stringResource(R.string.minimax_media_running),
@@ -716,6 +699,10 @@ internal fun LocalMediaStudioSheetContent(
                                         onClick = { shareMediaFile(context, file, mime) { historyError = it } },
                                     )
                                 } else if (asset.textOutput != null) {
+                                    if (asset.sessionId == sessionId) SyButton(
+                                        text = "放入输入框", size = SyButtonSize.Small,
+                                        onClick = { onInsertTranscript(asset.textOutput) },
+                                    )
                                     SyButton(
                                         text = stringResource(R.string.minimax_media_copy_text),
                                         size = SyButtonSize.Small,

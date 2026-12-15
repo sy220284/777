@@ -26,6 +26,8 @@ import android.media.MediaMetadataRetriever
 import android.widget.Toast
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -71,6 +73,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -259,6 +263,7 @@ internal fun LocalGeneratedMediaResultRow(
                 if (showImageDetail) {
                     MediaImageDetailDialog(file, result.remoteUrl,
                         onDismiss = { showImageDetail = false },
+                        retryOriginal = viewModel.originalImageRetry(result),
                         onDeleteRequest = requestDelete?.let { request ->
                             { showImageDetail = false; request() }
                         })
@@ -355,6 +360,7 @@ internal fun LocalReplyImageGallery(
                         MediaImageDetailDialog(
                             file, image.remoteUrl,
                             onDismiss = { selectedId = null },
+                            retryOriginal = viewModel.originalImageRetry(image),
                             onDeleteRequest = requestDelete?.let { request ->
                                 { selectedId = null; request() }
                             },
@@ -643,8 +649,8 @@ internal fun MediaInlinePicture(
         androidx.compose.foundation.layout.Box(modifier,
             contentAlignment = androidx.compose.ui.Alignment.Center) {
             Text(
-                resources.getString(if (loading) R.string.media_chat_preview_pending
-                    else R.string.media_chat_preview_unavailable),
+                resources.getString(if (loading) R.string.warm_image_loading
+                    else R.string.warm_image_unavailable),
                 style = SyType.caption11.withReadingWeight(),
                 color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
             )
@@ -713,6 +719,8 @@ private fun decodeMediaPreview(file: File?, remoteUrl: String?, maxEdge: Int = 1
 internal fun MediaImageDetailDialog(
     file: File?, remoteUrl: String?, onDismiss: () -> Unit,
     onDeleteRequest: (() -> Unit)? = null,
+    retryOriginal: (suspend () -> File?)? = null,
+    allowExport: Boolean = true,
 ) {
     val resources = LocalResources.current
     val context = LocalContext.current
@@ -723,18 +731,42 @@ internal fun MediaImageDetailDialog(
     var zoom by remember(file?.absolutePath, remoteUrl) { mutableFloatStateOf(1f) }
     var offsetX by remember(file?.absolutePath, remoteUrl) { mutableFloatStateOf(0f) }
     var offsetY by remember(file?.absolutePath, remoteUrl) { mutableFloatStateOf(0f) }
-    LaunchedEffect(file?.absolutePath, remoteUrl) {
+    var recovered by remember(file, remoteUrl) { mutableStateOf<File?>(null) }
+    val localFile = (recovered ?: file)?.takeIf(File::isFile)
+    var attempt by remember(file, remoteUrl) { mutableStateOf(0) }
+    var failure by remember(file, remoteUrl) { mutableStateOf<String?>(null) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var rendered by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(file, remoteUrl, attempt) {
         loading = true
-        detail = withContext(Dispatchers.IO) { decodeMediaPreview(file, remoteUrl, maxEdge = 4096) }
-        loading = false
+        failure = null
+        try {
+            if (attempt > 0 && localFile == null && retryOriginal != null) {
+                recovered = retryOriginal()
+                if (recovered == null) {
+                    failure = resources.getString(R.string.warm_image_still_missing)
+                    return@LaunchedEffect
+                }
+            }
+            detail = withContext(Dispatchers.IO) {
+                decodeMediaPreview(recovered ?: localFile, remoteUrl, maxEdge = 4096)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failure = resources.getString(R.string.warm_image_still_missing)
+        } finally {
+            loading = false
+        }
     }
     val gesture = rememberTransformableState { zoomChange, panChange, _ ->
         val next = (zoom * zoomChange).coerceIn(1f, 5f)
+        val dx = imagePanBound(rendered.width, viewport.width, next)
+        val dy = imagePanBound(rendered.height, viewport.height, next)
         zoom = next
-        offsetX = if (next <= 1f) 0f else (offsetX + panChange.x).coerceIn(-1100f, 1100f)
-        offsetY = if (next <= 1f) 0f else (offsetY + panChange.y).coerceIn(-1100f, 1100f)
+        offsetX = (offsetX + panChange.x).coerceIn(-dx, dx)
+        offsetY = (offsetY + panChange.y).coerceIn(-dy, dy)
     }
-    val localFile = file?.takeIf(File::isFile)
     val save = rememberMediaSaveAction(localFile) { location, failure ->
         Toast.makeText(context, if (location != null) "已保存：手机存储/$location"
             else "保存失败：${failure ?: "未知错误"}", Toast.LENGTH_LONG).show()
@@ -746,6 +778,7 @@ internal fun MediaImageDetailDialog(
             onClick = onDeleteRequest,
             danger = true,
         ))
+        if (!allowExport) return@buildList
         if (localFile != null) {
             add(SyMenuItem(
                 text = resources.getString(R.string.media_action_save),
@@ -777,6 +810,7 @@ internal fun MediaImageDetailDialog(
             modifier = Modifier.fillMaxSize().safeDrawingPadding()
                 .padding(horizontal = 12.dp, vertical = 16.dp)
                 .clipToBounds()
+                .onSizeChanged { viewport = it }
                 .transformable(state = gesture),
             contentAlignment = Alignment.Center,
         ) {
@@ -792,6 +826,7 @@ internal fun MediaImageDetailDialog(
                     contentDescription = resources.getString(R.string.media_chat_generated_image),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.width(displayWidth).height(displayHeight)
+                        .onSizeChanged { rendered = it }
                         .graphicsLayer {
                             scaleX = zoom
                             scaleY = zoom
@@ -803,12 +838,27 @@ internal fun MediaImageDetailDialog(
                             else Modifier.combinedClickable(onClick = {}, onLongClick = onDeleteRequest)),
                 )
             } else {
-                Text(
-                    resources.getString(if (loading) R.string.media_chat_preview_pending
-                        else R.string.media_chat_preview_unavailable),
-                    color = colors.textSecondary,
-                    style = SyType.caption11.withReadingWeight(),
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(failure ?: resources.getString(if (loading) R.string.warm_image_loading
+                        else R.string.warm_image_unavailable), color = colors.textSecondary,
+                        style = SyType.small13.withReadingWeight())
+                    if (!loading && (localFile != null || remoteUrl != null || retryOriginal != null)) {
+                        val download = localFile == null && retryOriginal != null
+                        if (download) Text(resources.getString(R.string.warm_image_no_generation),
+                            color = colors.textSecondary, style = SyType.small13.withReadingWeight())
+                        SyButton(resources.getString(if (download) R.string.warm_image_recover else R.string.warm_image_retry),
+                            onClick = { if (!loading) { loading = true; attempt++ } },
+                            modifier = Modifier.testTag("originalImageRetry"))
+                        if (allowExport && remoteUrl?.startsWith("https://") == true) {
+                            SyButton(resources.getString(R.string.warm_open_link), variant = SyButtonVariant.Ghost,
+                                onClick = { openMediaUrl(context, remoteUrl) { failure = it } })
+                        }
+                    }
+                }
             }
         }
         if (actions.isNotEmpty()) {
@@ -1164,7 +1214,7 @@ internal fun LocalWorkArtifactMessageRow(
         }
         if (isImage && file != null && preview != null) {
             androidx.compose.runtime.key(preview, currentVersion) {
-                MediaInlinePicture(file, null)
+                MediaInlinePicture(file, null, onOpen = onOpen)
             }
         } else if (!preview?.text.isNullOrBlank()) {
             val text = preview.text
@@ -1240,6 +1290,11 @@ internal fun LocalWorkArtifactMessageRow(
             InlineReplyArtifactActions(file, onOpen, onError = { error = it },
                 onSaveToDownloads = if (canTransfer) ({ transferArtifact(false) }) else null,
                 onShare = if (canTransfer) ({ transferArtifact(true) }) else null,
+                blockedReason = when {
+                    inspecting || shown.busy -> "正在核对文件，完成后可保存或分享。"
+                    !canRead -> "原文件不可用，无法保存或分享。"
+                    else -> "文件尚未核验，请重新读取后再保存或分享。"
+                },
                 published = published, onOpenPublished = ::openPublished)
         } else {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
@@ -1252,7 +1307,7 @@ internal fun LocalWorkArtifactMessageRow(
                                 if (published?.currentVersion == true) openPublished() else transferArtifact(false)
                             }, enabled = canTransfer || published?.currentVersion == true, size = SyButtonSize.Small,
                             variant = SyButtonVariant.Outline)
-                        SyButton(resources.getString(R.string.media_chat_share_save),
+                        SyButton(resources.getString(R.string.media_action_share),
                             size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
                             enabled = canTransfer, onClick = { transferArtifact(true) })
                     }
@@ -1281,6 +1336,7 @@ internal fun InlineReplyArtifactActions(
     published: com.labteto.dshmobile.uicontract.UiPublishedDownload? = null,
     onOpenPublished: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
+    blockedReason: String = "请先核对文件版本。",
 ) {
     val resources = LocalResources.current
     var open by remember { mutableStateOf(false) }
@@ -1291,7 +1347,7 @@ internal fun InlineReplyArtifactActions(
             if (published?.currentVersion == true && onOpenPublished != null) {
                 add(SyActionEntry("saved", "打开已保存文件", icon = FeatherIcons.FileText))
             }
-            add(SyActionEntry("share", resources.getString(R.string.media_chat_share_save),
+            add(SyActionEntry("share", resources.getString(R.string.media_action_share),
                 icon = FeatherIcons.ArrowUp, enabled = onShare != null))
         }
     }
@@ -1304,21 +1360,25 @@ internal fun InlineReplyArtifactActions(
             tint = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
         )
         if (open) {
-            SyRadialActionMenu(
-                title = resources.getString(R.string.fluid_message_actions),
-                entries = menu,
-                onDismiss = { open = false },
-                onChoose = { id ->
-                    open = false
-                    when (id) {
-                        "open" -> onOpen()
-                        "save" -> onSaveToDownloads?.invoke()
-                        "saved" -> onOpenPublished?.invoke()
-                        "share" -> if (file?.isFile == true) onShare?.invoke()
-                            else onError(resources.getString(R.string.media_chat_work_file_missing))
-                    }
-                },
-            )
+            val choose: (String) -> Unit = { id ->
+                open = false
+                when (id) {
+                    "open" -> onOpen()
+                    "save" -> onSaveToDownloads?.invoke()
+                    "saved" -> onOpenPublished?.invoke()
+                    "share" -> if (file?.isFile == true) onShare?.invoke()
+                        else onError(resources.getString(R.string.media_chat_work_file_missing))
+                }
+            }
+            val title = resources.getString(R.string.fluid_message_actions)
+            if (menu.any { !it.enabled }) {
+                com.shenyan.designsystem.components.SyActionSheet(
+                    title = title, subtitle = blockedReason, entries = menu,
+                    onDismiss = { open = false }, onChoose = choose,
+                )
+            } else {
+                SyRadialActionMenu(title, menu, onDismiss = { open = false }, onChoose = choose)
+            }
         }
     }
 }

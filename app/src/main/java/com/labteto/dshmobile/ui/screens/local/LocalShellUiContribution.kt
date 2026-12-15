@@ -30,6 +30,7 @@ internal fun localShellFeatureUiContribution(
     nativeDocuments: NativeV6Documents,
     ownsFrame: (UiSessionIdentity?) -> Boolean,
     onOpenWorkArtifact: (UiSessionIdentity?, WorkspaceFileOrigin) -> Unit,
+    onOpenLinkedFile: (UiSessionIdentity, ConversationFileTarget) -> Unit,
     onConfigureModel: () -> Unit,
     onNewSession: () -> Unit,
     composerHandoff: List<String>,
@@ -55,65 +56,71 @@ internal fun localShellFeatureUiContribution(
                 (!frame.configured || it.profileId == activeModelProfile?.id)
         }
         val approval = nativeApprovalActions(binding, actions.approvalPolicy, actions.answerApproval)
-        LocalConversationSurface(
-            // The renderer must use exactly the binding admitted for these callbacks.
-            state = if (binding == frame.composerIdentity) frame else frame.copy(composerIdentity = binding),
-            workActions = workActions,
-            queuedUserPort = actions.queuedUserPort,
-            nativeDocuments = nativeDocuments,
-            onOpenWorkArtifact = { origin -> if (ownsFrame(binding)) onOpenWorkArtifact(binding, origin) },
-            usageRevision = actions.usageRevision,
-            loadTurnSummaries = actions.turnUsageSummaries,
-            loadTurnUsage = actions.turnUsage,
-            loadUsageRequest = actions.requestUsage,
-            composerHandoff = composerHandoff,
-            skillDisplayNames = skillDisplayNames,
-            onConsumeComposerHandoff = { if (ownsFrame(binding)) onConsumeComposerHandoff() },
-            onOpenDrawer = onOpenDrawer,
-            onOpenGlobalSearch = onOpenGlobalSearch,
-            onOpenWorkspaceFiles = { if (ownsFrame(binding)) onOpenWorkspaceFiles(binding) },
-            onOpenNativeDocuments = { if (ownsFrame(binding)) onOpenNativeDocuments() },
-            activeModelProfile = activeModelProfile,
-            sendFeedback = sendFeedback,
-            streamingState = actions.streamingState,
-            transcriptHistory = transcriptHistory,
-            onConfigure = onConfigureModel,
-            onSelectModel = actions.selectModel,
-            onSend = { text, files -> actions.send(binding, text, files, false) },
-            onSendTask = { text, files -> actions.send(binding, text, files, true) },
-            onSendTeam = { text, files -> actions.sendWithTeam(binding, text, files) },
-            onTeamMemberOutput = actions.teamMemberOutput,
-            onSendTeamMemberMessage = actions.sendTeamMemberMessage,
-            onStopTeamMember = actions.stopTeamMember,
-            onStopTeam = actions.stopTeam,
-            onEditAndResend = actions.editAndResend,
-            onLocateMemoryForMessage = { if (ownsFrame(binding)) onLocateMemoryForMessage(it) },
-            onRegenerate = actions.regenerate,
-            onSampleSession = actions.sampleSession,
-            searchTranscript = actions.searchTranscript,
-            onLoadOlderTranscript = actions.loadOlderTranscript,
-            onImportAttachment = actions.importAttachment,
-            onStop = { actions.stop(binding) },
-            onNewSession = { if (ownsFrame(binding)) onNewSession() },
-            sessionTitle = sessionTitleOverrides[frame.sessionId]
-                ?: shell.sessions.firstOrNull { it.id == frame.sessionId }?.title
-                ?: stringResource(R.string.chatlist_new_session),
-            sessionPinned = frame.sessionId in pinnedSessionIds,
-            onTogglePinSession = { if (ownsFrame(binding)) actions.toggleSessionPinned(frame.sessionId) },
-            onRenameSession = { title -> ownsFrame(binding) && actions.renameSession(frame.sessionId, title) },
-            onDeleteSession = {
-                scope.launch { if (ownsFrame(binding)) actions.deleteSessions(setOf(frame.sessionId)) }
-            },
-            onPlanModeChange = actions.setPlanMode,
-            onApprove = { approval.answer(it, true) },
-            onDeny = { approval.answer(it, false) },
-            onAutoApprovePending = approval.review,
-            onApproveDeviceTurn = approval.deviceTurn,
-            onDisableDeviceTurn = actions.disableDeviceApprovalLease,
-            onAnswerQuestion = { answer ->
-                submitNativeQuestion(binding, frame.pendingQuestion, answer, actions.answerQuestion) ==
-                    com.labteto.dshmobile.uicontract.UiCommandReceipt.Accepted
-            },
-        )
+        ConversationFileLinks(
+            identity = binding, workspacePath = frame.workspacePath, ownsFrame = ownsFrame,
+            files = workActions.conversationFiles, receipts = workActions.artifactsForUi,
+            onOpen = onOpenLinkedFile,
+        ) {
+            LocalConversationSurface(
+                // The renderer must use exactly the binding admitted for these callbacks.
+                state = if (binding == frame.composerIdentity) frame else frame.copy(composerIdentity = binding),
+                workActions = workActions,
+                queuedUserPort = actions.queuedUserPort,
+                nativeDocuments = nativeDocuments,
+                onOpenWorkArtifact = { origin -> if (ownsFrame(binding)) onOpenWorkArtifact(binding, origin) },
+                usageRevision = actions.usageRevision,
+                loadTurnSummaries = actions.turnUsageSummaries,
+                loadTurnUsage = actions.turnUsage,
+                loadUsageRequest = actions.requestUsage,
+                composerHandoff = composerHandoff,
+                skillDisplayNames = skillDisplayNames,
+                onConsumeComposerHandoff = { if (ownsFrame(binding)) onConsumeComposerHandoff() },
+                onOpenDrawer = onOpenDrawer,
+                onOpenGlobalSearch = onOpenGlobalSearch,
+                onOpenWorkspaceFiles = { if (ownsFrame(binding)) onOpenWorkspaceFiles(binding) },
+                onOpenNativeDocuments = { if (ownsFrame(binding)) onOpenNativeDocuments() },
+                activeModelProfile = activeModelProfile,
+                sendFeedback = sendFeedback,
+                streamingState = actions.streamingState,
+                transcriptHistory = transcriptHistory,
+                onConfigure = onConfigureModel,
+                onSelectModel = actions.selectModel,
+                onSend = { text, files -> actions.send(binding, text, files, false) },
+                onSendTask = { text, files -> actions.send(binding, text, files, true) },
+                onSendTeam = { text, files -> actions.sendWithTeam(binding, text, files) },
+                onTeamMemberOutput = actions.teamMemberOutput,
+                onSendTeamMemberMessage = actions.sendTeamMemberMessage,
+                onStopTeamMember = actions.stopTeamMember,
+                onStopTeam = actions.stopTeam,
+                onEditAndResend = actions.editAndResend,
+                onLocateMemoryForMessage = { if (ownsFrame(binding)) onLocateMemoryForMessage(it) },
+                onRegenerate = actions.regenerate,
+                onSampleSession = actions.sampleSession,
+                searchTranscript = actions.searchTranscript,
+                onLoadOlderTranscript = actions.loadOlderTranscript,
+                onImportAttachment = actions.importAttachment,
+                onStop = { actions.stop(binding) },
+                onNewSession = { if (ownsFrame(binding)) onNewSession() },
+                sessionTitle = sessionTitleOverrides[frame.sessionId]
+                    ?: shell.sessions.firstOrNull { it.id == frame.sessionId }?.title
+                    ?: stringResource(R.string.chatlist_new_session),
+                sessionPinned = frame.sessionId in pinnedSessionIds,
+                onTogglePinSession = { if (ownsFrame(binding)) actions.toggleSessionPinned(frame.sessionId) },
+                onRenameSession = { title -> ownsFrame(binding) && actions.renameSession(frame.sessionId, title) },
+                onDeleteSession = {
+                    scope.launch { if (ownsFrame(binding)) actions.deleteSessions(setOf(frame.sessionId)) }
+                },
+                onPlanModeChange = actions.setPlanMode,
+                onApprove = { approval.answer(it, true) },
+                onDeny = { approval.answer(it, false) },
+                onAutoApprovePending = approval.review,
+                onApproveDeviceTurn = approval.deviceTurn,
+                onDisableDeviceTurn = actions.disableDeviceApprovalLease,
+                onAnswerQuestion = { answer ->
+                    submitNativeQuestion(binding, frame.pendingQuestion, answer, actions.answerQuestion) ==
+                        com.labteto.dshmobile.uicontract.UiCommandReceipt.Accepted
+                },
+            )
+        }
     }
 }

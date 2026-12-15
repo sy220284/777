@@ -270,9 +270,10 @@ fun LocalHarnessScreen(
         if (fromDrawer) scope.launch { closeDrawerPromptly() }
     }
 
-    fun openConversationFile(owner: String, origin: WorkspaceFileOrigin?) {
+    fun openConversationFile(owner: String, origin: WorkspaceFileOrigin?, path: String? = origin?.path) {
         if (!ownsSource() || !frameSource.acceptsFile(owner, origin)) return
-        requestedFilePath = origin?.path
+        if (origin != null && !origin.matches(owner, path)) return
+        requestedFilePath = path
         requestedFileOrigin = origin
         filesMode = LocalFilesMode.CONVERSATION
         pushFeature(LocalFeaturePage.WORKSPACE)
@@ -571,6 +572,9 @@ fun LocalHarnessScreen(
             workActions = workActions,
             nativeDocuments = viewModel.nativeDocuments,
             ownsFrame = { it != null && it == frameSource?.identity && ownsSource() },
+            onOpenLinkedFile = { identity, target ->
+                if (identity == frameSource?.identity) openConversationFile(identity.sessionId, target.origin, target.path)
+            },
             onOpenWorkArtifact = { identity, origin ->
                 if (identity != null) openConversationFile(identity.sessionId, origin)
             },
@@ -925,7 +929,11 @@ fun LocalHarnessScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { renderedPage ->
                 featureStateHolder.SaveableStateProvider(renderedPage.name) {
-                    CompositionLocalProvider(LocalSessionOverlayEpoch provides overlays.epoch) {
+                    CompositionLocalProvider(
+                        LocalSessionOverlayEpoch provides overlays.epoch,
+                        LocalAttachmentInspection provides viewModel::inspectAttachment,
+                        LocalResourceOwner provides viewModel::documentIdentity,
+                    ) {
                         LocalFeaturePageContent(renderedPage, featureContributions)
                     }
                 }

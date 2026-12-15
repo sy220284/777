@@ -7,6 +7,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.ExperimentalTestApi
+import com.labteto.dshmobile.local.session.LocalHarnessMessage
+import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.files.LocalWorkspaceDirectoryEntry
@@ -25,6 +30,48 @@ class WorkspacePreviewTargetUiTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun waitFor(label: String) = compose.waitUntil(5_000) {
         compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun assistantMarkdownOpensVerifiedConversationPreviewWithoutAnInjectedLinkHandler() {
+        val file = LocalWorkspaceFile("out/report.md", 12, 1)
+        val listing = LocalConversationFiles(artifacts = listOf(file))
+        val selected = mutableStateOf<ConversationFileTarget?>(null)
+        val owner = UiSessionIdentity("a", "first", 1, null, null)
+        compose.setContent {
+            DshTheme {
+                val target = selected.value
+                if (target == null) ConversationFileLinks(
+                    identity = owner, workspacePath = context.filesDir.absolutePath,
+                    ownsFrame = { it == owner }, files = { listing }, receipts = { emptyList() },
+                    onOpen = { _, route -> selected.value = route },
+                ) {
+                    LocalMessageRow(
+                        message = LocalHarnessMessage("reply", "assistant", "[查看结论](out/report.md#intro)", createdAt = 1L),
+                        workspacePath = context.filesDir.absolutePath,
+                        canEdit = false, canRegenerate = false, onEdit = {}, onRegenerate = { false },
+                    )
+                } else LocalWorkspaceFilesDialog(
+                    mode = LocalFilesMode.CONVERSATION, sessionId = owner.sessionId,
+                    workspacePath = context.filesDir.absolutePath, initialFilePath = target.path,
+                    initialFileOrigin = target.origin, loadWorkspace = { error("no global search") },
+                    loadConversation = { listing },
+                    loadPreview = { path ->
+                        assertEquals(file.path, path)
+                        LocalWorkspaceFilePreview(file, "链接对应的文件内容")
+                    },
+                    onDismiss = { selected.value = null },
+                )
+            }
+        }
+        compose.onNodeWithText("查看结论").performFirstLinkClick()
+        waitFor("链接对应的文件内容")
+        compose.onNodeWithText("链接对应的文件内容").assertIsDisplayed()
+        com.labteto.dshmobile.ui.audit.captureUiAudit(
+            compose, "warm-preview-verified", visibleTarget = compose.onNodeWithText("链接对应的文件内容"),
+        )
+        compose.onNodeWithText("链接对应的文件内容").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(file.path, selected.value?.path) }
     }
 
     @Test fun locatedMovedFileReturnsToOriginalReceiptAndRejectsAnExpiredMappingBeforeSave() {

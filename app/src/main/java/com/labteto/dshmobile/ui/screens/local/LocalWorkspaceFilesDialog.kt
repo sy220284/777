@@ -608,7 +608,7 @@ internal fun LocalWorkspaceFilesDialog(
         }
     }
 
-    fun transferPreview(download: Boolean) {
+    fun transferPreview(download: Boolean, external: Boolean = false) {
         val expected = preview ?: return
         val target = previewTarget?.takeIf { it.source == previewPath } ?: return
         if (sharing || saving || !isShareableWorkspacePath(expected.file.path) ||
@@ -624,7 +624,18 @@ internal fun LocalWorkspaceFilesDialog(
                     return@launch
                 }
                 val paths = listOf(expected.file.path)
-                if (download) save(paths, epoch) else share(paths, epoch)
+                if (external) {
+                    val intent = withContext(Dispatchers.IO) {
+                        workspaceViewIntent(context, ReadOnlyResource(workspacePath, expected.file))
+                    }
+                    if (!ownsDelivery(epoch, paths) || preview !== expected) return@launch
+                    shareError = null
+                    try {
+                        context.startActivity(Intent.createChooser(intent, "选择查看应用"))
+                    } catch (_: Exception) {
+                        shareError = "未能打开查看应用，可保存到下载后再试。"
+                    }
+                } else if (download) save(paths, epoch) else share(paths, epoch)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -936,7 +947,7 @@ internal fun LocalWorkspaceFilesDialog(
                     else -> stringResource(R.string.local_files_conversation_title)
                 }
                 val headerSubtitle = when {
-                    preview != null -> preview?.file?.path
+                    preview != null -> null // Full path and producer version are selectable in the reader.
                     mode == LocalFilesMode.WORKSPACE && section >= 0 ->
                         directory.takeIf(String::isNotEmpty)?.replace("/", " / ")
                             ?: stringResource(R.string.app_project_title)
@@ -1193,6 +1204,9 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                     preview != null -> LocalFilePreviewBody(
                         preview = preview!!,
+                        workspacePath = workspacePath,
+                        onOpenExternal = if (currentTarget == null || saving || sharing || previewLoading) null
+                            else ({ transferPreview(download = false, external = true) }),
                         origin = previewOrigin?.takeIf { it.matches(sessionId, previewPath) },
                         versionAtCreation = workspacePreviewVersion(
                             sessionId, previewPath ?: preview!!.file.path, previewOrigin, conversation.versionsAtCreation,
@@ -2221,6 +2235,8 @@ private fun LocalFileRow(
 @Composable
 private fun LocalFilePreviewBody(
     preview: LocalWorkspaceFilePreview,
+    workspacePath: String,
+    onOpenExternal: (() -> Unit)?,
     origin: WorkspaceFileOrigin?,
     versionAtCreation: String?,
     loadingPage: Boolean = false,
@@ -2229,7 +2245,8 @@ private fun LocalFilePreviewBody(
     onNext: () -> Unit = {},
 ) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg),
+        Modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg)
+            .then(if (preview.text == null) Modifier.verticalScroll(rememberScrollState()) else Modifier),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
     ) {
         Column(
@@ -2259,13 +2276,7 @@ private fun LocalFilePreviewBody(
                     )
                 }
             }
-            if (preview.text == null) {
-                Text(
-                    stringResource(R.string.local_files_binary_hint),
-                    modifier = Modifier.padding(vertical = SyMetric.gapLg),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                )
-            } else if (preview.truncated) {
+            if (preview.text != null && preview.truncated) {
                 Text(
                     "文件仍有后续内容。当前起点：" + formatBytes(preview.offset),
                     style = SyType.caption11.withReadingWeight(),
@@ -2273,7 +2284,9 @@ private fun LocalFilePreviewBody(
                 )
             }
         }
-        if (preview.text != null) {
+        if (preview.text == null) {
+            WorkspaceReadOnlyPreview(ReadOnlyResource(workspacePath, preview.file), onOpenExternal)
+        } else {
             // Compose must never lay out half a megabyte as one Text paragraph.
             // Virtualized chunks preserve the full bounded preview and selection
             // without a single pathological text-measurement operation.

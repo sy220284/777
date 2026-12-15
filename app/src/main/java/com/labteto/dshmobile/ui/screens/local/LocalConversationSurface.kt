@@ -1492,8 +1492,9 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             LocalMediaStudioSheetContent(
                 profiles = state.modelProfiles,
                 sessionId = state.sessionId,
+                sessionBinding = state.composerIdentity?.takeUnless { state.loading },
                 viewModel = mediaStudioViewModel,
-                onDelivered = { showMediaStudio = false },
+                onDelivered = { source.ifCurrent { showMediaStudio = false } },
                 initialPrompt = mediaInitialPrompt,
                 sourceMessageId = mediaSourceMessageId,
                 revision = mediaRevision,

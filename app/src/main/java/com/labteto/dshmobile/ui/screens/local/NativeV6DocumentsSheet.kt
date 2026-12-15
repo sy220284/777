@@ -15,6 +15,8 @@ import com.shenyan.designsystem.components.SySliderControl
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import com.labteto.dshmobile.uicontract.UiCommandRejection
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -81,7 +83,7 @@ internal fun NativeV6DocumentsSheet(
     val items = snapshot.documents.filter { it.document.source.sessionId == current?.sessionId &&
         !it.document.documentId.startsWith("work-live:") }
     var prompt by remember(current?.sessionId) { mutableStateOf("") }
-    var modelConsent by remember(current?.sessionId) { mutableStateOf(false) }
+    var modelConsent by remember(current, workMode) { mutableStateOf<Pair<String, String>?>(null) }
     var notice by remember(current?.sessionId) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     fun doCommand(block: suspend () -> UiDocumentReceipt) {
@@ -93,7 +95,7 @@ internal fun NativeV6DocumentsSheet(
                 notice = when (receipt) {
                     UiDocumentReceipt.DraftPrepared -> {
                         onPreparedDraft()
-                        "已放入 V6 输入框，等待确认发送"
+                        "已放入输入框，等待确认发送"
                     }
                     is UiDocumentReceipt.Published -> "文档已保存"
                     UiDocumentReceipt.Deleted -> "文档已删除，原会话消息仍保留"
@@ -116,7 +118,7 @@ internal fun NativeV6DocumentsSheet(
     }
 
     SyResponsiveSheet("交互文档", onDismiss = onDismiss,
-        subtitle = "当前会话的持久文档与可编辑表单") {
+        subtitle = "只显示本次会话的文档和表单") {
         Column(Modifier.fillMaxWidth().heightIn(max = 580.dp)
             .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -124,9 +126,14 @@ internal fun NativeV6DocumentsSheet(
             snapshot.error?.let { Text("文档读取失败：$it", color = colors.dangerInk) }
             notice?.let { Text(it, color = colors.textSecondary) }
 
+            val canCreate = current != null && sourceMessageId != null
+            if (items.isEmpty() && !snapshot.generating && snapshot.error == null) {
+                Text(documentEmptyHint(canCreate), color = colors.textSecondary)
+            }
             if (current != null && sourceMessageId != null) {
                 val msg = sourceMessageId
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (items.isNotEmpty()) Text("整理最近一条助手回复 · 本地模板不调用模型", color = colors.textSecondary)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SyButton("本地状态卡", onClick = {
                         doCommand { port.generateLocal(GenerateLocalUiDocumentCommand(
                             current, workMode, msg, UiLocalDocumentTemplate.STATUS)) }
@@ -141,14 +148,12 @@ internal fun NativeV6DocumentsSheet(
                     label = { Text("需要生成的交互文档") },
                     modifier = Modifier.fillMaxWidth(), maxLines = 3,
                 )
-                SyButton("请求模型生成文档", onClick = { modelConsent = true },
-                    enabled = !busy && prompt.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+                SyButton("请求模型生成文档", onClick = { modelConsent = msg to prompt.trim() },
+                    enabled = !busy && !snapshot.generating && prompt.isNotBlank(), modifier = Modifier.fillMaxWidth(),
                     variant = SyButtonVariant.Ghost)
             }
-            if (items.isEmpty() && !snapshot.generating) {
-                Text("当前会话还没有交互文档，可使用本地模板创建。", color = colors.textSecondary)
-            }
             items.forEach { item ->
+                key(item.document.source.sessionId, item.document.documentId) {
                 NativeV6DocumentCard(
                     item = item,
                     forms = forms,
@@ -177,45 +182,46 @@ internal fun NativeV6DocumentsSheet(
                             receipt
                         }
                     },
-                    onEditText = { nodeId, value ->
-                        val id = identity()
-                        if (id != null) doCommand { port.replaceText(EditUiDocumentTextCommand(
-                            id, item.document.documentId, item.document.revision,
-                            item.document.source, nodeId, value,
-                        )) }
-                    },
-                    onEditTableCell = { nodeId, row, col, value ->
-                        val id = identity()
-                        if (id != null) doCommand { port.replaceTableCell(EditUiDocumentTableCellCommand(
-                            id, item.document.documentId, item.document.revision,
-                            item.document.source, nodeId, row, col, value,
-                        )) }
-                    },
-                    onEditChart = { nodeId, point, value ->
-                        val id = identity()
-                        if (id != null) doCommand { port.replaceChartPoint(EditUiDocumentChartPointCommand(
-                            id, item.document.documentId, item.document.revision,
-                            item.document.source, nodeId, point, value,
-                        )) }
+                    onEdit = { target, value ->
+                        val doc = item.document
+                        if (current == null || identity() != current) {
+                            UiDocumentReceipt.Rejected(UiCommandRejection.STALE_IDENTITY)
+                        } else when (target) {
+                            is NativeDocumentEdit.TextNode -> port.replaceText(EditUiDocumentTextCommand(
+                                current, doc.documentId, doc.revision, doc.source, target.id, value,
+                            ))
+                            is NativeDocumentEdit.TableCell -> port.replaceTableCell(EditUiDocumentTableCellCommand(
+                                current, doc.documentId, doc.revision, doc.source, target.id, target.row, target.column, value,
+                            ))
+                            is NativeDocumentEdit.ChartPoint -> port.replaceChartPoint(EditUiDocumentChartPointCommand(
+                                current, doc.documentId, doc.revision, doc.source, target.id, target.index, value.toDouble(),
+                            ))
+                        }.also { receipt ->
+                            if (receipt is UiDocumentReceipt.Published) notice = "文档已保存"
+                        }
                     },
                 )
+                }
             }
         }
     }
-    if (modelConsent && current != null) {
-        SyDialog(title = "确认额外模型调用", onDismiss = { modelConsent = false }) {
-    Text("生成交互文档会产生一次新的模型请求和相应消耗，确定继续吗？")
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        SyButton("取消", onClick = { modelConsent = false },
-                variant = SyButtonVariant.Ghost)
-        SyButton("确认生成", onClick = {
-                    modelConsent = false
-                    val msg = currentMessageId() ?: return@SyButton
-                    doCommand { port.generate(GenerateUiDocumentCommand(current, workMode, msg,
-                        prompt.trim(), acknowledgedAdditionalModelRequest = true)) }
-                })
-    }
-}
+    val review = modelConsent
+    if (review != null && current != null) {
+        SyDialog(title = "确认额外模型调用", onDismiss = { modelConsent = null }) {
+            Text("将根据最近一条助手回复和以下要求额外请求一次模型，可能产生费用。")
+            Text(review.second)
+            SyButton("确认生成", enabled = !busy && !snapshot.generating, onClick = {
+                if (modelConsent !== review || busy) return@SyButton
+                modelConsent = null
+                if (identity() != current || currentMessageId() != review.first) {
+                    notice = "会话或来源回复已变化，未发起生成。请重新确认。"
+                    return@SyButton
+                }
+                doCommand { port.generate(GenerateUiDocumentCommand(current, workMode, review.first,
+                    review.second, acknowledgedAdditionalModelRequest = true)) }
+            })
+            SyButton("取消", onClick = { modelConsent = null }, variant = SyButtonVariant.Ghost)
+        }
     }
 }
 
@@ -227,9 +233,7 @@ private fun NativeV6DocumentCard(
     enabled: Boolean,
     onAction: (String, Map<String, String>, Boolean) -> Unit,
     onDelete: () -> Unit,
-    onEditText: (String, String) -> Unit,
-    onEditTableCell: (String, Int, Int, String) -> Unit,
-    onEditChart: (String, Int, Double) -> Unit,
+    onEdit: suspend (NativeDocumentEdit, String) -> UiDocumentReceipt,
 ) {
     val doc = item.document
     val colors = LocalSyColors.current
@@ -244,8 +248,9 @@ private fun NativeV6DocumentCard(
     }
     var confirmAction by remember(doc.documentId, doc.revision) { mutableStateOf<String?>(null) }
     var confirmDelete by remember(doc.documentId, doc.revision) { mutableStateOf(false) }
-    var edit by remember(doc.documentId, doc.revision) { mutableStateOf<NativeDocumentEdit?>(null) }
-    var editValue by remember(doc.documentId, doc.revision) { mutableStateOf("") }
+    var edit by remember(doc.documentId) { mutableStateOf<NativeDocumentEdit?>(null) }
+    var editValue by remember(doc.documentId) { mutableStateOf("") }
+    var editRevision by remember(doc.documentId) { mutableStateOf(doc.revision) }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(doc.title, color = colors.text)
@@ -258,7 +263,7 @@ private fun NativeV6DocumentCard(
                 enabled = enabled,
                 onFieldChange = { id, value -> forms.update(formKey, id, value) },
                 media = media,
-                onEdit = { target, value -> edit = target; editValue = value },
+                onEdit = { target, value -> edit = target; editValue = value; editRevision = doc.revision },
                 onAction = { actionId ->
                     val action = doc.actions.firstOrNull { it.id == actionId }
                     if (action is UiDocumentAction.SendUserInput && action.submit ||
@@ -300,30 +305,11 @@ private fun NativeV6DocumentCard(
 }
     }
     edit?.let { target ->
-        SyDialog(title = "修改文档显示内容", onDismiss = { edit = null }) {
-    SyTextField(value = editValue, onValueChange = { editValue = it },
-                modifier = Modifier.fillMaxWidth(), maxLines = 5)
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        SyButton("取消", onClick = { edit = null },
-                variant = SyButtonVariant.Ghost)
-        SyButton("保存修改", onClick = {
-                when (target) {
-                    is NativeDocumentEdit.TextNode -> onEditText(target.id, editValue)
-                    is NativeDocumentEdit.TableCell -> onEditTableCell(target.id, target.row, target.column, editValue)
-                    is NativeDocumentEdit.ChartPoint -> editValue.toDoubleOrNull()
-                        ?.let { onEditChart(target.id, target.index, it) }
-                }
-                edit = null
-            })
+        NativeDocumentEditDialog(doc.documentId, target, editValue,
+            current = enabled && doc.revision == editRevision,
+            onClose = { edit = null },
+            onSave = { value -> onEdit(target, value) })
     }
-}
-    }
-}
-
-private sealed interface NativeDocumentEdit {
-    data class TextNode(val id: String) : NativeDocumentEdit
-    data class TableCell(val id: String, val row: Int, val column: Int) : NativeDocumentEdit
-    data class ChartPoint(val id: String, val index: Int) : NativeDocumentEdit
 }
 
 @Composable

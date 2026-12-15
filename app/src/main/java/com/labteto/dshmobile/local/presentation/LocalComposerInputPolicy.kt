@@ -6,4 +6,5 @@ import com.labteto.dshmobile.local.attachment.parseLocalPdfPageSelection
 
 internal fun LocalImportedAttachment.canSelectPdfPages(): Boolean = isLocalPdf(name, mediaType)
 
-internal fun parseComposerPdfPages(input: String): List<Int> = parseLocalPdfPageSelection(input)
+internal fun parseComposerPdfPages(input: String, pageCount: Int): List<Int> =
+    parseLocalPdfPageSelection(input, pageCount)

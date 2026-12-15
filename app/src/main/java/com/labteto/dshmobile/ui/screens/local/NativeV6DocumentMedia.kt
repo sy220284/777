@@ -34,7 +34,13 @@ internal fun NativeV6DocumentMedia(
         Text(node.label)
         owned.textOutput?.let { Text(it) }
         when (node.kind) {
-            UiDocumentMediaKind.IMAGE -> MediaInlinePicture(file, owned.remoteUrl)
+            UiDocumentMediaKind.IMAGE -> {
+                var expanded by remember(node.assetId, sessionId) { mutableStateOf(false) }
+                MediaInlinePicture(file, owned.remoteUrl, onOpen = { expanded = true },
+                    contentDescription = node.label)
+                if (expanded) MediaImageDetailDialog(file, owned.remoteUrl,
+                    onDismiss = { expanded = false }, allowExport = false)
+            }
             UiDocumentMediaKind.AUDIO -> if (file != null) InlineSpeechPlayer(file)
                 else Text("音频文件暂不可用")
             UiDocumentMediaKind.VIDEO -> InlineVideoPlayer(

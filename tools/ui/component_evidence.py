@@ -46,6 +46,26 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.tasks.TaskBoardInteractionTest",
         "runNowReviewsTheWholePromptAndOnlyAFreshConfirmationCanSubmitOnce",
     )
+    frames["warm-preview-verified.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.WorkspacePreviewTargetUiTest",
+        "assistantMarkdownOpensVerifiedConversationPreviewWithoutAnInjectedLinkHandler",
+    )
+    frames["warm-retry-original.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest",
+        "failedImageRecoversTheOriginalWithoutASecondGeneration",
+    )
+    frames["warm-recording-review.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalAttachmentSelectionRegressionTest",
+        "recordingPickerReviewsOneFileAndNeverUploadsWhenCancelledOrRebound",
+    )
+    frames["warm-pdf-selection.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalAttachmentSelectionRegressionTest",
+        "pdfSelectionChecksRealPageCountAndPreservesInvalidInput",
+    )
+    frames["warm-document-edit.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest",
+        "invalidChartAndRejectedSaveBothKeepTheEditableValue",
+    )
     return frames
 
 

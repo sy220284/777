@@ -591,8 +591,8 @@ internal fun LocalTranscriptImage(
                     modifier = Modifier.size(24.dp),
                 )
                 Text(
-                    stringResource(if (loading) R.string.media_chat_preview_pending
-                        else R.string.media_chat_preview_unavailable),
+                    stringResource(if (loading) R.string.warm_image_loading
+                        else R.string.warm_image_unavailable),
                     color = colors.textSecondary,
                     style = SyType.caption11.withReadingWeight(),
                 )

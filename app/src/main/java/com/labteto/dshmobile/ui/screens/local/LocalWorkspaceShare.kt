@@ -86,3 +86,18 @@ internal fun createLocalWorkspaceShareIntent(
         }
     }
 }
+
+/** Use the same private root and one-file grant as Share, never broad storage or edit access. */
+internal fun workspaceViewIntent(context: Context, resource: ReadOnlyResource): Intent {
+    val path = resource.expected.path
+    require(offersWorkspaceViewer(path))
+    val admitted = createLocalWorkspaceShareIntent(context, resource.workspace, listOf(path))
+    resource.verifiedFile()
+    val grant = requireNotNull(admitted.clipData)
+    require(grant.itemCount == 1)
+    return Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(requireNotNull(grant.getItemAt(0).uri), admitted.type)
+        clipData = grant
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+}

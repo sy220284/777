@@ -215,6 +215,9 @@ class LocalHarnessViewModel @Inject constructor(
     suspend fun importAttachment(
         command: com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand,
     ): com.labteto.dshmobile.uicontract.UiAttachmentReceipt = appServer.attachments.import(command)
+    internal suspend fun inspectAttachment(
+        command: com.labteto.dshmobile.uicontract.InspectUiAttachmentCommand,
+    ): com.labteto.dshmobile.uicontract.UiAttachmentInspectionReceipt = appServer.attachments.inspect(command)
     internal suspend fun remoteGitBranchesForUi(repository: String) =
         toolsUi.remoteGitBranchesForUi(repository)
     internal suspend fun compareLocalGitForUi(repository: String, includeUntracked: Boolean) =

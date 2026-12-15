@@ -6,7 +6,10 @@ internal fun isLocalPdf(name: String, mediaType: String): Boolean =
     name.endsWith(".pdf", ignoreCase = true) ||
         mediaType.substringBefore(';').trim().equals("application/pdf", ignoreCase = true)
 
-internal fun parseLocalPdfPageSelection(input: String): List<Int> {
+internal fun parseLocalPdfPageSelection(input: String): List<Int> = parseLocalPdfPageSelection(input, null)
+
+internal fun parseLocalPdfPageSelection(input: String, pageCount: Int?): List<Int> {
+    require(pageCount == null || pageCount > 0) { "无法读取该 PDF 的页数" }
     if (input.isBlank()) return emptyList()
     val selected = linkedSetOf<Int>()
     for (item in input.trim().replace('，', ',').split(',')) {
@@ -17,6 +20,7 @@ internal fun parseLocalPdfPageSelection(input: String): List<Int> {
         require(first > 0 && last >= first && last.toLong() - first < MAX_SELECTED_PDF_PAGES) {
             "页码须从 1 开始，每次最多读取 $MAX_SELECTED_PDF_PAGES 页"
         }
+        require(pageCount == null || last <= pageCount) { "只有 $pageCount 页，请修改超出的页码" }
         for (page in first..last) {
             selected += page
             require(selected.size <= MAX_SELECTED_PDF_PAGES) { "每次最多读取 $MAX_SELECTED_PDF_PAGES 页" }

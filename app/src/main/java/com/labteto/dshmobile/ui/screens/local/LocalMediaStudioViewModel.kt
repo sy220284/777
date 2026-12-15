@@ -41,8 +41,27 @@ class LocalMediaStudioViewModel @Inject constructor(private val creation: LocalM
     suspend fun dismissCreationJob(id: String) = creation.dismissCreationJob(id)
     suspend fun submitImage(route: LocalMediaOffer, prompt: String, ratio: String, sessionId: String, sourceMessageId: String? = null, revisionOf: String? = null, editSourceImageId: String? = null) = creation.submitImage(route, prompt, ratio, sessionId, sourceMessageId, revisionOf, editSourceImageId)
     suspend fun submitSpeech(route: LocalMediaOffer, text: String, voice: String, sessionId: String, sourceMessageId: String? = null, revisionOf: String? = null) = creation.submitSpeech(route, text, voice, sessionId, sourceMessageId, revisionOf)
-    suspend fun submitTranscribe(route: LocalMediaOffer, uri: Uri, sessionId: String, sourceMessageId: String? = null, revisionOf: String? = null) = creation.submitTranscribe(route, uri, sessionId, sourceMessageId, revisionOf)
+    internal suspend fun prepareRecording(
+        owner: com.labteto.dshmobile.uicontract.UiSessionIdentity, route: LocalMediaOffer,
+        message: String?, revision: String?,
+        activeOwner: () -> com.labteto.dshmobile.uicontract.UiSessionIdentity?,
+    ) = creation.prepareRecording(owner, route, message, revision, activeOwner)
+    internal suspend fun uploadReviewedRecording(
+        review: com.labteto.dshmobile.local.presentation.RecordingConsent, uri: Uri,
+    ) { creation.uploadReviewedRecording(review, uri) }
     fun resultFile(item: LocalMediaResult) = creation.resultFile(item)
+    internal fun originalImageRetry(result: LocalMediaResult): (suspend () -> java.io.File?)? {
+        val sessionId = result.sessionId?.takeIf { it.isNotBlank() } ?: return null
+        if (result.remoteUrl.isNullOrBlank() || result.kind != LocalMediaKind.IMAGE.name) return null
+        return {
+            recoverOriginalImage(result.id, sessionId, retry = { id, owner ->
+                creation.retrySessionImageDownload(id, owner) ==
+                    com.labteto.dshmobile.uicontract.MediaUiReceipt.Applied
+            }, localFile = { id, owner ->
+                creation.assetForSession(id, owner)?.localPath?.let { java.io.File(it) }
+            })
+        }
+    }
     fun videoFile(task: LocalMediaVideoTask) = creation.videoFile(task)
     suspend fun removeResult(id: String) = creation.removeResult(id)
     suspend fun retryVideoSave(id: String) = creation.retryVideoSave(id)

@@ -31,6 +31,23 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentGenerationDialogTest": (
+        "openingAndCancelingDoesNotChargeOrCallModel",
+        "explicitConfirmationGeneratesOnceAndClosesAfterPublishedReceipt",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest": (
+        "opensOnDemandAndReturnsToCompactMessageAfterClosing",
+        "multipleDocumentsShareOneLauncherAndSwitchInsideSheet",
+        "deletingSelectedDocumentNeverSilentlyOpensAnother",
+        "generatedSelectionUsesSharedMenuAndCommitsOnlyTheChosenValue",
+        "invalidChartAndRejectedSaveBothKeepTheEditableValue",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalAttachmentSelectionRegressionTest": (
+        "rotationKeepsOriginalLauncherAndProcessesOneSuccessfulResultExactlyOnce",
+        "returningToTheSameSessionCannotDeliverAnOldResultToTheNewPicker",
+        "recordingPickerReviewsOneFileAndNeverUploadsWhenCancelledOrRebound",
+        "pdfSelectionChecksRealPageCountAndPreservesInvalidInput",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest": (
         "movingDirectoryIsSeparateFromChangingProjectAssociationAndNeedsConfirmation",
         "newProjectNeedsOnlyNameAndUsesAutomaticWorkspaceDirectory",
@@ -52,6 +69,7 @@ JOURNEY_METHODS = {
         "freshInstallationShowsNoMeasuredHitRateOrWarning",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkspacePreviewTargetUiTest": (
+        "assistantMarkdownOpensVerifiedConversationPreviewWithoutAnInjectedLinkHandler",
         "locatedMovedFileReturnsToOriginalReceiptAndRejectsAnExpiredMappingBeforeSave",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkArtifactTransferUiTest": (
@@ -310,6 +328,7 @@ JOURNEY_METHODS = {
         "existingSidebarAvatarPathsStillResolveToDecodableBundledImages",
     ),
     "com.labteto.dshmobile.ui.screens.local.MediaImageDetailInteractionTest": (
+        "failedImageRecoversTheOriginalWithoutASecondGeneration",
         "fullscreenImageUsesTopRightActionsWithoutLegacyButtons",
         "tappingPictureDoesNotDismissButBackgroundDoes",
         "messageOverflowContainsOnlySecondaryActions",

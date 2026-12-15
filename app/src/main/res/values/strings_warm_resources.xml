@@ -1,0 +1,9 @@
+<resources>
+    <string name="warm_image_loading">正在读取图片…</string>
+    <string name="warm_image_unavailable">图片暂时无法显示</string>
+    <string name="warm_image_retry">重新读取</string>
+    <string name="warm_image_recover">重新下载原图</string>
+    <string name="warm_image_no_generation">只取回原成果，不会重新生成。下载成功后也会尝试保存到系统下载目录。</string>
+    <string name="warm_image_still_missing">原图暂时无法取回，请检查网络或原链接是否过期。</string>
+    <string name="warm_open_link">打开原链接</string>
+</resources>
