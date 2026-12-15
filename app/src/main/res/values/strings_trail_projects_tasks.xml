@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_tasks_new_plan">新建计划</string>
+    <string name="trail_tasks_no_pending">没有待处理的任务</string>
+    <string name="trail_tasks_no_pending_help">需要你核对操作或答复问题时，会在这里显示。</string>
+    <string name="trail_tasks_no_running">当前没有任务在运行</string>
+    <string name="trail_tasks_no_running_help">发起任务后，可以在这里查看排队或执行进度。</string>
+    <string name="trail_tasks_no_history">还没有任务记录</string>
+    <string name="trail_tasks_no_history_help">完成或停止的任务会保留在这里，方便你查回执。</string>
+    <string name="trail_tasks_attention">等你处理</string>
+    <string name="trail_tasks_manage">管理</string>
+    <string name="trail_tasks_anchor_title">待办</string>
+</resources>

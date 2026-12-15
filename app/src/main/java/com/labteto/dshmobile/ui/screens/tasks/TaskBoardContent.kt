@@ -1,35 +1,59 @@
 package com.labteto.dshmobile.ui.screens.tasks
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.automation.AutomationTask
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.labteto.dshmobile.ui.shenyan.SySegment
-import com.labteto.dshmobile.ui.shenyan.SySegmented
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
-import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.labteto.dshmobile.ui.components.FeatherIcons
+import com.labteto.dshmobile.ui.shenyan.SyMenuItem
+import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 import com.labteto.dshmobile.uicontract.UiActiveWork
-import androidx.compose.foundation.layout.Box
-import com.shenyan.designsystem.foundation.LocalSyColors
-import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 @Composable
 internal fun TaskBoardContent(
@@ -46,80 +70,117 @@ internal fun TaskBoardContent(
     createEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalSyColors.current
+    val colors = LocalTrailColors.current
     val visible = remember(rows, section) { rows.filter { it.section == section } }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg)) {
-        SySegmented(
-            segments = listOf(
-                SySegment(TaskBoardSection.PENDING.name, stringResource(R.string.tasks_board_pending)),
-                SySegment(TaskBoardSection.RUNNING.name, stringResource(R.string.tasks_board_running)),
-                SySegment(TaskBoardSection.SCHEDULED.name, stringResource(R.string.tasks_board_scheduled)),
-                SySegment(TaskBoardSection.HISTORY.name, stringResource(R.string.tasks_board_history)),
-            ),
-            selectedKey = section.name,
-            onSelect = { name -> TaskBoardSection.entries.firstOrNull { it.name == name }?.let(onSelect) },
-            role = Role.Tab, stretch = true, hapticOnChange = true, modifier = Modifier.fillMaxWidth(),
-        )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            key(section) {
-                LazyColumn(
-                    modifier = if (visible.isEmpty()) Modifier.fillMaxSize() else
-                        Modifier.fillMaxWidth().wallpaperReadingBand(),
-                    contentPadding = PaddingValues(bottom = SyMetric.gapLg),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                ) {
-                    if (section == TaskBoardSection.HISTORY && onOpenEvidence != null) item(key = "evidence") {
-                        SyButton(
-                            stringResource(R.string.tasks_open_current_evidence), onClick = onOpenEvidence,
-                            variant = SyButtonVariant.Outline, modifier = Modifier.fillMaxWidth(),
+    val histories = rememberSaveableStateHolder()
+    Column(modifier) {
+        TaskBoardTabs(section, onSelect)
+        histories.SaveableStateProvider(section.name) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().testTag("trail_task_board:" + section.name),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+            ) {
+                if (section == TaskBoardSection.HISTORY && onOpenEvidence != null) item(key = "evidence") {
+                    TrailListRow(
+                        title = stringResource(R.string.tasks_open_current_evidence),
+                        leading = {
+                            Icon(FeatherIcons.FileText, contentDescription = null, tint = colors.accent)
+                        },
+                        onClick = onOpenEvidence,
+                    )
+                }
+                if (visible.isEmpty()) item(key = "empty") {
+                    TaskEmptyState(
+                        section = section,
+                        onManualCreate = onManualCreate.takeIf { rows.isEmpty() },
+                        onCreateViaChat = onCreateViaChat,
+                        enabled = createEnabled,
+                    )
+                }
+                items(visible, key = { it.key }) { row ->
+                    when (row) {
+                        is TaskBoardRow.Plan -> TaskSummaryRow(
+                            task = row.task,
+                            source = sources.forTask(row.task),
+                            onClick = { onOpenPlan(row.task) },
                         )
-                    }
-                    if (visible.isEmpty()) item(key = "empty") {
-                        if (section == TaskBoardSection.SCHEDULED) {
-                            TaskEmptyState(onManualCreate, onCreateViaChat, enabled = createEnabled)
-                        } else {
-                            val empty = when (section) {
-                                TaskBoardSection.PENDING -> R.string.tasks_no_pending
-                                TaskBoardSection.RUNNING -> R.string.tasks_no_running
-                                else -> R.string.tasks_no_history
+                        is TaskBoardRow.Live -> {
+                            val work = row.work
+                            val title = when {
+                                work.approvalId != null -> stringResource(R.string.tasks_review_request)
+                                work.questionId != null -> stringResource(R.string.tasks_status_waiting_user)
+                                work.title.isNotBlank() -> work.title
+                                else -> stringResource(R.string.tasks_status_running)
                             }
-                            Column(
-                                Modifier.fillMaxWidth().wallpaperReadingBand().padding(SyMetric.gapSection),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(stringResource(empty), style = SyType.small13.withReadingWeight(),
-                                    color = colors.textSecondary)
-                            }
+                            TaskLinkedRow(
+                                title = title,
+                                source = sources.live(work),
+                                detail = taskApprovalLabel(work.approval),
+                                awaitingUser = work.approvalId != null || work.questionId != null,
+                            ) { onOpenWork(work) }
+                        }
+                        is TaskBoardRow.Result -> {
+                            val receipt = row.receipt
+                            if (!receipt.sessionId.isNullOrBlank()) TaskLinkedRow(
+                                title = stringResource(R.string.tasks_run_history_item, taskDateTime(receipt.finishedAt),
+                                    taskStatusLabel(receipt.status)),
+                                source = sources.receipt(receipt),
+                                detail = stringResource(R.string.tasks_open_result),
+                                awaitingUser = false,
+                            ) { onOpenResult(row) }
                         }
                     }
-                    items(visible, key = { it.key }) { row ->
-                        when (row) {
-                            is TaskBoardRow.Plan -> TaskSummaryRow(
-                                task = row.task,
-                                source = sources.forTask(row.task),
-                                onClick = { onOpenPlan(row.task) },
+                    TrailRule()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskBoardTabs(section: TaskBoardSection, onSelect: (TaskBoardSection) -> Unit) {
+    val colors = LocalTrailColors.current
+    val labels = linkedMapOf(
+        TaskBoardSection.PENDING to stringResource(R.string.tasks_board_pending),
+        TaskBoardSection.RUNNING to stringResource(R.string.tasks_board_running),
+        TaskBoardSection.SCHEDULED to stringResource(R.string.tasks_board_scheduled),
+        TaskBoardSection.HISTORY to stringResource(R.string.tasks_board_history),
+    )
+    val selectedStyle = TrailType.rowTitle.withTrailReadingWeight()
+    val quietStyle = TrailType.support.withTrailReadingWeight()
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelWidth = labels.values.maxOf { label ->
+        measurer.measure(AnnotatedString(label), selectedStyle, softWrap = false, maxLines = 1).size.width
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val columns = with(density) {
+            if (maxWidth.roundToPx() < (labelWidth + 12.dp.roundToPx()) * 4) 2 else 4
+        }
+        Column {
+            labels.entries.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                    for ((id, name) in group) {
+                        val current = section == id
+                        Column(
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                .selectable(current, role = Role.Tab, onClick = { onSelect(id) })
+                                .testTag("trail_task_section:" + id.name)
+                                .heightIn(min = TrailSpace.hit),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                name,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
+                                color = if (current) colors.accent else colors.supporting,
+                                textAlign = TextAlign.Center,
+                                style = if (current) selectedStyle else quietStyle,
                             )
-                            is TaskBoardRow.Live -> {
-                                val work = row.work
-                                val title = when {
-                                    work.approvalId != null -> stringResource(R.string.tasks_review_request)
-                                    work.questionId != null -> stringResource(R.string.tasks_status_waiting_user)
-                                    work.title.isNotBlank() -> work.title
-                                    else -> stringResource(R.string.tasks_status_running)
-                                }
-                                TaskLinkedRow(title, sources.live(work), taskApprovalLabel(work.approval)) {
-                                    onOpenWork(work)
-                                }
-                            }
-                            is TaskBoardRow.Result -> {
-                                val receipt = row.receipt
-                                val session = receipt.sessionId
-                                if (!session.isNullOrBlank()) TaskLinkedRow(
-                                    stringResource(R.string.tasks_run_history_item, taskDateTime(receipt.finishedAt),
-                                        taskStatusLabel(receipt.status)),
-                                    sources.receipt(receipt), stringResource(R.string.tasks_open_result),
-                                ) { onOpenResult(row) }
-                            }
+                            Box(
+                                Modifier.fillMaxWidth().height(if (current) 2.dp else 1.dp)
+                                    .background(if (current) colors.accent else colors.divider),
+                            )
                         }
                     }
                 }
@@ -129,15 +190,101 @@ internal fun TaskBoardContent(
 }
 
 @Composable
-private fun TaskLinkedRow(title: String, source: String?, detail: String?, onClick: () -> Unit) {
-    val colors = LocalSyColors.current
+internal fun TaskEmptyState(
+    section: TaskBoardSection = TaskBoardSection.SCHEDULED,
+    onManualCreate: (() -> Unit)?,
+    onCreateViaChat: (() -> Unit)?,
+    enabled: Boolean = true,
+) {
+    val colors = LocalTrailColors.current
+    val (title, guidance) = when (section) {
+        TaskBoardSection.PENDING -> R.string.trail_tasks_no_pending to R.string.trail_tasks_no_pending_help
+        TaskBoardSection.RUNNING -> R.string.trail_tasks_no_running to R.string.trail_tasks_no_running_help
+        TaskBoardSection.SCHEDULED -> R.string.tasks_empty_title to R.string.tasks_empty_subtitle
+        TaskBoardSection.HISTORY -> R.string.trail_tasks_no_history to R.string.trail_tasks_no_history_help
+    }
     Column(
-        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-            .padding(SyMetric.gapSection),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+        modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, color = colors.text, style = SyType.std14Strong.withReadingWeight(), maxLines = 2)
-        if (source != null) Text(source, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-        if (detail != null) Text(detail, style = SyType.small13.withReadingWeight(), color = colors.linkInk)
+        Text(stringResource(title), color = colors.text, style = TrailType.title.withTrailReadingWeight())
+        Text(stringResource(guidance), color = colors.supporting, style = TrailType.body.withTrailReadingWeight())
+        if (onManualCreate != null) {
+            TaskCreateAction(onManualCreate, onCreateViaChat, enabled, compact = false)
+        }
+    }
+}
+
+@Composable
+internal fun TaskCreateAction(
+    onManualCreate: () -> Unit,
+    onCreateViaChat: (() -> Unit)?,
+    enabled: Boolean,
+    compact: Boolean,
+) {
+    var expanded by remember(enabled) { mutableStateOf(false) }
+    val label = stringResource(R.string.tasks_new)
+    val manual = stringResource(R.string.tasks_create_manual)
+    val conversation = stringResource(R.string.tasks_create_via_chat)
+    Box {
+        if (compact) {
+            TrailIconAction(
+                icon = FeatherIcons.Plus, label = label,
+                onClick = { expanded = true }, enabled = enabled,
+            )
+        } else {
+            TrailButton(
+                label = stringResource(R.string.trail_tasks_new_plan),
+                onClick = { expanded = true },
+                enabled = enabled,
+                modifier = Modifier.semantics { contentDescription = label }.testTag("trail_task_create"),
+            )
+        }
+        SyPopupMenu(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            items = buildList {
+                add(SyMenuItem(
+                    text = manual,
+                    icon = FeatherIcons.Edit3,
+                    onClick = { expanded = false; onManualCreate() },
+                ))
+                if (onCreateViaChat != null) add(SyMenuItem(
+                    text = conversation,
+                    icon = FeatherIcons.MessageCircle,
+                    onClick = { expanded = false; onCreateViaChat() },
+                ))
+            },
+        )
+    }
+}
+
+@Composable
+private fun TaskLinkedRow(
+    title: String,
+    source: String?,
+    detail: String?,
+    awaitingUser: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTrailColors.current
+    Column {
+        if (awaitingUser) Text(
+            stringResource(R.string.trail_tasks_attention),
+            modifier = Modifier.padding(top = 12.dp)
+                .background(colors.attention, RoundedCornerShape(TrailSpace.radiusControl))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            color = colors.attentionInk,
+            style = TrailType.metadata.withTrailReadingWeight(),
+        )
+        TrailListRow(
+            title = title,
+            supporting = listOfNotNull(source, detail).takeIf { it.isNotEmpty() }?.joinToString("\n"),
+            trailing = {
+                Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.supporting,
+                    modifier = Modifier.size(20.dp))
+            },
+            onClick = onClick,
+        )
     }
 }

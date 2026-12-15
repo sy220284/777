@@ -286,8 +286,10 @@ JOURNEY_METHODS = {
         "conversationPreviewIsInvalidatedWhenItsFileChanges",
     ),
     "com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest": (
-        "narrowPhoneKeepsBothActionsBelowTheDescription",
-        "standardPhoneKeepsBothActionsBelowTheDescription",
+        "narrowPhoneKeepsOneCreateControlAndBothWaysToCreate",
+        "standardPhoneKeepsOneCreateControlAndBothWaysToCreate",
+        "narrowLargeTextKeepsOneCreateControlAndBothWaysToCreate",
+        "narrowLargeTextShowsFourSectionsInTwoRowsAndRemainsSelectable",
     ),
     "com.labteto.dshmobile.local.BundledCliAndroidTest": (
         "warmStartRepairsIncompleteToolsAndCertificateWithoutAVersionChange",

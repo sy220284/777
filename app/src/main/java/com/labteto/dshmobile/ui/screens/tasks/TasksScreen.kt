@@ -2,17 +2,14 @@ package com.labteto.dshmobile.ui.screens.tasks
 
 import com.shenyan.designsystem.foundation.SyMetric
 
-
-
 import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,32 +26,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.automation.AutomationTask
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyToastHost
-import com.labteto.dshmobile.ui.shenyan.SyTopBar
-import com.shenyan.designsystem.components.SyIconButton
-import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
-import com.labteto.dshmobile.ui.shenyan.SyMenuItem
+import com.shenyan.designsystem.components.LocalTrailChromeActions
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.shenyan.rememberSyToast
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
-import com.labteto.dshmobile.ui.theme.rootSurface
-import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import android.text.format.DateFormat
 import androidx.compose.ui.platform.LocalContext
 import java.util.Date
@@ -111,14 +104,14 @@ private fun WorkTasksScreen(
     initialReviewReference: String?,
     entryRequest: Int,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
     val rows = remember(state.tasks, active) { taskBoardRows(state.tasks, active) }
     var chosenSection by com.labteto.dshmobile.ui.components.rememberNavigationEntryState<TaskBoardSection?>(
         initialSection ?: if (initialMode != null && initialMode != AutomationMode.WORK) TaskBoardSection.HISTORY else null,
         entryRequest,
     )
     val boardSection = chosenSection ?: rows.minByOrNull { it.section.ordinal }?.section
-        ?: TaskBoardSection.SCHEDULED
+        ?: TaskBoardSection.PENDING
     var exportTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val requestedId = exportTaskId
@@ -155,7 +148,7 @@ private fun WorkTasksScreen(
             if (selectedTask != null && chosenSection == null) chosenSection = selectedTask.boardSection
         }
     }
-    var createMenuOpen by remember(entryRequest) { mutableStateOf(false) }
+    val taskBoardState = rememberSaveableStateHolder()
     var editorVisit by remember(entryRequest) { mutableStateOf(TaskEditorVisit()) }
     val frameVisit = editorVisit
     DisposableEffect(frameVisit) { onDispose { frameVisit.retire() } }
@@ -236,61 +229,53 @@ private fun WorkTasksScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        SyFlatSurface(Modifier.fillMaxSize(), color = colors.rootSurface()) {
+    val chrome = LocalTrailChromeActions.current
+    val isChild = showCreate || selectedTaskId != null
+    val directEntry = initialMode != null || initialSection != null || initialSelectedTaskId != null ||
+        initialReviewReference != null
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val pageInset = TrailSpace.pageInset(maxWidth)
+        SyFlatSurface(Modifier.fillMaxSize(), color = colors.paper) {
             Column(
                 Modifier
                     .fillMaxSize()
                     .safeDrawingPadding(),
             ) {
-                Box(Modifier.fillMaxWidth()) {
-                    SyTopBar(
-                        title = stringResource(
-                            if (showCreate) {
-                                if (editingTaskIdState.value != null) R.string.tasks_edit else R.string.tasks_new
-                            } else if (selectedTask != null) R.string.tasks_details
-                            else R.string.tasks_title,
-                        ),
-                        onBack = navigateBack,
-                        backContentDescription = stringResource(R.string.common_back),
-                        largeTitle = false,
-                        backIcon = if (showCreate || selectedTask != null) FeatherIcons.ChevronLeft else FeatherIcons.X,
-                    )
-                    if (!showCreate && selectedTask == null) {
-                        Box(Modifier.align(Alignment.CenterEnd)) {
-                            SyIconButton(
-                                icon = FeatherIcons.Plus,
-                                contentDescription = stringResource(R.string.tasks_new),
-                                onClick = { createMenuOpen = true },
-                                enabled = !state.awaitingCreate,
-                                tint = colors.text,
-                            )
-                            SyPopupMenu(
-                                expanded = createMenuOpen,
-                                onDismiss = { createMenuOpen = false },
-                                items = listOf(
-                                    SyMenuItem(
-                                        text = stringResource(R.string.tasks_create_manual),
-                                        icon = FeatherIcons.Edit3,
-                                        onClick = ::startCreate,
-                                    ),
-                                ) + if (onCreateViaChat != null) listOf(
-                                    SyMenuItem(
-                                        text = stringResource(R.string.tasks_create_via_chat),
-                                        icon = FeatherIcons.MessageCircle,
-                                        onClick = createFromChat,
-                                    ),
-                                ) else emptyList(),
-                            )
+                TrailTopBar(
+                    title = stringResource(
+                        if (showCreate) {
+                            if (editingTaskIdState.value != null) R.string.tasks_edit else R.string.tasks_new
+                        } else if (selectedTaskId != null) R.string.tasks_details
+                        else R.string.trail_tasks_anchor_title,
+                    ),
+                    onBack = if (isChild || directEntry || (handleRootSystemBack && !chrome.isAnchorRoot)) navigateBack else null,
+                    actions = {
+                        if (!isChild) {
+                            if (rows.isNotEmpty() && !(state.listLoadFailed && state.tasks.isEmpty())) {
+                                TaskCreateAction(::startCreate, onCreateViaChat?.let { createFromChat },
+                                    !state.awaitingCreate, compact = true)
+                            }
+                            chrome.onManage?.let {
+                                TrailIconAction(
+                                    icon = FeatherIcons.MoreVertical,
+                                    label = stringResource(R.string.trail_tasks_manage),
+                                    onClick = it,
+                                )
+                            }
                         }
-                    }
-                }
+                    },
+                )
 
                 Column(
                     modifier = Modifier.weight(1f)
-                        .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapLg),
+                        .padding(horizontal = pageInset, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
                 ) {
+                    if (!isChild) Text(
+                        stringResource(R.string.tasks_title),
+                        modifier = Modifier.semantics { heading() },
+                        color = colors.text, style = TrailType.display.withTrailReadingWeight(),
+                    )
                     // A late failure from a previous visit must not be attributed to this draft.
                     if (!showCreate || frameVisit.attempted || (editingTaskIdState.value == null && state.awaitingCreate)) {
                         TaskManagementFeedback(
@@ -300,7 +285,7 @@ private fun WorkTasksScreen(
                     }
                     when {
                         state.loading && state.tasks.isEmpty() && !showCreate -> {
-                            Text(stringResource(R.string.common_loading), style = SyType.small13)
+                            Text(stringResource(R.string.common_loading), style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
                             SySkeletonCard(Modifier.fillMaxWidth(), includeImage = false)
                         }
                         state.listLoadFailed && state.tasks.isEmpty() && !showCreate -> Unit
@@ -363,94 +348,41 @@ private fun WorkTasksScreen(
                             refreshing = state.loading, onRefresh = { viewModel.refresh() },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         ) {
-                            TaskBoardContent(
-                                rows = rows,
-                                section = boardSection,
-                                sources = sources,
-                                onSelect = { chosenSection = it },
-                                onOpenPlan = {
-                                    chosenSection = boardSection
-                                    selectTask(it.id)
-                                },
-                                onOpenWork = { work ->
-                                    if (viewModel.isCurrentTask(work)) enterSession(work.sessionId)
-                                    else toast.second(expiredHint)
-                                },
-                                onOpenResult = { row ->
-                                    val session = row.receipt.sessionId
-                                    val current = viewModel.state.value.tasks.any {
-                                        it.id == row.taskId && row.receipt in it.runReceipts
-                                    }
-                                    if (current && !session.isNullOrBlank()) enterSession(session)
-                                    else toast.second(expiredHint)
-                                },
-                                onOpenEvidence = onOpenEvidence,
-                                onManualCreate = ::startCreate,
-                                onCreateViaChat = onCreateViaChat?.let { createFromChat },
-                                createEnabled = !state.awaitingCreate,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            taskBoardState.SaveableStateProvider("task-board") {
+                                TaskBoardContent(
+                                    rows = rows,
+                                    section = boardSection,
+                                    sources = sources,
+                                    onSelect = { chosenSection = it },
+                                    onOpenPlan = {
+                                        chosenSection = boardSection
+                                        selectTask(it.id)
+                                    },
+                                    onOpenWork = { work ->
+                                        if (viewModel.isCurrentTask(work)) enterSession(work.sessionId)
+                                        else toast.second(expiredHint)
+                                    },
+                                    onOpenResult = { row ->
+                                        val session = row.receipt.sessionId
+                                        val current = viewModel.state.value.tasks.any {
+                                            it.id == row.taskId && row.receipt in it.runReceipts
+                                        }
+                                        if (current && !session.isNullOrBlank()) enterSession(session)
+                                        else toast.second(expiredHint)
+                                    },
+                                    onOpenEvidence = onOpenEvidence,
+                                    onManualCreate = ::startCreate,
+                                    onCreateViaChat = onCreateViaChat?.let { createFromChat },
+                                    createEnabled = !state.awaitingCreate,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
         SyToastHost(toast, Modifier.safeDrawingPadding())
-    }
-}
-
-@Composable
-internal fun TaskEmptyState(
-    onManualCreate: () -> Unit,
-    onCreateViaChat: (() -> Unit)?,
-    enabled: Boolean = true,
-) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Column(
-        modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = SyMetric.gapPage, vertical = SyMetric.gapLg),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        Image(
-            painter = painterResource(R.drawable.ic_ui_task_empty),
-            contentDescription = null,
-            colorFilter = ColorFilter.tint(colors.textTertiary.copy(alpha = 0.72f)),
-            modifier = Modifier.padding(bottom = SyMetric.gapLg),
-        )
-        Column(
-            modifier = Modifier.fillMaxWidth().wallpaperReadingBand().padding(SyMetric.gapMd),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            Text(
-                stringResource(R.string.tasks_empty_title),
-                style = SyType.base16Strong.withReadingWeight(),
-                color = colors.text,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                stringResource(R.string.tasks_empty_subtitle),
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
-                textAlign = TextAlign.Center,
-            )
-        }
-        SyButton(
-            text = stringResource(R.string.tasks_create_manual),
-            onClick = onManualCreate,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-        )
-        if (onCreateViaChat != null) {
-            SyButton(
-                text = stringResource(R.string.tasks_create_via_chat),
-                onClick = onCreateViaChat,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                variant = SyButtonVariant.Outline,
-            )
-        }
     }
 }
 

@@ -3,6 +3,7 @@ package com.labteto.dshmobile.ui.screens.tasks
 import com.shenyan.designsystem.foundation.SyMetric
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -44,6 +46,11 @@ import com.shenyan.designsystem.components.SyPill
 import com.shenyan.designsystem.components.SyMaterialFrame
 import com.shenyan.designsystem.components.SyMaterialTier
 import com.shenyan.designsystem.components.SySwipeActionRow
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.ui.shenyan.SyStatus
 import com.labteto.dshmobile.ui.shenyan.SyStatusPill
 import com.labteto.dshmobile.ui.theme.SyType
@@ -382,38 +389,38 @@ private fun taskTiming(task: AutomationTask): String {
 
 @Composable
 internal fun TaskSummaryRow(task: AutomationTask, source: String? = null, onClick: () -> Unit) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Column(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(SyMetric.gapSection),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-            androidx.compose.material3.Icon(
-                FeatherIcons.Clock,
-                contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-            if (task.isReadOnlyArchive) SyPill(text = stringResource(R.string.tasks_archive_read_only))
-            else SyStatusPill(state = taskStatus(task.boardStatus), label = taskStatusLabel(task.boardStatus))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                val title = when {
-                    task.reviewKey != null -> stringResource(R.string.tasks_review_request)
-                    task.pendingApproval != null || task.status == AutomationStatus.BLOCKED ->
-                        stringResource(R.string.tasks_background_task)
-                    else -> task.prompt.lineSequence().firstOrNull().orEmpty()
-                }
-                Text(title, style = SyType.std14Strong.withReadingWeight(), color = colors.text, maxLines = 2)
-                if (source != null) Text(source, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-                Text(if (task.isReadOnlyArchive) taskDateTime(task.createdAt) else taskTiming(task),
-                    style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
-            }
-            androidx.compose.material3.Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
-        }
+    val colors = LocalTrailColors.current
+    val fallback = stringResource(R.string.tasks_background_task)
+    val heading = when {
+        task.reviewKey != null -> stringResource(R.string.tasks_review_request)
+        task.pendingApproval != null || task.status == AutomationStatus.BLOCKED -> fallback
+        else -> task.prompt.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { fallback }
+    }
+    val summary = if (heading.codePointCount(0, heading.length) > 96) {
+        heading.substring(0, heading.offsetByCodePoints(0, 96)) + "…"
+    } else heading
+    val timing = if (task.isReadOnlyArchive) taskDateTime(task.createdAt) else taskTiming(task)
+    val status = if (task.isReadOnlyArchive) stringResource(R.string.tasks_archive_read_only)
+        else taskStatusLabel(task.boardStatus)
+    Column {
+        if (task.reviewKey != null) Text(
+            status,
+            modifier = Modifier.padding(top = 12.dp)
+                .background(colors.attention, RoundedCornerShape(TrailSpace.radiusControl))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            color = colors.attentionInk,
+            style = TrailType.metadata.withTrailReadingWeight(),
+        )
+        TrailListRow(
+            title = summary,
+            supporting = listOfNotNull(source, timing, status.takeIf { it != timing && task.reviewKey == null })
+                .joinToString("\n"),
+            trailing = {
+                androidx.compose.material3.Icon(FeatherIcons.ChevronRight, contentDescription = null,
+                    tint = colors.supporting, modifier = Modifier.size(TrailSpace.icon))
+            },
+            onClick = onClick,
+        )
     }
 }
 
