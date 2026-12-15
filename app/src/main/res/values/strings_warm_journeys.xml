@@ -7,4 +7,16 @@
     <string name="journey_run_target">执行会话：%1$s</string>
     <string name="journey_dedicated_session">将在任务专用会话中执行</string>
     <string name="journey_run_confirm">确认运行一次</string>
+    <string name="journey_search_restart">从头查找</string>
+    <string name="journey_search_scope">会话标题 · 任务 · 文件路径</string>
+    <string name="journey_records_short">记录</string>
+    <string name="journey_browse_group">查阅</string>
+    <string name="journey_session_group">会话管理</string>
+    <string name="journey_sample_usage">生成预览会产生真实用量</string>
+    <string name="journey_message_missing">这次会话里没有找到原消息</string>
+    <string name="journey_message_read_failed">历史消息读取失败，请在会话顶部重试</string>
+    <string name="journey_current_project">会话关联：%1$s</string>
+    <string name="journey_manage_project">查看或切换项目</string>
+    <string name="journey_workspace_search">整个工作区 · 文件名或路径</string>
+    <string name="journey_conversation_files_search">本次对话 · 文件名或路径</string>
 </resources>

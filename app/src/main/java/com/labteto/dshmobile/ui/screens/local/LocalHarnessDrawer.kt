@@ -159,6 +159,7 @@ internal fun LocalSessionDrawer(
     onTools: () -> Unit,
     onSettings: () -> Unit,
     globalSearchOpenRequest: Int = 0,
+    globalSearchSeed: String = "",
 ) {
     val colors = LocalSyColors.current
     val sy = LocalSyPalette.current
@@ -173,6 +174,7 @@ internal fun LocalSessionDrawer(
     LaunchedEffect(globalSearchOpenRequest) {
         if (globalSearchOpenRequest > 0 && globalSearchOpenRequest != handledSearchRequest) {
             handledSearchRequest = globalSearchOpenRequest
+            historyQuery = globalSearchSeed
             syRailCollapsed = false
             searchOpen = true
         }
@@ -447,6 +449,10 @@ internal fun LocalSessionDrawer(
                 contentPadding = PaddingValues(bottom = SyMetric.gapLg),
                 verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
             ) {
+                if (globalSearch) item(key = "drawer-search-scope") {
+                    Text(stringResource(R.string.journey_search_scope),
+                        style = SyType.small13, color = colors.textSecondary)
+                }
                 if (!searchOpen || historyQuery.isBlank()) item(key = "drawer-feature-actions") {
                     Column(
                         modifier = Modifier.padding(top = SyMetric.gapLg),

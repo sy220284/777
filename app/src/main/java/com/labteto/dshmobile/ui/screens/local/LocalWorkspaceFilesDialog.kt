@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ColorFilter
@@ -67,6 +68,7 @@ import com.labteto.dshmobile.local.files.LocalWorkspaceDirectoryPage
 import com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage
 import com.labteto.dshmobile.local.files.LocalWorkspaceFileChange
 import com.labteto.dshmobile.local.session.LocalConversationFiles
+import com.labteto.dshmobile.local.work.LocalWorkProjectSnapshot
 import com.labteto.dshmobile.local.presentation.LocalRemoteGitDiffUi
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFilePreview
@@ -74,6 +76,7 @@ import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.shenyan.designsystem.components.SyCheckboxControl
+import com.shenyan.designsystem.components.SyCategoryRow
 import com.shenyan.designsystem.components.SyEmptyState
 import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialTier
@@ -989,7 +992,8 @@ internal fun LocalWorkspaceFilesDialog(
                 }
 
                 if (previewPath == null) SySearchField(query, ::changeQuery,
-                    placeholder = stringResource(R.string.fluid_files_search),
+                    placeholder = stringResource(if (mode == LocalFilesMode.WORKSPACE)
+                        R.string.journey_workspace_search else R.string.journey_conversation_files_search),
                     modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd))
 
                 if (mode == LocalFilesMode.WORKSPACE && previewPath == null && !selecting) {
@@ -1237,8 +1241,14 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                     mode == LocalFilesMode.WORKSPACE -> {
                         if (section == -1) {
+                            val projectIndex = if (frame.isEntry && !selecting && sessionId.isNotBlank()) {
+                                projectActions?.snapshots?.collectAsStateWithLifecycle()?.value
+                            } else null
                             LocalWorkspaceRootList(
                                 listing, openConversation.takeIf { frame.isEntry && sessionId.isNotBlank() && !selecting },
+                                sessionId = sessionId,
+                                snapshot = projectIndex,
+                                onProjects = { projectsSheetOpen = true },
                             ) { category ->
                                 section = category
                                 directory = when (category) {
@@ -1693,9 +1703,23 @@ internal fun workspaceSectionFiles(files: List<LocalWorkspaceFile>, section: Int
 private fun LocalWorkspaceRootList(
     listState: LazyListState,
     onConversation: (() -> Unit)?,
+    sessionId: String,
+    snapshot: LocalWorkProjectSnapshot?,
+    onProjects: () -> Unit,
     onOpen: (Int) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
+        // Association is not a directory filter. Opening the chooser leaves both untouched.
+        val linked = snapshot?.projects?.firstOrNull { it.id == snapshot.sessionProjects[sessionId] }
+        if (linked != null) item(key = "workspace-current-project") {
+            SyCategoryRow(
+                icon = FeatherIcons.Folder,
+                title = stringResource(R.string.journey_current_project, linked.name),
+                subtitle = stringResource(R.string.journey_manage_project),
+                onClick = onProjects,
+                modifier = Modifier.padding(horizontal = SyMetric.gapLg).testTag("work_project_current"),
+            )
+        }
         item(key = "workspace-task-folders") {
             LocalDirectoryRow(
                 name = stringResource(R.string.local_workspace_tasks),

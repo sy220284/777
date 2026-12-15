@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -133,11 +134,25 @@ class WorkspaceProjectActionsUiTest {
         )
         compose.setContent {
             DshTheme {
-                LocalWorkProjectsSheet(actions, "s", ".", onOpenProject = {}, onDismiss = {})
+                LocalWorkspaceFilesDialog(
+                    mode = LocalFilesMode.WORKSPACE,
+                    sessionId = "s", workspacePath = "/project-fixture",
+                    loadWorkspace = { emptyList() }, projectActions = actions,
+                    loadConversation = { error("Opening project management must not open a conversation") },
+                    loadPreview = { error("Opening project management must not open a file") },
+                    onDismiss = { error("The workspace must stay open") },
+                )
             }
         }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("work_project_current").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("会话关联：资料").assertIsDisplayed()
+        compose.onNodeWithTag("work_project_current").performClick()
+        compose.runOnIdle { assertTrue(calls.isEmpty()) }
         compose.onNodeWithText("取消关联").performScrollTo().performClick()
         compose.onNodeWithText("关联会话").assertExists()
+        compose.onNodeWithTag("work_project_current").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(listOf("assign:s:null"), calls)
             assertEquals(project, state.value.projects.single())

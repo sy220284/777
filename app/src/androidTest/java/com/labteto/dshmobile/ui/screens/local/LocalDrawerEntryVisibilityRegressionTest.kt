@@ -336,7 +336,7 @@ class LocalDrawerEntryVisibilityRegressionTest {
     }
 
     @Test
-    fun wideHeaderKeepsExecutionRecordOnTitleAndInActions() {
+    fun wideHeaderKeepsExecutionRecordOnTitleAndNeverDuplicatesItInActions() {
         val status = mutableStateOf("等待工具授权")
         var opened = 0
         compose.setContent {
@@ -351,13 +351,15 @@ class LocalDrawerEntryVisibilityRegressionTest {
             }
         }
         compose.onNodeWithText(status.value, useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithTag("work-status-summary").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("work-status-summary").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { status.value = "任务步骤失败 · 可查看工作记录" }
         compose.onNodeWithText(status.value, useUnmergedTree = true).assertIsDisplayed()
         captureUiAudit(compose, "conversation-wide-work-light", "conversation-header-fixture")
         compose.onNodeWithContentDescription(context.getString(R.string.local_session_actions)).performClick()
-        compose.onNodeWithTag("sy-action:evidence").assertIsEnabled().performClick()
-        compose.runOnIdle { assertEquals(2, opened) }
+        compose.onNodeWithTag("sy-action:rename").assertIsDisplayed()
+        compose.onNodeWithTag("sy-action:evidence").assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.work_evidence_title)).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, opened) }
     }
 
     @Test

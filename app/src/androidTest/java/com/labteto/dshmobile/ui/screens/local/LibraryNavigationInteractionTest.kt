@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage
 import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
@@ -54,6 +53,7 @@ class LibraryNavigationInteractionTest {
     @Test fun sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles() {
         val opened = mutableStateOf(false)
         val offsets = mutableListOf<Int>()
+        val keywords = mutableListOf<String>()
         compose.setContent {
             DshTheme {
                 LocalSessionDrawer(
@@ -66,7 +66,8 @@ class LibraryNavigationInteractionTest {
                     running = false, onNewSession = {}, onSwitchSession = {}, readDrafts = { emptyList() },
                     onOpenDraft = {}, onDiscardDraft = { false }, onDeleteSessions = { 0 },
                     onRenameSession = { _, _ -> false }, onTogglePinSession = {}, onWorkspaceFiles = {},
-                    searchTasks = emptyList(), searchWorkspaceFiles = { _, offset ->
+                    searchTasks = emptyList(), searchWorkspaceFiles = { keyword, offset ->
+                        keywords += keyword
                         offsets += offset
                         if (offsets.size == 2) error("temporary")
                         LocalWorkspaceSearchPage(
@@ -76,20 +77,23 @@ class LibraryNavigationInteractionTest {
                     },
                     onSearchTask = {}, onSearchFile = {}, onHome = {},
                     onTasks = {}, onTools = {},
-                    onSettings = {}, globalSearchOpenRequest = 1,
+                    onSettings = {}, globalSearchOpenRequest = 1, globalSearchSeed = "page",
                 )
             }
         }
         compose.onNode(hasSetTextAction()).assertIsNotFocused()
         compose.runOnIdle { opened.value = true }
-        compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("page")
+        compose.onNode(hasSetTextAction()).assertIsFocused()
         compose.onNode(hasSetTextAction()).performImeAction()
         val activity = compose.activity
         val more = activity.getString(R.string.sidebar_file_search_more)
         compose.waitUntil(5_000) { compose.onAllNodesWithText(more).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(more).performClick()
         compose.onNodeWithText(activity.getString(R.string.sidebar_file_search_retry)).performClick()
-        compose.runOnIdle { assertEquals(listOf(0, 4, 4), offsets) }
+        compose.runOnIdle {
+            assertEquals(listOf(0, 4, 4), offsets)
+            assertEquals(listOf("page", "page", "page"), keywords)
+        }
         compose.onNodeWithText("page-0.txt").assertExists()
         compose.onNodeWithText("page-4.txt").assertExists()
     }

@@ -170,6 +170,7 @@ fun LocalHarnessScreen(
         drawerState.animateTo(DrawerValue.Closed, drawerMotionSpec)
     }
     var openGlobalSearchRequest by rememberSaveable { mutableIntStateOf(0) }
+    var globalSearchSeed by remember { mutableStateOf("") }
     val syWideViewport = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 1024
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -581,7 +582,8 @@ fun LocalHarnessScreen(
             onConfigureModel = { openLocalModelSettings(::prepareSettingsEntry, ::pushFeature) },
             onNewSession = { requestNewSession(fromDrawer = false) },
             onOpenDrawer = { scope.launch { openDrawerPromptly() } },
-            onOpenGlobalSearch = {
+            onOpenGlobalSearch = { query ->
+                globalSearchSeed = query
                 openGlobalSearchRequest++
                 scope.launch { openDrawerPromptly() }
             },
@@ -801,6 +803,7 @@ fun LocalHarnessScreen(
                 sessions = shell.sessions,
                 drawerOpen = syWideViewport || drawerVisible,
                 globalSearchOpenRequest = openGlobalSearchRequest,
+                globalSearchSeed = globalSearchSeed,
                 pinnedSessionIds = pinnedSessionIds,
                 sessionTitleOverrides = sessionTitleOverrides,
                 sectionCatalog = sectionCatalog,

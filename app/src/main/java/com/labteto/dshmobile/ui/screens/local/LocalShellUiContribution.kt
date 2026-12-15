@@ -38,7 +38,7 @@ internal fun localShellFeatureUiContribution(
     onLocateMemoryForMessage: (String) -> Unit,
     onConsumeComposerHandoff: () -> Unit,
     onOpenDrawer: () -> Unit,
-    onOpenGlobalSearch: () -> Unit,
+    onOpenGlobalSearch: (String) -> Unit,
     onOpenWorkspaceFiles: (UiSessionIdentity?) -> Unit,
     onOpenNativeDocuments: () -> Unit,
 ): LocalFeatureUiContribution {

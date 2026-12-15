@@ -34,7 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Open the production menu and evidence sheet with realistic event projections. */
+/** Open the production header and evidence sheet with realistic event projections. */
 class LocalWorkEvidenceSheetTest {
     @get:Rule val compose = createComposeRule()
 
@@ -71,7 +71,7 @@ class LocalWorkEvidenceSheetTest {
             previewReads = previewReads,
         )
         var selected: WorkspaceFileOrigin? = null
-        openFromMenu(actions) { selected = it }
+        openFromTitle(actions) { selected = it }
         compose.onNodeWithTag("work_evidence_records").assertExists()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("reports/result.md").fetchSemanticsNodes().isNotEmpty()
@@ -97,7 +97,7 @@ class LocalWorkEvidenceSheetTest {
         // the identity of the Compose lazy-list row.
         assertEquals("active:call-a", workEvidenceActivityKey(activities[0]))
         assertEquals("active:call-b", workEvidenceActivityKey(activities[1]))
-        openFromMenu(actions(activities = activities))
+        openFromTitle(actions(activities = activities))
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("work_evidence_active_call-a").fetchSemanticsNodes().isNotEmpty() &&
                 compose.onAllNodesWithTag("work_evidence_active_call-b").fetchSemanticsNodes().isNotEmpty()
@@ -117,7 +117,7 @@ class LocalWorkEvidenceSheetTest {
             phase = LocalToolUiPhase.OUTCOME_UNKNOWN,
         )
         val pages = AtomicInteger(0)
-        openFromMenu(actions(historyPages = { cursor ->
+        openFromTitle(actions(historyPages = { cursor ->
             pages.incrementAndGet()
             if (cursor == null) LocalWorkHistoryPageUi(listOf(current), older)
             else {
@@ -148,7 +148,7 @@ class LocalWorkEvidenceSheetTest {
             LocalWorkHistoryRecord(11, "work/code-review-accepted", "work/code-review-accepted",
                 "用户已接纳该版本的代码审查结果", "review-2", emptyList()),
         )
-        openFromMenu(actions(records = records))
+        openFromTitle(actions(records = records))
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("安全审查模型结论：阻止，需修复风险后重新审查")
                 .fetchSemanticsNodes().isNotEmpty()
@@ -169,7 +169,7 @@ class LocalWorkEvidenceSheetTest {
             },
             linkRequirementEvidence = { _, _, _ -> writes.incrementAndGet(); true },
         )
-        openFromMenu(actions)
+        openFromTitle(actions)
         selectVersion()
         waitForTag("work_evidence_retry_inspection")
         compose.onNodeWithText("#101 · reports/result.md").assertExists()
@@ -208,7 +208,7 @@ class LocalWorkEvidenceSheetTest {
                 }
             },
         )
-        openFromMenu(actions)
+        openFromTitle(actions)
         compose.waitUntil(5_000) { initialRead.isCompleted }
         selectVersion()
         waitForTag("work_evidence_link_0")
@@ -288,15 +288,17 @@ class LocalWorkEvidenceSheetTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun openFromMenu(
+    private fun openFromTitle(
         actions: LocalWorkFeatureUiActions,
         onOpenOrigin: (WorkspaceFileOrigin) -> Unit = {},
     ) {
         val opened = mutableStateOf(false)
         compose.setContent {
             DshTheme {
-                ConversationActionsMenu(
-                    pinned = false, onTogglePin = {}, onRename = {}, onDelete = {},
+                WorkSurfaceHeader(
+                    sessionTitle = "核对交付", statusText = "就绪", sessionId = "work-1",
+                    onNewSession = {}, sessionPinned = false, onTogglePin = {},
+                    onRenameSession = {}, onDeleteSession = {},
                     onOpenWorkEvidence = { opened.value = true },
                 )
                 if (opened.value) {
@@ -308,10 +310,8 @@ class LocalWorkEvidenceSheetTest {
                 }
             }
         }
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        compose.onNodeWithContentDescription(context.getString(R.string.local_session_actions)).performClick()
-        compose.onNodeWithTag("sy-action:evidence")
-            .assertTextContains(context.getString(R.string.work_evidence_title))
+        compose.onNodeWithTag("work-status-summary")
+            .assertTextContains("核对交付")
             .assertIsDisplayed().assertIsEnabled().performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("work_evidence_records").fetchSemanticsNodes().isNotEmpty()

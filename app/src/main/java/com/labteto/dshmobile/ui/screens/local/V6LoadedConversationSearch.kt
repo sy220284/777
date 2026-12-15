@@ -88,7 +88,7 @@ internal fun V6LoadedConversationSearchSheet(
     transcript: List<LocalTranscriptItem>,
     onSelect: (V6LoadedMessageSearchHit) -> Unit,
     onDismiss: () -> Unit,
-    onSearchAll: () -> Unit = {},
+    onSearchAll: (String) -> Unit,
     search: (suspend (String, UiMessageSearchCursor?) -> UiMessageSearchReceipt)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -105,7 +105,8 @@ internal fun V6LoadedConversationSearchSheet(
         if (search == null || query.isBlank()) return@LaunchedEffect
         if (request == 0) delay(250)
         searching = true
-        val from = if (error == null) next else null
+        // A failed page does not consume its cursor. Restarting is a distinct, explicit action.
+        val from = next
         error = null
         when (val receipt = search(query, from)) {
             is UiMessageSearchReceipt.Available -> {
@@ -128,6 +129,7 @@ internal fun V6LoadedConversationSearchSheet(
         title = stringResource(R.string.sy_v6_search_messages),
         subtitle = stringResource(if (search == null) R.string.sy_v6_search_loaded_scope else R.string.sy_v6_search_archive_scope),
         onDismiss = onDismiss,
+        scrollable = true,
     ) {
         SyTextField(
             value = query,
@@ -171,9 +173,15 @@ internal fun V6LoadedConversationSearchSheet(
             modifier = Modifier.fillMaxWidth(),
             variant = SyButtonVariant.Ghost,
         )
+        if (!searching && next != null && error != null) SyButton(
+            text = stringResource(R.string.journey_search_restart),
+            onClick = { next = null; request++ },
+            modifier = Modifier.fillMaxWidth(),
+            variant = SyButtonVariant.Ghost,
+        )
         SyButton(
             text = stringResource(R.string.sy_v6_search_all),
-            onClick = onSearchAll,
+            onClick = { onSearchAll(query) },
             modifier = Modifier.fillMaxWidth(),
             variant = SyButtonVariant.Outline,
         )
@@ -201,7 +209,7 @@ internal fun V6LoadedConversationSearchHost(
     search: suspend (String, String, UiMessageSearchCursor?) -> UiMessageSearchReceipt,
     onSelectMessage: (String) -> Unit,
     visible: Boolean,
-    onSearchAll: () -> Unit,
+    onSearchAll: (String) -> Unit,
 ) {
     if (controller.open && visible) {
         V6LoadedConversationSearchSheet(
@@ -212,9 +220,9 @@ internal fun V6LoadedConversationSearchHost(
             },
             onDismiss = { controller.open = false },
             search = { query, cursor -> search(sessionId, query, cursor) },
-            onSearchAll = {
+            onSearchAll = { query ->
                 controller.open = false
-                onSearchAll()
+                onSearchAll(query)
             },
         )
     }

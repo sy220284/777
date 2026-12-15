@@ -186,7 +186,7 @@ internal class LocalConversationSurfaceArgs(
     val skillDisplayNames: Map<String, String>,
     val onConsumeComposerHandoff: () -> Unit,
     val onOpenDrawer: (() -> Unit)?,
-    val onOpenGlobalSearch: () -> Unit,
+    val onOpenGlobalSearch: (String) -> Unit,
     val onOpenWorkspaceFiles: () -> Unit,
     val onOpenNativeDocuments: () -> Unit,
     val usageRevision: StateFlow<Long>?,
@@ -240,7 +240,7 @@ internal fun LocalConversationSurface(
     skillDisplayNames: Map<String, String> = emptyMap(),
     onConsumeComposerHandoff: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
-    onOpenGlobalSearch: () -> Unit = {},
+    onOpenGlobalSearch: (String) -> Unit = {},
     onOpenWorkspaceFiles: () -> Unit = {},
     onOpenNativeDocuments: () -> Unit = {},
     usageRevision: StateFlow<Long>? = null,
@@ -320,7 +320,10 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val sendFeedback = args.sendFeedback
     val streamingState = args.streamingState
     val transcriptHistory = args.transcriptHistory
-    var searchJumpTarget by remember(state.sessionId) { mutableStateOf<LocalTranscriptJumpTarget?>(null) }
+    val toastFeedback = androidx.compose.runtime.key(source) {
+        com.labteto.dshmobile.ui.shenyan.rememberSyToast()
+    }
+    var searchJumpTarget by remember(source) { mutableStateOf<LocalTranscriptJumpTarget?>(null) }
     val transcriptJumpTarget = searchJumpTarget
     val onConfigure = args.onConfigure
     val onSelectModel = args.onSelectModel
@@ -705,7 +708,13 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             }
             else -> {
                 transcriptInitialPositionReady = true
-                if (searchJumpTarget == target) searchJumpTarget = null
+                if (searchJumpTarget == target) {
+                    searchJumpTarget = null
+                    source.ifCurrent {
+                        toastFeedback.second(appContext.getString(if (transcriptHistoryError != null)
+                            R.string.journey_message_read_failed else R.string.journey_message_missing))
+                    }
+                }
             }
         }
     }
@@ -787,9 +796,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         isReaderPaused = workReaderPaused,
     )
 
-    val toastFeedback = androidx.compose.runtime.key(source) {
-        com.labteto.dshmobile.ui.shenyan.rememberSyToast()
-    }
     val pageHeader: @Composable () -> Unit = {
         SyMaterialSurface(
             modifier = Modifier.fillMaxWidth()

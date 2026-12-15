@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import com.labteto.dshmobile.uicontract.UiMessagePage
 import com.labteto.dshmobile.uicontract.UiMessageRole
 import com.labteto.dshmobile.uicontract.UiMessageSearchPage
+import com.labteto.dshmobile.uicontract.UiMessageSearchCursor
 import com.labteto.dshmobile.uicontract.UiMessageSearchReceipt
 import com.labteto.dshmobile.uicontract.UiMessageSnapshot
 import androidx.test.platform.app.InstrumentationRegistry
@@ -194,7 +195,10 @@ class LocalSessionEntryRegressionTest {
                 )
             }
         }
+        compose.onNodeWithText("记录", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription(ctx.getString(R.string.local_session_actions)).performClick()
+        compose.onNodeWithText("查阅").assertIsDisplayed()
+        compose.onNodeWithText("会话管理").assertExists()
         compose.onNodeWithTag("sy-action:search").assertIsDisplayed()
         compose.onNodeWithTag("sy-action:evidence").assertDoesNotExist()
         captureUiAudit(compose, "conversation-header-action-sheet", "sy-modal-sheet-surface")
@@ -237,47 +241,67 @@ class LocalSessionEntryRegressionTest {
     }
 
     @Test fun loadedConversationSearchEntryReachesFullSearch() {
-        var searchedAll = 0
+        val searches = mutableListOf<String>()
         compose.setContent {
             DshTheme {
                 V6LoadedConversationSearchSheet(
                     transcript = emptyList(),
                     onSelect = {}, onDismiss = {},
-                    onSearchAll = { searchedAll++ },
+                    onSearchAll = { keyword: String -> searches += keyword },
                 )
             }
         }
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        compose.onNodeWithText(ctx.getString(R.string.sy_v6_search_all)).performClick()
-        compose.runOnIdle { assertEquals(1, searchedAll) }
+        compose.onNode(hasSetTextAction()).performTextInput("合同归档")
+        compose.onNodeWithText(ctx.getString(R.string.sy_v6_search_all)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("合同归档"), searches) }
     }
 
     @Test fun conversationSearchFindsArchivedMessageOutsideLoadedRows() {
         var openedId: String? = null
+        val next = object : UiMessageSearchCursor {}
+        val cursors = mutableListOf<UiMessageSearchCursor?>()
         compose.setContent {
             DshTheme {
                 V6LoadedConversationSearchSheet(
                     transcript = emptyList(),
                     onSelect = { openedId = it.messageId },
                     onDismiss = {},
-                    search = { query, _ ->
-                        val message = UiMessageSnapshot("archive-id", UiMessageRole.USER, "存档中的早期线索", 1L)
+                    onSearchAll = { _: String -> error("A retry must stay inside the current conversation") },
+                    search = search@{ query, cursor ->
+                        cursors += cursor
+                        if (cursors.size == 2) return@search UiMessageSearchReceipt.Failed("本页读取失败")
+                        val message = if (cursor == null) {
+                            UiMessageSnapshot("recent-id", UiMessageRole.USER, "近期提及早期线索", 2L)
+                        } else UiMessageSnapshot("archive-id", UiMessageRole.USER, "存档中的早期线索", 1L)
                         UiMessageSearchReceipt.Available(UiMessageSearchPage(
                             UiMessagePage(listOf(message), nextCursor = null),
                             hitIds = if (message.text.contains(query)) setOf(message.id) else emptySet(),
                             scannedMessages = 1L,
-                            nextCursor = null,
+                            nextCursor = if (cursor == null) next else null,
                         ))
                     },
                 )
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("早期线索")
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.waitUntil(timeoutMillis = 8_000) {
+            compose.onAllNodesWithText("近期提及早期线索").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(ctx.getString(R.string.sy_v6_search_older)).performScrollTo().performClick()
+        compose.onNodeWithText("本页读取失败").assertExists()
+        compose.onNodeWithText("近期提及早期线索").assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.common_retry)).performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 8_000) {
             compose.onAllNodesWithText("存档中的早期线索").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("存档中的早期线索").performClick()
-        compose.runOnIdle { assertEquals("archive-id", openedId) }
+        compose.onNodeWithText("近期提及早期线索").assertExists()
+        compose.onNodeWithText("存档中的早期线索").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(null, next, next), cursors)
+            assertEquals("archive-id", openedId)
+        }
     }
 
     @Test fun leavingAConversationRetiresItsMenuAndDeleteConfirmationEvenAfterReturning() {

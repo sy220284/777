@@ -213,7 +213,7 @@ JOURNEY_METHODS = {
         "sessionCannotBeDeletedBySwipeButLongPressOffersDelete",
         "longPressSessionOpensFingerAnchoredMenuAndKeepsActionsReachable",
         "narrowHeaderKeepsTitleNewSessionAndSearchReachable",
-        "wideHeaderKeepsExecutionRecordOnTitleAndInActions",
+        "wideHeaderKeepsExecutionRecordOnTitleAndNeverDuplicatesItInActions",
         "archivedRowOpensItsReaderWithoutDisplayingActivity",
         "currentRowDoesNotReportACancelledRunAsSuccessful",
     ),
