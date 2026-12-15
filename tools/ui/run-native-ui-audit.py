@@ -52,6 +52,7 @@ CLASSES=[
  'com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest',
  'com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalColdStartupRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest',
  'com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest',

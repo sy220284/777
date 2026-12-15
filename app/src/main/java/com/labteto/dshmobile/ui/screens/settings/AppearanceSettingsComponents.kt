@@ -33,6 +33,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -57,6 +58,9 @@ import com.labteto.dshmobile.ui.shenyan.SySegmented
 import com.labteto.dshmobile.ui.components.ToggleRow
 import com.labteto.dshmobile.ui.shenyan.SyUserBubble
 import com.labteto.dshmobile.ui.theme.AccentPalettes
+import com.labteto.dshmobile.ui.theme.ThemePreference
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.labteto.dshmobile.ui.theme.resolveActiveTrailTheme
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
@@ -241,8 +245,18 @@ internal fun AccentThemeRow(settings: AppSettings, onSelect: (String) -> Unit) {
     val labelStyle = SyType.caption11.withReadingWeight()
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val swatchWidth = AccentPalettes.ALL.maxOf { palette ->
-        with(density) { measurer.measure(palette.cnName, style = labelStyle, softWrap = false).size.width.toDp() }
+    val defaultAccentLabel = stringResource(R.string.trail_accent_default)
+    val highContrast = LocalTrailColors.current.highContrast
+    val paints = remember(highContrast, defaultAccentLabel) {
+        AccentPalettes.ALL.map { palette ->
+            val name = if (palette.key == AccentPalettes.DEFAULT.key) defaultAccentLabel else palette.cnName
+            val light = resolveActiveTrailTheme(ThemePreference.LIGHT, palette.key, false, highContrast)
+            val dark = resolveActiveTrailTheme(ThemePreference.MATTE_BLACK, palette.key, false, highContrast)
+            Triple(palette.key, name, light.trail.accent to dark.trail.accent)
+        }
+    }
+    val swatchWidth = paints.maxOf { (_, name, _) ->
+        with(density) { measurer.measure(name, style = labelStyle, softWrap = false).size.width.toDp() }
     }.plus(16.dp).coerceAtLeast(68.dp)
     Column(modifier = Modifier.padding(vertical = SyMetric.gapMd)) {
         Row(
@@ -250,8 +264,8 @@ internal fun AccentThemeRow(settings: AppSettings, onSelect: (String) -> Unit) {
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
             val resolvedAccentKey = AccentPalettes.of(settings.accentTheme).key
-            AccentPalettes.ALL.forEach { palette ->
-                val selected = resolvedAccentKey == palette.key
+            paints.forEach { (key, name, ink) ->
+                val selected = resolvedAccentKey == key
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -269,24 +283,24 @@ internal fun AccentThemeRow(settings: AppSettings, onSelect: (String) -> Unit) {
                         .selectable(
                             selected = selected,
                             role = Role.RadioButton,
-                            onClick = { onSelect(palette.key) },
+                            onClick = { onSelect(key) },
                         )
                         .padding(8.dp),
                 ) {
                     // 色卡本体：亮档/暗档/浅衬 三段色条
                     Row(Modifier.fillMaxWidth().height(24.dp).clip(SyShapes.row)) {
-                        Box(Modifier.weight(1f).fillMaxHeight().background(palette.lightAccent))
-                        Box(Modifier.weight(1f).fillMaxHeight().background(palette.darkAccent))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(ink.first))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(ink.second))
                         Box(
                             Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .background(palette.lightAccent.copy(alpha = 0.35f)),
+                                .background(ink.first.copy(alpha = 0.35f)),
                         )
                     }
                     Spacer(Modifier.height(SyMetric.gapSm))
                     Text(
-                        palette.cnName,
+                        name,
                         style = labelStyle,
                         softWrap = false,
                         color = if (selected) colors.text else colors.textSecondary,

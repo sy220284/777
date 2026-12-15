@@ -242,6 +242,9 @@ JOURNEY_METHODS = {
         "deepWorkspaceDirectoryProvidesExactAncestorNavigation",
         "fullscreenDialogHasOwnSceneBackground",
     ),
+    "com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest": (
+        "nativeAndRetainedControlsUseTheSameActualThemeAndSavedAccent",
+    ),
     "com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest": (
         "narrowDoubleTextKeepsThreeDistinctReachableAnchorsAndAReadableReviewStatus",
         "managementBackCancelsTheNativeOverlayWithoutSelectingEitherDestination",

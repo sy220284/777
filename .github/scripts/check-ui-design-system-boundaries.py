@@ -295,6 +295,20 @@ if not re.search(r"\bimport com\.shenyan\.designsystem\.components\.TrailRecordR
                  mask_non_code(catalog.read_text(encoding="utf-8"))):
     violations.append("ExtensionCatalogCard.kt: catalogue cards must use the shared reading row")
 
+# The Android host, shared controls and current spec must refer to the same running palette.
+theme_source = mask_non_code((UI / "theme/Theme.kt").read_text(encoding="utf-8"))
+active_theme = theme_source.split("fun DshTheme(", 1)[-1]
+if ("resolveActiveTrailTheme(" not in active_theme or "LocalTrailColors provides trail" not in active_theme
+        or "LocalSyColors provides reading.palette" not in active_theme):
+    violations.append("Theme.kt: Android must provide the same active Trail theme to native and retained controls")
+trail_spec = ROOT / "docs/design/trail/README.zh-CN.md"
+if not trail_spec.is_file():
+    violations.append("Missing current Trail Android contract")
+else:
+    for link in re.findall(r"][(]([^)]+)[)]", trail_spec.read_text(encoding="utf-8")):
+        if not (trail_spec.parent / link).resolve().is_file():
+            violations.append(f"Trail contract: broken local link -> {link}")
+
 # Debug previews must follow the same spacing tokens as production Compose UI.
 for path in (ROOT / "app/src/debug/java").rglob("*.kt"):
     source = mask_non_code(path.read_text(encoding="utf-8"))

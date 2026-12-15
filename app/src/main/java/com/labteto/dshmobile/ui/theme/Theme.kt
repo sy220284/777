@@ -3,6 +3,7 @@ package com.labteto.dshmobile.ui.theme
 import android.app.UiModeManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -23,7 +24,7 @@ import com.labteto.dshmobile.ui.shenyan.SyThemeProvider
 import com.labteto.dshmobile.ui.shenyan.rememberSyReducedMotion
 import com.shenyan.designsystem.foundation.LocalTrailColors
 import com.shenyan.designsystem.foundation.LocalTrailTextWeight
-import com.shenyan.designsystem.foundation.trailColors
+import com.shenyan.designsystem.foundation.TrailType
 
 /** Theme preference exposed by the app Appearance row. */
 enum class ThemePreference { LIGHT, MATTE_BLACK, SYSTEM }
@@ -268,6 +269,20 @@ internal fun V6ThemeProjection.controlsAtEmphasis(emphasis: Float): com.shenyan.
     return if (fill == controls.selected) controls else controls.copy(selected = fill)
 }
 
+private fun trailTypography(weight: Int): Typography {
+    fun androidx.compose.ui.text.TextStyle.role() = adjustedReadingWeight(weight)
+    return Typography(
+        displayLarge = TrailType.display.role(), displayMedium = TrailType.display.role(),
+        displaySmall = TrailType.title.role(), headlineLarge = TrailType.display.role(),
+        headlineMedium = TrailType.title.role(), headlineSmall = TrailType.title.role(),
+        titleLarge = TrailType.title.role(), titleMedium = TrailType.topBar.role(),
+        titleSmall = TrailType.rowTitle.role(), bodyLarge = TrailType.body.role(),
+        bodyMedium = TrailType.support.role(), bodySmall = TrailType.metadata.role(),
+        labelLarge = TrailType.rowTitle.role(), labelMedium = TrailType.support.role(),
+        labelSmall = TrailType.metadata.role(),
+    )
+}
+
 /**
  * The 777 UI theme. It keeps platform light/dark behavior while applying the current interaction
  * palette and the user's optional appearance overrides.
@@ -288,16 +303,14 @@ fun DshTheme(
 ) {
     val systemDark = isSystemInDarkTheme()
     val reducedMotion = rememberSyReducedMotion()
-    val projected = remember(preference, accentKey, systemDark) {
-        resolveV6ThemePalette(preference, accentKey, systemDark)
+    val highContrast = rememberTrailHighContrast()
+    val projected = remember(preference, accentKey, systemDark, highContrast, componentEmphasis) {
+        resolveActiveTrailTheme(preference, accentKey, systemDark, highContrast, componentEmphasis)
     }
     val dark = projected.dark
-    val highContrast = rememberTrailHighContrast()
-    val trail = remember(dark, highContrast) { trailColors(dark, highContrast) }
+    val trail = projected.trail
     val themed = projected.page
-    val controlPalette = remember(projected.controls, componentEmphasis) {
-        projected.controlsAtEmphasis(componentEmphasis)
-    }
+    val controlPalette = projected.controls
     val scheme = if (dark) materialDarkScheme(themed) else materialLightScheme(themed)
     val currentDensity = LocalDensity.current
     val clampedTextScale = textScale.coerceIn(AppDisplayLimits.MIN_READING_SCALE, AppDisplayLimits.MAX_READING_SCALE)
@@ -327,12 +340,13 @@ fun DshTheme(
             darkTheme = dark,
             surfaceBase = themed.bgBase,
             surfaceTransparency = wallpaperSurfaceTransparency.coerceIn(0f, 1f),
-            fluidGlass = true,
+            fluidGlass = false,
+            trailAmbient = true,
             ambientGlow = ambientGlow.coerceIn(0f, 1f),
             ambientPalette = controlPalette,
         ) {
             // One canonical visual theme owns all Material3 colour and shape tokens.
-            // Canonical V6 palette owns production controls; SyHostColors now only projects retained preferences.
+            // Shared functional controls consume the same color roles as native Trail surfaces.
             val syMode = if (dark) SyMode.MATTE else SyMode.LIGHT
             val canonicalMode = if (dark)
                 com.shenyan.designsystem.foundation.ShenyanMode.MATTE
@@ -340,7 +354,7 @@ fun DshTheme(
             com.shenyan.designsystem.foundation.ShenyanTheme(
                 mode = canonicalMode,
                 reduceMotion = reducedMotion,
-                reduceTransparency = false,
+                reduceTransparency = true,
             ) {
                 val wallpaper = LocalAppBackgroundState.current.hasImage
                 val scene = com.shenyan.designsystem.foundation.LocalSySceneBackdrop.current
@@ -354,14 +368,11 @@ fun DshTheme(
                     SyThemeProvider(
                         mode = syMode,
                         reduceMotion = reducedMotion,
-                        reduceTransparency = false,
+                        reduceTransparency = true,
                     ) {
-                        // Preserve user-defined accent and reading accessibility controls.
-                        val resolvedScheme = if (projected.isDefaultAccent)
-                            MaterialTheme.colorScheme else scheme
                         MaterialTheme(
-                            colorScheme = resolvedScheme,
-                            typography = syTypography(readingPreferences.textWeightAdjustment),
+                            colorScheme = scheme,
+                            typography = trailTypography(readingPreferences.textWeightAdjustment),
                             shapes = MaterialTheme.shapes,
                             content = content,
                         )
