@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import com.labteto.dshmobile.ui.components.LocalFeatureBackEnabled
 import com.shenyan.designsystem.foundation.LocalSyReduceMotion
-import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,11 +73,15 @@ class LocalTrailMotionInteractionTest {
         fun left() = compose.onNodeWithTag("actual-page").getUnclippedBoundsInRoot().left.value
         val x = left()
         compose.runOnIdle { progress.floatValue = .75f }
-        assertTrue(abs(left() - x) > .1f)
+        assertTrue(left() > x + .1f)
         compose.runOnIdle { assertTrue(ownsBack) }
         compose.runOnIdle { progress.floatValue = 0f }
         assertEquals(x, left(), .1f)
-        compose.runOnIdle { progress.floatValue = .75f; reduced.value = true }
+        compose.runOnIdle { progress.floatValue = -.75f }
+        assertTrue(left() < x - .1f)
+        compose.runOnIdle { progress.floatValue = 0f }
+        assertEquals(x, left(), .1f)
+        compose.runOnIdle { progress.floatValue = -.75f; reduced.value = true }
         assertEquals(x, left(), .1f)
         compose.runOnIdle { reduced.value = false; covered.value = true }
         assertEquals(x, left(), .1f)

@@ -70,9 +70,13 @@ class LocalTrailMotionTest {
         assertEquals(0f, trailBackProgress(.81f, reduced = true, foreground = true), 0f)
         assertEquals(0f, trailBackProgress(.81f, reduced = false, foreground = false), 0f)
         assertEquals(0f, trailBackProgress(Float.NaN, false, true), 0f)
-        assertEquals(0f, trailBackProgress(-1f, false, true), 0f)
+        assertEquals(-1f, trailBackProgress(-7f, false, true), 0f)
+        assertEquals(0f, trailBackProgress(Float.NEGATIVE_INFINITY, false, true), 0f)
         assertEquals(1f, trailBackProgress(7f, false, true), 0f)
         assertEquals(.42f, trailBackProgress(.42f, false, true), 0f)
+        assertEquals(-.42f, trailBackProgress(-.42f, false, true), 0f)
+        assertEquals(0f, trailBackProgress(-.81f, reduced = true, foreground = true), 0f)
+        assertEquals(0f, trailBackProgress(-.81f, reduced = false, foreground = false), 0f)
     }
 
     @Test fun timingAndProgressHaveIndependentCurvesAndRespectSystemPreferences() {

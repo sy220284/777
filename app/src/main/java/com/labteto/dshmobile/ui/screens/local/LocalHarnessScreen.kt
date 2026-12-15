@@ -2,6 +2,7 @@ package com.labteto.dshmobile.ui.screens.local
 
 
 import com.shenyan.designsystem.components.SyActivityIndicator
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -868,10 +869,17 @@ fun LocalHarnessScreen(
         var swipeEdge: Int? = null
         try {
             progress.collect { event ->
-                if (swipeEdge == null) swipeEdge = event.swipeEdge
-                when (localFeatureOwnedBackAction(featurePage, event.swipeEdge, featureContributions)) {
-                    LocalFeatureBackAction.POP_FEATURE ->
-                        predictiveBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                val edge = swipeEdge ?: event.swipeEdge.also { swipeEdge = it }
+                when (localFeatureOwnedBackAction(featurePage, edge, featureContributions)) {
+                    LocalFeatureBackAction.POP_FEATURE -> {
+                        // The system owns commit/cancel. Keep the physical edge fixed for this gesture only.
+                        val direction = when (edge) {
+                            BackEventCompat.EDGE_LEFT -> 1f
+                            BackEventCompat.EDGE_RIGHT -> -1f
+                            else -> 0f
+                        }
+                        predictiveBackProgress.snapTo(event.progress.coerceIn(0f, 1f) * direction)
+                    }
 
                     null ->
                         if (predictiveBackProgress.value != 0f) predictiveBackProgress.snapTo(0f)

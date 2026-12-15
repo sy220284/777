@@ -45,7 +45,7 @@ internal fun trailStep(from: List<String>, to: List<String>): TrailStep = when {
 }
 
 internal fun trailBackProgress(value: Float, reduced: Boolean, foreground: Boolean): Float =
-    if (reduced || !foreground || !value.isFinite()) 0f else value.coerceIn(0f, 1f)
+    if (reduced || !foreground || !value.isFinite()) 0f else value.coerceIn(-1f, 1f)
 
 /**
  * A single incoming surface, never two superimposed text layers. LocalHarnessScreen still owns
@@ -55,6 +55,7 @@ internal fun trailBackProgress(value: Float, reduced: Boolean, foreground: Boole
 @Composable
 internal fun LocalFeatureAnimatedHost(
     stack: List<String>,
+    // Physical direction: left-edge progress is positive, right-edge progress is negative.
     predictiveBackProgress: Float = 0f,
     coveredByDrawer: Boolean = false,
     modifier: Modifier = Modifier,
@@ -65,7 +66,8 @@ internal fun LocalFeatureAnimatedHost(
     val tempo = LocalSyMotionTempo.current
     val forward = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val density = LocalDensity.current
-    val backPx = with(density) { SyAnimations.predictiveBackMaxOffset.toPx() } * forward
+    val backPx = with(density) { SyAnimations.predictiveBackMaxOffset.toPx() }
+    val routePx = backPx * forward
     val peerPx = with(density) { TrailMotion.pageTravel.roundToPx() } * forward
     val preview = trailBackProgress(
         predictiveBackProgress, reduced, !coveredByDrawer && current != LocalFeaturePage.HOME,
@@ -82,8 +84,8 @@ internal fun LocalFeatureAnimatedHost(
                     val move = trailStep(initialState, targetState)
                     slideInHorizontally(TrailMotion.spec(move.ms, reduced, tempo)) {
                         when (move) {
-                            TrailStep.ENTER -> backPx.toInt()
-                            TrailStep.EXIT -> -backPx.toInt()
+                            TrailStep.ENTER -> routePx.toInt()
+                            TrailStep.EXIT -> -routePx.toInt()
                             TrailStep.PEER -> peerPx
                         }
                     }
