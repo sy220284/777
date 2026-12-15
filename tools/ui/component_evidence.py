@@ -152,6 +152,14 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest",
         "sessionSampleMenuOpensTheRealFeatureAction",
     )
+    frames["trail-team-summary-dark-large.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest",
+        "doubleTextSeparatesActualTaskCompletionFromAnUnverifiedMemberResult",
+    )
+    frames["trail-team-member-detail-dark-large.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest",
+        "doubleTextSeparatesActualTaskCompletionFromAnUnverifiedMemberResult",
+    )
     return frames
 
 

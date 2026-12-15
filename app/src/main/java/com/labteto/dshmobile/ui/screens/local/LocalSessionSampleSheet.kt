@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -56,13 +58,14 @@ internal fun LocalSessionSampleSheet(
     val promptTooLong = promptBytes > LOCAL_SESSION_SAMPLE_MAX_PROMPT_BYTES
     val valid = prompt.isNotBlank() && !promptTooLong
 
-    fun sampleOrCancel() {
+    fun sampleOrCancel(onValidSubmission: () -> Unit) {
         if (running) {
             job?.cancel()
             running = false
             error = "采样已取消"
         } else if (valid) {
             val submitted = prompt
+            onValidSubmission()
             result = null
             error = null
             running = true
@@ -82,7 +85,7 @@ internal fun LocalSessionSampleSheet(
 
     SyResponsiveSheet(
         title = stringResource(R.string.local_session_sample_title),
-        subtitle = "独立预览 · 产生真实用量，不写入会话",
+        subtitle = "独立预览 · 不写入会话",
         onDismiss = {
             job?.cancel()
             onDismiss()
@@ -90,10 +93,12 @@ internal fun LocalSessionSampleSheet(
         scrollable = true,
         scrollBodyHeightFraction = .77f,
         footer = {
+            val focusManager = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
             TrailRule()
             TrailButton(
                 label = stringResource(if (running) R.string.local_session_sample_cancel else R.string.local_session_sample_start),
-                onClick = ::sampleOrCancel,
+                onClick = { sampleOrCancel { focusManager.clearFocus(); keyboard?.hide() } },
                 modifier = Modifier.fillMaxWidth().testTag("trail-sample-action"),
                 enabled = running || valid,
                 kind = if (running) TrailButtonKind.SECONDARY else TrailButtonKind.PRIMARY,

@@ -1,6 +1,17 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -18,7 +29,9 @@ import com.labteto.dshmobile.uicontract.UiCommandRejection
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.uicontract.UiWorkTeamResult
 import com.labteto.dshmobile.uicontract.UiWorkAgentOperation
+import com.labteto.dshmobile.ui.audit.captureUiAudit
 import com.labteto.dshmobile.ui.theme.DshTheme
+import com.labteto.dshmobile.ui.theme.ThemePreference
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -119,7 +132,7 @@ class LocalAgentTeamUiRegressionTest {
                 )
             }
         }
-        compose.onNodeWithText("Agent 集群").assertDoesNotExist()
+        compose.onNodeWithTag("trail-team-status").assertDoesNotExist()
     }
 
     @Test
@@ -141,7 +154,7 @@ class LocalAgentTeamUiRegressionTest {
                 )
             }
         }
-        compose.onNodeWithText("看完收起 · 返回聊天").performScrollTo().performClick()
+        compose.onNodeWithText("收起并返回会话").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, collapseCount) }
     }
 
@@ -241,6 +254,79 @@ class LocalAgentTeamUiRegressionTest {
         compose.onNodeWithText("负责人：核验助手").assertExists()
         compose.onNodeWithText("等待：先收集资料").assertExists()
         compose.onNodeWithText("存在并发写入范围冲突").assertExists()
+    }
+
+    @Test
+    fun doubleTextSeparatesActualTaskCompletionFromAnUnverifiedMemberResult() {
+        val open = mutableStateOf(false)
+        val team = LocalAgentTeamUiState(
+            members = listOf(member().copy(
+                displayName = "跨项目资料核验助手",
+                currentTask = "核验项目文件的出处、版本和引用范围",
+                hasCurrentTaskResult = true,
+            )),
+            tasks = listOf(LocalAgentTeamTaskUiState("review", "核验出处", "", "completed")),
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                DshTheme(preference = ThemePreference.MATTE_BLACK) {
+                    Box(Modifier.width(320.dp)) {
+                        LocalAgentTeamStatusBar(team, false, { open.value = true })
+                        if (open.value) {
+                            LocalAgentTeamSheet(
+                                team, identity, { output("已返回的原始结果") },
+                                { _, _ -> LocalWorkUiActionResult(true, "已投递") },
+                                { LocalWorkUiActionResult(true, "已停止") },
+                                { LocalWorkUiActionResult(true, "已停止") },
+                                { _, _, _ -> LocalWorkUiActionResult(true, "已执行") },
+                                onLeadFollowup = {}, onDismiss = { open.value = false },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val status = compose.onNodeWithTag("trail-team-status")
+        compose.onNodeWithText("1 位助手的结果待核验").assertIsDisplayed()
+        compose.onNodeWithText("所有协作任务已完成").assertDoesNotExist()
+        captureUiAudit(compose, "trail-team-summary-dark-large", visibleTarget = status)
+        status.assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("已完成 1 / 1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("跨项目资料核验助手").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("结果待核验").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("给助手发消息…").assertIsNotFocused()
+        compose.onNodeWithText("成员权限").performScrollTo().assertIsDisplayed()
+        captureUiAudit(compose, "trail-team-member-detail-dark-large",
+            visibleTarget = compose.onNodeWithText("成员权限"))
+        compose.onNodeWithContentDescription("发送给助手").performScrollTo().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("核验出处").performScrollTo().assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("收起并返回会话").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("trail-team-status").assertIsDisplayed()
+    }
+
+    @Test
+    fun stopCurrentRunUsesConfirmationAndNeverCallsTheBackendOnDismiss() {
+        val stops = java.util.concurrent.atomic.AtomicInteger()
+        compose.setContent {
+            DshTheme {
+                LocalAgentTeamSheet(
+                    LocalAgentTeamUiState(members = listOf(member().copy(activity = "running"))),
+                    identity, { output("") },
+                    { _, _ -> LocalWorkUiActionResult(true, "已投递") },
+                    { LocalWorkUiActionResult(true, "已停止") },
+                    { stops.incrementAndGet(); LocalWorkUiActionResult(true, "已停止") },
+                    { _, _, _ -> LocalWorkUiActionResult(true, "已执行") },
+                    onLeadFollowup = {}, onDismiss = {},
+                )
+            }
+        }
+        val entry = compose.onNodeWithTag("trail-team-stop")
+        entry.performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("trail-team-stop-cancel").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(0, stops.get()) }
+        entry.performScrollTo().performClick()
+        compose.onNodeWithTag("trail-team-stop-confirm").performScrollTo().performClick()
+        compose.waitUntil(5_000) { stops.get() == 1 }
     }
 
     private fun setSheet(

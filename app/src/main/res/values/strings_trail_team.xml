@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_team_return">收起并返回会话</string>
+    <string name="trail_team_overview">协作进度</string>
+    <string name="trail_team_stop_title">停止本轮团队任务？</string>
+    <string name="trail_team_stop_current">停止本次运行</string>
+    <string name="trail_team_task_receipts">任务完成数</string>
+    <string name="trail_team_standalone_title">独立子智能体</string>
+    <string name="trail_team_review_count">%1$d 位助手的结果待核验</string>
+    <string name="trail_team_permissions">成员权限</string>
+    <string name="trail_team_output">运行输出</string>
+    <string name="trail_team_no_output">还没有可查看的输出。</string>
+    <string name="trail_team_child_inspect">查看结果</string>
+    <string name="trail_team_child_pause">暂停</string>
+    <string name="trail_team_child_resume">继续</string>
+    <string name="trail_team_child_send">发送</string>
+    <string name="trail_team_child_message">给子智能体发送消息</string>
+    <string name="trail_team_child_close_title">关闭子智能体</string>
+    <string name="trail_team_child_close_body">关闭“%1$s”会终止运行及其待处理消息。</string>
+    <string name="trail_team_child_close_confirm">确认关闭</string>
+    <string name="trail_team_child_failed">子智能体操作失败</string>
+    <string name="trail_team_child_close_failed">关闭子智能体失败</string>
+</resources>

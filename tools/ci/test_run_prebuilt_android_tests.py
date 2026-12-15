@@ -346,6 +346,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.UiPolishInteractionRegressionTest",
             "com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest",
             "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest",

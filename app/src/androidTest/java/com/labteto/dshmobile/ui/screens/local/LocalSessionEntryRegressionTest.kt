@@ -27,7 +27,9 @@ import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.model.LocalModelAuthKind
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.local.model.LocalConversationSampleResult
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsSelected
 import com.labteto.dshmobile.local.session.ArchivedPage
@@ -185,8 +187,11 @@ class LocalSessionEntryRegressionTest {
         compose.onNodeWithTag("sy-action:sample").performClick()
         compose.onNodeWithTag("trail-sample-action").assertIsNotEnabled()
         compose.runOnIdle { assertEquals(emptyList<Pair<String, String>>(), requests) }
-        compose.onNodeWithTag("trail-sample-prompt").performScrollTo().performTextReplacement("只看这次独立预览")
+        val input = compose.onNodeWithTag("trail-sample-prompt")
+        input.performScrollTo().performClick().performTextReplacement("只看这次独立预览")
+        input.assertIsFocused()
         compose.onNodeWithTag("trail-sample-action").assertIsDisplayed().performClick()
+        input.assertIsNotFocused()
         val result = compose.onNodeWithText("这是独立预览结果")
         result.performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(ctx.getString(R.string.local_session_sample_usage_unreported)).assertExists()

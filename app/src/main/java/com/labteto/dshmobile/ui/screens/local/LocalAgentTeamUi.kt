@@ -1,31 +1,34 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import androidx.compose.animation.Crossfade
-import com.shenyan.designsystem.foundation.SyMetric
-
-
-
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,62 +36,58 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.local.work.LocalAgentChildUiState
 import com.labteto.dshmobile.local.work.LocalAgentTeamMemberUiState
 import com.labteto.dshmobile.local.work.LocalAgentTeamTaskUiState
 import com.labteto.dshmobile.local.work.LocalAgentTeamUiState
-import com.labteto.dshmobile.local.work.LocalAgentChildUiState
+import com.labteto.dshmobile.ui.components.FeatherIcons
+import com.labteto.dshmobile.ui.components.rememberHapticPulse
+import com.labteto.dshmobile.ui.shenyan.SyDialog
+import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
+import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.uicontract.UiWorkAgentOperation
-import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.labteto.dshmobile.ui.shenyan.SyDialog
-import com.labteto.dshmobile.ui.shenyan.SyProgressBar
-import com.labteto.dshmobile.ui.shenyan.SyProgressStatus
 import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialTier
-import com.shenyan.designsystem.components.SyIconButton
 import com.shenyan.designsystem.components.SyTextField
-import com.labteto.dshmobile.ui.shenyan.SyToastHost
-import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.components.StateDot
-import com.labteto.dshmobile.ui.components.StateDotState
-import com.labteto.dshmobile.ui.shenyan.rememberSyToast
-import com.labteto.dshmobile.ui.components.rememberHapticPulse
-import com.labteto.dshmobile.ui.theme.SyAnimations
-import com.labteto.dshmobile.ui.theme.SyShapes
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailRecordRow
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailMotion
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Shared team transitions respect reduced motion and custom tempo. */
-@Composable
-private fun teamFadeSpec() = com.shenyan.designsystem.foundation.SyMotion.run {
-    tween<Float>(duration(composerFadeMs,
-        com.shenyan.designsystem.foundation.LocalSyReduceMotion.current,
-        com.shenyan.designsystem.foundation.LocalSyMotionTempo.current), easing = ease)
-}
-
-@Composable
-private fun teamRevealSpec() = com.shenyan.designsystem.foundation.SyMotion.run {
-    tween<IntSize>(duration(composerRevealMs,
-        com.shenyan.designsystem.foundation.LocalSyReduceMotion.current,
-        com.shenyan.designsystem.foundation.LocalSyMotionTempo.current), easing = ease)
-}
+private enum class TeamTone { Neutral, Active, Review, Done, Error }
+private data class TeamStatus(val label: String, val tone: TeamTone = TeamTone.Neutral)
 
 @Composable
 internal fun LocalAgentTeamStatusBar(
@@ -98,47 +97,37 @@ internal fun LocalAgentTeamStatusBar(
     modifier: Modifier = Modifier,
     dismissed: Boolean = false,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
+    val status = teamStatus(team, launchPending)
     AnimatedVisibility(
         visible = !dismissed && (launchPending || team.visible),
-        enter = fadeIn(teamFadeSpec()) +
-            expandVertically(animationSpec = teamRevealSpec()),
-        exit = fadeOut(teamFadeSpec()) +
-            shrinkVertically(animationSpec = teamRevealSpec()),
+        enter = fadeIn(TrailMotion.tween(TrailMotion.pageMs)) + expandVertically(animationSpec = TrailMotion.tween()),
+        exit = fadeOut(TrailMotion.tween(TrailMotion.exitMs)) + shrinkVertically(animationSpec = TrailMotion.tween(TrailMotion.exitMs)),
     ) {
         SyMaterialSurface(
-            onClick = onClick,
-            enabled = team.visible,
             modifier = modifier.fillMaxWidth(),
-            shape = SyShapes.row,
-            tier = SyMaterialTier.L2_BAR,
+            tier = SyMaterialTier.L5_SOLID,
+            shape = RectangleShape,
+            border = BorderStroke(0.dp, Color.Transparent),
+            shadowElevation = 0.dp,
         ) {
-            Row(
-                modifier = Modifier.heightIn(min = SyMetric.touch)
-                    .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            ) {
-                StateDot(teamDotState(team, launchPending), size = 8.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(if (team.members.isEmpty() && team.standaloneAgents.isNotEmpty())
-                            R.string.local_agent_children_title else R.string.local_team_title),
-                        style = SyType.std14Strong.withReadingWeight(),
-                        color = colors.text,
-                    )
-                    Crossfade(
-                        targetState = teamSummary(team, launchPending),
-                        animationSpec = teamFadeSpec(),
-                        label = "workCollaborationStatus",
-                    ) { summary ->
-                        Text(summary, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+            Column(Modifier.fillMaxWidth().background(colors.paper)) {
+                TrailRule()
+                TrailRecordRow(
+                    modifier = Modifier.testTag("trail-team-status"),
+                    onClick = onClick.takeIf { team.visible },
+                    horizontalInset = TrailSpace.gap12,
+                ) {
+                    TeamStatusIcon(status.tone, if (onlyStandaloneAgents(team)) FeatherIcons.User else FeatherIcons.Users)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+                        Text(teamTitle(team), color = colors.text, style = TrailType.rowTitle.withTrailReadingWeight())
+                        Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                            TeamStatusText(status)
+                        }
                     }
+                    if (team.visible) TeamChevron(false)
                 }
-                if (team.visible) {
-                    Icon(FeatherIcons.ChevronRight, contentDescription = null,
-                        tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                }
+                TrailRule()
             }
         }
     }
@@ -157,7 +146,6 @@ internal fun LocalAgentTeamSheet(
     onDismiss: () -> Unit,
     onCollapse: () -> Unit = onDismiss,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val scope = rememberCoroutineScope()
     val toast = rememberSyToast()
     var selectedMemberId by rememberSaveable(identity?.activationId) { mutableStateOf<String?>(null) }
@@ -173,172 +161,129 @@ internal fun LocalAgentTeamSheet(
             toast.second("助手已移除或任务已更换，已停止读取原任务输出。")
         }
     }
-
+    val actionFailedText = stringResource(R.string.local_team_action_failed)
+    val hasTeam = team.members.isNotEmpty() || team.tasks.isNotEmpty()
     SyResponsiveSheet(
-        title = stringResource(if (team.members.isEmpty() && team.standaloneAgents.isNotEmpty())
-            R.string.local_agent_children_title else R.string.local_team_title),
-        scrollable = true,
-        subtitle = when {
-            team.rebuilding -> stringResource(R.string.common_loading)
-            team.members.isEmpty() && team.tasks.isEmpty() && team.standaloneAgents.isNotEmpty() ->
-                stringResource(R.string.local_agent_children_count, team.standaloneAgents.size)
-            else -> stringResource(R.string.local_team_sheet_summary,
-                team.members.size, team.completedTaskCount, team.tasks.size)
-        },
-        trailing = {
-            if (team.runningMemberCount > 0) {
-                SyButton(
-                    text = stringResource(R.string.local_team_stop_running),
-                    onClick = { confirmStopAll = true },
-                    variant = SyButtonVariant.Ghost,
-                    size = SyButtonSize.Small,
-                    icon = FeatherIcons.Square,
-                )
-            }
-        },
+        title = teamTitle(team),
         onDismiss = onDismiss,
+        scrollable = true,
+        showDragHandle = false,
+        surfaceTier = SyMaterialTier.L5_SOLID,
+        seamlessBackground = false,
+        footer = {
+            val receipt = toast.first.value
+            if (!receipt.isNullOrBlank()) {
+                TeamNote(receipt, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 3)
+            }
+            if (!team.rebuilding) {
+                TrailRule()
+                TrailButton(
+                    stringResource(R.string.trail_team_return), onCollapse,
+                    modifier = Modifier.fillMaxWidth(), kind = TrailButtonKind.QUIET,
+                )
+            }
+        },
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-        ) {
-            if (team.rebuilding) {
-                Text(stringResource(R.string.common_loading), style = SyType.std14Strong, color = colors.textSecondary)
-                return@Column
-            }
-            if (team.members.isNotEmpty() || team.tasks.isNotEmpty()) TeamProgressBlock(team)
-            SyButton(
-                text = stringResource(R.string.local_team_collapse_after_view),
-                onClick = onCollapse,
-                variant = SyButtonVariant.Ghost,
-                size = SyButtonSize.Small,
-            )
-            if (team.members.isNotEmpty() || team.tasks.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.local_team_readonly_hint),
-                    style = SyType.caption11, color = colors.textSecondary,
-                )
-                SyButton(
-                    text = stringResource(R.string.local_team_lead_followup),
-                    onClick = { onLeadFollowup("") },
-                    variant = SyButtonVariant.Ghost,
-                    size = SyButtonSize.Small,
-                )
-            }
-
-            if (team.standaloneAgents.isNotEmpty()) {
-                Text("独立子智能体", style = SyType.small13Strong.withReadingWeight(), color = colors.textTertiary)
-                team.standaloneAgents.forEach { agent ->
-                    StandaloneAgentRow(agent, onAgentOperation, toast.second)
+        if (team.rebuilding) {
+            TeamNote(stringResource(R.string.local_team_rebuilding), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            return@SyResponsiveSheet
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap24)) {
+            Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+                TeamHeading(stringResource(R.string.trail_team_overview))
+                if (hasTeam) TeamProgressBlock(team) else TeamStatusText(teamStatus(team, launchPending = false))
+                team.failure?.takeIf(String::isNotBlank)?.let {
+                    TeamNote(stringResource(R.string.local_team_failure, it), TeamTone.Error)
+                }
+                if (team.pendingMessageCount > 0) {
+                    TeamNote(stringResource(R.string.local_team_pending_messages, team.pendingMessageCount))
+                }
+                if (hasTeam) {
+                    TeamActions {
+                        if (team.runningMemberCount > 0) {
+                            TrailButton(
+                                stringResource(R.string.trail_team_stop_current), { confirmStopAll = true },
+                                modifier = Modifier.testTag("trail-team-stop"), kind = TrailButtonKind.DANGER,
+                            )
+                        }
+                        TrailButton(
+                            stringResource(R.string.local_team_lead_followup), { onLeadFollowup("") },
+                            kind = TrailButtonKind.QUIET,
+                        )
+                    }
                 }
             }
-            if (team.members.isNotEmpty() || team.tasks.isNotEmpty() || team.failure != null) {
-            Text(
-                stringResource(if (team.provisioningMemberCount > 0) R.string.local_team_recruit_title else R.string.local_team_assistants),
-                style = SyType.small13Strong.withReadingWeight(),
-                color = colors.textTertiary,
-            )
-            if (team.members.isEmpty()) {
-                Text(
-                    stringResource(R.string.local_team_recruiting),
-                    style = SyType.small13.withReadingWeight(),
-                    color = colors.textSecondary,
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
+            if (team.members.isNotEmpty() || team.provisioningMemberCount > 0) {
+                Column {
+                    TeamHeading(stringResource(if (team.provisioningMemberCount > 0)
+                        R.string.local_team_recruit_title else R.string.local_team_assistants))
+                    TeamNote(stringResource(R.string.local_team_readonly_hint), modifier = Modifier.padding(vertical = TrailSpace.gap8))
                     team.members.sortedBy(::teamMemberPriority).forEach { member ->
-                        androidx.compose.runtime.key(member.id, member.jobId) {
+                        key(member.id, member.jobId) {
                             val selected = member.id == selectedMemberId && member.jobId == selectedJobId
-                            TeamMemberRow(
-                                member = member,
-                                selected = selected,
-                                onClick = {
-                                    selectedMemberId = if (selected) null else member.id
-                                    selectedJobId = if (selected) null else member.jobId
-                                },
-                            )
+                            TeamMemberRow(member, selected) {
+                                selectedMemberId = if (selected) null else member.id
+                                selectedJobId = if (selected) null else member.jobId
+                            }
                             AnimatedVisibility(
                                 visible = selected,
-                                enter = fadeIn(teamFadeSpec()) +
-                                    expandVertically(animationSpec = teamRevealSpec()),
-                                exit = fadeOut(teamFadeSpec()) +
-                                    shrinkVertically(animationSpec = teamRevealSpec()),
+                                enter = fadeIn(TrailMotion.tween(TrailMotion.pageMs)) +
+                                    expandVertically(animationSpec = TrailMotion.tween()),
+                                exit = fadeOut(TrailMotion.tween(TrailMotion.exitMs)) +
+                                    shrinkVertically(animationSpec = TrailMotion.tween(TrailMotion.exitMs)),
                             ) {
                                 TeamMemberDetail(
-                                    member = member,
-                                    selected = selected,
-                                    outputKey = TeamOutputKey(identity, member.id, member.jobId),
-                                    onMemberOutput = onMemberOutput,
-                                    onSendMemberMessage = onSendMemberMessage,
-                                    onStopMember = onStopMember,
-                                    onFeedback = toast.second,
-                                    onLeadFollowup = onLeadFollowup,
+                                    member, selected, TeamOutputKey(identity, member.id, member.jobId),
+                                    onMemberOutput, onSendMemberMessage, onStopMember, toast.second, onLeadFollowup,
                                 )
                             }
+                            TrailRule()
                         }
                     }
                 }
             }
-
-            }
-            if (team.tasks.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.local_team_tasks),
-                    style = SyType.small13Strong.withReadingWeight(),
-                    color = colors.textTertiary,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                    team.tasks.forEach { task -> TeamTaskRow(task) }
+            if (team.standaloneAgents.isNotEmpty()) {
+                Column {
+                    TeamHeading(stringResource(R.string.trail_team_standalone_title))
+                    team.standaloneAgents.forEach { agent ->
+                        key(agent.id) {
+                            StandaloneAgentRow(agent, onAgentOperation, toast.second)
+                            TrailRule()
+                        }
+                    }
                 }
             }
-
+            if (team.tasks.isNotEmpty()) {
+                Column {
+                    TeamHeading(stringResource(R.string.local_team_tasks))
+                    team.tasks.forEach { task ->
+                        key(task.id) {
+                            TeamTaskRow(task)
+                            TrailRule()
+                        }
+                    }
+                }
+            }
             TeamActivityFeed(team)
-
-            if (team.pendingMessageCount > 0) {
-                Text(
-                    stringResource(R.string.local_team_pending_messages, team.pendingMessageCount),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.warningInk,
-                )
-            }
-            team.failure?.takeIf(String::isNotBlank)?.let { failure ->
-                Text(
-                    stringResource(R.string.local_team_failure, failure),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.dangerInk,
-                )
-            }
         }
-        SyToastHost(toast)
     }
-
-    val actionFailedText = stringResource(R.string.local_team_action_failed)
-
     if (confirmStopAll) {
         SyDialog(
-            title = stringResource(R.string.local_team_stop_confirm_title),
+            title = stringResource(R.string.trail_team_stop_title),
             onDismiss = { if (!stopAllBusy) confirmStopAll = false },
             dismissOnScrimTap = !stopAllBusy,
         ) {
-            Text(
-                stringResource(R.string.local_team_stop_confirm_message),
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd, Alignment.End),
-            ) {
-                SyButton(
-                    text = stringResource(R.string.common_cancel),
-                    onClick = { confirmStopAll = false },
-                    enabled = !stopAllBusy,
-                    variant = SyButtonVariant.Ghost,
+            TeamNote(stringResource(R.string.local_team_stop_confirm_message))
+            TeamActions(end = true) {
+                TrailButton(
+                    stringResource(R.string.common_cancel), { confirmStopAll = false },
+                    modifier = Modifier.testTag("trail-team-stop-cancel"),
+                    enabled = !stopAllBusy, kind = TrailButtonKind.QUIET,
                 )
-                SyButton(
-                    text = stringResource(R.string.local_team_stop_running),
+                TrailButton(
+                    label = stringResource(if (stopAllBusy) R.string.local_team_state_stopping else R.string.trail_team_stop_current),
                     onClick = {
-                        if (stopAllBusy) return@SyButton
+                        if (stopAllBusy) return@TrailButton
                         stopAllBusy = true
                         scope.launch {
                             val result = try {
@@ -354,9 +299,8 @@ internal fun LocalAgentTeamSheet(
                             if (result.accepted) confirmStopAll = false
                         }
                     },
-                    enabled = !stopAllBusy,
-                    loading = stopAllBusy,
-                    variant = SyButtonVariant.Danger,
+                    modifier = Modifier.testTag("trail-team-stop-confirm"),
+                    enabled = !stopAllBusy, kind = TrailButtonKind.DANGER,
                 )
             }
         }
@@ -365,131 +309,46 @@ internal fun LocalAgentTeamSheet(
 
 @Composable
 private fun TeamProgressBlock(team: LocalAgentTeamUiState) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val progress = if (team.tasks.isEmpty()) 0f else {
-        team.completedTaskCount.toFloat() / team.tasks.size.toFloat()
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                stringResource(R.string.local_team_progress),
-                style = SyType.std14Strong.withReadingWeight(),
-                color = colors.text,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                if (team.tasks.isEmpty()) {
-                    teamSummary(team, launchPending = false)
-                } else {
-                    stringResource(
-                        R.string.local_team_progress_count,
-                        team.completedTaskCount,
-                        team.tasks.size,
-                    )
-                },
-                style = SyType.small13.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-        }
+    val colors = LocalTrailColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
         if (team.tasks.isNotEmpty()) {
-            SyProgressBar(
-                value = progress,
-                modifier = Modifier.fillMaxWidth(),
-                status = when {
-                    team.failure != null || team.failedMemberCount > 0 -> SyProgressStatus.Failed
-                    team.completedTaskCount == team.tasks.size -> SyProgressStatus.Done
-                    else -> SyProgressStatus.Running
-                },
-            )
+            val count = team.completedTaskCount
+            val total = team.tasks.size
+            val ratio = count.toFloat() / total
+            val fill by animateFloatAsState(ratio, TrailMotion.tween(TrailMotion.progressMs), label = "teamTaskReceipts")
+            val trackLabel = stringResource(R.string.trail_team_task_receipts)
+            Text(stringResource(R.string.local_team_progress_count, count, total),
+                color = colors.text, style = TrailType.title.withTrailReadingWeight())
+            Box(
+                Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                    .background(colors.traceRule).progressSemantics(ratio)
+                    .semantics { contentDescription = trackLabel },
+            ) {
+                Box(Modifier.fillMaxWidth(fill).height(4.dp).background(colors.accent))
+            }
+        } else if (team.returnedMemberCount == 0) {
+            TeamStatusText(teamStatus(team, launchPending = false))
         }
-        if (team.returnedMemberCount > 0 && team.tasks.isNotEmpty()) {
-            Text(
-                stringResource(R.string.local_team_results_pending, team.returnedMemberCount),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.textSecondary,
-            )
+        if (team.returnedMemberCount > 0) {
+            TeamStatusText(TeamStatus(stringResource(R.string.local_team_results_pending, team.returnedMemberCount), TeamTone.Review))
         }
-        if (team.blockedTaskCount > 0) {
-            Text(
-                stringResource(R.string.local_team_blocked_count, team.blockedTaskCount),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.warningInk,
-            )
-        }
+        if (team.blockedTaskCount > 0) TeamNote(stringResource(R.string.local_team_blocked_count, team.blockedTaskCount))
     }
 }
 
 @Composable
-private fun TeamMemberRow(
-    member: LocalAgentTeamMemberUiState,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val expansionLabel = stringResource(if (selected) R.string.local_team_expanded else R.string.local_team_collapsed)
+private fun TeamMemberRow(member: LocalAgentTeamMemberUiState, selected: Boolean, onClick: () -> Unit) {
     val pulse = rememberHapticPulse()
-    SyMaterialSurface(
+    val summary = member.currentTask ?: member.description.takeIf(String::isNotBlank)
+        ?: stringResource(R.string.local_team_waiting_task)
+    TeamDisclosureRow(
+        title = member.friendlyName,
+        supporting = summary,
+        status = TeamStatus(memberStatusLabel(member), memberTone(member)),
+        expanded = selected,
+        icon = FeatherIcons.User,
         onClick = { pulse(); onClick() },
-        modifier = Modifier.fillMaxWidth().semantics { stateDescription = expansionLabel },
-        shape = SyShapes.block,
-        tier = SyMaterialTier.L3_CARD,
-        tint = if (selected) colors.selected.copy(alpha = .18f) else androidx.compose.ui.graphics.Color.Unspecified,
-        border = BorderStroke(
-            1.dp,
-            if (selected) colors.primary.copy(alpha = 0.32f) else colors.border,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = SyMetric.gapLg,
-                vertical = SyMetric.gapLg,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            StateDot(memberDotState(member), size = 8.dp)
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-            ) {
-                Text(
-                    member.friendlyName,
-                    style = SyType.std14Strong.withReadingWeight(),
-                    color = colors.text,
-                    maxLines = 1,
-                )
-                Text(
-                    member.currentTask
-                        ?: member.description.takeIf(String::isNotBlank)
-                        ?: stringResource(R.string.local_team_waiting_task),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    memberStatusLabel(member),
-                    style = SyType.caption11Strong.withReadingWeight(),
-                    color = if (memberDotState(member) == StateDotState.Running) {
-                        colors.primary
-                    } else {
-                        colors.textTertiary
-                    },
-                )
-                Icon(
-                    if (selected) FeatherIcons.ChevronDown else FeatherIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.textTertiary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -503,13 +362,13 @@ private fun TeamMemberDetail(
     onFeedback: (String) -> Unit,
     onLeadFollowup: (String) -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val scope = rememberCoroutineScope()
     val actionFailedText = stringResource(R.string.local_team_action_failed)
     var draft by rememberSaveable(member.id) { mutableStateOf("") }
     var sending by remember(member.id) { mutableStateOf(false) }
     var stopping by remember(member.id) { mutableStateOf(false) }
     var output by remember(outputKey) { mutableStateOf(TeamOutputState(outputKey)) }
+    var outputReadOnce by remember(outputKey) { mutableStateOf(false) }
     var outputRetry by remember(outputKey) { mutableStateOf(0) }
 
     // Cancellation stops a hidden row, even while its exit animation is still mounted.
@@ -524,122 +383,84 @@ private fun TeamMemberDetail(
             } catch (_: Exception) {
                 output = output.copy(failed = true)
             }
+            outputReadOnce = true
             if (member.activity != "running" && member.activity != "stopping") break
             delay(900)
         } while (true)
     }
+    TeamDetailRail {
+        Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+            TeamHeading(stringResource(R.string.trail_team_permissions))
+            member.description.takeIf(String::isNotBlank)?.let {
+                TeamNote(stringResource(R.string.local_team_role_description, it))
+            }
+            TeamNote(stringResource(
+                if (member.mutableToolsEnabled) R.string.local_team_permission_full else R.string.local_team_permission_limited,
+            ))
+            if (member.grantedExtensions.isNotEmpty()) TeamNote(stringResource(
+                R.string.local_team_permission_grants, member.grantedExtensions.sorted().joinToString("、"),
+            ))
+        }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(SyMetric.gapLg),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
+        TeamHeading(stringResource(R.string.trail_team_output))
+        if (output.body.isNotBlank()) {
+            TeamMemberWorksite(member, output.body)
+        } else if (!output.failed) {
+            TeamNote(stringResource(if (outputReadOnce) R.string.trail_team_no_output else R.string.common_loading))
+        }
+        if (output.failed) {
+            TeamNote(stringResource(R.string.local_team_output_read_failed), TeamTone.Error)
+            TrailButton(stringResource(R.string.common_retry), { outputRetry += 1 }, kind = TrailButtonKind.SECONDARY)
+        }
+
+        TeamHeading(stringResource(R.string.local_team_messages))
+        Row(
+            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
         ) {
-            member.description.takeIf(String::isNotBlank)?.let { description ->
-                Text(
-                    stringResource(R.string.local_team_role_description, description),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textSecondary,
-                )
-            }
-            Text(
-                stringResource(
-                    if (member.mutableToolsEnabled) R.string.local_team_permission_full
-                    else R.string.local_team_permission_limited,
-                ),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            if (member.grantedExtensions.isNotEmpty()) {
-                Text(
-                    stringResource(
-                        R.string.local_team_permission_grants,
-                        member.grantedExtensions.sorted().joinToString("、"),
-                    ),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.primary,
-                )
-            }
-            if (!output.failed || output.body.isNotBlank()) TeamMemberWorksite(member, output.body)
-            if (output.failed) {
-                Text(
-                    stringResource(R.string.local_team_output_read_failed),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.dangerInk,
-                )
-                SyButton(
-                    text = stringResource(R.string.common_retry),
-                    onClick = { outputRetry += 1 },
-                    variant = SyButtonVariant.Ghost,
-                    size = SyButtonSize.Small,
-                )
-            }
-
-            Text(
-                stringResource(R.string.local_team_messages),
-                style = SyType.caption11Strong.withReadingWeight(),
-                color = colors.textTertiary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            ) {
-                SyTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f),
-                    enabled = member.canReceiveMessage && !sending,
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            stringResource(R.string.local_team_message_hint),
-                            style = SyType.small13.withReadingWeight(),
-                        )
-                    },
-                )
-                SyIconButton(
-                    icon = FeatherIcons.ArrowUp,
-                    contentDescription = stringResource(R.string.local_team_send_message),
-                    enabled = member.canReceiveMessage && draft.isNotBlank() && !sending,
-                    selected = draft.isNotBlank(),
-                    onClick = {
-                        val text = draft.trim()
-                        if (!member.canReceiveMessage || text.isEmpty() || sending) return@SyIconButton
-                        sending = true
-                        scope.launch {
-                            val result = try {
-                                onSendMemberMessage(member.id, text)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                LocalWorkUiActionResult(false, actionFailedText)
-                            } finally {
-                                sending = false
-                            }
-                            onFeedback(result.message)
-                            if (result.accepted && draft.trim() == text) draft = ""
+            TeamMessageField(draft, { draft = it }, stringResource(R.string.local_team_message_hint),
+                enabled = selected && member.canReceiveMessage && !sending, modifier = Modifier.weight(1f))
+            TrailIconAction(
+                FeatherIcons.ArrowUp, stringResource(R.string.local_team_send_message),
+                enabled = selected && member.canReceiveMessage && draft.isNotBlank() && !sending,
+                onClick = {
+                    val text = draft.trim()
+                    if (!selected || !member.canReceiveMessage || text.isEmpty() || sending) return@TrailIconAction
+                    sending = true
+                    scope.launch {
+                        val result = try {
+                            onSendMemberMessage(member.id, text)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            LocalWorkUiActionResult(false, actionFailedText)
+                        } finally {
+                            sending = false
                         }
-                    },
-                )
-            }
+                        onFeedback(result.message)
+                        if (result.accepted && draft.trim() == text) draft = ""
+                    }
+                },
+            )
+        }
 
-            if (!member.canReceiveMessage) {
-                Text(stringResource(R.string.local_team_message_unavailable), style = SyType.caption11, color = colors.textTertiary)
-            }
-            if (member.phase == "failed" || member.activity in setOf("failed", "interrupted", "cancelled", "killed", "disabled", "dismissed")) {
-                SyButton(
-                    text = stringResource(R.string.local_team_lead_recover),
-                    onClick = { onLeadFollowup(member.name) },
-                    variant = SyButtonVariant.Ghost,
-                    size = SyButtonSize.Small,
+        if (!member.canReceiveMessage) TeamNote(stringResource(R.string.local_team_message_unavailable))
+        if (member.pendingMessageCount > 0) TeamNote(stringResource(
+            R.string.local_team_member_pending_messages, member.pendingMessageCount,
+        ))
+        member.error?.takeIf(String::isNotBlank)?.let { TeamNote(it, TeamTone.Error) }
+        val failed = member.phase == "failed" ||
+            member.activity in setOf("failed", "interrupted", "cancelled", "killed", "disabled", "dismissed")
+        if (failed || member.activity == "running") {
+            TeamActions {
+                if (failed) TrailButton(
+                    stringResource(R.string.local_team_lead_recover), { onLeadFollowup(member.name) },
+                    enabled = selected, kind = TrailButtonKind.QUIET,
                 )
-            }
-
-            if (member.activity == "running") {
-                SyButton(
-                    text = stringResource(R.string.local_team_stop_member),
+                if (member.activity == "running") TrailButton(
+                    label = stringResource(if (stopping) R.string.local_team_state_stopping else R.string.local_team_stop_member),
                     onClick = {
-                        if (stopping) return@SyButton
+                        if (!selected || stopping) return@TrailButton
                         stopping = true
                         scope.launch {
                             val result = try {
@@ -654,29 +475,7 @@ private fun TeamMemberDetail(
                             onFeedback(result.message)
                         }
                     },
-                    enabled = !stopping,
-                    loading = stopping,
-                    variant = SyButtonVariant.Ghost,
-                    size = SyButtonSize.Small,
-                    icon = FeatherIcons.Square,
-                )
-            }
-
-            if (member.pendingMessageCount > 0) {
-                Text(
-                    stringResource(
-                        R.string.local_team_member_pending_messages,
-                        member.pendingMessageCount,
-                    ),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.warningInk,
-                )
-            }
-            member.error?.takeIf(String::isNotBlank)?.let { error ->
-                Text(
-                    error,
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.dangerInk,
+                    enabled = selected && !stopping, kind = TrailButtonKind.DANGER,
                 )
             }
         }
@@ -685,110 +484,79 @@ private fun TeamMemberDetail(
 
 @Composable
 private fun TeamTaskRow(task: LocalAgentTeamTaskUiState) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     var expanded by rememberSaveable(task.id) { mutableStateOf(false) }
-    val expansionLabel = stringResource(if (expanded) R.string.local_team_expanded else R.string.local_team_collapsed)
     val pulse = rememberHapticPulse()
-    val blocked = task.status == "pending" && !task.ready && task.blockedByTitles.isNotEmpty()
     val details = buildList {
         task.ownerName?.let { add(stringResource(R.string.local_team_owner, it)) }
         if (task.blockedByTitles.isNotEmpty()) add(stringResource(R.string.local_team_blocked_by, task.blockedByTitles.joinToString("、")))
         if (task.writeConflict) add(stringResource(R.string.local_team_write_conflict))
         if (task.description.isNotBlank()) add(task.description)
     }
-    SyMaterialSurface(
-        onClick = { pulse(); expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().semantics { stateDescription = expansionLabel },
-        shape = SyShapes.row,
-        tier = SyMaterialTier.L3_CARD,
-        border = BorderStroke(1.dp, colors.border),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                Icon(
-                    imageVector = if (task.status == "completed") FeatherIcons.Check else FeatherIcons.CheckSquare,
-                    contentDescription = null,
-                    tint = if (task.status == "in_progress") colors.primary else colors.textSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    task.subject, modifier = Modifier.weight(1f),
-                    style = SyType.small13Strong.withReadingWeight(), color = colors.text,
-                    maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-                )
-                Text(taskStatusLabel(task), style = SyType.caption11Strong, color = colors.textTertiary)
-                Icon(if (expanded) FeatherIcons.ChevronDown else FeatherIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
-            }
-            if (expanded) {
-                SelectionContainer {
-                    Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
-                        details.forEach { detail ->
-                            Text(detail, style = SyType.caption11, color = colors.textSecondary)
-                        }
-                    }
-                }
-            } else if (details.isNotEmpty()) {
-                Text(
-                    details.joinToString(" · "), style = SyType.caption11,
-                    color = if (task.writeConflict || blocked) colors.warningInk else colors.textSecondary,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+    val tone = when (task.status) {
+        "completed" -> TeamTone.Done
+        "in_progress" -> TeamTone.Active
+        else -> TeamTone.Neutral
+    }
+    TeamDisclosureRow(
+        title = task.subject,
+        supporting = details.firstOrNull().takeUnless { expanded },
+        status = TeamStatus(taskStatusLabel(task), tone),
+        expanded = expanded,
+        icon = FeatherIcons.CheckSquare,
+        onClick = if (details.isEmpty()) null else ({ pulse(); expanded = !expanded }),
+    )
+    if (expanded && details.isNotEmpty()) TeamDetailRail {
+        SelectionContainer {
+            Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+                details.forEach { TeamNote(it) }
             }
         }
     }
 }
 
-@Composable
-private fun teamSummary(team: LocalAgentTeamUiState, launchPending: Boolean): String = when {
-    team.rebuilding -> stringResource(R.string.local_team_rebuilding)
-    launchPending && !team.visible ->
-        stringResource(R.string.local_team_assigning_tasks)
-    team.failure != null -> stringResource(R.string.local_team_state_failed)
-    team.failedMemberCount > 0 -> stringResource(R.string.local_team_failed_count, team.failedMemberCount)
-    team.provisioningMemberCount > 0 ->
-        stringResource(R.string.local_team_recruiting)
-    team.runningMemberCount > 0 ->
-        stringResource(R.string.local_team_running_count, team.runningMemberCount)
-    team.stoppingMemberCount > 0 ->
-        stringResource(R.string.local_team_stopping_count, team.stoppingMemberCount)
-    team.members.isNotEmpty() && team.tasks.isEmpty() ->
-        stringResource(R.string.local_team_recruited_count, team.members.size)
-    team.tasks.any { task ->
-        task.status == "pending" && task.ready && task.ownerName == null
-    } ->
-        stringResource(R.string.local_team_assigning_members)
-    team.blockedTaskCount > 0 ->
-        stringResource(R.string.local_team_blocked_count, team.blockedTaskCount)
-    team.tasks.isNotEmpty() && team.completedTaskCount == team.tasks.size ->
-        stringResource(R.string.local_team_all_completed)
-    team.members.isNotEmpty() ->
-        stringResource(R.string.local_team_waiting_task)
-    team.standaloneAgents.isNotEmpty() ->
-        stringResource(R.string.local_agent_children_count, team.standaloneAgents.size)
-    else ->
-        stringResource(R.string.local_team_matching_members)
-}
+private fun onlyStandaloneAgents(team: LocalAgentTeamUiState): Boolean =
+    team.members.isEmpty() && team.tasks.isEmpty() && team.failure == null && team.standaloneAgents.isNotEmpty()
 
-private fun teamDotState(team: LocalAgentTeamUiState, launchPending: Boolean): StateDotState = when {
-    team.rebuilding -> StateDotState.Idle
-    team.failure != null || team.failedMemberCount > 0 ||
-        team.standaloneAgents.any { it.status == "failed" } -> StateDotState.Error
-    launchPending || team.provisioningMemberCount > 0 || team.runningMemberCount > 0 ->
-        StateDotState.Running
-    team.stoppingMemberCount > 0 -> StateDotState.Warning
-    team.tasks.isNotEmpty() && team.completedTaskCount == team.tasks.size ->
-        StateDotState.Done
-    team.members.isEmpty() && team.standaloneAgents.isNotEmpty() &&
-        team.standaloneAgents.all { it.status == "completed" } -> StateDotState.Done
+@Composable
+private fun teamTitle(team: LocalAgentTeamUiState): String =
+    stringResource(if (onlyStandaloneAgents(team)) R.string.local_agent_children_title else R.string.local_team_title)
+
+@Composable
+private fun teamStatus(team: LocalAgentTeamUiState, launchPending: Boolean): TeamStatus = when {
+    team.rebuilding -> TeamStatus(stringResource(R.string.local_team_rebuilding))
+    launchPending && !team.visible ->
+        TeamStatus(stringResource(R.string.local_team_assigning_tasks), TeamTone.Active)
+    team.failure != null -> TeamStatus(stringResource(R.string.local_team_state_failed), TeamTone.Error)
+    team.failedMemberCount > 0 ->
+        TeamStatus(stringResource(R.string.local_team_failed_count, team.failedMemberCount), TeamTone.Error)
+    team.provisioningMemberCount > 0 ->
+        TeamStatus(stringResource(R.string.local_team_recruiting), TeamTone.Active)
+    team.runningMemberCount > 0 ->
+        TeamStatus(stringResource(R.string.local_team_running_count, team.runningMemberCount), TeamTone.Active)
+    team.stoppingMemberCount > 0 ->
+        TeamStatus(stringResource(R.string.local_team_stopping_count, team.stoppingMemberCount), TeamTone.Active)
+    team.returnedMemberCount > 0 ->
+        TeamStatus(stringResource(R.string.trail_team_review_count, team.returnedMemberCount), TeamTone.Review)
+    team.members.isNotEmpty() && team.tasks.isEmpty() ->
+        TeamStatus(stringResource(R.string.local_team_recruited_count, team.members.size))
+    team.tasks.any { it.status == "pending" && it.ready && it.ownerName == null } ->
+        TeamStatus(stringResource(R.string.local_team_assigning_members), TeamTone.Active)
     team.blockedTaskCount > 0 ->
-        StateDotState.Warning
-    team.standaloneAgents.any { it.status == "running" } -> StateDotState.Running
-    team.standaloneAgents.any { it.status == "interrupted" } -> StateDotState.Warning
-    else ->
-        StateDotState.Idle
+        TeamStatus(stringResource(R.string.local_team_blocked_count, team.blockedTaskCount))
+    team.tasks.isNotEmpty() && team.completedTaskCount == team.tasks.size ->
+        TeamStatus(stringResource(R.string.local_team_all_completed), TeamTone.Done)
+    team.members.isNotEmpty() ->
+        TeamStatus(stringResource(R.string.local_team_waiting_task))
+    team.standaloneAgents.isNotEmpty() -> {
+        val tone = when {
+            team.standaloneAgents.any { it.status == "failed" } -> TeamTone.Error
+            team.standaloneAgents.any { it.status == "running" || it.status == "stopping" } -> TeamTone.Active
+            team.standaloneAgents.all { it.status == "completed" } -> TeamTone.Done
+            else -> TeamTone.Neutral
+        }
+        TeamStatus(stringResource(R.string.local_agent_children_count, team.standaloneAgents.size), tone)
+    }
+    else -> TeamStatus(stringResource(R.string.local_team_matching_members))
 }
 
 private fun teamMemberPriority(member: LocalAgentTeamMemberUiState): Int = when {
@@ -803,15 +571,13 @@ private fun teamMemberPriority(member: LocalAgentTeamMemberUiState): Int = when 
     else -> 2
 }
 
-private fun memberDotState(member: LocalAgentTeamMemberUiState): StateDotState = when {
-    member.phase == "disabled" || member.phase == "dismissed" -> StateDotState.Warning
-    member.awaitingReview -> StateDotState.Idle
-    member.phase == "failed" || member.activity == "failed" -> StateDotState.Error
-    member.phase == "provisioning" -> StateDotState.Running
-    member.activity == "running" || member.activity == "stopping" -> StateDotState.Running
-    member.activity == "completed" -> StateDotState.Done
-    member.activity == "killed" || member.activity == "cancelled" || member.activity == "interrupted" -> StateDotState.Warning
-    else -> StateDotState.Idle
+private fun memberTone(member: LocalAgentTeamMemberUiState): TeamTone = when {
+    member.phase in setOf("disabled", "dismissed") -> TeamTone.Neutral
+    member.phase == "failed" || member.activity == "failed" -> TeamTone.Error
+    member.awaitingReview -> TeamTone.Review
+    member.phase == "provisioning" || member.activity in setOf("running", "stopping") -> TeamTone.Active
+    member.activity == "completed" -> TeamTone.Done
+    else -> TeamTone.Neutral
 }
 
 @Composable
@@ -819,15 +585,14 @@ private fun memberStatusLabel(member: LocalAgentTeamMemberUiState): String = str
     when {
         member.phase == "disabled" -> R.string.local_team_state_disabled
         member.phase == "dismissed" -> R.string.local_team_state_dismissed
-        member.awaitingReview -> R.string.local_team_state_awaiting_review
         member.phase == "failed" || member.activity == "failed" -> R.string.local_team_state_failed
+        member.awaitingReview -> R.string.local_team_state_awaiting_review
         member.phase == "provisioning" -> R.string.local_team_state_booting
         member.activity == "stopping" -> R.string.local_team_state_stopping
         member.activity == "running" -> R.string.local_team_state_thinking
         member.activity == "completed" -> R.string.local_team_state_task_done
         member.activity == "killed" -> R.string.local_team_state_dismissed
         member.activity == "cancelled" || member.activity == "interrupted" -> R.string.local_team_state_stopped
-        member.activity in setOf("idle", "dormant") && member.resultMessageCount > 0 -> R.string.local_team_state_awaiting_review
         member.activity == "idle" || member.activity == "dormant" -> R.string.local_team_state_offwork
         else -> R.string.local_team_state_waiting
     },
@@ -843,20 +608,18 @@ private fun taskStatusLabel(task: LocalAgentTeamTaskUiState): String = stringRes
     },
 )
 
-
 @Composable
 private fun TeamActivityFeed(team: LocalAgentTeamUiState) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    var expanded by rememberSaveable { mutableStateOf(false) }
     if (team.activities.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-        SyButton(
-            text = stringResource(R.string.app_team_activity_feed),
-            onClick = { expanded = !expanded },
-            variant = SyButtonVariant.Ghost,
-            size = SyButtonSize.Small,
-            icon = if (expanded) FeatherIcons.ChevronDown else FeatherIcons.ChevronRight,
-        )
+    val colors = LocalTrailColors.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val label = stringResource(if (expanded) R.string.local_team_expanded else R.string.local_team_collapsed)
+    Column {
+        TrailRecordRow(onClick = { expanded = !expanded }, modifier = Modifier.semantics { stateDescription = label }) {
+            Text(stringResource(R.string.app_team_activity_feed), Modifier.weight(1f).semantics { heading() },
+                color = colors.text, style = TrailType.topBar.withTrailReadingWeight())
+            TeamChevron(expanded)
+        }
         team.activities.takeLast(if (expanded) 12 else 3).forEach { activity ->
             val status = when (activity.status) {
                 "provisioning" -> R.string.local_team_recruiting
@@ -870,21 +633,28 @@ private fun TeamActivityFeed(team: LocalAgentTeamUiState) {
                 "delivered" -> R.string.app_team_message_delivered
                 else -> R.string.app_team_task_created
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                Icon(painterResource(R.drawable.ic_ui_task_subagent), contentDescription = null, tint = colors.textSecondary)
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        listOfNotNull(activity.memberName?.let { name ->
-                            team.members.firstOrNull { it.name == name }?.friendlyName ?: name
-                        }, stringResource(status)).joinToString(" · "),
-                        style = SyType.small13Strong,
-                        color = if (activity.status == "failed") colors.dangerInk else colors.text,
-                    )
-                    if (activity.title.isNotBlank()) Text(
-                        activity.title, style = SyType.caption11, color = colors.textSecondary,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
+            val tone = when (activity.status) {
+                "failed" -> TeamTone.Error
+                "provisioning", "in_progress" -> TeamTone.Active
+                "completed" -> TeamTone.Done
+                else -> TeamTone.Neutral
+            }
+            key(activity.sequence) {
+                TrailRecordRow {
+                    TeamStatusIcon(tone, FeatherIcons.Activity)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+                        Text(
+                            listOfNotNull(activity.memberName?.let { name ->
+                                team.members.firstOrNull { it.name == name }?.friendlyName ?: name
+                            }, stringResource(status)).joinToString(" · "),
+                            style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text,
+                        )
+                        if (activity.title.isNotBlank()) TeamNote(
+                            activity.title, maxLines = if (expanded) Int.MAX_VALUE else 2,
+                        )
+                    }
                 }
+                TrailRule()
             }
         }
     }
@@ -892,128 +662,95 @@ private fun TeamActivityFeed(team: LocalAgentTeamUiState) {
 
 @Composable
 private fun TeamMemberWorksite(member: LocalAgentTeamMemberUiState, output: String) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
     val clipboard = LocalClipboardManager.current
-    var expanded by rememberSaveable(member.id) { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(SyMetric.gapMd), verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                WorkOperationIcon(com.labteto.dshmobile.ui.AgentOperationKind.Delegate, member.activity == "running" || member.phase == "provisioning")
-                Text(stringResource(R.string.app_team_worksite), style = SyType.small13Strong, color = colors.text, modifier = Modifier.weight(1f))
-            }
-            SelectionContainer {
-                Text(
-                    (if (expanded) output else output.takeLast(1600)).ifBlank { member.error ?: member.description },
-                    style = SyType.small13, color = colors.textSecondary,
-                    maxLines = if (expanded) Int.MAX_VALUE else 14,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (output.isNotBlank()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                    SyButton(
-                        text = stringResource(if (expanded) R.string.local_team_collapse_output else R.string.local_team_expand_output),
-                        onClick = { expanded = !expanded },
-                        variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
-                    )
-                    SyButton(
-                        text = stringResource(R.string.common_copy),
-                        onClick = { clipboard.setText(AnnotatedString(output)) },
-                        variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
-                    )
-                }
-                Text(stringResource(R.string.local_team_output_scope), style = SyType.caption11, color = colors.textTertiary)
-            }
+    var expanded by rememberSaveable(member.id, member.jobId) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+        SelectionContainer {
+            Text(
+                if (expanded) output else output.takeLast(1600),
+                style = TrailType.body.withTrailReadingWeight(), color = colors.text,
+                maxLines = if (expanded) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis,
+            )
         }
+        TeamActions {
+            TrailButton(stringResource(if (expanded) R.string.local_team_collapse_output else R.string.local_team_expand_output),
+                { expanded = !expanded }, kind = TrailButtonKind.SECONDARY)
+            TrailButton(stringResource(R.string.common_copy), { clipboard.setText(AnnotatedString(output)) },
+                kind = TrailButtonKind.QUIET)
+        }
+        TeamNote(stringResource(R.string.local_team_output_scope))
     }
 }
 
-/** One presentation for a standalone child; Team uses the same Job/Agent control owner. */
+/** Standalone controls use the same existing Job/Agent command owner. */
 @Composable
 private fun StandaloneAgentRow(
     agent: LocalAgentChildUiState,
     onOperation: suspend (String, UiWorkAgentOperation, String?) -> LocalWorkUiActionResult,
     onFeedback: (String) -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val scope = rememberCoroutineScope()
+    val failureLabel = stringResource(R.string.trail_team_child_failed)
+    val closeFailure = stringResource(R.string.trail_team_child_close_failed)
     var expanded by rememberSaveable(agent.id) { mutableStateOf(false) }
     var draft by rememberSaveable(agent.id) { mutableStateOf("") }
     var detail by remember(agent.id) { mutableStateOf("") }
     var busy by remember(agent.id) { mutableStateOf(false) }
     var confirmClose by remember(agent.id) { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-        SyMaterialSurface(
-            onClick = { expanded = !expanded },
-            shape = SyShapes.block,
-            tier = SyMaterialTier.L3_CARD,
-            border = BorderStroke(1.dp, colors.border),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(SyMetric.gapLg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            ) {
-                StateDot(if (agent.status == "running") StateDotState.Running else StateDotState.Idle, size = 8.dp)
-                Text(agent.label, modifier = Modifier.weight(1f), style = SyType.std14Strong, color = colors.text)
-                Text(standaloneAgentStatusLabel(agent.status), style = SyType.caption11, color = colors.textSecondary)
-                Icon(if (expanded) FeatherIcons.ChevronDown else FeatherIcons.ChevronRight,
-                    contentDescription = null, tint = colors.textTertiary)
+    val tone = when (agent.status) {
+        "running", "stopping" -> TeamTone.Active
+        "completed" -> TeamTone.Done
+        "failed" -> TeamTone.Error
+        else -> TeamTone.Neutral
+    }
+    TeamDisclosureRow(
+        title = agent.label, status = TeamStatus(standaloneAgentStatusLabel(agent.status), tone),
+        icon = FeatherIcons.User, expanded = expanded, onClick = { expanded = !expanded },
+    )
+    if (expanded) TeamDetailRail {
+        fun perform(operation: UiWorkAgentOperation, message: String? = null) {
+            if (busy) return
+            busy = true
+            scope.launch {
+                try {
+                    val result = onOperation(agent.id, operation, message)
+                    detail = result.message
+                    if (result.accepted) onFeedback(result.message)
+                    else onFeedback("操作未完成：" + result.message)
+                    if (result.accepted && operation == UiWorkAgentOperation.SEND_MESSAGE) draft = ""
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    detail = failure.message ?: failureLabel
+                    onFeedback("操作未完成：" + detail)
+                } finally { busy = false }
             }
         }
-        if (expanded) {
-            fun perform(operation: UiWorkAgentOperation, message: String? = null) {
-                if (busy) return
-                busy = true
-                scope.launch {
-                    try {
-                        val result = onOperation(agent.id, operation, message)
-                        detail = result.message
-                        if (result.accepted) onFeedback(result.message)
-                        else onFeedback("操作未完成：" + result.message)
-                        if (result.accepted && operation == UiWorkAgentOperation.SEND_MESSAGE) draft = ""
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        detail = failure.message ?: "子智能体操作失败"
-                        onFeedback("操作未完成：" + detail)
-                    } finally { busy = false }
-                }
+        TeamActions {
+            TrailButton(stringResource(R.string.trail_team_child_inspect), { perform(UiWorkAgentOperation.INSPECT) },
+                enabled = !busy, kind = TrailButtonKind.SECONDARY)
+            if (agent.status == "running") {
+                TrailButton(stringResource(R.string.trail_team_child_pause), { perform(UiWorkAgentOperation.INTERRUPT) },
+                    enabled = !busy && agent.continuable, kind = TrailButtonKind.QUIET)
+            } else if (agent.canResume) {
+                TrailButton(stringResource(R.string.trail_team_child_resume), { perform(UiWorkAgentOperation.RESUME) },
+                    enabled = !busy, kind = TrailButtonKind.QUIET)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                SyButton(text = "查看结果", enabled = !busy, onClick = { perform(UiWorkAgentOperation.INSPECT) },
-                    variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-                if (agent.status == "running") {
-                    SyButton(text = "暂停", enabled = !busy && agent.continuable,
-                        onClick = { perform(UiWorkAgentOperation.INTERRUPT) },
-                        variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-                } else if (agent.canResume) {
-                    SyButton(text = "继续", enabled = !busy,
-                        onClick = { perform(UiWorkAgentOperation.RESUME) },
-                        variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-                }
-                SyButton(text = "关闭", enabled = !busy, onClick = { confirmClose = true },
-                    variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-                verticalAlignment = Alignment.CenterVertically) {
-                SyTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
-                    enabled = !busy && agent.canMessage, singleLine = true, placeholder = { Text("给子智能体发送消息") })
-                SyButton(text = "发送", enabled = draft.isNotBlank() && !busy && agent.canMessage,
-                    onClick = { perform(UiWorkAgentOperation.SEND_MESSAGE, draft) },
-                    size = SyButtonSize.Small)
-            }
-            if (detail.isNotBlank()) SelectionContainer {
-                Text(detail, color = colors.textSecondary, style = SyType.caption11)
-            }
+            TrailButton(stringResource(R.string.common_close), { confirmClose = true },
+                enabled = !busy, kind = TrailButtonKind.DANGER)
         }
+        TeamMessageField(draft, { draft = it }, stringResource(R.string.trail_team_child_message), !busy && agent.canMessage)
+        TrailButton(stringResource(R.string.trail_team_child_send),
+            { perform(UiWorkAgentOperation.SEND_MESSAGE, draft) }, enabled = draft.isNotBlank() && !busy && agent.canMessage)
+        if (detail.isNotBlank()) SelectionContainer { TeamNote(detail) }
     }
     if (confirmClose) {
-        SyDialog(title = "关闭子智能体", onDismiss = { if (!busy) confirmClose = false }) {
-            Text("关闭后会终止该子智能体及其待处理消息。", style = SyType.small13, color = colors.textSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                SyButton(text = "取消", onClick = { confirmClose = false }, variant = SyButtonVariant.Ghost)
-                SyButton(text = "确认关闭", onClick = {
+        SyDialog(title = stringResource(R.string.trail_team_child_close_title), onDismiss = { if (!busy) confirmClose = false }) {
+            TeamNote(stringResource(R.string.trail_team_child_close_body, agent.label))
+            TeamActions(end = true) {
+                TrailButton(stringResource(R.string.common_cancel), { confirmClose = false }, kind = TrailButtonKind.QUIET)
+                TrailButton(stringResource(R.string.trail_team_child_close_confirm), onClick = {
                     confirmClose = false
                     if (!busy) {
                         busy = true
@@ -1025,12 +762,12 @@ private fun StandaloneAgentRow(
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (failure: Exception) {
-                                detail = failure.message ?: "关闭子智能体失败"
+                                detail = failure.message ?: closeFailure
                                 onFeedback("操作未完成：" + detail)
                             } finally { busy = false }
                         }
                     }
-                })
+                }, kind = TrailButtonKind.DANGER)
             }
         }
     }
@@ -1050,3 +787,128 @@ private fun standaloneAgentStatusLabel(status: String): String = stringResource(
         else -> R.string.local_team_state_waiting
     },
 )
+
+@Composable
+private fun TeamDisclosureRow(
+    title: String,
+    status: TeamStatus,
+    icon: ImageVector,
+    expanded: Boolean,
+    onClick: (() -> Unit)?,
+    supporting: String? = null,
+) {
+    val colors = LocalTrailColors.current
+    val state = stringResource(if (expanded) R.string.local_team_expanded else R.string.local_team_collapsed)
+    val disclosure = if (onClick == null) Modifier else Modifier.semantics { stateDescription = state }
+    TrailRecordRow(modifier = disclosure, onClick = onClick) {
+        TeamStatusIcon(status.tone, icon)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+            Text(title, color = colors.text, style = TrailType.rowTitle.withTrailReadingWeight())
+            TeamStatusText(status)
+            if (supporting != null) TeamNote(supporting, maxLines = if (expanded) Int.MAX_VALUE else 2)
+        }
+        if (onClick != null) TeamChevron(expanded)
+    }
+}
+
+@Composable
+private fun TeamDetailRail(content: @Composable () -> Unit) {
+    val colors = LocalTrailColors.current
+    Column(
+        Modifier.fillMaxWidth().background(colors.surface)
+            .drawBehind {
+                val stroke = 2.dp.toPx()
+                val inlineStart = if (layoutDirection == LayoutDirection.Ltr) stroke / 2 else size.width - stroke / 2
+                drawLine(colors.traceRule, Offset(inlineStart, 0f), Offset(inlineStart, size.height), stroke)
+            }
+            .padding(horizontal = TrailSpace.gap12, vertical = TrailSpace.gap16),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
+    ) { content() }
+}
+
+@Composable
+private fun TeamHeading(text: String) {
+    Text(text, modifier = Modifier.semantics { heading() },
+        style = TrailType.topBar.withTrailReadingWeight(), color = LocalTrailColors.current.text)
+}
+
+@Composable
+private fun TeamNote(text: String, tone: TeamTone = TeamTone.Neutral, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+    val colors = LocalTrailColors.current
+    Text(text, modifier, color = if (tone == TeamTone.Error) colors.danger else colors.supporting,
+        style = TrailType.support.withTrailReadingWeight(), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun TeamStatusText(status: TeamStatus) {
+    val colors = LocalTrailColors.current
+    val badge = if (status.tone == TeamTone.Review) {
+        Modifier.clip(RoundedCornerShape(6.dp)).background(colors.attention)
+            .padding(horizontal = TrailSpace.gap8, vertical = TrailSpace.gap4)
+    } else Modifier
+    val ink = when (status.tone) {
+        TeamTone.Active, TeamTone.Done -> colors.accentStrong
+        TeamTone.Review -> colors.attentionInk
+        TeamTone.Error -> colors.danger
+        TeamTone.Neutral -> colors.supporting
+    }
+    Text(status.label, badge, color = ink, style = TrailType.support.withTrailReadingWeight())
+}
+
+@Composable
+private fun TeamStatusIcon(tone: TeamTone, neutral: ImageVector) {
+    val colors = LocalTrailColors.current
+    val icon = when (tone) {
+        TeamTone.Review -> FeatherIcons.Clock
+        TeamTone.Active -> FeatherIcons.Activity
+        TeamTone.Error -> FeatherIcons.AlertTriangle
+        TeamTone.Done -> FeatherIcons.Check
+        TeamTone.Neutral -> neutral
+    }
+    val tint = when (tone) {
+        TeamTone.Error -> colors.danger
+        TeamTone.Neutral, TeamTone.Review -> colors.supporting
+        else -> colors.accent
+    }
+    Icon(icon, contentDescription = null, Modifier.size(TrailSpace.icon), tint = tint)
+}
+
+@Composable
+private fun TeamChevron(expanded: Boolean) {
+    Icon(if (expanded) FeatherIcons.ChevronDown else FeatherIcons.ChevronRight,
+        contentDescription = null, Modifier.size(TrailSpace.icon), tint = LocalTrailColors.current.supporting)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TeamActions(end: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8, if (end) Alignment.End else Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+    ) { content() }
+}
+
+@Composable
+private fun TeamMessageField(
+    value: String, onChange: (String) -> Unit, hint: String, enabled: Boolean, modifier: Modifier = Modifier,
+) {
+    val colors = LocalTrailColors.current
+    SyTextField(
+        value, onChange, modifier = modifier.fillMaxWidth().semantics { contentDescription = hint },
+        enabled = enabled, singleLine = true,
+        textStyle = TrailType.body.withTrailReadingWeight(),
+        placeholder = { Text(hint, style = TrailType.support.withTrailReadingWeight(), color = colors.supporting) },
+        shape = RoundedCornerShape(TrailSpace.radiusControl),
+        colors = OutlinedTextFieldDefaults.colors(
+            cursorColor = colors.accent,
+            focusedContainerColor = colors.paper,
+            unfocusedContainerColor = colors.paper,
+            disabledContainerColor = colors.surface,
+            focusedBorderColor = colors.focus,
+            unfocusedBorderColor = colors.outline,
+            disabledBorderColor = colors.divider,
+        ),
+        flat = true,
+    )
+}
