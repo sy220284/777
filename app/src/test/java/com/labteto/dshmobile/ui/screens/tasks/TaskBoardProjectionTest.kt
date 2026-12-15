@@ -51,6 +51,33 @@ class TaskBoardProjectionTest {
             listLink.consume("original", 4, listOf(source)))
     }
 
+    @Test fun listReturnOnlyCarriesAReadPositionForTheExactRunningActivation() {
+        val original = checkNotNull(TaskBoardRow.Live(live).listSource())
+        val origin = TaskListOrigin(original, 118)
+        val visit = TaskSessionVisit(5, TaskBoardSection.RUNNING, task = null, listOrigin = origin)
+        assertNull(visit.arrived("different", 5))
+        val link = requireNotNull(visit.arrived(live.sessionId, 5))
+        val destination = requireNotNull(link.consume(live.sessionId, 5, listOf(plan)))
+        assertNull(destination.taskId)
+        assertEquals(origin, destination.listOrigin)
+        assertNull(link.consume(live.sessionId, 5, listOf(plan)))
+
+        assertEquals(original, TaskBoardRow.Live(live.copy(title = "another render of the same run")).listSource())
+        assertFalse(original == TaskBoardRow.Live(live.copy(activationId = "new-activation")).listSource())
+        assertNull(TaskBoardRow.Live(live.copy(questionId = "new-question")).listSource())
+    }
+
+    @Test fun historyRowReusesItsLayoutKeyButNotItsReceiptIdentity() {
+        val receipt = AutomationRunReceipt(222, 333, AutomationStatus.COMPLETED, "source", executionId = "run-a")
+        val current = plan.copy(status = AutomationStatus.PAUSED, runReceipts = listOf(receipt))
+        fun result(task: AutomationTask) = taskBoardRows(listOf(task), emptyList()).filterIsInstance<TaskBoardRow.Result>().single()
+        val source = result(current)
+        val replacement = result(current.copy(runReceipts = listOf(receipt.copy(executionId = "run-b"))))
+        assertEquals(source.key, replacement.key)
+        assertFalse(source.listSource() == replacement.listSource())
+        assertFalse(source.listSource() == result(current.copy(scheduleGeneration = current.scheduleGeneration + 1)).listSource())
+    }
+
     @Test fun onlyTheReceiptCanNameAHistoricalProjectAfterReassignment() {
         val labels = TaskBoardSources(
             mapOf("s" to "原会话"), mapOf("a" to "甲项目", "b" to "乙项目"), mapOf("s" to "b"),

@@ -8,12 +8,15 @@ import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSources
 import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSection
+import com.labteto.dshmobile.ui.screens.tasks.TaskListReturn
 import com.labteto.dshmobile.local.feature.LocalFeatureModuleId
 import com.labteto.dshmobile.ui.screens.tasks.TasksScreen
 
 internal fun localAutomationFeatureUiContribution(
     taskMode: AutomationMode?,
     initialSection: TaskBoardSection?,
+    listReturn: TaskListReturn?,
+    onListReturnConsumed: (TaskListReturn) -> Unit,
     searchedTaskId: String?,
     initialReviewReference: String?,
     entryRequest: Int,
@@ -63,6 +66,8 @@ internal fun localAutomationFeatureUiContribution(
             },
             initialMode = taskMode,
             initialSection = initialSection,
+            listReturn = listReturn,
+            onListReturnConsumed = onListReturnConsumed,
             initialSelectedTaskId = searchedTaskId,
             initialReviewReference = initialReviewReference,
             entryRequest = entryRequest,

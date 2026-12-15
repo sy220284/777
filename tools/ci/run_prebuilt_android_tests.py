@@ -33,6 +33,7 @@ VERSION_TESTS = {
 JOURNEY_METHODS = {
     "com.labteto.dshmobile.ui.screens.local.TaskSourceReturnAndroidTest": (
         "taskDetailOpensTheStoredConversationAndSystemBackReturnsOnce",
+        "historyLinkRestoresItsOffscreenRowButNotAReplacementReceipt",
     ),
     "com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest": (
         "allMediaModesRemainReachableAndSelected",

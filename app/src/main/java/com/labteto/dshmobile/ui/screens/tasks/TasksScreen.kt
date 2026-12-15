@@ -58,6 +58,8 @@ import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import android.text.format.DateFormat
 import androidx.compose.ui.platform.LocalContext
 import java.util.Date
+import com.labteto.dshmobile.uicontract.UiActiveWork
+import kotlinx.coroutines.flow.Flow
 
 @Composable
 internal fun TasksScreen(
@@ -73,11 +75,17 @@ internal fun TasksScreen(
     viewModel: TasksViewModel = hiltViewModel(),
     sources: TaskBoardSources = TaskBoardSources(),
     onOpenEvidence: (() -> Unit)? = null,
+    listReturn: TaskListReturn? = null,
+    onListReturnConsumed: (TaskListReturn) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val active by viewModel.activeWork.collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeFlow: Flow<List<UiActiveWork>?> = viewModel.activeWork
+    val active by activeFlow.collectAsStateWithLifecycle(initialValue = null)
     WorkTasksScreen(
-        active = active,
+        active = active.orEmpty(),
+        liveRowsReady = active != null,
+        listReturn = listReturn,
+        onListReturnConsumed = onListReturnConsumed,
         sources = sources,
         onOpenEvidence = onOpenEvidence,
         initialMode = initialMode,
@@ -96,7 +104,10 @@ internal fun TasksScreen(
 
 @Composable
 private fun WorkTasksScreen(
-    active: List<com.labteto.dshmobile.uicontract.UiActiveWork>,
+    active: List<UiActiveWork>,
+    liveRowsReady: Boolean,
+    listReturn: TaskListReturn?,
+    onListReturnConsumed: (TaskListReturn) -> Unit,
     sources: TaskBoardSources,
     onOpenEvidence: (() -> Unit)?,
     initialMode: AutomationMode?,
@@ -152,9 +163,34 @@ private fun WorkTasksScreen(
     val sourceVisit = remember(entryRequest, boardSection, selectedTask, showCreate) {
         TaskSessionVisit(entryRequest, boardSection, selectedTask)
     }
-    DisposableEffect(sourceVisit) { onDispose { sourceVisit.retire() } }
+    var activeListVisit by remember(sourceVisit) { mutableStateOf<TaskSessionVisit?>(null) }
+    DisposableEffect(sourceVisit) {
+        onDispose {
+            activeListVisit?.retire()
+            sourceVisit.retire()
+        }
+    }
     val enterSession: (String) -> Unit = { sessionId ->
         if (sourceVisit.canOpen(sessionId, entryRequest)) onOpenSession(sessionId, sourceVisit)
+    }
+    fun enterListSession(sessionId: String, origin: TaskListOrigin?) {
+        if (!sourceVisit.canOpen(sessionId, entryRequest)) return
+        activeListVisit?.retire()
+        val visit = TaskSessionVisit(entryRequest, boardSection, task = null, listOrigin = origin)
+        if (!visit.canOpen(sessionId, entryRequest)) return
+        activeListVisit = visit
+        onOpenSession(sessionId, visit)
+    }
+    fun resultOwner(row: TaskBoardRow.Result): AutomationTask? = viewModel.state.value.tasks.firstOrNull {
+        it.id == row.taskId && it.createdAt == row.taskCreatedAt && it.scheduleGeneration == row.taskGeneration
+    }
+    fun finishListReturn(request: TaskListReturn, focused: Boolean) {
+        if (listReturn !== request) return
+        onListReturnConsumed(request)
+        if (!focused) boardHeadingRequest++
+    }
+    LaunchedEffect(listReturn, state.loading, state.listLoadFailed) {
+        if (listReturn != null && !state.loading && state.listLoadFailed) finishListReturn(listReturn, false)
     }
     LaunchedEffect(state.loading, state.listLoadFailed, selectedTask, selectedTaskId) {
         if (!state.loading && !state.listLoadFailed) {
@@ -210,6 +246,7 @@ private fun WorkTasksScreen(
     }
     fun startCreate() {
         if (state.awaitingCreate) return
+        listReturn?.let(onListReturnConsumed)
         resetEditor()
         editorVisit = TaskEditorVisit()
         showCreate = true
@@ -401,6 +438,7 @@ private fun WorkTasksScreen(
                                     section = boardSection,
                                     sources = sources,
                                     onSelect = {
+                                        listReturn?.let(onListReturnConsumed)
                                         chosenSection = it
                                         restoreTaskFocus = null
                                         taskOrigin = null
@@ -408,6 +446,7 @@ private fun WorkTasksScreen(
                                         taskTrace = null
                                     },
                                     onOpenPlan = { task, bounds ->
+                                        listReturn?.let(onListReturnConsumed)
                                         chosenSection = boardSection
                                         restoreTaskFocus = null
                                         detailBounds = null
@@ -415,17 +454,28 @@ private fun WorkTasksScreen(
                                         taskOrigin = TrailTaskOrigin(task.trailObjectKey(boardSection, entryRequest), bounds)
                                         selectTask(task.id)
                                     },
-                                    onOpenWork = { work ->
-                                        if (viewModel.isCurrentTask(work)) enterSession(work.sessionId)
+                                    onOpenWork = { row, origin ->
+                                        val work = row.work
+                                        if (viewModel.isCurrentTask(work)) {
+                                            if (row.section == TaskBoardSection.RUNNING) enterListSession(work.sessionId, origin)
+                                            else enterSession(work.sessionId)
+                                        } else toast.second(expiredHint)
+                                    },
+                                    onOpenResult = { row, origin ->
+                                        val session = row.receipt.sessionId
+                                        if (!session.isNullOrBlank() && resultOwner(row)?.runReceipts?.contains(row.receipt) == true) enterListSession(session, origin)
                                         else toast.second(expiredHint)
                                     },
-                                    onOpenResult = { row ->
-                                        val session = row.receipt.sessionId
-                                        val current = viewModel.state.value.tasks.any {
-                                            it.id == row.taskId && row.receipt in it.runReceipts
+                                    listReturn = listReturn?.takeIf { it.entry == entryRequest },
+                                    listReturnReady = !state.loading && !state.listLoadFailed &&
+                                        (listReturn?.origin?.source !is TaskListSource.Live || liveRowsReady),
+                                    onListReturnFinished = ::finishListReturn,
+                                    isCurrentListRow = { row ->
+                                        when (row) {
+                                            is TaskBoardRow.Live -> viewModel.isCurrentTask(row.work)
+                                            is TaskBoardRow.Result -> resultOwner(row)?.boardReceipt() == row.receipt
+                                            is TaskBoardRow.Plan -> false
                                         }
-                                        if (current && !session.isNullOrBlank()) enterSession(session)
-                                        else toast.second(expiredHint)
                                     },
                                     onOpenEvidence = onOpenEvidence,
                                     onManualCreate = ::startCreate,

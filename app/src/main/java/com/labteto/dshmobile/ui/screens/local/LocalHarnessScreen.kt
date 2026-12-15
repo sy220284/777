@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.labteto.dshmobile.ui.screens.tasks.TasksViewModel
 import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSection
+import com.labteto.dshmobile.ui.screens.tasks.TaskListReturn
 import com.labteto.dshmobile.ui.screens.tasks.TaskReturnLink
 import com.labteto.dshmobile.ui.screens.tasks.TaskSessionVisit
 import com.labteto.dshmobile.ui.screens.tools.CapabilityDestination
@@ -263,6 +264,7 @@ fun LocalHarnessScreen(
     var restoredTaskSection by rememberSaveable { mutableStateOf<TaskBoardSection?>(null) }
     // A process restart or external notification must never invent a return destination.
     var taskReturn by remember { mutableStateOf<TaskReturnLink?>(null) }
+    var restoredTaskList by remember { mutableStateOf<TaskListReturn?>(null) }
     var taskFromDrawer by remember { mutableStateOf(false) }
     var composerHandoff by remember(shell.sessionId) { mutableStateOf<List<String>>(emptyList()) }
     var evidenceOwner by remember(shell.sessionId) { mutableStateOf<SessionOverlaySource?>(null) }
@@ -367,6 +369,7 @@ fun LocalHarnessScreen(
         retireOverlays()
         pendingDrawer = null
         taskReturn = null
+        restoredTaskList = null
         managementOrigin = null
         managementOpen = false
         drawerFeatureOriginStack = null
@@ -401,6 +404,7 @@ fun LocalHarnessScreen(
         else null
         taskFromDrawer = taskReturn != null && drawerFeatureOriginStack != null
         restoredTaskSection = null
+        restoredTaskList = null
         drawerFeatureOriginStack = null
         managementOrigin = null
         managementOpen = false
@@ -708,6 +712,8 @@ fun LocalHarnessScreen(
         localAutomationFeatureUiContribution(
             taskMode = taskMode,
             initialSection = restoredTaskSection,
+            listReturn = restoredTaskList?.takeIf { it.entry == taskEntryRequest },
+            onListReturnConsumed = { if (restoredTaskList === it) restoredTaskList = null },
             searchedTaskId = searchedTaskId,
             initialReviewReference = notificationReview,
             entryRequest = taskEntryRequest,
@@ -846,6 +852,7 @@ fun LocalHarnessScreen(
             searchedTaskId = destination.taskId
             restoredTaskSection = destination.section
             taskEntryRequest++
+            restoredTaskList = destination.listOrigin?.let { TaskListReturn(taskEntryRequest, it) }
             drawerFeatureOriginStack = localFeatureHome().takeIf { taskFromDrawer }
             pushFeature(LocalFeaturePage.TASKS)
         }

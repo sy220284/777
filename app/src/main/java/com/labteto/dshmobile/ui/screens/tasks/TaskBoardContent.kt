@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -55,7 +56,6 @@ import com.labteto.dshmobile.automation.AutomationTask
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
 import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
-import com.labteto.dshmobile.uicontract.UiActiveWork
 import com.shenyan.designsystem.components.TrailIconAction
 import com.shenyan.designsystem.components.TrailButton
 import com.shenyan.designsystem.components.TrailListRow
@@ -72,8 +72,12 @@ internal fun TaskBoardContent(
     sources: TaskBoardSources,
     onSelect: (TaskBoardSection) -> Unit,
     onOpenPlan: (AutomationTask, Rect?) -> Unit,
-    onOpenWork: (UiActiveWork) -> Unit,
-    onOpenResult: (TaskBoardRow.Result) -> Unit,
+    onOpenWork: (TaskBoardRow.Live, TaskListOrigin?) -> Unit,
+    onOpenResult: (TaskBoardRow.Result, TaskListOrigin?) -> Unit,
+    listReturn: TaskListReturn?,
+    listReturnReady: Boolean,
+    onListReturnFinished: (TaskListReturn, Boolean) -> Unit,
+    isCurrentListRow: (TaskBoardRow) -> Boolean,
     onOpenEvidence: (() -> Unit)?,
     onManualCreate: () -> Unit,
     onCreateViaChat: (() -> Unit)?,
@@ -90,6 +94,41 @@ internal fun TaskBoardContent(
         TaskBoardTabs(section, onSelect)
         histories.SaveableStateProvider(section.name) {
             val listState = rememberLazyListState()
+            val linkedFocus = remember(listReturn) { FocusRequester() }
+            var linkedPositionReady by remember(listReturn) { mutableStateOf(false) }
+            var linkedReturnConsumed by remember(listReturn) { mutableStateOf(false) }
+            fun finishLinkedReturn(focused: Boolean) {
+                val request = listReturn ?: return
+                if (!linkedReturnConsumed) {
+                    linkedReturnConsumed = true
+                    onListReturnFinished(request, focused)
+                }
+            }
+            val linkedIndex = visible.indexOfFirst { row ->
+                listReturn != null && row.listSource() == listReturn.origin.source
+            }
+            val hasHistoryEvidence = section == TaskBoardSection.HISTORY && onOpenEvidence != null
+            val focusClearance = with(LocalDensity.current) { TrailSpace.hit.roundToPx() }
+            LaunchedEffect(listReturn, listReturnReady, linkedIndex, hasHistoryEvidence) {
+                val request = listReturn ?: return@LaunchedEffect
+                if (!listReturnReady || linkedReturnConsumed) return@LaunchedEffect
+                linkedPositionReady = false
+                val row = visible.getOrNull(linkedIndex)
+                if (row == null || !isCurrentListRow(row)) {
+                    finishLinkedReturn(false)
+                    return@LaunchedEffect
+                }
+                val layout = snapshotFlow { listState.layoutInfo }.first { it.viewportSize.height > 0 }
+                // Restore only a proven row, using its old viewport offset rather than a stale index.
+                val maxOffset = (layout.viewportEndOffset - focusClearance).coerceAtLeast(0)
+                val minOffset = (layout.viewportStartOffset + focusClearance - layout.viewportSize.height)
+                    .coerceAtMost(maxOffset)
+                val offset = request.origin.rowOffsetPx.coerceIn(minOffset, maxOffset)
+                listState.scrollToItem(linkedIndex + if (hasHistoryEvidence) 1 else 0, -offset)
+                if (listState.layoutInfo.visibleItemsInfo.none { it.key == row.key }) {
+                    finishLinkedReturn(false)
+                } else linkedPositionReady = true
+            }
             LaunchedEffect(restoreFocus, visible) {
                 val request = restoreFocus ?: return@LaunchedEffect
                 val item = visible.firstOrNull { row ->
@@ -125,6 +164,20 @@ internal fun TaskBoardContent(
                     )
                 }
                 items(visible, key = { it.key }) { row ->
+                    val linkedRequest = listReturn?.takeIf { row.listSource() == it.origin.source }
+                    var linkedModifier = Modifier.testTag("trail-task-list-source:" + row.key)
+                    if (linkedRequest != null) {
+                        var linkedPlaced by remember(linkedRequest) { mutableStateOf(false) }
+                        LaunchedEffect(linkedRequest, linkedPlaced, linkedPositionReady) {
+                            if (linkedPlaced && linkedPositionReady && !linkedReturnConsumed) {
+                                val visibleNow = listState.layoutInfo.visibleItemsInfo.any { it.key == row.key }
+                                finishLinkedReturn(visibleNow && isCurrentListRow(row) &&
+                                    linkedFocus.requestFocus(FocusDirection.Enter))
+                            }
+                        }
+                        linkedModifier = linkedModifier.focusRequester(linkedFocus)
+                            .onGloballyPositioned { linkedPlaced = it.isAttached }
+                    }
                     when (row) {
                         is TaskBoardRow.Plan -> {
                             val key = row.task.trailObjectKey(section, entryRequest)
@@ -161,7 +214,8 @@ internal fun TaskBoardContent(
                                 source = sources.live(work),
                                 detail = taskApprovalLabel(work.approval),
                                 awaitingUser = work.approvalId != null || work.questionId != null,
-                            ) { onOpenWork(work) }
+                                modifier = linkedModifier,
+                            ) { onOpenWork(row, listState.captureOrigin(row)) }
                         }
                         is TaskBoardRow.Result -> {
                             val receipt = row.receipt
@@ -171,7 +225,8 @@ internal fun TaskBoardContent(
                                 source = sources.receipt(receipt),
                                 detail = stringResource(R.string.tasks_open_result),
                                 awaitingUser = false,
-                            ) { onOpenResult(row) }
+                                modifier = linkedModifier,
+                            ) { onOpenResult(row, listState.captureOrigin(row)) }
                         }
                     }
                     TrailRule()
@@ -303,12 +358,19 @@ internal fun TaskCreateAction(
     }
 }
 
+private fun LazyListState.captureOrigin(row: TaskBoardRow): TaskListOrigin? {
+    val source = row.listSource() ?: return null
+    val offset = layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.key }?.offset ?: return null
+    return TaskListOrigin(source, offset)
+}
+
 @Composable
 private fun TaskLinkedRow(
     title: String,
     source: String?,
     detail: String?,
     awaitingUser: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = LocalTrailColors.current
@@ -323,6 +385,7 @@ private fun TaskLinkedRow(
         )
         TrailListRow(
             title = title,
+            modifier = modifier,
             supporting = listOfNotNull(source, detail).takeIf { it.isNotEmpty() }?.joinToString("\n"),
             trailing = {
                 Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.supporting,
