@@ -229,6 +229,7 @@ REQUIRED_ATLAS_FEATURES = {
     "screens/local/LocalConversationActionsMenu.kt": ("SyActionSheet",),
     "screens/local/ArchivedSessionSheet.kt": ("SyResponsiveSheet", "SyTextField", "SyButton"),
     "screens/local/FirstLaunchOnboarding.kt": ("SyOnboardingCarousel",),
+    "screens/local/TrailShellChrome.kt": ("TrailFullPageOverlay", "TrailTopBar", "TrailListRow"),
     "screens/local/LocalConversationComposer.kt": ("TrailComposerDock", "TrailDraftField", "SyComposerAction"),
     "screens/local/LocalGeneratedMediaMessage.kt": ("SyMediaTransport", "SyMiniPlayer", "SyRadialActionMenu", "InlineVideoPlayer"),
     "screens/local/LocalInlineVideoPlayer.kt": ("SyMediaTransport",),

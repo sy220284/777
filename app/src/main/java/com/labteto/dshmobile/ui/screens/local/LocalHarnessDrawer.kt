@@ -1,30 +1,24 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import com.shenyan.designsystem.foundation.SyMetric
-
-
-
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
@@ -32,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,89 +35,63 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalConfiguration
-import com.labteto.dshmobile.ui.theme.SyHostMetrics
-import com.labteto.dshmobile.ui.shenyan.LocalSyPalette
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import com.shenyan.designsystem.components.SyMaterialTier
-import com.shenyan.designsystem.components.syMaterialColor
-import com.shenyan.designsystem.components.LocalSyLiveGlassBacking
-import com.shenyan.designsystem.foundation.LocalSyColors
-import com.labteto.dshmobile.ui.shenyan.SyDimensions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import com.labteto.dshmobile.R
-import com.shenyan.designsystem.components.SyTextField
-import com.shenyan.designsystem.components.SySceneBackgroundSurface
-import com.shenyan.designsystem.components.SyMaterialSurface
-import com.labteto.dshmobile.local.session.LocalPendingDraft
-import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.automation.AutomationTask
-import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import com.labteto.dshmobile.local.session.LocalSessionSummary
-import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
+import com.labteto.dshmobile.local.session.LocalPendingDraft
 import com.labteto.dshmobile.local.session.LocalSessionSection
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.shenyan.designsystem.components.SyIconButton
-import com.shenyan.designsystem.components.SyCategoryRow
+import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
+import com.labteto.dshmobile.local.session.LocalSessionSummary
+import com.labteto.dshmobile.local.session.isArchivedRecord
+import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
-import com.labteto.dshmobile.ui.sidebar.SidebarAvatarPicker
-import com.labteto.dshmobile.ui.theme.SyShapes
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.labteto.dshmobile.ui.shenyan.SyButton
+import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
+import com.labteto.dshmobile.ui.shenyan.SyDialog
+import com.labteto.dshmobile.ui.shenyan.SyMenuItem
+import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
+import com.labteto.dshmobile.ui.theme.SyHostMetrics
+import com.shenyan.designsystem.components.LocalSyLiveGlassBacking
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-/** Reuse the existing touch target but replace its fixed icon tile with wallpaper-aware material. */
+/** The modal panel must remain opaque even above a custom wallpaper or a high-contrast conversation. */
 @Composable
-internal fun DrawerAdaptiveIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    tint: Color,
-) {
-    val material = syMaterialColor(SyMaterialTier.L3_CARD)
-    SyIconButton(
-        icon = icon,
-        iconPainter = rememberVectorPainter(icon),
-        contentDescription = contentDescription,
-        onClick = onClick,
-        tint = tint,
-        containerColor = material.copy(alpha = material.alpha.coerceAtLeast(.68f)),
-        shadowElevation = 0.dp,
-    )
-}
-
-/** The floating sheet refracts the aligned wallpaper, not the conversation's glyphs and buttons. */
-@Composable
-internal fun DrawerReadingSurface(docked: Boolean, content: @Composable () -> Unit) {
-    val backing = if (docked) LocalSyLiveGlassBacking.current else null
-    // Cover the whole panel, including empty space, before the scene gets its first measured viewport.
-    val base = if (docked) Modifier else Modifier.background(LocalSyColors.current.surfaceSolid)
-    CompositionLocalProvider(LocalSyLiveGlassBacking provides backing) {
-        SyMaterialSurface(
-            modifier = Modifier.fillMaxHeight().then(base).testTag("sy-global-glass-drawer"),
-            tier = SyMaterialTier.L4_OVERLAY,
-            shape = androidx.compose.ui.graphics.RectangleShape,
-            content = content,
-        )
+internal fun DrawerReadingSurface(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalSyLiveGlassBacking provides null) {
+        Box(
+            Modifier.fillMaxHeight().fillMaxWidth()
+                .background(LocalTrailColors.current.paper)
+                .testTag("sy-global-glass-drawer"),
+        ) { content() }
     }
 }
 
@@ -160,62 +129,51 @@ internal fun LocalSessionDrawer(
     onSettings: () -> Unit,
     globalSearchOpenRequest: Int = 0,
     globalSearchSeed: String = "",
+    onDismissHistory: (() -> Unit)? = null,
+    historyOpenRequest: Int = 0,
 ) {
-    val colors = LocalSyColors.current
-    val sy = LocalSyPalette.current
-    // The entire drawer is one adaptive optical layer; nested rows inherit its depth.
-    val expandLabel = stringResource(R.string.sy_v5_nav_expand)
-    val collapseLabel = stringResource(R.string.sy_v5_nav_collapse)
-    val docked = LocalConfiguration.current.screenWidthDp >= 1024
-    var syRailCollapsed by rememberSaveable { mutableStateOf(false) }
-    var historyQuery by rememberSaveable { mutableStateOf("") }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var handledSearchRequest by rememberSaveable { mutableStateOf(0) }
-    LaunchedEffect(globalSearchOpenRequest) {
-        if (globalSearchOpenRequest > 0 && globalSearchOpenRequest != handledSearchRequest) {
-            handledSearchRequest = globalSearchOpenRequest
-            historyQuery = globalSearchSeed
-            syRailCollapsed = false
-            searchOpen = true
-        }
-    }
-    if (docked && syRailCollapsed) {
-        // Compact rail shares the exact scene without drawing a solid vertical strip.
-        SySceneBackgroundSurface(
-            modifier = Modifier.width(SyDimensions.navigationCollapsed).fillMaxHeight(),
-            shape = androidx.compose.ui.graphics.RectangleShape,
-        ) {
-        Column(
-            Modifier.fillMaxHeight().safeDrawingPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SyIconButton(
-                icon = FeatherIcons.ChevronRight,
-                contentDescription = expandLabel,
-                onClick = { syRailCollapsed = false }, tint = sy.text,
-            )
-            DrawerAdaptiveIconButton(icon = SyEntryIcons.NewSession, contentDescription = stringResource(R.string.sy_v5_new_session),
-                onClick = onNewSession, tint = sy.text)
-            DrawerAdaptiveIconButton(icon = FeatherIcons.MessageCircle, contentDescription = stringResource(R.string.drawer_workbench_home),
-                onClick = onHome, tint = sy.text)
-            DrawerAdaptiveIconButton(icon = SyEntryIcons.WorkspaceFiles, contentDescription = stringResource(R.string.chatlist_workspace_files),
-                onClick = onWorkspaceFiles, tint = sy.text)
-            DrawerAdaptiveIconButton(icon = SyEntryIcons.Tasks, contentDescription = stringResource(R.string.tasks_title),
-                onClick = onTasks, tint = sy.text)
-            DrawerManagement(currentPage, onTools, onSettings, compact = true)
-        }
-        }
-        return
-    }
+    val colors = LocalTrailColors.current
     val overlayEpoch = LocalSessionOverlayEpoch.current
     var selectionOpen by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
+    val selectedIds = remember(currentSessionId, overlayEpoch) { mutableStateListOf<String>() }
+    var historyQuery by rememberSaveable { mutableStateOf("") }
+    var presentation by rememberSaveable { mutableStateOf(TrailHistoryPresentation.HISTORY) }
+    var handledSearchRequest by rememberSaveable { mutableStateOf(0) }
+    var handledHistoryRequest by rememberSaveable { mutableStateOf(0) }
+    val searchOpen = presentation != TrailHistoryPresentation.HISTORY
+    val globalMode = presentation == TrailHistoryPresentation.GLOBAL_SEARCH
+    fun endSelection() {
+        selectionOpen = false
+        selectedIds.clear()
+    }
+    fun endSearch() {
+        historyQuery = ""
+        presentation = TrailHistoryPresentation.HISTORY
+    }
+
+    // Explicit opening requests are edge-triggered. Returning from a file or task doesn't
+    // send a new request and must not turn the user's last search into a blank history panel.
+    LaunchedEffect(globalSearchOpenRequest, historyOpenRequest) {
+        val showHistory = historyOpenRequest > 0 && historyOpenRequest != handledHistoryRequest
+        val showGlobal = globalSearchOpenRequest > 0 && globalSearchOpenRequest != handledSearchRequest
+        handledHistoryRequest = historyOpenRequest
+        handledSearchRequest = globalSearchOpenRequest
+        if (showHistory || showGlobal) endSelection()
+        if (showHistory) {
+            endSearch()
+        } else if (showGlobal) {
+            historyQuery = globalSearchSeed
+            presentation = TrailHistoryPresentation.GLOBAL_SEARCH
+        }
+    }
     // Never save a private preview to a Bundle, or scan the draft store on every model delta.
     var drafts by remember(drawerOpen, currentSessionId) { mutableStateOf(emptyList<LocalPendingDraft>()) }
     var draftToDiscard by remember(drawerOpen, currentSessionId, overlayEpoch) { mutableStateOf<LocalPendingDraft?>(null) }
     var draftError by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
     var draftBusy by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
     var draftReload by remember { mutableStateOf(0) }
+    var draftLoading by remember(drawerOpen, currentSessionId, draftReload) { mutableStateOf(drawerOpen) }
+    var draftReadFailed by remember(drawerOpen, currentSessionId, draftReload) { mutableStateOf(false) }
     LaunchedEffect(drawerOpen, currentSessionId, draftReload) {
         if (drawerOpen) {
             try {
@@ -224,7 +182,9 @@ internal fun LocalSessionDrawer(
                 throw cancelled
             } catch (_: Exception) {
                 drafts = emptyList()
-                draftError = true
+                draftReadFailed = true
+            } finally {
+                draftLoading = false
             }
         }
     }
@@ -242,17 +202,16 @@ internal fun LocalSessionDrawer(
     var searchFocused by remember { mutableStateOf(false) }
     // One owner hands focus from the composer to search. A second host effect at
     // the end of the drawer animation must not hide the newly opened keyboard.
-    LaunchedEffect(drawerOpen, searchOpen, handledSearchRequest) {
-        if (drawerOpen && searchOpen) {
+    LaunchedEffect(drawerOpen, searchOpen, selectionOpen, handledSearchRequest, handledHistoryRequest) {
+        if (drawerOpen && searchOpen && !selectionOpen && historyOpenRequest == handledHistoryRequest) {
             searchFocusRequester.requestFocus()
             keyboardController?.show()
-        } else if (searchFocused || (drawerOpen && !docked)) {
+        } else if (searchFocused || drawerOpen) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
     }
 
-    val selectedIds = remember(currentSessionId, overlayEpoch) { mutableStateListOf<String>() }
     val deleteScope = rememberCoroutineScope()
     var deleteInFlight by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
     fun requestDelete(ids: Set<String>) {
@@ -260,7 +219,7 @@ internal fun LocalSessionDrawer(
         deleteInFlight = true
         deleteScope.launch {
             try {
-                if (onDeleteSessions(ids) > 0) {
+                if (onDeleteSessions(ids) == ids.size) {
                     selectedIds.removeAll(ids)
                     if (selectedIds.isEmpty()) selectionOpen = false
                 }
@@ -274,61 +233,57 @@ internal fun LocalSessionDrawer(
         selectedIds.removeAll { it !in availableIds }
         if (renameTargetId != null && renameTargetId !in availableIds) renameTargetId = null
         if (deleteCandidateIds.any { it !in availableIds }) deleteCandidateIds = emptySet()
-        if (selectedIds.isEmpty()) selectionOpen = false
+        if (selectedIds.isEmpty()) {
+            selectionOpen = false
+            moveSelectedDialog = false
+        }
     }
 
     BackHandler(enabled = drawerOpen && (selectionOpen || searchOpen)) {
-        when {
-            selectionOpen -> {
-                selectionOpen = false
-                selectedIds.clear()
-            }
-            searchOpen -> {
-                searchOpen = false
-                historyQuery = ""
-                keyboardController?.hide()
-            }
-        }
+        if (selectionOpen) endSelection() else endSearch()
     }
 
-    val globalSearch = searchOpen && historyQuery.isNotBlank()
-    val fileQuery = historyQuery.trim()
-    var matchedFiles by remember(fileQuery, globalSearch, drawerOpen) {
+    val fileQuery = presentation.globalNeedle(historyQuery)
+    val globalSearch = fileQuery.isNotEmpty()
+    var matchedFiles by remember(fileQuery, handledSearchRequest) {
         mutableStateOf(emptyList<LocalWorkspaceFile>())
     }
-    var nextFilePage by remember(fileQuery, globalSearch, drawerOpen) { mutableStateOf<Int?>(null) }
-    var filePageRequest by remember(fileQuery, globalSearch, drawerOpen) { mutableStateOf(0) }
-    var fileSearchLoading by remember(fileQuery, globalSearch, drawerOpen) {
-        mutableStateOf(globalSearch && drawerOpen)
-    }
-    var fileSearchFailed by remember(fileQuery, globalSearch, drawerOpen) { mutableStateOf(false) }
+    var nextFilePage by remember(fileQuery, handledSearchRequest) { mutableStateOf<Int?>(null) }
+    var filePageRequest by remember(fileQuery, handledSearchRequest) { mutableStateOf(0) }
+    var completedRequest by remember(fileQuery, handledSearchRequest) { mutableStateOf(-1) }
+    var fileSearchLoading by remember(fileQuery, handledSearchRequest) { mutableStateOf(globalSearch) }
+    var fileSearchFailed by remember(fileQuery, handledSearchRequest) { mutableStateOf(false) }
     val fileQueryTooLong = fileQuery.length > 128
-    LaunchedEffect(fileQuery, globalSearch, drawerOpen, filePageRequest) {
-        if (!globalSearch || !drawerOpen || fileQueryTooLong) {
+    LaunchedEffect(fileQuery, handledSearchRequest, drawerOpen, filePageRequest) {
+        if (!globalSearch || !drawerOpen || fileQueryTooLong || historyOpenRequest != handledHistoryRequest) {
             fileSearchLoading = false
             return@LaunchedEffect
         }
-        if (filePageRequest == 0) delay(300)
+        if (completedRequest == filePageRequest) return@LaunchedEffect
         fileSearchLoading = true
-        // The cursor advances only on success; retry must not discard earlier pages.
-        val offset = nextFilePage ?: 0
         fileSearchFailed = false
+        if (filePageRequest == 0) delay(300)
+        // Preserve earlier pages and the last successful cursor on retry or return from preview.
+        val offset = nextFilePage ?: 0
         try {
             val page = searchWorkspaceFiles(fileQuery, offset)
+            currentCoroutineContext().ensureActive()
             val visibleFiles = page.files.filter { isShareableWorkspacePath(it.path) }
             matchedFiles = ((if (offset == 0) emptyList() else matchedFiles) + visibleFiles)
                 .distinctBy(LocalWorkspaceFile::path)
             nextFilePage = page.nextOffset
+            completedRequest = filePageRequest
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             fileSearchFailed = true
+            completedRequest = filePageRequest
         } finally {
             fileSearchLoading = false
         }
     }
-    val matchedTasks = remember(searchTasks, historyQuery, globalSearch) {
-        if (globalSearch) localDrawerMatchingTasks(searchTasks, historyQuery) else emptyList()
+    val matchedTasks = remember(searchTasks, fileQuery) {
+        if (globalSearch) localDrawerMatchingTasks(searchTasks, fileQuery) else emptyList()
     }
     val sortedSessions = remember(sessions) {
         sessions.sortedByDescending(LocalSessionSummary::updatedAt)
@@ -356,431 +311,288 @@ internal fun LocalSessionDrawer(
     }
     val visibleSectionGroups = groupedHistory.groups
     val ungroupedRecent = groupedHistory.ungrouped
+    val historyState = rememberLazyListState()
+    val listState = if (searchOpen) key(presentation, handledSearchRequest, historyQuery) {
+        rememberLazyListState()
+    } else historyState
+    val sessionRow: @Composable (LocalSessionSummary, Boolean) -> Unit = { session, pinned ->
+        LocalSessionDrawerRow(
+            session = session,
+            displayTitle = sessionTitleOverrides[session.id] ?: session.title,
+            archived = session.isArchivedRecord(),
+            current = session.id == currentSessionId,
+            pinned = pinned,
+            running = running && session.id == currentSessionId,
+            selected = session.id in selectedIds,
+            selectionOpen = selectionOpen,
+            onClick = {
+                if (!selectionOpen) onSwitchSession(session.id)
+                else if (!selectedIds.remove(session.id)) selectedIds.add(session.id)
+            },
+            onSelectMultiple = {
+                if (session.id !in selectedIds) selectedIds.add(session.id)
+                selectionOpen = true
+            },
+            onRename = { renameTargetId = session.id },
+            onTogglePinned = { onTogglePinSession(session.id) },
+            onDelete = { deleteCandidateIds = setOf(session.id) },
+        )
+    }
+    val createSection: (() -> Unit)? = if (searchOpen || selectionOpen) null else ({ createSectionDialog = true })
+    val noGroups = visibleSectionGroups.isEmpty()
+    val noHistory = sessionSections.pinned.isEmpty() && sessionSections.recent.isEmpty()
+    val width = (LocalConfiguration.current.screenWidthDp.dp * SyHostMetrics.drawerWidthFraction).coerceAtMost(384.dp)
     ModalDrawerSheet(
-        drawerShape = androidx.compose.ui.graphics.RectangleShape,
-        drawerContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-        windowInsets = WindowInsets(0, 0, 0, 0), // Edge-to-edge backdrop, inset content only.
-        modifier = Modifier.fillMaxHeight().width(
-            if (docked) SyDimensions.navigationExpanded
-            else LocalConfiguration.current.screenWidthDp.dp * SyHostMetrics.drawerWidthFraction
-        ),
+        drawerShape = RectangleShape,
+        drawerContainerColor = colors.paper,
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.fillMaxHeight().width(width),
     ) {
-        DrawerReadingSurface(docked) {
-        Column(
-            Modifier.fillMaxHeight().safeDrawingPadding()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = SyMetric.gapLg, end = SyMetric.gapLg, top = SyMetric.gapLg),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+        DrawerReadingSurface {
+            Column(Modifier.fillMaxHeight().safeDrawingPadding()) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = TrailSpace.gap12, vertical = TrailSpace.gap8)) {
+                    when {
+                        selectionOpen -> TrailHistorySelection(
+                            count = selectedIds.size,
+                            busy = deleteInFlight,
+                            onBack = ::endSelection,
+                            onMove = { moveSelectedDialog = true },
+                            onDelete = { deleteCandidateIds = selectedIds.toSet() },
+                        )
+                        searchOpen -> TrailHistorySearch(
+                            global = globalMode,
+                            query = historyQuery,
+                            onQueryChange = { historyQuery = it },
+                            onBack = ::endSearch,
+                            focusRequester = searchFocusRequester,
+                            onFocused = { searchFocused = it },
+                        )
+                        else -> TrailHistoryHeader(
+                            drawerOpen = drawerOpen,
+                            onFilter = { presentation = TrailHistoryPresentation.SESSION_SEARCH },
+                            onNew = onNewSession,
+                            onClose = onDismissHistory,
+                        )
+                    }
+                }
+                TrailRule()
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = TrailSpace.gap8),
+                    contentPadding = PaddingValues(bottom = TrailSpace.gap24),
                 ) {
-                    if (docked) {
-                        SyIconButton(
-                            icon = FeatherIcons.ChevronLeft,
-                            contentDescription = collapseLabel,
-                            onClick = { syRailCollapsed = true }, tint = sy.text,
+                    if (searchOpen && !selectionOpen) item(key = "drawer-search-scope") {
+                        Text(
+                            stringResource(if (globalMode) R.string.journey_search_scope else R.string.trail_history_filter_scope),
+                            modifier = Modifier.padding(TrailSpace.gap12),
+                            style = TrailType.metadata.withTrailReadingWeight(),
+                            color = colors.supporting,
                         )
                     }
-                    SidebarAvatarPicker(drawerOpen = drawerOpen)
-                    Spacer(Modifier.width(SyMetric.gapMd))
-                    Text(
-                        stringResource(R.string.app_name),
-                        style = SyType.title22.withReadingWeight(),
-                        color = colors.text,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    DrawerAdaptiveIconButton(
-                        icon = SyEntryIcons.Search,
-                        contentDescription = stringResource(R.string.common_search),
-                        onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) {
-                                historyQuery = ""
-                                keyboardController?.hide()
+                    if (!searchOpen && !selectionOpen && draftReadFailed) item(key = "drawer-draft-failure") {
+                        Text(
+                            stringResource(R.string.trail_history_draft_failed),
+                            modifier = Modifier.padding(TrailSpace.gap12).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = TrailType.support.withTrailReadingWeight(),
+                            color = colors.danger,
+                        )
+                        TrailButton(
+                            stringResource(R.string.common_retry), { draftReload++ },
+                            kind = TrailButtonKind.QUIET,
+                        )
+                    }
+                    if (!searchOpen && !selectionOpen && drafts.isNotEmpty()) {
+                        item(key = "drawer-draft-heading") {
+                            DrawerSectionTitle(stringResource(R.string.local_draft_heading), drafts.size)
+                        }
+                        itemsIndexed(drafts, key = { _, draft -> "draft:" + draft.sessionId }) { index, draft ->
+                            LocalPendingDraftRow(
+                                draft, index + 1,
+                                onOpen = { if (!draftBusy) onOpenDraft(draft) },
+                                onDiscard = { if (!draftBusy) draftToDiscard = draft },
+                            )
+                        }
+                    }
+                    if (!selectionOpen && matchedTasks.isNotEmpty()) {
+                        item(key = "drawer-task-search-heading") {
+                            DrawerSectionTitle(stringResource(R.string.tasks_title), matchedTasks.size)
+                        }
+                        items(matchedTasks, key = { "task-search:" + it.id }) { task ->
+                            TrailListRow(
+                                title = task.prompt,
+                                supporting = if (task.isReadOnlyArchive) stringResource(R.string.tasks_archive_read_only)
+                                    else task.actorName ?: task.id,
+                                modifier = Modifier.padding(horizontal = TrailSpace.gap12),
+                                leading = { Icon(SyEntryIcons.Tasks, null, Modifier.size(TrailSpace.icon), tint = colors.accent) },
+                                onClick = { onSearchTask(task) },
+                            )
+                        }
+                    }
+                    if (!selectionOpen && matchedFiles.isNotEmpty()) {
+                        item(key = "drawer-file-search-heading") {
+                            DrawerSectionTitle(stringResource(R.string.chatlist_workspace_files), matchedFiles.size)
+                        }
+                        items(matchedFiles, key = { "file-search:" + it.path }) { file ->
+                            TrailListRow(
+                                title = file.path.substringAfterLast('/'),
+                                supporting = file.path,
+                                modifier = Modifier.padding(horizontal = TrailSpace.gap12),
+                                leading = { Icon(FeatherIcons.FileText, null, Modifier.size(TrailSpace.icon), tint = colors.accent) },
+                                onClick = { onSearchFile(file.path) },
+                            )
+                        }
+                    }
+                    if (!selectionOpen && globalSearch &&
+                        (fileSearchLoading || fileSearchFailed || fileQueryTooLong || nextFilePage != null)
+                    ) {
+                        item(key = "drawer-file-search-status") {
+                            val status = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                            if (fileSearchLoading || fileQueryTooLong) {
+                                Text(
+                                    stringResource(if (fileQueryTooLong) R.string.sidebar_file_search_query_limit else R.string.common_loading),
+                                    modifier = status.padding(TrailSpace.gap12),
+                                    color = if (fileQueryTooLong) colors.danger else colors.supporting,
+                                    style = TrailType.support.withTrailReadingWeight(),
+                                )
+                            } else {
+                                TrailButton(
+                                    label = stringResource(
+                                        if (fileSearchFailed) R.string.sidebar_file_search_retry else R.string.sidebar_file_search_more,
+                                    ),
+                                    modifier = status,
+                                    onClick = { filePageRequest++ },
+                                    kind = TrailButtonKind.QUIET,
+                                )
                             }
-                        },
-                        tint = sy.text,
-                    )
-                    DrawerAdaptiveIconButton(
-                        icon = SyEntryIcons.NewSession,
-                        contentDescription = stringResource(R.string.chatlist_new_session),
-                        onClick = onNewSession,
-                        tint = sy.text,
-                    )
-
-                }
-
-                if (searchOpen) {
-                    SyTextField(
-                        value = historyQuery,
-                        onValueChange = { historyQuery = it },
-                        modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester)
-                            .onFocusChanged { searchFocused = it.hasFocus },
-                        placeholder = { Text(stringResource(R.string.local_drawer_search_hint)) },
-                        leadingIcon = {
-                            Icon(SyEntryIcons.Search, contentDescription = null, tint = colors.textTertiary)
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                        shape = SyShapes.pillFull,
-                        flat = true,
-                    )
-                }
-
-
-
-
-
-            }
-
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = SyMetric.gapLg),
-                contentPadding = PaddingValues(bottom = SyMetric.gapLg),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-            ) {
-                if (globalSearch) item(key = "drawer-search-scope") {
-                    Text(stringResource(R.string.journey_search_scope),
-                        style = SyType.small13, color = colors.textSecondary)
-                }
-                if (!searchOpen || historyQuery.isBlank()) item(key = "drawer-feature-actions") {
-                    Column(
-                        modifier = Modifier.padding(top = SyMetric.gapLg),
-                        verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-                    ) {
-                        // Searching or entering selection ends the previous management disclosure.
-                        androidx.compose.runtime.key(searchOpen, selectionOpen) {
-                            DrawerQuickActions(
-                                onHome = onHome,
-                                currentPage = currentPage,
-                                drawerOpen = drawerOpen,
-                                docked = docked,
-                                onSettings = onSettings,
-                                onTasks = onTasks,
-                                onWorkspaceFiles = onWorkspaceFiles,
-                                onTools = onTools,
-                            )
                         }
                     }
-                }
-
-                if (!searchOpen && !selectionOpen && drafts.isNotEmpty()) {
-                    item(key = "drawer-draft-heading") {
-                        DrawerSectionTitle(stringResource(R.string.local_draft_heading), drafts.size)
+                    if (sessionSections.pinned.isNotEmpty()) {
+                        item(key = "drawer-pinned-heading") {
+                            DrawerSectionTitle(stringResource(R.string.local_drawer_pinned), sessionSections.pinned.size)
+                        }
+                        items(sessionSections.pinned, key = { "pinned:" + it.id }) { session -> sessionRow(session, true) }
                     }
-                    itemsIndexed(drafts, key = { _, draft -> "draft:" + draft.sessionId }) { index, draft ->
-                        LocalPendingDraftRow(
-                            draft, index + 1,
-                            onOpen = { if (!draftBusy) onOpenDraft(draft) },
-                            onDiscard = { if (!draftBusy) draftToDiscard = draft },
-                        )
-                    }
-                }
-                if (matchedTasks.isNotEmpty()) {
-                    item(key = "drawer-task-search-heading") {
-                        DrawerSectionTitle(stringResource(R.string.tasks_title), matchedTasks.size)
-                    }
-                    items(matchedTasks, key = { "task-search:" + it.id }) { task ->
-                        SyCategoryRow(
-                            icon = SyEntryIcons.Tasks,
-                            title = task.prompt,
-                            subtitle = if (task.isReadOnlyArchive) stringResource(R.string.tasks_archive_read_only)
-                                else task.actorName ?: task.id,
-                            onClick = { onSearchTask(task) },
-                        )
-                    }
-                }
-                if (matchedFiles.isNotEmpty()) {
-                    item(key = "drawer-file-search-heading") {
-                        DrawerSectionTitle(stringResource(R.string.chatlist_workspace_files), matchedFiles.size)
-                    }
-                    items(matchedFiles, key = { "file-search:" + it.path }) { file ->
-                        SyCategoryRow(
-                            icon = SyEntryIcons.WorkspaceFiles,
-                            title = file.path.substringAfterLast('/'),
-                            subtitle = file.path,
-                            onClick = { onSearchFile(file.path) },
-                        )
-                    }
-                }
-                if (globalSearch && (fileSearchLoading || fileSearchFailed || fileQueryTooLong || nextFilePage != null)) {
-                    item(key = "drawer-file-search-status") {
-                        when {
-                            fileSearchLoading -> Text(stringResource(R.string.common_loading))
-                            fileQueryTooLong -> Text(stringResource(R.string.sidebar_file_search_query_limit))
-                            else -> SyButton(
-                                text = stringResource(if (fileSearchFailed) R.string.sidebar_file_search_retry else R.string.sidebar_file_search_more),
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                onClick = { filePageRequest++ },
-                                variant = SyButtonVariant.Ghost,
-                                size = SyButtonSize.Small,
-                            )
+                    if (createSection != null && (!noGroups || ungroupedRecent.isEmpty())) {
+                        item(key = "section-create-action") {
+                            DrawerSectionTitle(stringResource(R.string.trail_history_sections), onCreateSection = createSection)
                         }
                     }
-                }
-
-                if (sessionSections.pinned.isNotEmpty()) {
-                    item(key = "drawer-pinned-heading") {
-                        DrawerSectionTitle(
-                            title = stringResource(R.string.local_drawer_pinned),
-                            count = sessionSections.pinned.size,
-                        )
-                    }
-                    itemsIndexed(sessionSections.pinned, key = { _, item -> "pinned:" + item.id }) { _, session ->
-                        LocalSessionDrawerRow(
-                            session = session,
-                            displayTitle = sessionTitleOverrides[session.id] ?: session.title,
-                            archived = session.isArchivedRecord(),
-                            current = session.id == currentSessionId,
-                            pinned = true,
-                            running = running && session.id == currentSessionId,
-                            selected = session.id in selectedIds,
-                            selectionOpen = selectionOpen,
-                            onClick = {
-                                if (selectionOpen) {
-                                    if (session.id in selectedIds) selectedIds.remove(session.id)
-                                    else selectedIds.add(session.id)
-                                } else {
-                                    onSwitchSession(session.id)
+                    visibleSectionGroups.forEach { (section, grouped) ->
+                        item(key = "section-title:" + section.id) {
+                            var menuOpen by remember(section.id, overlayEpoch, selectionOpen) { mutableStateOf(false) }
+                            val sectionIndex = sectionCatalog.sections.indexOfFirst { it.id == section.id }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = TrailSpace.gap12, end = TrailSpace.gap4),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+                            ) {
+                                Text(
+                                    section.title,
+                                    style = TrailType.rowTitle.withTrailReadingWeight(),
+                                    color = colors.text,
+                                    modifier = Modifier.weight(1f).semantics { heading() },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    grouped.size.toString(),
+                                    style = TrailType.metadata.withTrailReadingWeight(),
+                                    color = colors.supporting,
+                                )
+                                if (!selectionOpen && !searchOpen) {
+                                    TrailIconAction(
+                                        FeatherIcons.MoreVertical,
+                                        stringResource(R.string.drawer_manage_section),
+                                        onClick = { menuOpen = true },
+                                        modifier = Modifier.testTag("trail-history-section:" + section.id),
+                                    )
                                 }
-                            },
-                            onSelectMultiple = {
-                                if (session.id !in selectedIds) selectedIds.add(session.id)
-                                selectionOpen = true
-                            },
-                            onRename = { renameTargetId = session.id },
-                            onTogglePinned = { onTogglePinSession(session.id) },
-                            onDelete = { deleteCandidateIds = setOf(session.id) },
-                        )
-                    }
-                }
-
-                if (!searchOpen || historyQuery.isBlank()) {
-                    item(key = "section-create-action") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = SyMetric.gapSm),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "会话分区",
-                                style = SyType.drawerSection.withReadingWeight(),
-                                color = colors.textSecondary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            SyButton("新建分区", onClick = { createSectionDialog = true }, variant = SyButtonVariant.Ghost)
+                                SyPopupMenu(
+                                    expanded = menuOpen,
+                                    onDismiss = { menuOpen = false },
+                                    containerColor = colors.paper,
+                                    seamlessBackground = false,
+                                    items = listOfNotNull(
+                                        SyMenuItem(
+                                            text = "重命名分区",
+                                            icon = FeatherIcons.Edit3,
+                                            onClick = { menuOpen = false; renameSectionId = section.id },
+                                        ),
+                                        if (sectionIndex > 0) SyMenuItem(
+                                            text = "向上移动",
+                                            icon = FeatherIcons.ArrowUp,
+                                            onClick = {
+                                                menuOpen = false
+                                                try {
+                                                    onMoveSection(section.id, sectionIndex - 1)
+                                                    sectionError = null
+                                                } catch (failure: Exception) {
+                                                    sectionError = failure.message ?: "分区移动失败"
+                                                }
+                                            },
+                                        ) else null,
+                                        if (sectionIndex < sectionCatalog.sections.lastIndex) SyMenuItem(
+                                            text = "向下移动",
+                                            icon = FeatherIcons.ArrowDown,
+                                            onClick = {
+                                                menuOpen = false
+                                                try {
+                                                    onMoveSection(section.id, sectionIndex + 1)
+                                                    sectionError = null
+                                                } catch (failure: Exception) {
+                                                    sectionError = failure.message ?: "分区移动失败"
+                                                }
+                                            },
+                                        ) else null,
+                                        SyMenuItem(
+                                            text = "删除分区",
+                                            icon = FeatherIcons.Trash2,
+                                            danger = true,
+                                            onClick = { menuOpen = false; deleteSectionId = section.id },
+                                        ),
+                                    ),
+                                )
+                            }
                         }
+                        items(grouped, key = { "section:" + section.id + ":" + it.id }) { session -> sessionRow(session, false) }
                     }
-                }
-                visibleSectionGroups.forEach { (section, grouped) ->
-                    item(key = "section-title:" + section.id) {
-                        var menuOpen by remember(section.id, overlayEpoch) { mutableStateOf(false) }
-                        val sectionIndex = sectionCatalog.sections.indexOfFirst { it.id == section.id }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                section.title,
-                                style = SyType.drawerSection.withReadingWeight(),
-                                color = colors.textSecondary,
-                                modifier = Modifier.weight(1f).padding(start = SyMetric.gapMd),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    if (ungroupedRecent.isNotEmpty()) {
+                        item(key = "drawer-recent-heading") {
+                            DrawerSectionTitle(
+                                title = stringResource(R.string.local_drawer_recent),
+                                count = ungroupedRecent.size,
+                                onCreateSection = if (noGroups) createSection else null,
                             )
+                        }
+                        items(ungroupedRecent, key = { "recent:" + it.id }) { session -> sessionRow(session, false) }
+                    }
+                    if (searchOpen && historyQuery.isNotBlank() && noHistory &&
+                        matchedTasks.isEmpty() && matchedFiles.isEmpty() && nextFilePage == null &&
+                        !fileSearchLoading && !fileSearchFailed && !fileQueryTooLong
+                    ) {
+                        item(key = "drawer-no-sessions") {
                             Text(
-                                grouped.size.toString(),
-                                style = SyType.navigationSupporting.withReadingWeight(),
-                                color = colors.textTertiary,
-                            )
-                            SyButton(stringResource(R.string.drawer_manage_section), onClick = { menuOpen = true }, variant = SyButtonVariant.Ghost)
-                            com.labteto.dshmobile.ui.shenyan.SyPopupMenu(
-                                expanded = menuOpen,
-                                onDismiss = { menuOpen = false },
-                                items = listOfNotNull(
-                                    com.labteto.dshmobile.ui.shenyan.SyMenuItem(
-                                        text = "重命名分区",
-                                        icon = FeatherIcons.Edit3,
-                                        onClick = { menuOpen = false; renameSectionId = section.id },
-                                    ),
-                                    if (sectionIndex > 0) com.labteto.dshmobile.ui.shenyan.SyMenuItem(
-                                        text = "向上移动",
-                                        icon = FeatherIcons.ArrowUp,
-                                        onClick = {
-                                            menuOpen = false
-                                            try {
-                                                onMoveSection(section.id, sectionIndex - 1)
-                                                sectionError = null
-                                            } catch (failure: Exception) {
-                                                sectionError = failure.message ?: "分区移动失败"
-                                            }
-                                        },
-                                    ) else null,
-                                    if (sectionIndex < sectionCatalog.sections.lastIndex) com.labteto.dshmobile.ui.shenyan.SyMenuItem(
-                                        text = "向下移动",
-                                        icon = FeatherIcons.ArrowDown,
-                                        onClick = {
-                                            menuOpen = false
-                                            try {
-                                                onMoveSection(section.id, sectionIndex + 1)
-                                                sectionError = null
-                                            } catch (failure: Exception) {
-                                                sectionError = failure.message ?: "分区移动失败"
-                                            }
-                                        },
-                                    ) else null,
-                                    com.labteto.dshmobile.ui.shenyan.SyMenuItem(
-                                        text = "删除分区",
-                                        icon = FeatherIcons.Trash2,
-                                        danger = true,
-                                        onClick = { menuOpen = false; deleteSectionId = section.id },
-                                    ),
+                                stringResource(
+                                    if (globalMode) R.string.local_drawer_search_empty_both else R.string.trail_history_search_empty,
                                 ),
+                                style = TrailType.support.withTrailReadingWeight(),
+                                color = colors.supporting,
+                                modifier = Modifier.padding(TrailSpace.gap12).semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    } else if (!searchOpen && drawerOpen && noHistory && noGroups &&
+                        drafts.isEmpty() && !draftLoading && !draftReadFailed
+                    ) {
+                        item(key = "trail-history-empty") {
+                            TrailListRow(
+                                title = stringResource(R.string.trail_history_empty),
+                                supporting = stringResource(R.string.trail_history_empty_hint),
+                                modifier = Modifier.padding(horizontal = TrailSpace.gap12, vertical = TrailSpace.gap24),
                             )
                         }
                     }
-                    itemsIndexed(grouped, key = { _, item -> "section:" + section.id + ":" + item.id }) { _, session ->
-                        LocalSessionDrawerRow(
-                            session = session,
-                            displayTitle = sessionTitleOverrides[session.id] ?: session.title,
-                            archived = session.isArchivedRecord(),
-                            current = session.id == currentSessionId,
-                            pinned = false,
-                            running = running && session.id == currentSessionId,
-                            selected = session.id in selectedIds,
-                            selectionOpen = selectionOpen,
-                            onClick = {
-                                if (selectionOpen) {
-                                    if (session.id in selectedIds) selectedIds.remove(session.id)
-                                    else selectedIds.add(session.id)
-                                } else {
-                                    onSwitchSession(session.id)
-                                }
-                            },
-                            onSelectMultiple = {
-                                if (session.id !in selectedIds) selectedIds.add(session.id)
-                                selectionOpen = true
-                            },
-                            onRename = { renameTargetId = session.id },
-                            onTogglePinned = { onTogglePinSession(session.id) },
-                            onDelete = { deleteCandidateIds = setOf(session.id) },
-                        )
-                    }
-                }
-
-                if (ungroupedRecent.isNotEmpty()) {
-                    item(key = "drawer-recent-heading") {
-                        DrawerSectionTitle(
-                            title = stringResource(R.string.local_drawer_recent),
-                            count = ungroupedRecent.size,
-                        )
-                    }
-                    itemsIndexed(ungroupedRecent, key = { _, item -> "recent:" + item.id }) { _, session ->
-                        LocalSessionDrawerRow(
-                            session = session,
-                            displayTitle = sessionTitleOverrides[session.id] ?: session.title,
-                            archived = session.isArchivedRecord(),
-                            current = session.id == currentSessionId,
-                            pinned = false,
-                            running = running && session.id == currentSessionId,
-                            selected = session.id in selectedIds,
-                            selectionOpen = selectionOpen,
-                            onClick = {
-                                if (selectionOpen) {
-                                    if (session.id in selectedIds) selectedIds.remove(session.id)
-                                    else selectedIds.add(session.id)
-                                } else {
-                                    onSwitchSession(session.id)
-                                }
-                            },
-                            onSelectMultiple = {
-                                if (session.id !in selectedIds) selectedIds.add(session.id)
-                                selectionOpen = true
-                            },
-                            onRename = { renameTargetId = session.id },
-                            onTogglePinned = { onTogglePinSession(session.id) },
-                            onDelete = { deleteCandidateIds = setOf(session.id) },
-                        )
-                    }
-                }
-
-                if (globalSearch && matchedTasks.isEmpty() &&
-                    matchedFiles.isEmpty() && !fileSearchLoading && nextFilePage == null && !fileSearchFailed &&
-                    sessionSections.pinned.isEmpty() && ungroupedRecent.isEmpty() &&
-                    visibleSectionGroups.all { it.second.isEmpty() } &&
-                    !fileQueryTooLong) {
-                    item(key = "drawer-no-sessions") {
-                        Text(
-                            stringResource(R.string.local_drawer_search_empty_both),
-                            style = SyType.navigationSupporting.withReadingWeight(),
-                            color = colors.textTertiary,
-                            modifier = Modifier.padding(
-                                horizontal = SyMetric.gapMd,
-                                vertical = SyMetric.gapLg,
-                            ).semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-                }
-
-
-            }
-
-            if (selectionOpen) Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                    ) {
-                        Text(
-                            stringResource(R.string.local_selected_count, selectedIds.size),
-                            style = SyType.navigationSupporting.withReadingWeight(),
-                            color = colors.text,
-                            modifier = Modifier.weight(1f),
-                        )
-                        SyButton(
-                            text = "移动到分区",
-                            onClick = { moveSelectedDialog = true },
-                            enabled = selectedIds.isNotEmpty() && !deleteInFlight,
-                            variant = SyButtonVariant.Outline,
-                            size = SyButtonSize.Small,
-                        )
-                        SyButton(
-                            text = stringResource(R.string.local_delete_session),
-                            onClick = { deleteCandidateIds = selectedIds.toSet() },
-                            enabled = selectedIds.isNotEmpty() && !deleteInFlight,
-                            variant = SyButtonVariant.Danger,
-                            size = SyButtonSize.Small,
-                        )
-                        SyIconButton(
-                            icon = FeatherIcons.X,
-                            contentDescription = stringResource(R.string.common_close),
-                            onClick = {
-                                selectionOpen = false
-                                selectedIds.clear()
-                            },
-                            tint = colors.textSecondary,
-                        )
-                    }
                 }
             }
-        }
         }
         draftToDiscard?.let { draft ->
             ConfirmDialog(
@@ -807,7 +619,7 @@ internal fun LocalSessionDrawer(
             )
         }
         if (draftError) {
-            com.labteto.dshmobile.ui.shenyan.SyDialog(
+            SyDialog(
                 title = stringResource(R.string.local_draft_error),
                 onDismiss = { draftError = false },
             ) {
@@ -819,11 +631,11 @@ internal fun LocalSessionDrawer(
             }
         }
         if (sectionError != null) {
-            com.labteto.dshmobile.ui.shenyan.SyDialog(
+            SyDialog(
                 title = "分区操作未完成",
                 onDismiss = { sectionError = null },
             ) {
-                Text(sectionError.orEmpty(), style = SyType.std14.withReadingWeight())
+                Text(sectionError.orEmpty(), style = TrailType.support.withTrailReadingWeight())
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     SyButton(
                         text = "确定",
@@ -904,7 +716,7 @@ internal fun LocalSessionDrawer(
                     sectionError = failure.message ?: "会话分区移动失败"
                 }
             }
-            com.labteto.dshmobile.ui.shenyan.SyDialog(
+            SyDialog(
                 title = "移动 ${selected.size} 个会话",
                 onDismiss = { moveSelectedDialog = false },
             ) {
@@ -966,15 +778,18 @@ internal fun LocalPendingDraftRow(
     onDiscard: () -> Unit,
 ) {
     val title = draft.preview.ifBlank { stringResource(R.string.local_draft_attachments, position) }
-    SyCategoryRow(
-        icon = FeatherIcons.Edit3,
+    TrailListRow(
         title = title,
-        subtitle = if (draft.hasAttachments) stringResource(R.string.local_draft_files) else null,
+        supporting = if (draft.hasAttachments) stringResource(R.string.local_draft_files) else null,
+        modifier = Modifier.padding(start = TrailSpace.gap12, end = TrailSpace.gap4),
         onClick = onOpen,
+        leading = {
+            Icon(FeatherIcons.Edit3, null, Modifier.size(TrailSpace.icon), tint = LocalTrailColors.current.accent)
+        },
         trailing = {
-            SyIconButton(
+            TrailIconAction(
                 icon = FeatherIcons.Trash2,
-                contentDescription = stringResource(R.string.local_draft_discard_label, title),
+                label = stringResource(R.string.local_draft_discard_label, title),
                 onClick = onDiscard,
             )
         },

@@ -6,4 +6,20 @@
     <string name="trail_intro_alerts">让应用通知你任务的进度和结果。</string>
     <string name="trail_intro_read">读取其他应用的通知，需要另外授权。</string>
     <string name="trail_intro_screen">通过无障碍服务读取界面、点击和输入。</string>
+
+    <string name="trail_history_title">会话</string>
+    <string name="trail_history_close">关闭会话列表</string>
+    <string name="trail_history_filter">搜索会话</string>
+    <string name="trail_history_filter_hint">输入会话标题</string>
+    <string name="trail_history_filter_scope">仅搜索会话标题</string>
+    <string name="trail_history_clear">清空关键词</string>
+    <string name="trail_history_more_for">%1$s 的更多操作</string>
+    <string name="trail_history_selection_actions">管理所选会话</string>
+    <string name="trail_history_move">移动到分区</string>
+    <string name="trail_history_sections">会话分区</string>
+    <string name="trail_history_create_section">新建分区</string>
+    <string name="trail_history_search_empty">没有匹配的会话，换个标题试试。</string>
+    <string name="trail_history_empty">还没有会话</string>
+    <string name="trail_history_empty_hint">发送第一条消息后，就能从这里接着聊。</string>
+    <string name="trail_history_draft_failed">暂时无法读取草稿</string>
 </resources>

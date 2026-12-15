@@ -9,8 +9,10 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage
 import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
@@ -52,6 +54,7 @@ class LibraryNavigationInteractionTest {
 
     @Test fun sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles() {
         val opened = mutableStateOf(false)
+        val historyRequest = mutableStateOf(0)
         val offsets = mutableListOf<Int>()
         val keywords = mutableListOf<String>()
         compose.setContent {
@@ -78,6 +81,7 @@ class LibraryNavigationInteractionTest {
                     onSearchTask = {}, onSearchFile = {}, onHome = {},
                     onTasks = {}, onTools = {},
                     onSettings = {}, globalSearchOpenRequest = 1, globalSearchSeed = "page",
+                    historyOpenRequest = historyRequest.value,
                 )
             }
         }
@@ -96,5 +100,22 @@ class LibraryNavigationInteractionTest {
         }
         compose.onNodeWithText("page-0.txt").assertExists()
         compose.onNodeWithText("page-4.txt").assertExists()
+
+        // Returning to the panel from preview preserves pages; an explicit History request resets scope.
+        compose.runOnIdle { opened.value = false }
+        compose.runOnIdle { opened.value = true }
+        compose.onNodeWithText("page-4.txt").assertExists()
+        compose.runOnIdle { historyRequest.value++ }
+
+        // Filtering conversation titles must not read tasks or files, including the last global results.
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithTag("trail-history-search").performClick()
+        compose.onNodeWithTag("trail-history-filter-field").performTextInput("page")
+        compose.onNodeWithText(activity.getString(R.string.trail_history_search_empty)).assertExists()
+        compose.onNodeWithText("page-0.txt").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(listOf(0, 4, 4), offsets) }
+        back()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
     }
 }

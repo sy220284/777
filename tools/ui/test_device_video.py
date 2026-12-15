@@ -321,6 +321,129 @@ class PageEvidenceTest(unittest.TestCase):
         return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', 320, 640, 8, 2, 0, 0, 0)) +
                 chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
 
+    def trail_frame(self, screen):
+        import xml.etree.ElementTree as ET
+        package = self.package
+        root = ET.Element('hierarchy')
+        app = ET.SubElement(root,'node', package=package, bounds='[0,0][320,640]')
+
+        def node(label='', tag='', clickable=False, selected=False, desc=False, **attrs):
+            index = len(app)
+            y = 5 + 32*index
+            props = {'package': package, 'resource-id': tag,
+                     'content-desc' if desc else 'text': label,
+                     'clickable': str(clickable).lower(), 'selected': str(selected).lower(),
+                     'enabled': 'true', 'bounds': f'[4,{y}][310,{y+31}]', **attrs}
+            return ET.SubElement(app,'node',props)
+
+        if screen in self.audit.TRAIL_ANCHORS:
+            for route, tag in self.audit.TRAIL_ANCHORS.items():
+                node(tag=tag, clickable=True, selected=screen==route)
+        if screen == 'home':
+            for key in ('app_open_navigation', 'trail_manage', 'local_session_actions'):
+                node(self.audit.STRINGS[key], clickable=True, desc=True)
+            for key in ('chat_composer_send', 'local_execution_options'):
+                node(self.audit.STRINGS[key], clickable=True, desc=True, enabled='false')
+            node(**{'class':'android.widget.EditText'})
+        elif screen == 'history':
+            node(tag='sy-global-glass-drawer')
+            node(tag='trail-history-new', clickable=True)
+            node(tag='trail-history-close', clickable=True)
+        elif screen == 'management':
+            node(tag='trail-management')
+            node('返回', desc=True, clickable=True)
+            node(tag='trail-management-tools', clickable=True)
+            node(tag='trail-management-settings', clickable=True)
+        else:
+            for text in self.candidate[screen][1:]:
+                node(text, desc=text in ('返回','刷新','新建自动化','刷新能力状态','搜索设置'))
+            if screen not in self.audit.TRAIL_ANCHORS:
+                node('返回', desc=True, clickable=True)
+        return root
+
+    def test_trail_identifies_real_selected_roots_and_rejects_wrong_windows_and_legacy_controls(self):
+        import xml.etree.ElementTree as ET
+        with tempfile.TemporaryDirectory() as raw:
+            tour = self.audit.TrailTour(self.package, Path(raw))
+            for route in ('home','workspace','tasks-work','history','management','tools','settings-root'):
+                with self.subTest(route=route):
+                    self.assertEqual(tour.route(self.trail_frame(route)), route)
+            tree = self.trail_frame('home')
+            project = tree.find(".//*[@resource-id='trail-anchor-projects']")
+            project.set('selected','true')
+            self.assertIsNone(tour.route(tree))
+            project.set('selected','false')
+            project.set('bounds','[1,1][1,1]')
+            self.assertIsNone(tour.route(tree))
+            historical = self.trail_frame('history')
+            root = historical.find('node')
+            legacy = ET.SubElement(root,'node', package=self.package, bounds='[25,60][250,110]',
+                                   text='人物日记', enabled='false')
+            with self.assertRaisesRegex(RuntimeError,'Retired entry'):
+                tour.route(historical)
+            legacy.attrib.update({'text':'前代入口组', 'resource-id':'drawer-feature-actions'})
+            with self.assertRaisesRegex(RuntimeError,'Legacy primary destinations'):
+                tour.route(historical)
+            self.assertIsNone(tour.route(self.frame('home')))
+            bad = self.trail_frame('home')
+            bad.find('node').set('package',self.audit.PACKAGES[0])
+            with self.assertRaisesRegex(RuntimeError,'Foreground window'):
+                tour.route(bad)
+
+    def test_trail_returns_from_each_management_destination_to_management_before_the_original_root(self):
+        from unittest.mock import patch
+        class Device:
+            screens = {'home': [], 'history':['关闭'], 'management':['返回']}
+            def __init__(self, testcase):
+                self.testcase = testcase
+                self.current = 'home'
+                self.history = []
+            def frame(self):
+                return self.testcase.trail_frame(self.current)
+            def move(self, target):
+                self.history.append(self.current)
+                self.current = target
+            def adb(self, *args, **_):
+                if args[:4] == ('shell','-n','input','keyevent'):
+                    if not self.history:
+                        raise AssertionError('Unexpected Back')
+                    self.current = self.history.pop()
+                elif args[:4] == ('shell','-n','input','tap'):
+                    x, y = map(int,args[-2:])
+                    for node in self.frame().find('node'):
+                        l,t,r,b = self.testcase.audit.bounds(node)
+                        if not (l <= x < r and t <= y < b):
+                            continue
+                        tag = node.get('resource-id')
+                        choice = {v:k for k,v in self.testcase.audit.TRAIL_ANCHORS.items()}.get(tag)
+                        if choice is None:
+                            choice = {'trail-management-tools':'tools',
+                                      'trail-management-settings':'settings-root'}.get(tag)
+                        if choice is None:
+                            label = node.get('content-desc')
+                            choice = {self.testcase.audit.STRINGS['app_open_navigation']:'history',
+                                      self.testcase.audit.STRINGS['trail_manage']:'management'}.get(label)
+                        if choice is None:
+                            raise AssertionError(node.attrib)
+                        self.move(choice)
+                        return b''
+                    raise AssertionError((x,y))
+                elif args == ('exec-out','screencap','-p'):
+                    return self.testcase.png()
+                return b''
+        with tempfile.TemporaryDirectory() as raw:
+            device = Device(self)
+            tour = self.audit.TrailTour(self.package, Path(raw))
+            with patch.object(tour,'tree',side_effect=device.frame), patch.object(tour,'adb',side_effect=device.adb),                  patch.object(tour,'launch'), patch.object(self.audit.time,'sleep'):
+                tour.walk()
+            self.assertEqual(device.current,'home')
+            self.assertEqual(device.history,[])
+            self.assertEqual(tour.visited['sidebar-work']['observed'],'history')
+            self.assertEqual(tour.visited['workspace']['entered_via'],'primary-anchor')
+            self.assertEqual(tour.visited['management']['returned_to'],'home')
+            self.assertEqual(tour.visited['tools']['returned_via'],'management')
+            self.assertEqual(tour.visited['settings-root']['returned_via'],'management')
+
     def test_workspace_scope_does_not_alias_the_signed_427_placeholder(self):
         from unittest.mock import patch
         with patch.dict(self.screens, self.workbench_427):

@@ -52,6 +52,7 @@ CLASSES=[
  'com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest',
  'com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalColdStartupRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest',
  'com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest',
@@ -254,6 +255,6 @@ def baseline():
   release.unlink(missing_ok=True)
 phase('installed-release-page-tour',baseline,record=True)
 phase('candidate-page-tour',lambda:checked(['python3','tools/ui/native-page-audit.py','--apk',str(debug),'--package','com.sy220284.dshmobile.debug',
- '--expected-sha256',tested_apks[str(debug.relative_to(ROOT))],'--output',str(OUT/'candidate')],timeout=420),record=True)
+ '--expected-sha256',tested_apks[str(debug.relative_to(ROOT))],'--trail-candidate','--output',str(OUT/'candidate')],timeout=420),record=True)
 print(json.dumps(summary,ensure_ascii=False,indent=2),flush=True)
 sys.exit(0 if all(item['passed'] for item in summary) else 1)

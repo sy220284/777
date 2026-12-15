@@ -413,6 +413,104 @@ class WorkbenchTour(Tour):
         return home
 
 
+TRAIL_ANCHORS = {'home': 'trail-anchor-conversation', 'workspace': 'trail-anchor-projects',
+                 'tasks-work': 'trail-anchor-tasks'}
+
+
+class TrailTour(Tour):
+    """Check the current primary navigation without changing any signed release contract."""
+
+    def tagged(self, nodes, tag, *, action=False):
+        aliases = {tag, self.package + ':id/' + tag}
+        return [n for n in nodes if n.get('resource-id') in aliases and n.get('enabled') != 'false'
+                and (not action or n.get('clickable') == 'true')]
+
+    def route(self, tree):
+        nodes = visible(tree, self.package)
+
+        def has(key):
+            return bool(candidates(nodes, key, self.strings))
+
+        if has('shenyan_onboarding_skip'):
+            return 'intro' if not has('app_open_navigation') else None
+        if self.tagged(nodes, 'trail-management'):
+            controls = [self.tagged(nodes, 'trail-management-'+name, action=True)
+                        for name in ('settings', 'tools')]
+            return 'management' if all(len(c) == 1 for c in controls) and has('common_back') else None
+        history = self.tagged(nodes, 'trail-history-new', action=True)
+        if history or self.tagged(nodes, 'sy-global-glass-drawer'):
+            if any(n.get('resource-id', '').split(':id/')[-1] == 'drawer-feature-actions' for n in nodes):
+                raise RuntimeError('Legacy primary destinations are still in the history surface')
+            if any(line.strip() in RETIRED_ENTRIES | {'群聊', '聊天模式'} for n in nodes
+                   for field in ('text', 'content-desc') for line in n.get(field, '').splitlines()):
+                raise RuntimeError('Retired entry visible in Trail history')
+            return 'history' if len(history) == 1 and self.tagged(nodes, 'trail-history-close', action=True) else None
+        anchors = {route: self.tagged(nodes, tag, action=True) for route, tag in TRAIL_ANCHORS.items()}
+        if any(anchors.values()):
+            if any(len(n) != 1 for n in anchors.values()):
+                return None
+            selected = [route for route, n in anchors.items() if n[0].get('selected') == 'true']
+            if len(selected) != 1:
+                return None
+            route = selected[0]
+            if route == 'home':
+                has_editor = any(n.get('class') == 'android.widget.EditText' and n.get('enabled') != 'false'
+                                 for n in nodes)
+                # Disabled draft actions still need their real accessibility descriptions.
+                controls = ('chat_composer_send', 'local_execution_options')
+                return route if has('app_open_navigation') and has('local_session_actions') and has_editor and all(
+                    any(n.get('content-desc') == self.strings[key] for n in nodes) for key in controls) else None
+            spec = self.pages[route][1:]
+            if route == 'tasks-work':
+                spec = (*spec, 'tasks_board_running', 'tasks_board_history')
+            return route if all(has(key) for key in spec) else None
+        if not has('common_back'):
+            return None
+        matches = [route for route in ('tools', 'settings-root') if all(has(key) for key in self.pages[route][1:])]
+        return matches[0] if len(matches) == 1 else None
+
+    def tap_tag(self, tree, tag, route):
+        if self.route(tree) != route:
+            raise RuntimeError('Lost Trail navigation source for '+tag)
+        matches = self.tagged(visible(tree, self.package), tag, action=True)
+        if len(matches) != 1:
+            raise RuntimeError('Expected one real Trail navigation control: '+tag)
+        x1, y1, x2, y2 = bounds(matches[0])
+        self.adb('shell', '-n', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+
+    def back_to(self, route):
+        self.adb('shell', '-n', 'input', 'keyevent', '4')
+        return self.wait(route)
+
+    def walk(self):
+        home = self.start()
+        self.tap(home, 'app_open_navigation', 'home')
+        self.capture('sidebar-work', 'history')
+        self.back_to('home')
+        home = self.capture('home-work', 'home')
+        for route in ('workspace', 'tasks-work'):
+            self.tap_tag(home, TRAIL_ANCHORS[route], 'home')
+            self.capture(route, route)
+            home = self.back_to('home')
+            self.visited[route].update(entered_via='primary-anchor', returned_to='home')
+        self.tap(home, 'trail_manage', 'home')
+        self.capture('management', 'management')
+        home = self.back_to('home')
+        self.visited['management']['returned_to'] = 'home'
+        for route, choice in (('tools', 'tools'), ('settings-root', 'settings')):
+            self.tap(home, 'trail_manage', 'home')
+            self.tap_tag(self.wait('management'), 'trail-management-'+choice, 'management')
+            self.capture(route, route)
+            self.back_to('management')
+            home = self.back_to('home')
+            self.visited[route].update(entered_via='management', returned_via='management', returned_to='home')
+        self.adb('shell', '-n', 'am', 'force-stop', self.package)
+        expected = {'home-initial': 'home', 'sidebar-work': 'history', 'home-work': 'home',
+                    'management': 'management', **{route: route for route in self.pages}}
+        if any(self.visited.get(name, {}).get('observed') != route for name, route in expected.items()):
+            raise RuntimeError('Incomplete Trail navigation evidence')
+
+
 class PublishedReleaseTour(Tour):
     pages = PUBLISHED_PAGES
     workbench = False
@@ -630,7 +728,7 @@ class OptimizedTour(Tour):
 
 
 def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
-        build_tree=None, aapt2='aapt2', baseline_tag=None, baseline_commit=None):
+        build_tree=None, aapt2='aapt2', baseline_tag=None, baseline_commit=None, trail_candidate=False):
     out.mkdir(parents=True, exist_ok=True)
     for marker in ('coverage.json', 'failure.json', 'failure.xml'):
         (out/marker).unlink(missing_ok=True)
@@ -640,6 +738,8 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
         receipt_info = {'run_id': uuid.uuid4().hex, 'package': package}
         try:
             if release:
+                if trail_candidate:
+                    raise RuntimeError('A signed release cannot use a candidate contract')
                 receipt_info.update(baseline_tag=baseline_tag, baseline_commit=baseline_commit)
                 profiles = [cls for cls in (LegacyReleaseTour, UnifiedReleaseTour, PublishedWorkbenchTour,
                                             PublishedWarmWorkbenchTour)
@@ -650,6 +750,11 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
                 receipt_info['contract'] = tour.contract
             elif baseline_tag is not None or baseline_commit is not None:
                 raise RuntimeError('A candidate cannot select a release contract')
+            elif trail_candidate:
+                if optimized_abi is not None:
+                    raise RuntimeError('Use the separate optimized-device acceptance entry')
+                tour = TrailTour(package, Path(scratch))
+                receipt_info['contract'] = 'candidate-trail-v1'
             elif optimized_abi is not None:
                 tour = OptimizedTour(package, Path(scratch), optimized_abi, serial, build_tree, aapt2)
                 receipt_info['contract'] = 'optimized-restart-v1'
@@ -703,8 +808,9 @@ if __name__ == '__main__':
     parser.add_argument('--serial', help='Authorized isolated test device with the two fixture sessions')
     parser.add_argument('--build-tree', help='Git tree recorded alongside --expected-sha256 by the build job')
     parser.add_argument('--aapt2', default='aapt2')
+    parser.add_argument('--trail-candidate', action='store_true', help='Only for the Trail debug APK')
     args = parser.parse_args()
     print(json.dumps(run(args.apk, args.package, args.output, args.expected_sha256,
                          optimized_abi=args.optimized_abi, serial=args.serial, build_tree=args.build_tree,
                          aapt2=args.aapt2, baseline_tag=args.baseline_tag,
-                         baseline_commit=args.baseline_commit), ensure_ascii=False))
+                         baseline_commit=args.baseline_commit, trail_candidate=args.trail_candidate), ensure_ascii=False))

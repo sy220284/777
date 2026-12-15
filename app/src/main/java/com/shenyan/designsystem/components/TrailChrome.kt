@@ -28,6 +28,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
@@ -91,6 +97,29 @@ fun TrailTopBar(
         actions()
     }
 }
+
+/** A distinct native window: Back dismisses it without dispatching to the page behind it. */
+@Composable
+fun TrailFullPageOverlay(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LocalTrailColors.current
+    Dialog(
+        onDismissRequest = onBack,
+        properties = DialogProperties(
+            dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxSize().background(colors.paper).safeDrawingPadding()
+                .then(modifier).semantics { testTagsAsResourceId = true },
+            content = content,
+        )
+    }
+}
+
 
 @Composable
 fun TrailIconAction(

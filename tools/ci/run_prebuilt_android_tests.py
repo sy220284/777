@@ -227,6 +227,10 @@ JOURNEY_METHODS = {
         "deepWorkspaceDirectoryProvidesExactAncestorNavigation",
         "fullscreenDialogHasOwnSceneBackground",
     ),
+    "com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest": (
+        "narrowDoubleTextKeepsThreeDistinctReachableAnchorsAndAReadableReviewStatus",
+        "managementBackCancelsTheNativeOverlayWithoutSelectingEitherDestination",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest": (
         "physicalTapsDuringAnInterruptedEntranceBelongToTheLatestPageOnly",
         "predictivePreviewReversesAndIsStationaryWithReducedMotionOrDrawer",
@@ -244,6 +248,7 @@ JOURNEY_METHODS = {
         "repeatedHomeWorkspaceAndTaskTapsRemainLiveTogether",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest": (
+        "historyHeaderAtDoubleTextSeparatesFilteringFromNavigation",
         "inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows",
         "drawerDisplaysEntriesDirectlyWithoutExtraExpandButton",
         "oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch",

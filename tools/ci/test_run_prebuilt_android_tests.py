@@ -342,6 +342,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.WorkspaceGitScopeUiTest",
             "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest",
             "com.labteto.dshmobile.ui.screens.local.UiPolishInteractionRegressionTest",
+            "com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest",
@@ -585,6 +586,8 @@ class SharedApkDeviceTests(unittest.TestCase):
             self.assertEqual(baseline[baseline.index("--baseline-tag")+1], tag)
             self.assertEqual(baseline[baseline.index("--baseline-commit")+1], source)
             self.assertEqual(baseline[baseline.index("--expected-sha256")+1], digest)
+            self.assertNotIn("--trail-candidate", baseline)
+            self.assertIn("--trail-candidate", candidate)
             self.assertNotIn("--baseline-tag", candidate)
             self.assertNotIn("--baseline-commit", candidate)
             for name, methods in tool.JOURNEY_METHODS.items():

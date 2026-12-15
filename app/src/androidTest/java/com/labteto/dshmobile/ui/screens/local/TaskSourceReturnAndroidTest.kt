@@ -91,8 +91,7 @@ class TaskSourceReturnAndroidTest {
                 notify = false, status = AutomationStatus.PAUSED, workSessionId = source,
             )).admitted
             try {
-                compose.onNodeWithContentDescription(text(R.string.app_open_navigation)).performClick()
-                val tasks = compose.onNodeWithText(text(R.string.tasks_title))
+                val tasks = compose.onNodeWithTag("trail-anchor-tasks")
                 compose.waitUntil(10_000) { tasks.isDisplayed() }
                 tap(tasks)
                 compose.waitUntil(10_000) { heading(R.string.tasks_title).isDisplayed() && scheduled().isDisplayed() }

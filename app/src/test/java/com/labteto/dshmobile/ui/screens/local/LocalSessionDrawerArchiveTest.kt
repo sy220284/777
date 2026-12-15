@@ -30,4 +30,18 @@ class LocalSessionDrawerArchiveTest {
         assertEquals(listOf(old), renamed.pinned)
         assertTrue(renamed.recent.isEmpty())
     }
+
+    @Test fun onlyAnExplicitGlobalRequestMaySearchTasksAndWorkspacePaths() {
+        assertEquals("", TrailHistoryPresentation.HISTORY.globalNeedle("notes"))
+        assertEquals("", TrailHistoryPresentation.SESSION_SEARCH.globalNeedle("notes"))
+        assertEquals("", TrailHistoryPresentation.GLOBAL_SEARCH.globalNeedle("   "))
+        assertEquals("notes", TrailHistoryPresentation.GLOBAL_SEARCH.globalNeedle("  notes  "))
+    }
+
+    @Test fun onlyARealRunInALiveCurrentConversationCanBeShownAsRunning() {
+        assertEquals(HistoryRowState.ARCHIVED, historyRowState(current = true, running = true, archived = true))
+        assertEquals(HistoryRowState.RECENT, historyRowState(current = false, running = true, archived = false))
+        assertEquals(HistoryRowState.RUNNING, historyRowState(current = true, running = true, archived = false))
+        assertEquals(HistoryRowState.CURRENT, historyRowState(current = true, running = false, archived = false))
+    }
 }

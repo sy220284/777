@@ -13,6 +13,7 @@ def expected_frames(journeys):
         "task-editor-keyboard-dismissed", "task-editor-closed", "tools", "skills", "tools-discover",
         "connectors", "settings", "model-connection-form",
     )}
+    frames["trail-main-management.png"] = main
     # JUnit formats 1.0 as '1' and 2.0 as '2', unlike Kotlin's PNG filenames.
     for suite, prefix in (("SettingsPageAuditTest", "settings"), ("ContentPagesAuditTest", "sample")):
         for method in journeys[root + suite]:
@@ -74,7 +75,7 @@ def expected_frames(journeys):
         "com.shenyan.designsystem.components.MobileActionReadabilityTest",
         "descriptiveActionWrapsCompletelyAtLargeFontAndStillSubmitsOnce",
     )
-    frames["management-inline-MATTE_BLACK-2.0-248.png"] = (
+    frames["trail-management-MATTE_BLACK-2.0-248.png"] = (
         "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest",
         "inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows",
     )
