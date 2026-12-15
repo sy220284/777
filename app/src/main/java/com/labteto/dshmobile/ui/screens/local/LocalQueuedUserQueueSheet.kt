@@ -6,8 +6,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.rememberScrollState
 import kotlin.math.abs
-import androidx.compose.ui.graphics.Color
-import com.labteto.dshmobile.ui.theme.SyShapes
 import com.shenyan.designsystem.components.SyFlatSurface
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +24,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,14 +54,9 @@ import com.labteto.dshmobile.uicontract.UiCommandReceipt
 import com.labteto.dshmobile.uicontract.UiQueuedUserCommand
 import com.labteto.dshmobile.uicontract.UiQueuedUserPort
 import com.labteto.dshmobile.uicontract.UiQueuedUserSnapshot
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.shenyan.designsystem.components.SyTextField
 import com.shenyan.designsystem.foundation.SyMetric
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,6 +71,7 @@ internal fun reorderedQueueIds(ids: List<String>, fromId: String, toId: String):
 }
 
 /** Read-only queue view with exact session identity passed back to each owner mutation. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalQueuedUserQueueSheet(
     port: UiQueuedUserPort,
@@ -82,7 +88,7 @@ internal fun LocalQueuedUserQueueSheet(
     var editing by remember(port, sessionId) { mutableStateOf<UiQueuedUserCommand.Edit?>(null) }
     var editingText by remember(port, sessionId) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
 
     suspend fun refresh() {
         val updated = withContext(Dispatchers.IO) { port.snapshot() }
@@ -126,12 +132,15 @@ internal fun LocalQueuedUserQueueSheet(
     // Keep the editor outside the row's lifetime: the queue can advance while the user types.
     @Composable
     fun QueueEditor(original: UiQueuedUserCommand.Edit) {
+        TrailRule()
+        Text("编辑待发消息", style = TrailType.rowTitle.withTrailReadingWeight(), color = palette.text,
+            modifier = Modifier.semantics { heading() })
         val stale = snapshot.identity != original.identity || snapshot.inputs.none {
             it.id == original.messageId && it.editRevision == original.expectedRevision
         }
         if (stale) {
             Text("消息已变更或不再排队。修改没有提交，可复制后取消编辑。",
-                style = SyType.small13.withReadingWeight(), color = colors.dangerInk)
+                style = TrailType.support.withTrailReadingWeight(), color = palette.danger)
         }
         SyTextField(
             value = editingText,
@@ -141,18 +150,21 @@ internal fun LocalQueuedUserQueueSheet(
             maxLines = 6,
             enabled = !busy,
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            SyButton(
-                text = "取消编辑",
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
+        ) {
+            TrailButton(
+                label = "取消编辑",
                 onClick = { editing = null; editingText = ""; error = null },
                 enabled = !busy,
-                size = SyButtonSize.Small,
-                variant = SyButtonVariant.Ghost,
+                kind = TrailButtonKind.QUIET,
             )
-            SyButton(
-                text = "保存到队列",
+            TrailButton(
+                label = "保存到队列",
                 onClick = {
-                    if (busy || stale || editing !== original) return@SyButton
+                    if (busy || stale || editing !== original) return@TrailButton
                     val nextText = editingText
                     busy = true
                     error = null
@@ -186,7 +198,6 @@ internal fun LocalQueuedUserQueueSheet(
                     }
                 },
                 enabled = !busy && !stale && editingText.isNotBlank() && editingText.trim() != original.text.trim(),
-                size = SyButtonSize.Small,
             )
         }
     }
@@ -242,18 +253,23 @@ internal fun LocalQueuedUserQueueSheet(
     ) {
         Text(
             "可以调整尚未开始执行的消息。运行中的操作会继续进行。",
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textSecondary,
+            style = TrailType.support.withTrailReadingWeight(),
+            color = palette.supporting,
         )
         error?.let {
-            Text(it, style = SyType.small13.withReadingWeight(), color = colors.dangerInk)
+            Text(it, style = TrailType.support.withTrailReadingWeight(), color = palette.danger)
         }
         val rendered = snapshot
         val opened = editing
         if (opened != null && rendered.inputs.none { it.id == opened.messageId }) QueueEditor(opened)
-        if (rendered.inputs.isEmpty()) {
-            Text("目前没有等待执行的用户消息",
-                style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+        if (rendered.identity == null && error == null) {
+            Text("正在核对当前队列…", modifier = Modifier.composerPoliteFeedback(),
+                style = TrailType.support.withTrailReadingWeight(), color = palette.supporting)
+        } else if (rendered.identity != null) {
+            if (rendered.inputs.isEmpty()) Text("目前没有等待执行的用户消息",
+                style = TrailType.support.withTrailReadingWeight(), color = palette.supporting)
+            else Text("待发 ${rendered.inputs.size} 项", modifier = Modifier.semantics { heading() },
+                style = TrailType.title.withTrailReadingWeight(), color = palette.text)
         }
         rendered.inputs.forEachIndexed { index, input ->
             androidx.compose.runtime.key(input.id) {
@@ -264,15 +280,21 @@ internal fun LocalQueuedUserQueueSheet(
                         if (row.height > 0f) itemCenters[input.id] = row.center.y
                         else itemCenters.remove(input.id)
                     },
-                    shape = SyShapes.row,
-                    color = if (input.id == dropTarget && draggedId != null) colors.selected else Color.Transparent,
+                    shape = RoundedCornerShape(TrailSpace.radiusControl),
+                    color = if (input.id == dropTarget && draggedId != null) palette.trace else palette.surface,
                 ) {
-                Column(Modifier.fillMaxWidth().padding(SyMetric.gapSm),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(TrailSpace.gap8),
+                    verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(input.preview.take(4_096).ifBlank { "附件消息" },
-                            style = SyType.small13.withReadingWeight(), color = colors.text,
-                            maxLines = 3, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text("第 ${index + 1} 项", style = TrailType.metadata.withTrailReadingWeight(),
+                                color = palette.supporting)
+                            Text(input.preview.take(4_096).ifBlank { "附件消息" },
+                                style = TrailType.body.withTrailReadingWeight(), color = palette.text,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
                         Box(
                             Modifier.size(SyMetric.touch).testTag("queue-drag-${input.id}")
                                 .onGloballyPositioned { handleCoordinates = it }
@@ -322,47 +344,48 @@ internal fun LocalQueuedUserQueueSheet(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(FeatherIcons.Menu, null, tint = colors.textSecondary)
+                            Icon(FeatherIcons.Menu, null, tint = palette.supporting)
                         }
                     }
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+                        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
+                        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
                     ) {
-                        SyButton(
-                            text = "上移",
+                        TrailButton(
+                            label = "上移",
                             onClick = { move(input.id, snapshot.inputs[index - 1].id) },
                             enabled = !busy && index > 0,
-                            size = SyButtonSize.Small, variant = SyButtonVariant.Outline,
+                            kind = TrailButtonKind.SECONDARY,
                         )
-                        SyButton(
-                            text = "下移",
+                        TrailButton(
+                            label = "下移",
                             onClick = { move(input.id, snapshot.inputs[index + 1].id) },
                             enabled = !busy && index < snapshot.inputs.lastIndex,
-                            size = SyButtonSize.Small, variant = SyButtonVariant.Outline,
+                            kind = TrailButtonKind.SECONDARY,
                         )
-                        SyButton(
-                            text = "编辑",
+                        TrailButton(
+                            label = "编辑",
                             onClick = {
-                                val identity = rendered.identity ?: return@SyButton
-                                if (busy || editing != null) return@SyButton
+                                val identity = rendered.identity ?: return@TrailButton
+                                if (busy || editing != null) return@TrailButton
                                 editing = UiQueuedUserCommand.Edit(identity, input.id, input.editRevision, input.preview)
                                 editingText = input.preview
                                 confirmRemoval = null
                                 error = null
                             },
                             enabled = !busy && opened == null,
-                            size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
+                            kind = TrailButtonKind.QUIET,
                         )
-                        SyButton(
-                            text = if (confirmRemoval == input.id) "确定移除" else "移除",
+                        TrailButton(
+                            label = if (confirmRemoval == input.id) "确定移除" else "移除",
                             onClick = {
                                 if (confirmRemoval != input.id) {
                                     confirmRemoval = input.id
                                 } else change { identity -> port.remove(identity, input.id) }
                             },
                             enabled = !busy && opened == null,
-                            size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
+                            kind = if (confirmRemoval == input.id) TrailButtonKind.DANGER else TrailButtonKind.QUIET,
                         )
                     }
                     if (opened != null && opened.messageId == input.id) QueueEditor(opened)

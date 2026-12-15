@@ -148,6 +148,10 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
         "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",
     )
+    frames["trail-session-sample.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest",
+        "sessionSampleMenuOpensTheRealFeatureAction",
+    )
     return frames
 
 

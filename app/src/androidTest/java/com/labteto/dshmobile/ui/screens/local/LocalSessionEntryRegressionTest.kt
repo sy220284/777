@@ -26,6 +26,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.model.LocalModelAuthKind
 import com.labteto.dshmobile.local.model.LocalModelProfile
+import com.labteto.dshmobile.local.model.LocalConversationSampleResult
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsSelected
 import com.labteto.dshmobile.local.session.ArchivedPage
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
@@ -158,22 +161,37 @@ class LocalSessionEntryRegressionTest {
     }
 
     @Test fun sessionSampleMenuOpensTheRealFeatureAction() {
-        var opened = 0
+        val open = mutableStateOf(false)
+        val requests = mutableListOf<Pair<String, String>>()
         compose.setContent {
             DshTheme {
                 ConversationActionsMenu(
-                    pinned = false,
-                    onTogglePin = {},
-                    onRename = {},
-                    onDelete = {},
-                    onOpenSample = { opened++ },
+                    pinned = false, onTogglePin = {}, onRename = {}, onDelete = {},
+                    onOpenSample = { open.value = true },
+                )
+                if (open.value) LocalSessionSampleSheet(
+                    sessionId = "sample-session",
+                    onSample = { session, prompt ->
+                        requests += session to prompt
+                        LocalConversationSampleResult(session, "测试模型", "这是独立预览结果", "sample-id",
+                            inputTokens = 0, outputTokens = 0, usageReported = false, estimatedCostCny = null)
+                    },
+                    onDismiss = { open.value = false },
                 )
             }
         }
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         compose.onNodeWithContentDescription(ctx.getString(R.string.local_session_actions)).performClick()
         compose.onNodeWithTag("sy-action:sample").performClick()
-        compose.runOnIdle { assertEquals(1, opened) }
+        compose.onNodeWithTag("trail-sample-action").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(emptyList<Pair<String, String>>(), requests) }
+        compose.onNodeWithTag("trail-sample-prompt").performScrollTo().performTextReplacement("只看这次独立预览")
+        compose.onNodeWithTag("trail-sample-action").assertIsDisplayed().performClick()
+        val result = compose.onNodeWithText("这是独立预览结果")
+        result.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(ctx.getString(R.string.local_session_sample_usage_unreported)).assertExists()
+        captureUiAudit(compose, "trail-session-sample", visibleTarget = result)
+        compose.runOnIdle { assertEquals(listOf("sample-session" to "只看这次独立预览"), requests) }
     }
 
     @Test fun unifiedActionSheetKeepsAllConversationActionsReachable() {
