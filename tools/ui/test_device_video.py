@@ -494,6 +494,36 @@ class PageEvidenceTest(unittest.TestCase):
             install.assert_not_called()
             self.assertFalse((out/'coverage.json').exists())
 
+    def test_second_unified_release_keeps_its_own_identity_and_six_pages(self):
+        from unittest.mock import patch
+        tag = 'v0.12.0-777.426'
+        source = '459cefae19a4325a12046690dce47b7a37151f0b'
+        digest = '3039d769bf89a735fb030a9f8424320098848f091a82f77937f6b8a54c613a7f'
+        package = self.audit.PACKAGES[0]
+        self.assertEqual(self.audit.UNIFIED_RELEASES.get(tag), (source, digest))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.Tour, 'install') as install:
+            out = Path(tmp)
+            apk = out/'different.apk'
+            apk.write_bytes(b'fixture')
+            with self.assertRaisesRegex(RuntimeError, 'APK SHA256'):
+                self.audit.run(apk, package, out, digest, baseline_tag=tag, baseline_commit=source)
+            for label, commit, sha in ((self.unified_tag, source, digest),
+                                       (tag, self.unified_commit, digest),
+                                       (tag, source, self.unified_digest),
+                                       ('v0.12.0-777.427', source, digest)):
+                with self.subTest(label=label, commit=commit, sha=sha), self.assertRaisesRegex(
+                        RuntimeError, 'Unreviewed release'):
+                    self.audit.run(apk, package, out, sha, baseline_tag=label, baseline_commit=commit)
+            install.assert_not_called()
+            self.assertFalse((out/'coverage.json').exists())
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(self, unified_tag=tag, unified_commit=source):
+            actual = self.unified_walk(Path(tmp), package, version=tag.removeprefix('v'))
+            self.assertEqual(actual['contract'], 'published-unified-v1')
+            self.assertEqual((actual['baseline_tag'], actual['baseline_commit']), (tag, source))
+            for route in ('workspace', 'tasks-work', 'tools', 'settings-root', 'personas', 'diary'):
+                self.assertEqual(actual['routes'][route]['observed'], route)
+                self.assertEqual(actual['routes'][route]['returned_to'], 'home')
+
     def test_unified_release_does_not_publish_a_failed_visit_or_wrong_version(self):
         for kwargs, error in (({'lose_tools': True}, 'Foreground window'),
                               ({'version': '0.12.0-777.424'}, 'versionName')):

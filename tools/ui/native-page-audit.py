@@ -63,6 +63,8 @@ LEGACY_RELEASES = {
 UNIFIED_RELEASES = {
     'v0.12.0-777.425': ('12b17b29d7c38265a1d7b22bb71dc16e5e2220ed',
                         'd7d5d8b1fc40b1df0c1f990402d19d98a15d49d6804e056b4394c6f76e658b5c'),
+    'v0.12.0-777.426': ('459cefae19a4325a12046690dce47b7a37151f0b',
+                        '3039d769bf89a735fb030a9f8424320098848f091a82f77937f6b8a54c613a7f'),
 }
 UNIFIED_STRINGS = {
     'common_back': '返回', 'shenyan_onboarding_skip': '跳过引导',
