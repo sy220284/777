@@ -31,6 +31,14 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest": (
+        "allMediaModesRemainReachableAndSelected",
+        "imageRatiosRemainIndependentlySelectable",
+        "disabledSelectorDoesNotSwitchMode",
+        "expandedPromptShowsMoreRowsAndStillAllowsSubmission",
+        "shortViewportKeepsCreationActionReachableWithoutMaterialPlate",
+        "archiveSeparatesVisitsAndLocatesOnlyCurrentConversationReceipts",
+    ),
     "com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest": (
         "motionResultExpandsItsRealControlAndSystemBackKeepsTheQuery",
         "updateAndSearchUsageOpenTheirActualTargetsWithoutInvokingActions",
@@ -85,6 +93,8 @@ JOURNEY_METHODS = {
         "freshInstallationShowsNoMeasuredHitRateOrWarning",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkspacePreviewTargetUiTest": (
+        "sentFileReadsBeforeExternalHandoffAndCancelsWithoutASecondGrant",
+        "externalReviewIsSingleUseAndCannotFollowTheNextFile",
         "assistantMarkdownOpensVerifiedConversationPreviewWithoutAnInjectedLinkHandler",
         "locatedMovedFileReturnsToOriginalReceiptAndRejectsAnExpiredMappingBeforeSave",
     ),

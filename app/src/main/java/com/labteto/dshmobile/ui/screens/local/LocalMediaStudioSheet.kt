@@ -4,8 +4,6 @@ import com.labteto.dshmobile.local.model.belongsTo
 
 import com.shenyan.designsystem.foundation.SyMetric
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -79,6 +77,10 @@ internal fun LocalMediaStudioSheetContent(
     sessionId: String,
     sessionBinding: com.labteto.dshmobile.uicontract.UiSessionIdentity?,
     onInsertTranscript: (String) -> Unit,
+    currentPage: com.labteto.dshmobile.local.model.LocalMediaPage,
+    onOlder: () -> Unit,
+    onLocate: (String) -> Unit,
+    onConfigure: () -> Unit,
     onDelivered: () -> Unit = {},
     viewModel: LocalMediaStudioViewModel = hiltViewModel(),
     initialPrompt: String = "",
@@ -92,19 +94,13 @@ internal fun LocalMediaStudioSheetContent(
     val activeOwner = LocalResourceOwner.current
     val scope = rememberCoroutineScope()
     val models = remember(profiles) { LocalMediaCatalog.offers(profiles) }
-    val archive by viewModel.archive.collectAsStateWithLifecycle()
-    val videoTasks = archive.videos
-    val generatedResults = archive.results
+    val videoTasks = currentPage.videos.filter { it.sessionId == sessionId }
     val storageError by viewModel.storageError.collectAsStateWithLifecycle()
     val mediaRoutes by viewModel.mediaRoutes.collectAsStateWithLifecycle()
-    var showHistory by remember { mutableStateOf(false) }
-    var showArchive by rememberSaveable { mutableStateOf(false) }
+    var showArchive by remember(sessionBinding) { mutableStateOf(false) }
+    var showAll by remember(sessionBinding) { mutableStateOf(false) }
     var archiveRevision by rememberSaveable { mutableStateOf<LocalMediaRevisionDraft?>(null) }
     val activeRevision = archiveRevision ?: revision
-    var showVideoArchive by remember { mutableStateOf(false) }
-    var videoRefreshBusy by remember { mutableStateOf<String?>(null) }
-    var pendingDeleteId by remember { mutableStateOf<String?>(null) }
-    var historyError by remember { mutableStateOf<String?>(null) }
     var routeSaveError by remember { mutableStateOf<String?>(null) }
     var savingRoute by remember { mutableStateOf(false) }
     var mode by rememberSaveable(activeRevision?.originId) { mutableStateOf(activeRevision?.kind?.name ?: initialKind.name) }
@@ -211,6 +207,9 @@ internal fun LocalMediaStudioSheetContent(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        SyButton("创作记录", onClick = { showAll = false; showArchive = true },
+            modifier = Modifier.fillMaxWidth(), enabled = !busy && !savingRoute,
+            variant = SyButtonVariant.Outline, size = SyButtonSize.Small)
         val mediaKinds = listOf(LocalMediaKind.IMAGE, LocalMediaKind.VIDEO,
             LocalMediaKind.SPEECH, LocalMediaKind.TRANSCRIBE)
         MediaStudioFlatTabs(
@@ -233,7 +232,9 @@ internal fun LocalMediaStudioSheetContent(
                 else -> R.string.media_studio_no_model
             }
             com.shenyan.designsystem.components.SyEmptyState(FeatherIcons.Image, stringResource(title), body = "")
-            if (available.isNotEmpty()) {
+            if (available.isEmpty()) {
+                SyButton("配置创作账户", onClick = onConfigure, enabled = !busy && !savingRoute)
+            } else {
                 Text(stringResource(
                     if (matchingRevision != null) R.string.media_recreate_change_account_notice
                     else R.string.media_route_permission_notice
@@ -314,10 +315,11 @@ internal fun LocalMediaStudioSheetContent(
                         if (kind == LocalMediaKind.SPEECH) R.string.minimax_media_speech_input
                         else R.string.minimax_media_prompt
                     )) },
-                    // Keep long prompts readable without requiring constant inner scrolling.
-                    // On short devices the sheet itself scrolls to the generate action.
-                    minLines = if (kind == LocalMediaKind.SPEECH) 8 else 12,
-                    maxLines = if (kind == LocalMediaKind.SPEECH) 14 else 20,
+                    minLines = mediaPromptMinLines(
+                        androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp,
+                        androidx.compose.ui.platform.LocalDensity.current.fontScale,
+                    ),
+                    maxLines = 9,
                     modifier = Modifier.fillMaxWidth()
                         .testTag("mediaStudioPromptField"),
                     enabled = !busy,
@@ -524,251 +526,31 @@ internal fun LocalMediaStudioSheetContent(
             SyButton(text = stringResource(R.string.media_retry_storage), onClick = { scope.launch { viewModel.retryStorage() } })
             Text(stringResource(R.string.minimax_media_error, it), color = colors.text, style = SyType.caption11.withReadingWeight())
         }
-        if (archive.hasMore) {
-            SyButton(text = stringResource(R.string.media_load_older), onClick = viewModel::loadOlderArchive)
+    }
+    if (showArchive) {
+        val page = if (showAll) viewModel.archive.collectAsStateWithLifecycle().value else currentPage
+        val revise: (LocalMediaRevisionDraft) -> Unit = { draft ->
+            archiveRevision = draft
+            showArchive = false
         }
-        if (videoTasks.isNotEmpty() || generatedResults.isNotEmpty()) {
-            SyButton(
-                text = stringResource(R.string.media_studio_archive_compact,
-                    videoTasks.size + generatedResults.size),
-                onClick = {
-                    showArchive = !showArchive
-                    if (!showArchive) { showHistory = false; showVideoArchive = false }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                variant = SyButtonVariant.Ghost,
-            )
-        }
-        if (showArchive) {
-        if (videoTasks.isNotEmpty()) {
-            SyButton(
-                text = stringResource(R.string.media_studio_video_archive, videoTasks.size),
-                onClick = { showVideoArchive = !showVideoArchive },
-                variant = SyButtonVariant.Ghost,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (showVideoArchive) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(232.dp),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-                ) {
-                    items(videoTasks.asReversed(), key = { it.id }) { task ->
-                        val matchingOffer = models.firstOrNull { task.belongsTo(it) }
-                        Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                            Text(
-                                stringResource(R.string.media_studio_history_item,
-                                    task.provider, task.model, stringResource(when (task.phase) {
-                                        LocalMediaVideoPhase.SUBMITTING -> R.string.media_studio_video_submitting
-                                        LocalMediaVideoPhase.OUTCOME_UNKNOWN -> R.string.media_studio_video_unknown
-                                        LocalMediaVideoPhase.QUEUED -> R.string.minimax_media_video_queued
-                                        LocalMediaVideoPhase.PROCESSING -> R.string.minimax_media_video_processing
-                                        LocalMediaVideoPhase.SUCCEEDED -> R.string.minimax_media_video_success
-                                        LocalMediaVideoPhase.FAILED -> R.string.minimax_media_video_failed
-                                    })),
-                                color = colors.text,
-                                style = SyType.caption11.withReadingWeight(),
-                            )
-                            Text(
-                                task.providerTaskId ?: task.id,
-                                color = colors.textSecondary,
-                                style = SyType.caption11.withReadingWeight(),
-                            )
-                            task.lastError?.let { reason ->
-                                Text(reason, color = colors.textSecondary,
-                                    style = SyType.caption11.withReadingWeight())
-                            }
-                            if (matchingOffer == null) {
-                                Text(stringResource(R.string.media_studio_video_account_unavailable),
-                                    color = colors.textSecondary,
-                                    style = SyType.caption11.withReadingWeight())
-                            } else if (task.phase in setOf(
-                                    LocalMediaVideoPhase.QUEUED, LocalMediaVideoPhase.PROCESSING, LocalMediaVideoPhase.SUCCEEDED
-                                )
-                            ) {
-                                SyButton(
-                                    text = stringResource(R.string.minimax_media_check_video),
-                                    size = SyButtonSize.Small,
-                                    enabled = videoRefreshBusy == null,
-                                    onClick = {
-                                        videoRefreshBusy = task.id
-                                        scope.launch {
-                                            try {
-                                                viewModel.refreshVideo(matchingOffer, task.id)
-                                            } catch (failure: Exception) {
-                                                historyError = failure.message.orEmpty()
-                                            } finally {
-                                                videoRefreshBusy = null
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                            if (task.phase == LocalMediaVideoPhase.SUCCEEDED && viewModel.videoFile(task) == null) {
-                                SyButton(text = stringResource(R.string.media_retry_save), size = SyButtonSize.Small,
-                                    onClick = { scope.launch {
-                                        try { viewModel.retryVideoSave(task.id) }
-                                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                                        catch (failure: Exception) { historyError = failure.message.orEmpty() }
-                                    } })
-                            }
-                            if (task.phase in setOf(LocalMediaVideoPhase.SUCCEEDED, LocalMediaVideoPhase.FAILED, LocalMediaVideoPhase.OUTCOME_UNKNOWN)) {
-                                SyButton(text = stringResource(R.string.media_studio_delete_record), size = SyButtonSize.Small,
-                                    onClick = { pendingDeleteId = task.id })
-                                if (pendingDeleteId == task.id) {
-                                    Text(stringResource(R.string.media_delete_video_warning))
-                                    SyButton(text = stringResource(R.string.media_studio_delete_confirm), size = SyButtonSize.Small,
-                                        onClick = { scope.launch {
-                                            try { viewModel.removeResult(task.id); pendingDeleteId = null }
-                                            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                                            catch (failure: Exception) { historyError = failure.message.orEmpty() }
-                                        } })
-                                    SyButton(text = stringResource(R.string.media_studio_delete_cancel), size = SyButtonSize.Small,
-                                        onClick = { pendingDeleteId = null })
-                                }
-                            }
-                            if (task.phase in setOf(LocalMediaVideoPhase.SUCCEEDED, LocalMediaVideoPhase.FAILED)) {
-                                SyButton(text = stringResource(R.string.media_recreate_edit_and_generate), size = SyButtonSize.Small,
-                                    variant = SyButtonVariant.Ghost, onClick = {
-                                        archiveRevision = LocalMediaRevisionDraft.from(task)
-                                        showVideoArchive = false
-                                    })
-                            }
-                            task.downloadUrl?.let { url ->
-                                SyButton(
-                                    text = stringResource(R.string.minimax_media_open_video),
-                                    size = SyButtonSize.Small,
-                                    onClick = { openMediaUrl(context, url) { historyError = it } },
-                                )
-                            }
-                        }
-                    }
-                }
+        MediaHistoryPanel(
+            current = sessionId, page = page, showAll = showAll, onScope = { showAll = it },
+            onDismiss = { showArchive = false },
+            onOlder = { if (showAll) viewModel.loadOlderArchive() else onOlder() },
+            onLocate = onLocate,
+        ) { record ->
+            val owns = record.belongsTo(sessionId) && sessionBinding?.sessionId == sessionId
+            when (record) {
+                is MediaHistoryItem.Result -> LocalGeneratedMediaResultRow(
+                    record.item, viewModel, onInsertText = onInsertTranscript, onRevise = revise,
+                    inArchive = true, allowReuse = owns,
+                )
+                is MediaHistoryItem.Video -> LocalGeneratedVideoTaskRow(
+                    record.item, models, viewModel, onRevise = revise, inArchive = true, allowReuse = owns,
+                )
+                is MediaHistoryItem.Job -> LocalCreationJobMessageRow(record.item, viewModel)
             }
         }
-        if (generatedResults.isNotEmpty()) {
-            SyButton(
-                text = stringResource(R.string.media_studio_history, generatedResults.size),
-                onClick = { showHistory = !showHistory },
-                variant = SyButtonVariant.Ghost,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (showHistory) {
-                Text(stringResource(R.string.media_studio_temporary_links_notice),
-                    color = colors.textSecondary,
-                    style = SyType.caption11.withReadingWeight())
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(232.dp),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-                ) {
-                    items(generatedResults.asReversed(), key = { it.id }) { asset ->
-                        Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                            Text(
-                                stringResource(
-                                    R.string.media_studio_history_item,
-                                    asset.provider,
-                                    asset.model,
-                                    when (asset.kind) {
-                                        LocalMediaKind.SPEECH.name -> stringResource(R.string.media_studio_kind_speech)
-                                        LocalMediaKind.TRANSCRIBE.name -> stringResource(R.string.minimax_media_asr)
-                                        else -> stringResource(R.string.media_studio_kind_image)
-                                    },
-                                ),
-                                color = colors.text,
-                                style = SyType.caption11.withReadingWeight(),
-                            )
-                            val file = viewModel.resultFile(asset)
-                            val mime = when (file?.extension?.lowercase()) {
-                                "png" -> "image/png"
-                                "jpg", "jpeg" -> "image/jpeg"
-                                "webp" -> "image/webp"
-                                "mp3" -> "audio/mpeg"
-                                else -> "application/octet-stream"
-                            }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                                if (file != null) {
-                                    SyButton(
-                                        text = stringResource(R.string.media_studio_view_result),
-                                        size = SyButtonSize.Small,
-                                        onClick = { viewMediaFile(context, file, mime) { historyError = it } },
-                                    )
-                                    SyButton(
-                                        text = stringResource(R.string.media_studio_share),
-                                        size = SyButtonSize.Small,
-                                        variant = SyButtonVariant.Ghost,
-                                        onClick = { shareMediaFile(context, file, mime) { historyError = it } },
-                                    )
-                                } else if (asset.textOutput != null) {
-                                    if (asset.sessionId == sessionId) SyButton(
-                                        text = "放入输入框", size = SyButtonSize.Small,
-                                        onClick = { onInsertTranscript(asset.textOutput) },
-                                    )
-                                    SyButton(
-                                        text = stringResource(R.string.minimax_media_copy_text),
-                                        size = SyButtonSize.Small,
-                                        onClick = {
-                                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                                                .setPrimaryClip(ClipData.newPlainText("transcription", asset.textOutput))
-                                        },
-                                    )
-                                } else if (asset.remoteUrl != null) {
-                                    SyButton(
-                                        text = stringResource(R.string.media_studio_open_temporary_link),
-                                        size = SyButtonSize.Small,
-                                        onClick = { openMediaUrl(context, asset.remoteUrl) { historyError = it } },
-                                    )
-                                } else {
-                                    Text(stringResource(R.string.media_studio_result_missing),
-                                        style = SyType.caption11.withReadingWeight(),
-                                        color = colors.textSecondary)
-                                }
-                                LocalMediaRevisionDraft.from(asset)?.let { draft ->
-                                    SyButton(text = if (draft.kind == LocalMediaKind.TRANSCRIBE)
-                                        stringResource(R.string.media_recreate_transcribe_select_audio) else stringResource(R.string.media_recreate_edit_and_generate),
-                                        size = SyButtonSize.Small,
-                                        variant = SyButtonVariant.Ghost,
-                                        onClick = {
-                                            archiveRevision = draft
-                                            showHistory = false
-                                        })
-                                }
-                                SyButton(
-                                    text = stringResource(R.string.media_studio_delete_record),
-                                    size = SyButtonSize.Small,
-                                    variant = SyButtonVariant.Ghost,
-                                    onClick = { pendingDeleteId = asset.id },
-                                )
-                            }
-                            if (pendingDeleteId == asset.id) {
-                                Text(stringResource(R.string.media_studio_confirm_delete),
-                                    style = SyType.caption11.withReadingWeight(),
-                                    color = colors.textSecondary)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                                    SyButton(text = stringResource(R.string.media_studio_delete_confirm),
-                                        size = SyButtonSize.Small, onClick = {
-                                            scope.launch {
-                                                try {
-                                                    viewModel.removeResult(asset.id)
-                                                    pendingDeleteId = null
-                                                } catch (failure: Exception) {
-                                                    historyError = failure.message.orEmpty()
-                                                }
-                                            }
-                                        })
-                                    SyButton(text = stringResource(R.string.media_studio_delete_cancel),
-                                        size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
-                                        onClick = { pendingDeleteId = null })
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        }
-        historyError?.let { Text(it, color = colors.text,
-            style = SyType.caption11.withReadingWeight()) }
     }
 }
 

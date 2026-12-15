@@ -30,7 +30,7 @@ private fun readerFor(path: String) = when (path.substringAfterLast('.', "").low
     "pdf" -> Reader.PDF
     "mp3", "wav", "m4a", "flac", "ogg" -> Reader.AUDIO
     "mp4", "mov", "webm", "3gp" -> Reader.VIDEO
-    "docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "odp", "ods", "epub",
+    "txt", "md", "csv", "json", "log", "docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "odp", "ods", "epub",
     "zip", "7z", "rar", "gz", "tar" -> Reader.EXTERNAL
     else -> Reader.NONE
 }
@@ -42,13 +42,16 @@ internal fun offersWorkspaceViewer(path: String): Boolean =
 internal fun WorkspaceReadOnlyPreview(
     resource: ReadOnlyResource,
     onOpenExternal: (() -> Unit)?,
+    name: String = resource.expected.path.substringAfterLast('/'),
+    startPage: Int = 1,
+    text: String? = null,
+    truncated: Boolean = false,
 ) = key(resource) {
-    val name = resource.expected.path.substringAfterLast('/')
-    val type = readerFor(name)
+    val type = readerFor(resource.expected.path)
+    var playing by remember { mutableStateOf(false) }
     var file by remember { mutableStateOf<File?>(null) }
     var pdf by remember { mutableStateOf<ReadOnlyPdf?>(null) }
     var issue by remember { mutableStateOf<String?>(null) }
-    var external by remember { mutableStateOf(false) }
     var enlarge by remember { mutableStateOf(false) }
     LaunchedEffect(resource) {
         if (type == Reader.NONE) return@LaunchedEffect
@@ -68,28 +71,55 @@ internal fun WorkspaceReadOnlyPreview(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
         val current = file
         when {
-            type == Reader.NONE -> Text("暂不支持直接预览此格式。可保存到下载后，用合适的应用查看。")
+            text != null -> {
+                androidx.compose.foundation.text.selection.SelectionContainer { Text(text) }
+                if (truncated) Text("仅显示开头部分，请用其他应用查看全文。")
+            }
+            type == Reader.NONE -> Text("暂不支持直接预览此格式。请使用支持该格式的应用查看原文件。")
             current == null && issue == null -> Text("正在读取文件…")
             current == null -> Unit
-            type == Reader.PDF -> pdf?.let { ReadOnlyPdfReader(it) }
+            type == Reader.PDF -> pdf?.let { ReadOnlyPdfReader(it, startPage = startPage) }
             type == Reader.IMAGE -> {
                 MediaInlinePicture(current, null, onOpen = { enlarge = true }, contentDescription = "放大查看 $name")
                 if (enlarge) MediaImageDetailDialog(current, null, onDismiss = { enlarge = false }, allowExport = false)
             }
             type == Reader.AUDIO -> InlineSpeechPlayer(current)
-            type == Reader.VIDEO -> InlineVideoPlayer(null, current, { issue = "无法播放此视频，可以换用其他应用。" })
+            type == Reader.VIDEO -> if (playing) {
+                InlineVideoPlayer(null, current, { issue = "无法播放此视频，可以换用其他应用。" },
+                    onCollapse = { playing = false })
+            } else MediaVideoPoster(current, onPlay = { playing = true })
             else -> Text("此格式需要其他应用查看，不会修改原文件。")
         }
         issue?.let { Text(it, style = SyType.small13) }
         if (onOpenExternal != null && offersWorkspaceViewer(resource.expected.path)) {
-            SyButton("用其他应用打开", onClick = { external = true },
-                variant = SyButtonVariant.Outline, size = SyButtonSize.Small)
-            if (external) SyDialog("使用其他应用查看？", onDismiss = { external = false }) {
-                Text(name)
-                Text("所选应用可以读取这份文件的内容。仅开放这个文件，不授予写入权限。")
-                SyButton("选择应用", onClick = { external = false; onOpenExternal() })
-                SyButton("取消", onClick = { external = false }, variant = SyButtonVariant.Ghost)
-            }
+            ExternalViewerAction(name, onOpenExternal)
+        }
+    }
+}
+
+@Composable
+private fun ExternalViewerAction(name: String, open: () -> Unit) {
+    var pending by remember { mutableStateOf<ExternalViewerConsent?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { pending?.cancel() }
+    }
+    SyButton("用其他应用打开", onClick = {
+        if (pending == null) pending = ExternalViewerConsent(open)
+    }, variant = SyButtonVariant.Outline, size = SyButtonSize.Small)
+    pending?.let { review ->
+        fun cancel() {
+            review.cancel()
+            if (pending === review) pending = null
+        }
+        SyDialog("使用其他应用查看？", onDismiss = ::cancel) {
+            Text(name)
+            Text("所选应用可以读取这份文件的内容。仅开放这个文件，不授予写入权限。")
+            SyButton("选择应用", onClick = {
+                if (pending !== review) return@SyButton
+                pending = null
+                review.confirm()
+            })
+            SyButton("取消", onClick = ::cancel, variant = SyButtonVariant.Ghost)
         }
     }
 }

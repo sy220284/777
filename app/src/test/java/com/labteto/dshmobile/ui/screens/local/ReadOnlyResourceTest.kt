@@ -38,4 +38,17 @@ class ReadOnlyResourceTest {
         assertFalse(offersWorkspaceViewer(".adsh/book.pdf"))
         assertFalse(offersWorkspaceViewer("archive.zip.exe"))
     }
+
+    @Test fun cancellingConsumesAReviewAndOneApprovalCannotBeReplayedEvenFromInsideTheCallback() {
+        var opened = 0
+        val cancelled = ExternalViewerConsent { opened++ }
+        cancelled.cancel()
+        cancelled.confirm()
+        assertEquals(0, opened)
+        lateinit var confirmed: ExternalViewerConsent
+        confirmed = ExternalViewerConsent { opened++; confirmed.confirm() }
+        confirmed.confirm()
+        confirmed.confirm()
+        assertEquals(1, opened)
+    }
 }

@@ -1499,6 +1499,15 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 profiles = state.modelProfiles,
                 sessionId = state.sessionId,
                 sessionBinding = state.composerIdentity?.takeUnless { state.loading },
+                currentPage = mediaPage,
+                onOlder = { source.ifCurrent {
+                    mediaLimit = Math.addExact(mediaLimit, com.labteto.dshmobile.local.presentation.LocalMediaCreationRuntime.PAGE_SIZE)
+                } },
+                onLocate = { messageId -> source.ifCurrent {
+                    showMediaStudio = false
+                    searchJumpTarget = LocalTranscriptJumpTarget(state.sessionId, messageId)
+                } },
+                onConfigure = { source.ifCurrent { showMediaStudio = false; onConfigure() } },
                 viewModel = mediaStudioViewModel,
                 onDelivered = { source.ifCurrent { showMediaStudio = false } },
                 initialPrompt = mediaInitialPrompt,
@@ -1506,14 +1515,14 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 revision = mediaRevision,
                 personaVoiceStyle = "",
                 initialKind = com.labteto.dshmobile.local.model.LocalMediaKind.valueOf(mediaInitialKind),
-                onInsertTranscript = { transcription ->
+                onInsertTranscript = { transcription -> source.ifCurrent {
                     val previous = drafts[state.sessionId].orEmpty()
                     drafts.putLocalDraft(
                         state.sessionId,
                         listOf(previous, transcription).filter(String::isNotBlank).joinToString("\n\n"),
                     )
                     showMediaStudio = false
-                },
+                } },
             )
         }
     }

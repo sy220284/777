@@ -17,14 +17,12 @@ import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.presentation.parseComposerPdfPages
-import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.labteto.dshmobile.uicontract.InspectUiAttachmentCommand
 import com.labteto.dshmobile.uicontract.UiAttachmentInspectionReceipt
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.shenyan.designsystem.components.SyTextField
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -52,18 +50,14 @@ internal fun LocalPdfPageSelectionDialog(
         busy = true
         error = null
         try {
-            val receipt = inspect?.invoke(InspectUiAttachmentCommand(requireNotNull(identity), attachment))
-            if (receipt !is UiAttachmentInspectionReceipt.Ready || !receipt.value.digestVerified) {
+            val admitted = if (inspect == null || identity == null) null
+                else inspectAttachmentForReading(identity, attachment, workspacePath, inspect)
+            if (admitted == null) {
                 document = null
                 error = "原附件无法核验，请返回并重新选择文件"
                 return
             }
-            val result = withContext(Dispatchers.IO) {
-                val file = resolveLocalWorkspaceShareFiles(File(workspacePath), listOf(attachment.relativePath)).single()
-                ReadOnlyResource(workspacePath, LocalWorkspaceFile(
-                    attachment.relativePath, attachment.bytes, file.lastModified(),
-                )).openPdf()
-            }
+            val result = withContext(Dispatchers.IO) { admitted.resource.openPdf() }
             if (apply == null) document = result
             else if (result == document) onConfirm(apply)
             else {

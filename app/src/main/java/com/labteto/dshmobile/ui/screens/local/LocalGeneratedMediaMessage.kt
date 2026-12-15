@@ -233,6 +233,8 @@ internal fun LocalGeneratedMediaResultRow(
     onInsertText: (String) -> Unit,
     onRevise: (LocalMediaRevisionDraft) -> Unit = {},
     inline: Boolean = false,
+    inArchive: Boolean = false,
+    allowReuse: Boolean = true,
 ) {
     val resources = LocalResources.current
     val context = LocalContext.current
@@ -291,7 +293,7 @@ internal fun LocalGeneratedMediaResultRow(
                             color = com.shenyan.designsystem.foundation.LocalSyColors.current.text)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                        SyButton(text = resources.getString(R.string.media_chat_insert_text), size = SyButtonSize.Small,
+                        if (allowReuse) SyButton(text = resources.getString(R.string.media_chat_insert_text), size = SyButtonSize.Small,
                             onClick = { onInsertText(text) })
                         SyButton(text = resources.getString(R.string.media_chat_copy), size = SyButtonSize.Small,
                             variant = SyButtonVariant.Ghost,
@@ -303,7 +305,11 @@ internal fun LocalGeneratedMediaResultRow(
                 }
             }
         }
-        LocalMediaRevisionDraft.from(result)?.let { draft ->
+        if (inArchive && requestDelete != null) SyButton(
+            text = resources.getString(R.string.media_studio_delete_record), onClick = requestDelete,
+            size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
+        )
+        if (allowReuse) LocalMediaRevisionDraft.from(result)?.let { draft ->
             SyButton(text = if (draft.kind == LocalMediaKind.TRANSCRIBE) resources.getString(R.string.media_recreate_transcribe_select_audio) else resources.getString(R.string.media_recreate_edit_and_generate),
                 size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
                 onClick = { onRevise(draft) })
@@ -385,6 +391,8 @@ internal fun LocalGeneratedVideoTaskRow(
     viewModel: LocalMediaStudioViewModel,
     onRevise: (LocalMediaRevisionDraft) -> Unit = {},
     inline: Boolean = false,
+    inArchive: Boolean = false,
+    allowReuse: Boolean = true,
 ) {
     val resources = LocalResources.current
     val context = LocalContext.current
@@ -491,7 +499,11 @@ internal fun LocalGeneratedVideoTaskRow(
                 } })
         }
         // Create a new task with an explicit confirmation; querying the old task remains read-only.
-        if (task.phase in setOf(LocalMediaVideoPhase.SUCCEEDED, LocalMediaVideoPhase.FAILED)) {
+        if (inArchive && requestDelete != null) SyButton(
+            text = resources.getString(R.string.media_studio_delete_record), onClick = requestDelete,
+            size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
+        )
+        if (allowReuse && task.phase in setOf(LocalMediaVideoPhase.SUCCEEDED, LocalMediaVideoPhase.FAILED)) {
             SyButton(text = resources.getString(R.string.media_recreate_edit_and_generate), size = SyButtonSize.Small,
                 variant = SyButtonVariant.Ghost,
                 onClick = { onRevise(LocalMediaRevisionDraft.from(task)) })
@@ -885,7 +897,7 @@ internal fun MediaImageDetailDialog(
 /** The first saved video frame replaces the empty playback slab; preparation is off the UI thread. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun MediaVideoPoster(file: File?, onPlay: () -> Unit,
+internal fun MediaVideoPoster(file: File?, onPlay: () -> Unit,
     onLongPress: (() -> Unit)? = null) {
     val resources = LocalResources.current
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current

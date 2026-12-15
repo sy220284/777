@@ -1,6 +1,9 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import com.labteto.dshmobile.local.model.LocalMediaPage
+import com.labteto.dshmobile.local.model.LocalMediaResult
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -156,4 +159,39 @@ class MediaStudioCompactLayoutTest {
         compose.runOnIdle { assertEquals(1, submitted) }
     }
 
+
+    @Test fun archiveSeparatesVisitsAndLocatesOnlyCurrentConversationReceipts() {
+        val all = mutableStateOf(false)
+        val located = mutableListOf<String>()
+        fun transcript(id: String, session: String, text: String) = LocalMediaResult(
+            id, "语音识别", "示例账户", "TRANSCRIBE", 1_767_225_600_000L,
+            textOutput = text, sourceMessageId = "message-$session", sessionId = session,
+        )
+        val page = LocalMediaPage(results = listOf(
+            transcript("one", "a", "核对周五会议记录"),
+            transcript("two", "b", "不得自动展示其他会话原文"),
+        ))
+        compose.setContent {
+            DshTheme {
+                MediaHistoryPanel("a", page, all.value, { all.value = it }, {}, {}, { located.add(it) }) {
+                    Text("详情 ${it.id}")
+                }
+            }
+        }
+        compose.onNodeWithText("核对周五会议记录").assertIsDisplayed()
+        compose.onNodeWithText("不得自动展示其他会话原文").assertDoesNotExist()
+        compose.onNodeWithTag("media-history-details:two").assertDoesNotExist()
+        compose.onNodeWithTag("mediaArchiveScope:1").performClick()
+        compose.onNodeWithText("其他会话 · 不带入当前会话").assertIsDisplayed()
+        compose.onNodeWithText("不得自动展示其他会话原文").assertDoesNotExist()
+        com.labteto.dshmobile.ui.audit.captureUiAudit(
+            compose, "warm-media-history", visibleTarget = compose.onNodeWithText("其他会话 · 不带入当前会话"),
+        )
+        compose.onNodeWithTag("mediaArchiveScope:1").assertIsSelected()
+        compose.onNodeWithText("定位原消息").performClick()
+        compose.runOnIdle { assertEquals(listOf("message-a"), located) }
+        compose.onNodeWithTag("mediaArchiveScope:0").performClick()
+        compose.onNodeWithTag("media-history-details:one").performClick()
+        compose.onNodeWithText("详情 one").assertExists()
+    }
 }

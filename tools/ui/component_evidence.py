@@ -114,6 +114,10 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest",
         "updateAndSearchUsageOpenTheirActualTargetsWithoutInvokingActions",
     )
+    frames["warm-media-history.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest",
+        "archiveSeparatesVisitsAndLocatesOnlyCurrentConversationReceipts",
+    )
     return frames
 
 

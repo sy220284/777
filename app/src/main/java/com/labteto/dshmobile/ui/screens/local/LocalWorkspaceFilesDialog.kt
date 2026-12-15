@@ -611,12 +611,17 @@ internal fun LocalWorkspaceFilesDialog(
         }
     }
 
-    fun transferPreview(download: Boolean, external: Boolean = false) {
-        val expected = preview ?: return
-        val target = previewTarget?.takeIf { it.source == previewPath } ?: return
+    fun transferPreview(
+        expected: LocalWorkspaceFilePreview?,
+        boundTarget: WorkspacePreviewTarget?,
+        epoch: Long,
+        download: Boolean,
+        external: Boolean = false,
+    ) {
+        if (expected == null || preview !== expected || previewEpoch != epoch || previewTarget !== boundTarget) return
+        val target = boundTarget?.takeIf { it.source == previewPath } ?: return
         if (sharing || saving || !isShareableWorkspacePath(expected.file.path) ||
             !workspaceCanTransferPreview(target.path, expected, loading, previewLoading, error)) return
-        val epoch = previewEpoch
         previewLoading = true
         previewJob = scope.launch {
             try {
@@ -1112,6 +1117,8 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                 }
                 val currentTarget = previewTarget?.takeIf { it.source == previewPath }
+                val displayedPreview = preview
+                val displayedEpoch = previewEpoch
                 if (workspaceCanTransferPreview(currentTarget?.path, preview, loading, previewLoading, error) &&
                     currentTarget?.path?.let(::isShareableWorkspacePath) == true) {
                     FlowRow(
@@ -1132,13 +1139,13 @@ internal fun LocalWorkspaceFilesDialog(
                         }
                         SyButton(
                             text = stringResource(R.string.local_files_share_one),
-                            onClick = { transferPreview(download = false) },
+                            onClick = { transferPreview(displayedPreview, currentTarget, displayedEpoch, download = false) },
                             enabled = !sharing && !saving,
                             size = SyButtonSize.Small,
                         )
                         SyButton(
                             text = "保存到下载",
-                            onClick = { transferPreview(download = true) },
+                            onClick = { transferPreview(displayedPreview, currentTarget, displayedEpoch, download = true) },
                             enabled = !saving && !sharing,
                             size = SyButtonSize.Small,
                             variant = SyButtonVariant.Outline,
@@ -1210,7 +1217,7 @@ internal fun LocalWorkspaceFilesDialog(
                         preview = preview!!,
                         workspacePath = workspacePath,
                         onOpenExternal = if (currentTarget == null || saving || sharing || previewLoading) null
-                            else ({ transferPreview(download = false, external = true) }),
+                            else ({ transferPreview(displayedPreview, currentTarget, displayedEpoch, download = false, external = true) }),
                         origin = previewOrigin?.takeIf { it.matches(sessionId, previewPath) },
                         versionAtCreation = workspacePreviewVersion(
                             sessionId, previewPath ?: preview!!.file.path, previewOrigin, conversation.versionsAtCreation,

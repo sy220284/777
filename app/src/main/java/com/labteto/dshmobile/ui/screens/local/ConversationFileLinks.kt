@@ -60,5 +60,9 @@ internal fun ConversationFileLinks(
             ::request
         }
     }
-    CompositionLocalProvider(LocalFileOpener provides open, content = content)
+    CompositionLocalProvider(
+        LocalFileOpener provides open,
+        LocalAttachmentReaderOwner provides identity,
+        content = content,
+    )
 }
