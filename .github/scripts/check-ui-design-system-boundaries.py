@@ -244,7 +244,7 @@ REQUIRED_ATLAS_FEATURES = {
 }
 REQUIRED_MATERIAL_FEATURES = {
     "screens/tools/ToolsScreen.kt": ("SyMaterialSurface",),
-    "screens/tools/ExtensionCatalogCard.kt": ("SyMaterialSurface",),
+    "screens/tools/ExtensionCatalogCard.kt": ("TrailRecordRow",),
     "screens/local/LocalWorkspaceFilesDialog.kt": ("SyMaterialSurface",),
     "screens/local/FluidDesignNavigation.kt": ("SyMaterialFrame",),
     "screens/local/LocalAgentTeamUi.kt": ("SyMaterialSurface",),
@@ -273,6 +273,15 @@ for name in ("TrailComposerDock", "TrailDraftField"):
         violations.append(f"{composer_page.name}: must call the shared {name}")
 if re.search(r"\b(?:SyConversationComposer|SyComposerField)\s*\(", page_composer):
     violations.append(f"{composer_page.name}: retired composer drawing API still active")
+
+# A style migration still has to consume the real shared row, not a page-local alias.
+atlas = ROOT / "app/src/main/java/com/shenyan/designsystem/components/TrailChrome.kt"
+catalog = UI / "screens/tools/ExtensionCatalogCard.kt"
+if not re.search(r"\bfun\s+TrailRecordRow\s*\(", mask_non_code(atlas.read_text(encoding="utf-8"))):
+    violations.append("TrailChrome.kt: missing shared TrailRecordRow declaration")
+if not re.search(r"\bimport com\.shenyan\.designsystem\.components\.TrailRecordRow\b",
+                 mask_non_code(catalog.read_text(encoding="utf-8"))):
+    violations.append("ExtensionCatalogCard.kt: catalogue cards must use the shared reading row")
 
 # Debug previews must follow the same spacing tokens as production Compose UI.
 for path in (ROOT / "app/src/debug/java").rglob("*.kt"):

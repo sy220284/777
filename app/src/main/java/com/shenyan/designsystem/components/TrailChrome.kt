@@ -156,14 +156,7 @@ fun TrailListRow(
     onClick: (() -> Unit)? = null,
 ) {
     val colors = LocalTrailColors.current
-    Row(
-        modifier.fillMaxWidth().heightIn(min = TrailSpace.rowMin)
-            .then(if (onClick == null) Modifier else Modifier.trailFocusOutline(0.dp)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick))
-            .padding(vertical = TrailSpace.gap12),
-        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    TrailRecordRow(modifier = modifier, enabled = enabled, onClick = onClick) {
         leading()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
             Text(title, color = if (enabled) colors.text else colors.supporting,
@@ -173,6 +166,27 @@ fun TrailListRow(
         }
         trailing()
     }
+}
+
+/** Shared reading row when a real record has extra status or independently locatable labels. */
+@Composable
+fun TrailRecordRow(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    horizontalInset: Dp = 0.dp,
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = TrailSpace.rowMin)
+            .then(if (onClick == null) Modifier else Modifier.trailFocusOutline(0.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick))
+            .padding(horizontal = horizontalInset, vertical = TrailSpace.gap12),
+        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
+        verticalAlignment = verticalAlignment,
+        content = content,
+    )
 }
 
 @Composable

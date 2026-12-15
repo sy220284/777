@@ -23,6 +23,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,7 +68,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.labteto.dshmobile.BuildConfig
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.connection.AppSettings
@@ -79,12 +78,17 @@ import com.labteto.dshmobile.local.interaction.LocalApprovalMode
 import com.labteto.dshmobile.local.session.LocalSessionStorageStatus
 import com.shenyan.designsystem.components.SyMaterialFrame
 import com.shenyan.designsystem.components.SyMaterialTier
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SySegment
 import com.labteto.dshmobile.ui.shenyan.SySegmented
 import com.labteto.dshmobile.ui.shenyan.SyToastHost
-import com.labteto.dshmobile.ui.shenyan.SyTopBar
 import com.labteto.dshmobile.ui.shenyan.SyHierarchyPage
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
@@ -94,7 +98,6 @@ import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import com.labteto.dshmobile.ui.theme.AccentPalettes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
-import com.labteto.dshmobile.ui.theme.rootSurface
 import com.labteto.dshmobile.ui.theme.wallpaperSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.CancellationException
@@ -480,28 +483,27 @@ fun SettingsScreen(
         )
         return
     }
-    SyFlatSurface(modifier = Modifier.fillMaxSize(), color = colors.rootSurface()) {
-        Box {
+    val trailColors = LocalTrailColors.current
+    SyFlatSurface(modifier = Modifier.fillMaxSize(), color = trailColors.paper) {
+        BoxWithConstraints {
+            val pageInset = TrailSpace.pageInset(maxWidth)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .safeDrawingPadding(),
             ) {
-                SyTopBar(
+                TrailTopBar(
                     title = title,
                     onBack = ::navigateBack,
-                    backContentDescription = stringResource(R.string.common_back),
-                    largeTitle = page == SettingsDestination.ROOT,
-                    plainBackButton = page == SettingsDestination.ROOT,
                     modifier = Modifier.fillMaxWidth(),
-                    actionIcon = when (page) {
-                        SettingsDestination.SEARCH -> null
-                        else -> FeatherIcons.Search
-                    },
-                    actionContentDescription = stringResource(R.string.settings_search_title),
-                    onAction = when (page) {
-                        SettingsDestination.SEARCH -> null
-                        else -> { { openPage(SettingsDestination.SEARCH) } }
+                    actions = {
+                        if (page != SettingsDestination.SEARCH && page != SettingsDestination.ROOT) {
+                            TrailIconAction(
+                                icon = FeatherIcons.Search,
+                                label = stringResource(R.string.settings_search_title),
+                                onClick = { openPage(SettingsDestination.SEARCH) },
+                            )
+                        }
                     },
                 )
 
@@ -561,7 +563,7 @@ fun SettingsScreen(
                         .then(if (usageSection) Modifier.testTag("settings-usage-viewport") else Modifier)
                         .then(if (shownPage == SettingsDestination.SEARCH) Modifier
                             else Modifier.verticalScroll(pageScroll))
-                        .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapMd),
+                        .padding(horizontal = pageInset, vertical = TrailSpace.gap12),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
                 ) {
                 when (shownPage) {
@@ -573,46 +575,15 @@ fun SettingsScreen(
                             settingsSearchTargetId = entry.id
                             pageStack = settingsNavigationPush(pageStack, entry.destination)
                         })
-                    SettingsDestination.ROOT -> {
-                        SettingsHomeSection.entries.forEach { section ->
-                            AppSettingsMenuGroup(stringResource(section.titleRes)) {
-                                section.destinations.forEachIndexed { index, destination ->
-                                    if (index > 0) AppSettingsDivider()
-                                    val status = when (destination) {
-                                        SettingsDestination.MODELS -> localHarness.apiProfileCount?.let {
-                                            stringResource(R.string.fluid_item_count, it)
-                                        }
-                                        SettingsDestination.PERMISSIONS -> when (val ready = deviceCapabilities.readyPermissionCount) {
-                                            null -> stringResource(if (deviceCapabilities.error != null)
-                                                R.string.settings_permissions_check_failed else R.string.common_loading)
-                                            PermissionSetupFeature.entries.size -> stringResource(R.string.advanced_device_status_ready)
-                                            else -> stringResource(R.string.permission_setup_enabled_count, ready)
-                                        }
-                                        else -> null
-                                    }
-                                    AppSettingsRow(
-                                        icon = destination.settingsIcon,
-                                        title = stringResource(checkNotNull(settingsPageEntry(destination)).titleRes),
-                                        value = status,
-                                        onClick = { openPage(destination) },
-                                        compact = true,
-                                    )
-                                }
-                                if (section == SettingsHomeSection.SYSTEM) {
-                                    AppSettingsDivider()
-                                    UpdateCheckSettingsRow(updateStatus, onCheckUpdate)
-                                }
-                            }
-                        }
-                        Text(
-                            "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
-                            style = SyType.caption11.withReadingWeight(),
-                            color = colors.textTertiary,
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(top = SyMetric.gapMd)
-                                .wrapContentWidth(Alignment.CenterHorizontally),
-                        )
-                    }
+                    SettingsDestination.ROOT -> TrailSettingsHome(
+                        modelCount = localHarness.apiProfileCount,
+                        readyPermissions = deviceCapabilities.readyPermissionCount,
+                        permissionReadFailed = deviceCapabilities.error != null,
+                        updateStatus = updateStatus,
+                        onSearch = { openPage(SettingsDestination.SEARCH) },
+                        onOpen = ::openPage,
+                        onCheckUpdate = onCheckUpdate,
+                    )
 
                     SettingsDestination.APPEARANCE -> {
                         // Keep common appearance compact; advanced appearance expands in place.
@@ -1094,31 +1065,32 @@ internal fun ApprovalModeEditor(
     approvalMode: LocalApprovalMode,
     onReview: (LocalApprovalMode) -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    SettingsCard(stringResource(R.string.settings_approval_mode_title)) {
+    val colors = LocalTrailColors.current
+    TrailManagementSection(stringResource(R.string.settings_approval_mode_title)) {
         Text(
             stringResource(R.string.settings_approval_mode_subtitle),
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textSecondary,
+            style = TrailType.support.withTrailReadingWeight(),
+            color = colors.supporting,
         )
         Column(Modifier.selectableGroup()) {
             LocalApprovalMode.entries.forEach { mode ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .heightIn(min = SyMetric.touch)
-                        .clip(RoundedCornerShape(SyMetric.radiusControl))
+                        .heightIn(min = TrailSpace.rowMin)
+                        .clip(RoundedCornerShape(TrailSpace.radiusControl))
+                        .background(if (mode == approvalMode) colors.trace else colors.paper)
                         .selectable(selected = mode == approvalMode, role = Role.RadioButton,
                             onClick = { onReview(mode) })
-                        .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
+                        .padding(horizontal = TrailSpace.gap12, vertical = TrailSpace.gap12),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                    horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
                 ) {
                     SyRadioControl(selected = mode == approvalMode, onClick = null)
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(mode.approvalTitleRes),
-                            style = SyType.std14Strong.withReadingWeight(), color = colors.text)
+                            style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
                         Text(stringResource(mode.approvalHintRes),
-                            style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                            style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
                     }
                 }
             }

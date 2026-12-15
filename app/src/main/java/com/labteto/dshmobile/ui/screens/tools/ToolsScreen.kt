@@ -1,6 +1,7 @@
 package com.labteto.dshmobile.ui.screens.tools
 
 import com.shenyan.designsystem.foundation.SyMetric
+import androidx.compose.foundation.background
 
 import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,7 +80,13 @@ import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.shenyan.designsystem.components.SySwitchControl
 import com.labteto.dshmobile.ui.shenyan.SyToastHost
-import com.labteto.dshmobile.ui.shenyan.SyTopBar
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.components.rememberHapticPulse
@@ -93,7 +100,6 @@ import com.labteto.dshmobile.ui.screens.settings.LocalAgentSettingsCard
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
-import com.labteto.dshmobile.ui.theme.rootSurface
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -135,6 +141,8 @@ data class ToolsUiState(
     val notice: ToolsNotice? = null,
     val feedback: String? = null,
     val feedbackRes: Int? = null,
+    val hasInventorySnapshot: Boolean = false,
+    val inventoryRefreshing: Boolean = false,
 )
 
 /** Safe user-facing classification; never surface raw URLs, tokens or command-line contents. */
@@ -173,7 +181,7 @@ class ToolsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     private val localTools: ToolsManagementUiPort get() = appServer.tools
-    private val _state = MutableStateFlow(ToolsUiState())
+    private val _state = MutableStateFlow(ToolsUiState(inventoryRefreshing = true))
     val state: StateFlow<ToolsUiState> = _state.asStateFlow()
     private val _capabilityRevision = MutableStateFlow(0L)
     val capabilityRevision: StateFlow<Long> = _capabilityRevision.asStateFlow()
@@ -321,16 +329,29 @@ class ToolsViewModel @Inject constructor(
         }
     }
 
+    private data class Inventory(
+        val skills: List<com.labteto.dshmobile.local.presentation.LocalSkillUiEntry>,
+        val presets: List<com.labteto.dshmobile.local.presentation.LocalPresetSkillUiEntry>,
+        val servers: List<McpServerSnapshot>,
+        val plugins: List<String>,
+        val githubConfigured: Boolean,
+    )
+
+    // Publish all five reads together. A partially successful read is not a valid inventory.
+    private suspend fun readInventory(): Inventory = Inventory(
+        skills = localTools.installedSkills(),
+        presets = localTools.presetSkills(),
+        servers = localTools.servers(),
+        plugins = localTools.installedPluginIds(),
+        githubConfigured = localTools.githubConfigured(),
+    )
+
     // Fail one refresh, not the collector. Only publish a complete, still-current snapshot.
     private suspend fun refreshObservedInventory() {
-        val inventory = try {
-            ToolsUiState(
-                servers = localTools.servers(),
-                skills = localTools.installedSkills(),
-                presets = localTools.presetSkills(),
-                localPlugins = localTools.installedPluginIds(),
-                githubConfigured = localTools.githubConfigured(),
-            )
+        try {
+            val inventory = readInventory()
+            currentCoroutineContext().ensureActive()
+            publishInventory(inventory)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -339,18 +360,21 @@ class ToolsViewModel @Inject constructor(
             if (!current.loadFailed) {
                 _state.value = current.copy(loadFailed = true, notice = current.notice ?: ToolsNotice.LOAD_FAILED)
             }
-            return
         }
-        currentCoroutineContext().ensureActive()
+    }
+
+    private fun publishInventory(inventory: Inventory) {
         val current = _state.value
         val activeIds = inventory.skills.map { it.name }.toSet()
         _state.value = current.copy(
             loadFailed = false,
+            inventoryRefreshing = false,
+            hasInventorySnapshot = true,
             notice = current.notice?.takeUnless { it == ToolsNotice.LOAD_FAILED },
             servers = inventory.servers,
             skills = inventory.skills,
             presets = inventory.presets,
-            localPlugins = inventory.localPlugins,
+            localPlugins = inventory.plugins,
             githubConfigured = inventory.githubConfigured,
             pendingSkillUpdates = current.pendingSkillUpdates.filterKeys { it in activeIds },
             upToDateSkills = current.upToDateSkills.filterTo(mutableSetOf()) { it in activeIds },
@@ -369,28 +393,21 @@ class ToolsViewModel @Inject constructor(
 
     fun refresh() {
         launchOperation {
-            _state.value = _state.value.copy(loading = true, loadFailed = false, notice = null)
+            _state.value = _state.value.copy(loading = true, inventoryRefreshing = true)
             try {
-                val skills = localTools.installedSkills()
-                val presets = localTools.presetSkills()
-                _state.value = _state.value.copy(skills = skills, presets = presets)
-                val (servers, plugins) = localTools.servers() to localTools.installedPluginIds()
-                _state.value = ToolsUiState(
-                    loading = false,
-                    servers = servers,
-                    githubConfigured = localTools.githubConfigured(),
-                    localPlugins = plugins,
-                    skills = skills,
-                    presets = presets,
-                )
+                val inventory = readInventory()
+                currentCoroutineContext().ensureActive()
+                publishInventory(inventory)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 _state.value = _state.value.copy(
-                    loading = false,
                     loadFailed = true,
                     notice = ToolsNotice.LOAD_FAILED,
                 )
+            } finally {
+                _state.value = _state.value.copy(loading = false, inventoryRefreshing = false)
             }
         }
     }
@@ -929,19 +946,23 @@ internal fun CapabilityApprovalLink(
     mode: LocalApprovalMode,
     onOpenSettings: (SettingsDestination) -> Unit,
 ) {
-    ToolCapabilityRow(
-        icon = SyEntryIcons.Permissions,
+    val trail = LocalTrailColors.current
+    TrailListRow(
         title = stringResource(R.string.settings_approval_mode_title),
-        status = stringResource(mode.approvalTitleRes),
-        state = if (mode == LocalApprovalMode.AUTO) StateDotState.Warning else StateDotState.Idle,
+        supporting = stringResource(mode.approvalTitleRes),
+        leading = { Icon(SyEntryIcons.Permissions, contentDescription = null,
+            tint = trail.accentStrong, modifier = Modifier.size(TrailSpace.icon)) },
+        trailing = { Icon(FeatherIcons.ChevronRight, contentDescription = null,
+            tint = trail.supporting, modifier = Modifier.size(TrailSpace.icon)) },
         onClick = { onOpenSettings(SettingsDestination.PERMISSIONS) },
     )
     if (mode == LocalApprovalMode.AUTO) {
         Text(
             "自动审批已开启：文件修改、命令执行和设备操作等高风险请求可能无需逐次确认。",
-            style = SyType.small13.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.warningInk,
-            modifier = Modifier.padding(horizontal = SyMetric.gapMd).testTag("auto-approval-warning"),
+            style = TrailType.support.withTrailReadingWeight(),
+            color = trail.attentionInk,
+            modifier = Modifier.fillMaxWidth().background(trail.attention)
+                .padding(TrailSpace.gap12).testTag("auto-approval-warning"),
         )
     }
 }
@@ -999,6 +1020,7 @@ internal fun ToolsScreen(
     val approvalMode by settingsViewModel.approvalMode.collectAsStateWithLifecycle()
     val pulse = rememberHapticPulse()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val trail = LocalTrailColors.current
     val toast = rememberSyToast()
     var serverId by remember { mutableStateOf("") }
     var endpoint by remember { mutableStateOf("") }
@@ -1099,12 +1121,11 @@ internal fun ToolsScreen(
 
     if (showAgentSettings) {
         val agentSettings by settingsViewModel.localHarnessState.collectAsStateWithLifecycle()
-        SyFlatSurface(Modifier.fillMaxSize(), color = colors.rootSurface()) {
+        SyFlatSurface(Modifier.fillMaxSize(), color = trail.paper) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                SyTopBar(
+                TrailTopBar(
                     title = stringResource(R.string.advanced_agent_settings),
                     onBack = { showAgentSettings = false },
-                    backContentDescription = stringResource(R.string.common_back),
                 )
                 Column(
                     modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
@@ -1117,9 +1138,9 @@ internal fun ToolsScreen(
         }
     } else {
         Box(Modifier.fillMaxSize()) {
-            SyFlatSurface(Modifier.fillMaxSize(), color = colors.rootSurface()) {
+            SyFlatSurface(Modifier.fillMaxSize(), color = trail.paper) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    SyTopBar(
+                    TrailTopBar(
                         title = stringResource(
                             if (showCapabilitySettings) R.string.cap_center_settings_group
                             else R.string.tools_title,
@@ -1127,11 +1148,14 @@ internal fun ToolsScreen(
                         onBack = {
                             if (showCapabilitySettings) closeCapabilitySettings() else onClose()
                         },
-                        backContentDescription = stringResource(R.string.common_back),
-                        actionIcon = if (showCapabilitySettings) null else FeatherIcons.RefreshCw,
-                        actionContentDescription = stringResource(R.string.tools_refresh),
-                        actionEnabled = !state.loading && !showCapabilitySettings,
-                        onAction = if (showCapabilitySettings) null else viewModel::refresh,
+                        actions = {
+                            if (!showCapabilitySettings) TrailIconAction(
+                                icon = FeatherIcons.RefreshCw,
+                                label = stringResource(R.string.tools_refresh),
+                                onClick = viewModel::refresh,
+                                enabled = !state.loading,
+                            )
+                        },
                     )
                     Box(Modifier.weight(1f)) {
                         if (!showCapabilitySettings) {
@@ -1152,6 +1176,8 @@ internal fun ToolsScreen(
                                 savedSkillId = state.savedSkillId,
                                 embedded = true,
                                 loading = state.loading,
+                                inventoryRefreshing = state.inventoryRefreshing,
+                                hasInventorySnapshot = state.hasInventorySnapshot,
                                 error = if (state.loadFailed)
                                     stringResource(R.string.tools_load_failed) else null,
                                 onRetry = viewModel::refresh,

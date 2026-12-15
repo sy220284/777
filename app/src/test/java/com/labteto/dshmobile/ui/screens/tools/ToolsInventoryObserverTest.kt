@@ -65,6 +65,29 @@ class ToolsInventoryObserverTest {
         check(state.localPlugins == listOf("plugin-3"))
     }
 
+    @Test fun manualRefreshNeverPublishesNewSkillsWithOldConnectorData() = observe {
+        settle()
+        vm.openSkillEditor("skill-0")
+        settle()
+        val before = state
+        manualReadingVersion = "replacement"
+        failLast = true
+        vm.refresh()
+        settle()
+        check(state.loadFailed && state.notice == ToolsNotice.LOAD_FAILED)
+        check(!state.loading)
+        check(state.skills == before.skills && state.localPlugins == before.localPlugins) {
+            "A failed complete read must not replace any part of the last successful inventory"
+        }
+        check(state.feedback == before.feedback)
+        failLast = false
+        vm.refresh()
+        settle()
+        check(!state.loadFailed && !state.loading && state.notice == null)
+        check(state.skills.single().name == "skill-replacement")
+        check(state.localPlugins == listOf("plugin-replacement"))
+    }
+
     @Test fun supersedingAnInFlightReadAndClosingThePageAreNotLoadFailures() = observe {
         settle()
         val before = state
@@ -97,6 +120,8 @@ class ToolsInventoryObserverTest {
         var failSkills = false
         var failLast = false
         var blockSkills = false
+        var manualReadingVersion: String? = null
+        private val readingVersion get() = manualReadingVersion ?: revision.value.toString()
         val unexpected = mutableListOf<String>()
         private val reader = proxy<ToolsManagementUiPort> { method ->
             when (method) {
@@ -104,7 +129,7 @@ class ToolsInventoryObserverTest {
                 "skillChanges" -> emptyFlow<Unit>()
                 "serverChanges" -> combine(revision, MutableStateFlow(false)) { _, _ -> Unit }
                 "servers", "presetSkills" -> emptyList<Any>()
-                "installedPluginIds" -> listOf("plugin-" + revision.value)
+                "installedPluginIds" -> listOf("plugin-$readingVersion")
                 "githubConfigured" -> if (failLast) error("private inventory diagnostics") else false
                 "readSkillDocument" -> throw SecurityException("Read permission denied")
                 else -> unexpected(method)
@@ -115,7 +140,7 @@ class ToolsInventoryObserverTest {
                 reads++
                 if (blockSkills) try { awaitCancellation() } finally { cancelled++ }
                 if (failSkills || (failFirst && reads == 1)) throw IOException("private inventory diagnostics")
-                return listOf(UiSkillSnapshot("skill-" + revision.value, "", false))
+                return listOf(UiSkillSnapshot("skill-$readingVersion", "", false))
             }
         }
         private val server = proxy<AppServerUiPort> { method ->

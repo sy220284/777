@@ -119,6 +119,14 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest",
         "archiveSeparatesVisitsAndLocatesOnlyCurrentConversationReceipts",
     )
+    frames["trail-capabilities-empty-MATTE_BLACK-1.3-320.png"] = (
+        "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest",
+        "inventoryDistinguishesFirstFailureLastEmptySnapshotAndUnmatchedQuery",
+    )
+    frames["trail-capabilities-stale-MATTE_BLACK-1.3-320.png"] = (
+        "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest",
+        "failedRefreshKeepsRealRowsAndRetryPublishesTheRecoveredInventory",
+    )
     return frames
 
 

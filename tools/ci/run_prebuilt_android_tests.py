@@ -84,6 +84,10 @@ JOURNEY_METHODS = {
         "projectChooserIsReachableWithoutEnumeratingWorkspaceOrWritingAssociation",
         "secondaryOperationsDoNotPushFoldersBelowTheFirstHalfOfThePhone",
     ),
+    "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest": (
+        "inventoryDistinguishesFirstFailureLastEmptySnapshotAndUnmatchedQuery",
+        "failedRefreshKeepsRealRowsAndRetryPublishesTheRecoveredInventory",
+    ),
     "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest": (
         "searchTabShowsOnlyRecordedRequestsAndCostsWithoutInventingTokens",
         "historyIsOneListWithDistinctSourceDestinationsAndNoModePicker",

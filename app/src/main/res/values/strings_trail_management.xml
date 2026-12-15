@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_capability_loading">正在读取技能、插件和连接</string>
+    <string name="trail_capability_refreshing">正在刷新，仍可查看上次读取的内容</string>
+    <string name="trail_capability_unavailable">尚未取得可显示的能力清单，请重试。</string>
+    <string name="trail_capability_stale">仍显示上次成功读取的结果；连接状态可能已经变化。</string>
+    <string name="trail_capability_empty">还没有添加能力</string>
+    <string name="trail_capability_empty_next">去发现在设备上可添加的技能和服务。</string>
+    <string name="trail_capability_discover_next">查看可添加的能力</string>
+    <string name="trail_capability_discover_empty">暂无可添加的能力</string>
+    <string name="trail_capability_discover_empty_next">可回到已添加，或从本机导入技能。</string>
+    <string name="trail_capability_search_clear">清除查找条件</string>
+    <string name="trail_capability_no_match_next">可更换关键词，或切换查找范围。</string>
+    <string name="trail_capability_filter_empty_next">清除分类筛选可查看全部能力。</string>
+    <string name="trail_capability_needs_attention">待处理</string>
+    <string name="trail_capability_extensions">已安装的技能与插件</string>
+    <string name="trail_capability_connectors">已登记的连接</string>
+    <string name="trail_capability_available_extensions">可添加的技能</string>
+    <string name="trail_capability_available_connectors">可连接的服务</string>
+</resources>

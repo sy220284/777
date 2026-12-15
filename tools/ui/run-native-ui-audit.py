@@ -80,6 +80,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest',
  'com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest',
  'com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest',
+ 'com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest',
  'com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest',
  'com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest',
