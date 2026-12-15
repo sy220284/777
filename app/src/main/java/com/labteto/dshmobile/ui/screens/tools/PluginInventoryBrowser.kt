@@ -543,11 +543,16 @@ internal fun PluginInventoryBrowser(
                         else -> "返回对话"
                     },
                     modifier = Modifier.fillMaxWidth().testTag("plugin-detail-primary-action"),
-                    enabled = !loading && ((primary == null && item.service == null) || actionable),
+                    enabled = !loading && if (canInstallPreset || primary != null || item.service != null)
+                        actionable else true,
                     size = SyButtonSize.Large,
                     onClick = {
                         when {
-                            canInstallPreset -> onInstallPreset?.invoke(item.id.substringAfter(":"))
+                            canInstallPreset -> {
+                                if (actionable && scope.isActive && current === revision && selectedRow === selected) {
+                                    onInstallPreset(item.id.substringAfter(":"))
+                                }
+                            }
                             primary != null -> perform(primary)
                             item.service != null -> perform(DependencyAction.Inspect(item.service))
                             onUseCapability != null && item.available -> {
@@ -562,30 +567,18 @@ internal fun PluginInventoryBrowser(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
             ) {
-                SyFlatSurface(
-                    modifier = Modifier.size(84.dp),
-                    color = androidx.compose.ui.graphics.lerp(colors.materialL4, item.group.accent(colors), .10f),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        when {
-                            item.documentIcon != null -> androidx.compose.foundation.Image(
-                                painter = painterResource(item.documentIcon),
-                                contentDescription = null, modifier = Modifier.size(64.dp),
-                            )
-                            else -> Icon(item.icon, contentDescription = null, tint = item.group.accent(colors),
-                                modifier = Modifier.size(44.dp))
-                        }
-                    }
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    if (item.documentIcon != null) androidx.compose.foundation.Image(
+                        painter = painterResource(item.documentIcon), contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                    ) else Icon(item.icon, contentDescription = null,
+                        tint = trail.accentStrong, modifier = Modifier.size(TrailSpace.icon))
                 }
-                Column(Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(item.detail, style = SyType.std14.withReadingWeight(),
-                        color = colors.textSecondary)
-                }
+                Text(item.detail, modifier = Modifier.weight(1f),
+                    style = TrailType.body.withTrailReadingWeight(), color = trail.text)
             }
             if (item.sourceLabel.isNotBlank()) {
                 Text(item.sourceLabel, style = SyType.caption11.withReadingWeight(), color = colors.textTertiary)

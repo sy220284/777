@@ -321,6 +321,8 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceBrowseLayoutTest",
             "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest",
+            "com.labteto.dshmobile.ui.screens.settings.SettingsSearchUiTest",
+            "com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest",
             "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest",
             "com.labteto.dshmobile.local.BundledCliAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest",

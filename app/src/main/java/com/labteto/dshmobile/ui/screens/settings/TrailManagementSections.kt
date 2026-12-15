@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -24,6 +26,7 @@ import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.shenyan.designsystem.components.TrailListRow
 import com.shenyan.designsystem.components.TrailRule
 import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.TrailSpace
 import com.shenyan.designsystem.foundation.TrailType
 import com.shenyan.designsystem.foundation.withTrailReadingWeight
@@ -45,6 +48,26 @@ internal fun TrailManagementSection(title: String, content: @Composable ColumnSc
         TrailManagementHeading(title)
         Column(Modifier.fillMaxWidth(), content = content)
     }
+}
+
+/** Keep settings fields on the same opaque reading plane without altering other domains. */
+@Composable
+internal fun TrailManagementReadingPlane(content: @Composable () -> Unit) {
+    val host = LocalSyColors.current
+    val trail = LocalTrailColors.current
+    val local = remember(host, trail) {
+        host.copy(
+            canvas = trail.paper, topBar = trail.paper,
+            materialL1 = trail.surface, materialL2 = trail.surface, materialL3 = trail.surface,
+            materialL4 = trail.paper, materialL5 = trail.paper, materialSheen = trail.paper,
+            surface = trail.surface, surfaceRaised = trail.input, surfaceSolid = trail.paper,
+            border = trail.outline, text = trail.text, textSecondary = trail.supporting,
+            textTertiary = trail.supporting, primary = trail.accent,
+            primaryPressed = trail.accentStrong, onPrimary = trail.onAccent,
+            selected = trail.trace, overlay = trail.scrim, danger = trail.danger, readingBackdrop = trail.paper,
+        )
+    }
+    CompositionLocalProvider(LocalSyColors provides local, content = content)
 }
 
 @Composable

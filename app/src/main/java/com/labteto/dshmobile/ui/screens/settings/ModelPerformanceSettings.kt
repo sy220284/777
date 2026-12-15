@@ -1,6 +1,8 @@
 package com.labteto.dshmobile.ui.screens.settings
 
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
@@ -68,16 +70,16 @@ internal fun ModelPerformanceSettingsPage() {
                 catch (failure: Exception) { summaryError = failure.message ?: "摘要设置保存失败" }
             }
         }
-        summaryError?.let { Text(it, style = SyType.small13, color = colors.textSecondary) }
+        summaryError?.let { Text(it, style = TrailType.support.withTrailReadingWeight(), color = colors.dangerInk) }
         Text("紧急上下文溢出仍使用本地压缩，避免在请求占用模型资源时再排队调用模型。",
-            style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+            style = TrailType.support.withTrailReadingWeight(), color = colors.textSecondary)
     }
 
 
     SettingsSeamlessGroup(stringResource(R.string.settings_model_performance_reasoning)) {
         Text(
             stringResource(R.string.settings_model_performance_reasoning_hint),
-            style = SyType.small13.withReadingWeight(),
+            style = TrailType.support.withTrailReadingWeight(),
             color = colors.textSecondary,
         )
         val choices = listOf(
@@ -105,7 +107,7 @@ internal fun ModelPerformanceSettingsPage() {
                     selected = limits.reasoningCeiling == ceiling,
                     onClick = null,
                 )
-                Text(stringResource(label), style = SyType.small13.withReadingWeight(), color = colors.text)
+                Text(stringResource(label), style = TrailType.support.withTrailReadingWeight(), color = colors.text)
             }
         }
         Text(
@@ -117,7 +119,7 @@ internal fun ModelPerformanceSettingsPage() {
     SettingsSeamlessGroup(stringResource(R.string.settings_model_performance_temperature)) {
         Text(
             stringResource(R.string.settings_model_performance_temperature_hint),
-            style = SyType.small13.withReadingWeight(), color = colors.textSecondary,
+            style = TrailType.support.withTrailReadingWeight(), color = colors.textSecondary,
         )
         var draft by remember(limits.temperatureCeiling) {
             mutableFloatStateOf(limits.temperatureCeiling.toFloat())
@@ -125,7 +127,7 @@ internal fun ModelPerformanceSettingsPage() {
         val rounded = (draft * 20).roundToInt() / 20f
         Text(
             stringResource(R.string.settings_model_performance_temperature_value, rounded),
-            style = SyType.std14Strong.withReadingWeight(), color = colors.text,
+            style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text,
         )
         SySlider(
             value = draft,

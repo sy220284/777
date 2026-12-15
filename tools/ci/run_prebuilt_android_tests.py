@@ -85,8 +85,22 @@ JOURNEY_METHODS = {
         "secondaryOperationsDoNotPushFoldersBelowTheFirstHalfOfThePhone",
     ),
     "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest": (
+        "paidPreferenceReviewCancelsWithoutEnablingAndConfirmsOnlyOnce",
+        "directoryReadFailureNeverOffersAStaleToolOrLooksLikeNoMatch",
         "inventoryDistinguishesFirstFailureLastEmptySnapshotAndUnmatchedQuery",
         "failedRefreshKeepsRealRowsAndRetryPublishesTheRecoveredInventory",
+    ),
+    "com.labteto.dshmobile.ui.screens.settings.SettingsSearchUiTest": (
+        "noMatchOffersRecoveryAndClearsTheActualSearchInput",
+        "aliasSearchOpensTheRealPermissionDestination",
+        "searchTargetScrollsIntoViewAndHighlightsTheActualHeading",
+    ),
+    "com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest": (
+        "initialStorageReadDoesNotPresentUnknownUsageOrAllowImport",
+        "backupScopeWarningAppearsBeforeStorageStatsFinishLoading",
+        "backupScopeWarningStaysVisibleWithActualStorageControls",
+        "emptyLibraryCanOpenTheSeparateLegacyConversion",
+        "pausedRestoreOffersCancellationInsteadOfAnotherImport",
     ),
     "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest": (
         "searchTabShowsOnlyRecordedRequestsAndCostsWithoutInventingTokens",
@@ -96,6 +110,7 @@ JOURNEY_METHODS = {
         "providerStreamPersistsSixCountersAndRendersFromRealLedger",
         "ledgerRoundTripPreservesMissingZeroAndKnownSubtotalAcrossModelFilters",
         "logAndRequestDetailsDoNotInventMeasuredTokensOrZeroCost",
+        "usageLogRetryKeepsTheOlderCursorAndReturningDoesNotDiscardLoadedRecords",
         "conversationUsageAndSamplesRetainMissingAndTinyMeasurements",
         "compactMetricsRemainReadableWithoutNestedMaterialTiles",
         "recordedUsageShowsMeasuredHitRateAndOpensPricing",

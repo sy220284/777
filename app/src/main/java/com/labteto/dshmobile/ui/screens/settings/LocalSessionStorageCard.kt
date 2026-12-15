@@ -20,6 +20,11 @@ import com.labteto.dshmobile.ui.shenyan.SyProgressBar
 import com.labteto.dshmobile.ui.shenyan.SyProgressStatus
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 @Composable
 internal fun LocalSessionStorageCard(
@@ -33,20 +38,20 @@ internal fun LocalSessionStorageCard(
     onLegacyRestore: () -> Unit,
     onCancelRestore: () -> Unit,
     onCleanup: () -> Unit,
+    reading: Boolean = false,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    SettingsCard(
-        title = stringResource(R.string.settings_local_session_storage),
-    ) {
-        SyButton(
-            text = "重新读取存储信息",
+    val ready = !busy && !reading && status != null
+    SettingsCard(stringResource(R.string.trail_storage_usage_group)) {
+        TrailButton(
+            label = stringResource(if (reading) R.string.trail_storage_reading else R.string.trail_storage_reread),
             onClick = onRefresh,
-            enabled = !busy,
-            variant = SyButtonVariant.Ghost,
+            enabled = !busy && !reading,
+            kind = TrailButtonKind.QUIET,
         )
         if (status == null) {
             Text(
-                text = "尚未取得存储信息，请重新读取",
+                text = stringResource(if (reading) R.string.common_loading else R.string.trail_storage_read_failed),
                 style = SyType.std14.withReadingWeight(),
                 color = colors.textSecondary,
             )
@@ -56,7 +61,7 @@ internal fun LocalSessionStorageCard(
                 verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
             ) {
                 Text(formatStorageBytes(status.totalBytes),
-                    style = SyType.display24.withReadingWeight().copy(fontFeatureSettings = "tnum"),
+                    style = TrailType.display.withTrailReadingWeight().copy(fontFeatureSettings = "tnum"),
                     color = colors.text)
                 Text(
                     text = stringResource(
@@ -107,49 +112,57 @@ internal fun LocalSessionStorageCard(
             }
         }
 
-        Row(
+    }
+
+    SettingsCard(stringResource(R.string.trail_storage_maintenance_group)) {
+        TrailButton(
+            label = stringResource(R.string.settings_local_session_storage_compact),
+            onClick = onCompact,
+            enabled = ready,
+            kind = TrailButtonKind.SECONDARY,
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            SyButton(
-                text = stringResource(R.string.settings_local_session_storage_compact),
-                onClick = onCompact,
-                enabled = !busy && status != null,
-                variant = SyButtonVariant.Outline,
-                modifier = Modifier.weight(1f),
-            )
-            SyButton(
-                text = stringResource(R.string.settings_local_session_storage_export),
-                onClick = onExport,
-                enabled = !busy && status != null,
-                variant = SyButtonVariant.Outline,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        )
+        TrailButton(
+            label = stringResource(R.string.settings_local_session_storage_cleanup),
+            onClick = onCleanup,
+            enabled = !busy && !reading,
+            kind = TrailButtonKind.QUIET,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    SettingsCard(stringResource(R.string.trail_storage_backup_group)) {
+        // State the scope before the user chooses any destination or import type.
+        Text(
+            text = stringResource(R.string.settings_local_session_storage_backup_scope),
+            style = TrailType.support.withTrailReadingWeight(),
+            color = colors.textSecondary,
+        )
+        TrailButton(
+            label = stringResource(R.string.settings_local_session_storage_export),
+            onClick = onExport,
+            enabled = ready,
+            kind = TrailButtonKind.SECONDARY,
+            modifier = Modifier.fillMaxWidth(),
+        )
         SyButton(
             text = "导出完整备份（会话＋媒体创作原件）",
             onClick = onExportFull,
-            enabled = !busy && status != null,
+            enabled = ready,
             variant = SyButtonVariant.Outline,
             modifier = Modifier.fillMaxWidth(),
-        )
-        // Explicitly distinguish session-only and complete backup scopes.
-        Text(
-            text = stringResource(R.string.settings_local_session_storage_backup_scope),
-            style = SyType.caption11.withReadingWeight(),
-            color = colors.warningInk,
         )
         SyButton(
             text = "导入会话备份（重启后生效）",
             onClick = onRestore,
-            enabled = !busy && status?.pendingRestore == false,
+            enabled = ready && status?.pendingRestore == false,
             variant = SyButtonVariant.Outline,
             modifier = Modifier.fillMaxWidth(),
         )
         SyButton(
             text = "转换旧版会话 ZIP（不包含原媒体文件）",
             onClick = onLegacyRestore,
-            enabled = !busy && status?.pendingRestore == false,
+            enabled = ready && status?.pendingRestore == false,
             variant = SyButtonVariant.Outline,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -160,18 +173,11 @@ internal fun LocalSessionStorageCard(
             SyButton(
                 text = "取消未开始的备份恢复",
                 onClick = onCancelRestore,
-                enabled = !busy,
+                enabled = ready,
                 variant = SyButtonVariant.Outline,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        SyButton(
-            text = stringResource(R.string.settings_local_session_storage_cleanup),
-            onClick = onCleanup,
-            enabled = !busy,
-            variant = SyButtonVariant.Ghost,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 

@@ -244,12 +244,12 @@ REQUIRED_ATLAS_FEATURES = {
     "screens/settings/UsageCalculationPage.kt": ("SyDateRangePickerDialog",),
 }
 REQUIRED_MATERIAL_FEATURES = {
-    "screens/tools/ToolsScreen.kt": ("SyMaterialSurface",),
+    "screens/tools/ToolsScreen.kt": ("TrailTopBar", "TrailListRow", "TrailRule"),
     "screens/tools/ExtensionCatalogCard.kt": ("TrailRecordRow",),
     "screens/local/LocalWorkspaceFilesDialog.kt": ("SyMaterialSurface",),
     "screens/local/FluidDesignNavigation.kt": ("SyMaterialFrame",),
     "screens/local/LocalAgentTeamUi.kt": ("SyMaterialSurface",),
-    "screens/settings/SettingsScreen.kt": ("SyMaterialFrame",),
+    "screens/settings/SettingsScreen.kt": ("TrailTopBar", "TrailButton", "TrailManagementSection"),
 }
 for relative, components in {**REQUIRED_ATLAS_FEATURES, **REQUIRED_MATERIAL_FEATURES}.items():
     source_path = UI / relative
@@ -274,6 +274,17 @@ for name in ("TrailComposerDock", "TrailDraftField"):
         violations.append(f"{composer_page.name}: must call the shared {name}")
 if re.search(r"\b(?:SyConversationComposer|SyComposerField)\s*\(", page_composer):
     violations.append(f"{composer_page.name}: retired composer drawing API still active")
+
+# Settings and capability roots share active Trail chrome, not feature-local styling aliases.
+for source, shared in (
+    ("screens/tools/ToolsScreen.kt", ("TrailTopBar", "TrailListRow", "TrailRule")),
+    ("screens/settings/SettingsScreen.kt", ("TrailTopBar", "TrailButton")),
+):
+    body = mask_non_code((UI / source).read_text(encoding="utf-8"))
+    for component in shared:
+        if not re.search(r"\bimport com\.shenyan\.designsystem\.components\." +
+                         re.escape(component) + r"\b", body):
+            violations.append(f"{source}: {component} must come from the shared library")
 
 # A style migration still has to consume the real shared row, not a page-local alias.
 atlas = ROOT / "app/src/main/java/com/shenyan/designsystem/components/TrailChrome.kt"

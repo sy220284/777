@@ -11,6 +11,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -21,6 +25,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.shenyan.designsystem.components.TrailButton
 import com.shenyan.designsystem.components.TrailButtonKind
 import com.shenyan.designsystem.components.TrailRule
@@ -28,6 +33,38 @@ import com.shenyan.designsystem.foundation.LocalTrailColors
 import com.shenyan.designsystem.foundation.TrailSpace
 import com.shenyan.designsystem.foundation.TrailType
 import com.shenyan.designsystem.foundation.withTrailReadingWeight
+
+/** Acknowledge the specific effect once. Closing the dialog is always a cancellation. */
+@Composable
+internal fun TrailCapabilityReviewDialog(
+    title: String,
+    detail: String,
+    confirmLabel: String,
+    danger: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalTrailColors.current
+    var consumed by remember(title, detail) { mutableStateOf(false) }
+    val cancel: () -> Unit = {
+        if (!consumed) {
+            consumed = true
+            onDismiss()
+        }
+    }
+    SyDialog(title = title, onDismiss = cancel) {
+        Text(detail, color = colors.supporting, style = TrailType.support.withTrailReadingWeight())
+        TrailButton(confirmLabel, onClick = {
+            if (!consumed) {
+                consumed = true
+                onConfirm()
+            }
+        }, modifier = Modifier.fillMaxWidth(), enabled = !consumed,
+            kind = if (danger) TrailButtonKind.DANGER else TrailButtonKind.PRIMARY)
+        TrailButton(stringResource(R.string.common_cancel), cancel, modifier = Modifier.fillMaxWidth(),
+            kind = TrailButtonKind.QUIET)
+    }
+}
 
 @Composable
 internal fun TrailOwnershipTabs(addedOnly: Boolean, onSelect: (Boolean) -> Unit, modifier: Modifier = Modifier) {

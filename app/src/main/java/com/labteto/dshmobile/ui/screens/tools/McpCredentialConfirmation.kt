@@ -12,12 +12,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
-import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import kotlinx.coroutines.isActive
 
 internal enum class McpCredentialAction { REVOKE, CLEAR }
@@ -91,8 +91,8 @@ internal fun McpCredentialButton(
     var review by remember(identity) { mutableStateOf<McpCredentialReview?>(null) }
     val ready = id.isNotEmpty() && (!revoke || address.isNotEmpty())
 
-    SyButton(
-        text = if (revoke) "撤销授权" else "清除该 MCP 服务的认证信息",
+    TrailButton(
+        label = if (revoke) "撤销授权" else "清除该 MCP 服务的认证信息",
         onClick = {
             if (ready && !blocked && review == null && identity === currentIdentity) {
                 review = McpCredentialReview(action, id, address) {
@@ -101,7 +101,7 @@ internal fun McpCredentialButton(
             }
         },
         enabled = ready && !blocked && review == null,
-        variant = SyButtonVariant.Ghost,
+        kind = TrailButtonKind.QUIET,
         modifier = modifier,
     )
 
@@ -114,20 +114,20 @@ internal fun McpCredentialButton(
         title = if (revoke) "撤销 MCP 授权？" else "清除本机凭据？",
         onDismiss = dismiss,
     ) {
-        val colors = LocalSyColors.current
+        val colors = LocalTrailColors.current
         Text(
             request.serviceLabel?.let { "MCP 服务：$it" } ?: "服务名称无效，请返回核对。",
-            style = SyType.std14Strong.withReadingWeight(),
+            style = TrailType.rowTitle.withTrailReadingWeight(),
             color = colors.text,
         )
         Text(
             if (revoke) "将断开连接。如使用 OAuth 登录，会尝试撤销远端授权。即使远端未确认，也会清除本机凭据。下次使用需重新认证。"
             else "将按服务名称断开连接并清除本机凭据，不会撤销远端授权。下次使用需重新认证。",
-            style = SyType.std14.withReadingWeight(),
-            color = colors.textSecondary,
+            style = TrailType.body.withTrailReadingWeight(),
+            color = colors.supporting,
         )
-        SyButton(
-            text = if (revoke) "确认撤销" else "确认清除本机凭据",
+        TrailButton(
+            label = if (revoke) "确认撤销" else "确认清除本机凭据",
             onClick = {
                 if (review === request && !blocked) {
                     review = null
@@ -135,13 +135,13 @@ internal fun McpCredentialButton(
                 }
             },
             enabled = !blocked && request.serviceLabel != null,
-            variant = SyButtonVariant.Danger,
+            kind = TrailButtonKind.DANGER,
             modifier = Modifier.fillMaxWidth(),
         )
-        SyButton(
-            text = stringResource(R.string.common_cancel),
+        TrailButton(
+            label = stringResource(R.string.common_cancel),
             onClick = dismiss,
-            variant = SyButtonVariant.Ghost,
+            kind = TrailButtonKind.QUIET,
             modifier = Modifier.fillMaxWidth(),
         )
     }

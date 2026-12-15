@@ -1,5 +1,10 @@
 package com.labteto.dshmobile.ui.screens.settings
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+
 import com.shenyan.designsystem.foundation.SyMetric
 
 import android.graphics.BitmapFactory
@@ -327,6 +332,7 @@ private fun AppearanceChip(label: String, selected: Boolean, onClick: () -> Unit
  * picker is enough here: it is also the picker this app already uses for attachments, and one
  * picker is one thing to keep working.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BackgroundRow(
     path: String?,
@@ -337,10 +343,10 @@ internal fun BackgroundRow(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onPick(uri)
     }
-    Column(modifier = Modifier.padding(vertical = SyMetric.gapMd)) {
-        if (path != null) {
-            val imagePath = path
-            val thumbnail by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath) {
+    val thumbnailResult = if (path != null) {
+        val imagePath = path
+        androidx.compose.runtime.key(imagePath) {
+            val thumbnail by produceState<Result<ImageBitmap?>?>(initialValue = null) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -351,34 +357,35 @@ internal fun BackgroundRow(
                         val sample = wallpaperDecodeSample(bounds.outWidth, bounds.outHeight, 256)
                         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
                         BitmapFactory.decodeFile(imagePath, opts)?.asImageBitmap()
-                    }.getOrNull()
+                    }
                 }
             }
-            thumbnail?.let {
-                Image(
-                    bitmap = it,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 96.dp, height = 56.dp)
-                        .clip(SyShapes.cube),
-                )
-                Spacer(Modifier.height(SyMetric.gapMd))
-            }
+            thumbnail
+        }
+    } else null
+    Column(modifier = Modifier.padding(vertical = SyMetric.gapMd)) {
+        thumbnailResult?.getOrNull()?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(width = 96.dp, height = 56.dp).clip(SyShapes.cube),
+            )
+            Spacer(Modifier.height(SyMetric.gapMd))
         }
         Text(
-            stringResource(
-                if (path == null) {
-                    R.string.settings_background_image_none
-                } else {
-                    R.string.settings_background_image_active
-                },
-            ),
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textTertiary,
+            stringResource(when {
+                path == null -> R.string.settings_background_image_none
+                thumbnailResult == null -> R.string.common_loading
+                thumbnailResult.getOrNull() == null -> R.string.trail_settings_background_unavailable
+                else -> R.string.settings_background_image_active
+            }),
+            style = TrailType.support.withTrailReadingWeight(),
+            color = colors.textSecondary,
         )
         Spacer(Modifier.height(SyMetric.gapMd))
-        Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+            verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
             AppearanceChip(stringResource(R.string.settings_background_image_choose), false) {
                 picker.launch(arrayOf("image/*"))
             }

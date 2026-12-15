@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.labteto.dshmobile.uicontract.AppServerUiPort
 import com.labteto.dshmobile.uicontract.ToolsManagementUiPort
 import com.labteto.dshmobile.uicontract.UiSkillSnapshot
+import com.labteto.dshmobile.uicontract.UiGitHubRepo
+import com.labteto.dshmobile.uicontract.UiGitHubEntry
 import java.io.IOException
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +90,33 @@ class ToolsInventoryObserverTest {
         check(state.localPlugins == listOf("plugin-replacement"))
     }
 
+    @Test fun githubErrorsKeepTheSafeLocationAndRetryTheExactPath() = observe {
+        settle()
+        vm.loadGitHubRepositories()
+        settle()
+        val repo = "owner/demo"
+        check(vm.githubBrowse.value.repositories.single().fullName == repo)
+        failGithubListing = true
+        vm.refreshGitHubBrowse()
+        settle()
+        check(vm.githubBrowse.value.repositories.single().fullName == repo)
+        check(vm.githubBrowse.value.errorRes != null)
+        failGithubListing = false
+        vm.openGitHubRepository(repo)
+        settle()
+        failGithubDirectory = true
+        vm.openGitHubFolder("src")
+        settle()
+        check(vm.githubBrowse.value.currentDirectory.isEmpty() && vm.githubBrowse.value.entries.single().name == "src")
+        check(vm.githubBrowse.value.failedTarget == GitHubBrowseTarget(repo, "src"))
+        failGithubDirectory = false
+        vm.refreshGitHubBrowse()
+        settle()
+        check(githubReadTargets == listOf(repo to "", repo to "src", repo to "src"))
+        check(vm.githubBrowse.value.currentDirectory == "src" && vm.githubBrowse.value.entries.single().name == "readme.txt")
+        check(vm.githubBrowse.value.errorRes == null && vm.githubBrowse.value.failedTarget == null)
+    }
+
     @Test fun supersedingAnInFlightReadAndClosingThePageAreNotLoadFailures() = observe {
         settle()
         val before = state
@@ -121,6 +150,9 @@ class ToolsInventoryObserverTest {
         var failLast = false
         var blockSkills = false
         var manualReadingVersion: String? = null
+        var failGithubListing = false
+        var failGithubDirectory = false
+        val githubReadTargets = mutableListOf<Pair<String, String>>()
         private val readingVersion get() = manualReadingVersion ?: revision.value.toString()
         val unexpected = mutableListOf<String>()
         private val reader = proxy<ToolsManagementUiPort> { method ->
@@ -136,6 +168,16 @@ class ToolsInventoryObserverTest {
             }
         }
         private val tools = object : ToolsManagementUiPort by reader {
+            override suspend fun githubRepositories(): List<UiGitHubRepo> {
+                if (failGithubListing) throw IOException("internal diagnostic")
+                return listOf(UiGitHubRepo("owner/demo", "", true, "main"))
+            }
+            override suspend fun githubEntries(repoFullName: String, directory: String): List<UiGitHubEntry> {
+                githubReadTargets += repoFullName to directory
+                if (failGithubDirectory) throw IOException("internal diagnostic")
+                return if (directory.isEmpty()) listOf(UiGitHubEntry("src", "src", true, 0))
+                else listOf(UiGitHubEntry("readme.txt", "src/readme.txt", false, 12))
+            }
             override suspend fun installedSkills(): List<UiSkillSnapshot> {
                 reads++
                 if (blockSkills) try { awaitCancellation() } finally { cancelled++ }
