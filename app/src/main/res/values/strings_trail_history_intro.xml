@@ -22,4 +22,9 @@
     <string name="trail_history_empty">还没有会话</string>
     <string name="trail_history_empty_hint">发送第一条消息后，就能从这里接着聊。</string>
     <string name="trail_history_draft_failed">暂时无法读取草稿</string>
+    <string name="trail_history_confirm_target">“%1$s”\n%2$s</string>
+    <string name="trail_history_remove_section">删除分区</string>
+    <string name="trail_history_remove_section_body">分区内的会话会移回最近记录，会话内容不会删除。</string>
+    <string name="trail_history_move_count">移动 %1$d 个会话</string>
+    <string name="trail_history_unassign">移出分区（最近记录）</string>
 </resources>

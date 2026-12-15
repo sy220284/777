@@ -44,4 +44,12 @@ class LocalSessionDrawerArchiveTest {
         assertEquals(HistoryRowState.RUNNING, historyRowState(current = true, running = true, archived = false))
         assertEquals(HistoryRowState.CURRENT, historyRowState(current = true, running = false, archived = false))
     }
+
+    @Test fun deletionUsesOnlyAnExistingSingleTargetsVisibleTitle() {
+        val overrides = mapOf("live" to "海岸勘景", "missing" to "已消失")
+        assertEquals("海岸勘景", historyDeleteTitle(setOf("live"), sessions, overrides))
+        assertEquals("Book", historyDeleteTitle(setOf("old"), sessions, overrides))
+        assertEquals(null, historyDeleteTitle(setOf("missing"), sessions, overrides))
+        assertEquals(null, historyDeleteTitle(setOf("live", "old"), sessions, overrides))
+    }
 }

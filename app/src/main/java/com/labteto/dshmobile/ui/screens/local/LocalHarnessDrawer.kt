@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -35,8 +35,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalConfiguration
@@ -45,7 +43,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -61,11 +58,10 @@ import com.labteto.dshmobile.local.session.isArchivedRecord
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
 import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
+import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.theme.SyHostMetrics
 import com.shenyan.designsystem.components.LocalSyLiveGlassBacking
 import com.shenyan.designsystem.components.TrailButton
@@ -195,18 +191,15 @@ internal fun LocalSessionDrawer(
     var moveSelectedDialog by remember(currentSessionId, overlayEpoch) { mutableStateOf(false) }
     var sectionError by remember(currentSessionId, overlayEpoch) { mutableStateOf<String?>(null) }
     var deleteCandidateIds by remember(currentSessionId, overlayEpoch) { mutableStateOf<Set<String>>(emptySet()) }
-    val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     val focusManager = LocalFocusManager.current
     var searchFocused by remember { mutableStateOf(false) }
-    // One owner hands focus from the composer to search. A second host effect at
-    // the end of the drawer animation must not hide the newly opened keyboard.
-    LaunchedEffect(drawerOpen, searchOpen, selectionOpen, handledSearchRequest, handledHistoryRequest) {
-        if (drawerOpen && searchOpen && !selectionOpen && historyOpenRequest == handledHistoryRequest) {
-            searchFocusRequester.requestFocus()
-            keyboardController?.show()
-        } else if (searchFocused || drawerOpen) {
+    // Only dismiss the previous editor here. The search field owns its own focus request
+    // so replacing it with a selection toolbar cannot address an unattached node.
+    val editingSearch = searchOpen && !selectionOpen
+    LaunchedEffect(drawerOpen, editingSearch) {
+        if ((drawerOpen && !editingSearch) || (!drawerOpen && searchFocused)) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -243,7 +236,8 @@ internal fun LocalSessionDrawer(
         if (selectionOpen) endSelection() else endSearch()
     }
 
-    val fileQuery = presentation.globalNeedle(historyQuery)
+    val requestPending = historyOpenRequest != handledHistoryRequest || globalSearchOpenRequest != handledSearchRequest
+    val fileQuery = if (requestPending) "" else presentation.globalNeedle(historyQuery)
     val globalSearch = fileQuery.isNotEmpty()
     var matchedFiles by remember(fileQuery, handledSearchRequest) {
         mutableStateOf(emptyList<LocalWorkspaceFile>())
@@ -255,7 +249,7 @@ internal fun LocalSessionDrawer(
     var fileSearchFailed by remember(fileQuery, handledSearchRequest) { mutableStateOf(false) }
     val fileQueryTooLong = fileQuery.length > 128
     LaunchedEffect(fileQuery, handledSearchRequest, drawerOpen, filePageRequest) {
-        if (!globalSearch || !drawerOpen || fileQueryTooLong || historyOpenRequest != handledHistoryRequest) {
+        if (!globalSearch || !drawerOpen || fileQueryTooLong) {
             fileSearchLoading = false
             return@LaunchedEffect
         }
@@ -364,7 +358,7 @@ internal fun LocalSessionDrawer(
                             query = historyQuery,
                             onQueryChange = { historyQuery = it },
                             onBack = ::endSearch,
-                            focusRequester = searchFocusRequester,
+                            requestFocus = drawerOpen && !requestPending,
                             onFocused = { searchFocused = it },
                         )
                         else -> TrailHistoryHeader(
@@ -545,7 +539,7 @@ internal fun LocalSessionDrawer(
                                             },
                                         ) else null,
                                         SyMenuItem(
-                                            text = "删除分区",
+                                            text = stringResource(R.string.trail_history_remove_section),
                                             icon = FeatherIcons.Trash2,
                                             danger = true,
                                             onClick = { menuOpen = false; deleteSectionId = section.id },
@@ -623,10 +617,9 @@ internal fun LocalSessionDrawer(
                 title = stringResource(R.string.local_draft_error),
                 onDismiss = { draftError = false },
             ) {
-                SyButton(
-                    text = stringResource(R.string.common_retry),
+                TrailButton(
+                    label = stringResource(R.string.common_retry),
                     onClick = { draftError = false; draftReload++ },
-                    variant = SyButtonVariant.Primary,
                 )
             }
         }
@@ -637,10 +630,9 @@ internal fun LocalSessionDrawer(
             ) {
                 Text(sectionError.orEmpty(), style = TrailType.support.withTrailReadingWeight())
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    SyButton(
-                        text = "确定",
+                    TrailButton(
+                        label = stringResource(R.string.common_ok),
                         onClick = { sectionError = null },
-                        variant = SyButtonVariant.Primary,
                     )
                 }
             }
@@ -648,7 +640,7 @@ internal fun LocalSessionDrawer(
         if (createSectionDialog) {
             RenameDialog(
                 initial = "",
-                title = "新建分区",
+                title = stringResource(R.string.trail_history_create_section),
                 onDismiss = { createSectionDialog = false },
                 onConfirm = { name ->
                     try {
@@ -683,10 +675,12 @@ internal fun LocalSessionDrawer(
             }
         }
         deleteSectionId?.let { id ->
+            val target = sectionCatalog.sections.firstOrNull { it.id == id }?.title?.takeIf { it.isNotBlank() }
+            val warning = stringResource(R.string.trail_history_remove_section_body)
             ConfirmDialog(
-                title = "删除分区",
-                body = "分区内的会话会移回最近记录，会话内容不会删除。",
-                confirmLabel = "删除分区",
+                title = stringResource(R.string.trail_history_remove_section),
+                body = if (target == null) warning else stringResource(R.string.trail_history_confirm_target, target, warning),
+                confirmLabel = stringResource(R.string.trail_history_remove_section),
                 onDismiss = { deleteSectionId = null },
                 onConfirm = {
                     try {
@@ -716,27 +710,29 @@ internal fun LocalSessionDrawer(
                     sectionError = failure.message ?: "会话分区移动失败"
                 }
             }
-            SyDialog(
-                title = "移动 ${selected.size} 个会话",
+            SyResponsiveSheet(
+                title = stringResource(R.string.trail_history_move_count, selected.size),
                 onDismiss = { moveSelectedDialog = false },
+                seamlessBackground = false,
+                footer = {
+                    TrailButton(
+                        label = stringResource(R.string.common_cancel),
+                        onClick = { moveSelectedDialog = false },
+                        modifier = Modifier.fillMaxWidth(),
+                        kind = TrailButtonKind.QUIET,
+                    )
+                },
             ) {
-                LazyColumn(modifier = Modifier.height(320.dp)) {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                     item(key = "none") {
-                        SyButton("移出分区（最近记录）", onClick = { commitMove(null) }, variant = SyButtonVariant.Ghost)
-                    }
-                    items(sectionCatalog.sections, key = LocalSessionSection::id) { section ->
-                        SyButton(
-                            text = section.title, onClick = { commitMove(section.id) },
-                            modifier = Modifier.fillMaxWidth(), variant = SyButtonVariant.Ghost,
+                        TrailListRow(
+                            title = stringResource(R.string.trail_history_unassign),
+                            onClick = { commitMove(null) },
                         )
                     }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    SyButton(
-                        text = "取消",
-                        onClick = { moveSelectedDialog = false },
-                        variant = SyButtonVariant.Ghost,
-                    )
+                    items(sectionCatalog.sections, key = LocalSessionSection::id) { section ->
+                        TrailListRow(title = section.title, onClick = { commitMove(section.id) })
+                    }
                 }
             }
         }
@@ -753,11 +749,15 @@ internal fun LocalSessionDrawer(
         }
         if (deleteCandidateIds.isNotEmpty()) {
             val ids = deleteCandidateIds
+            val target = historyDeleteTitle(ids, sessions, sessionTitleOverrides)
+            val warning = stringResource(R.string.local_delete_session_confirm_message)
             ConfirmDialog(
                 title = stringResource(R.string.local_delete_session),
-                body = if (ids.size > 1) {
-                    stringResource(R.string.local_delete_sessions_confirm_multiple, ids.size)
-                } else stringResource(R.string.local_delete_session_confirm_message),
+                body = when {
+                    ids.size > 1 -> stringResource(R.string.local_delete_sessions_confirm_multiple, ids.size)
+                    target != null -> stringResource(R.string.trail_history_confirm_target, target, warning)
+                    else -> warning
+                },
                 confirmLabel = stringResource(R.string.local_delete_session),
                 onDismiss = { deleteCandidateIds = emptySet() },
                 onConfirm = {

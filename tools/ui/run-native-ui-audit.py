@@ -70,6 +70,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionDraftPersistenceAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalAttachmentSelectionRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerDialogTest',
  'com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest',

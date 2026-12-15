@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +57,7 @@ internal fun TrailHistoryHeader(
 ) {
     val colors = LocalTrailColors.current
     val filter = stringResource(R.string.trail_history_filter)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(colors.paper)) {
         val titleWidth = with(LocalDensity.current) { TrailType.topBar.fontSize.toDp() * 2.2f }
         val controlsWidth = TrailSpace.hit * (if (onClose == null) 3 else 4) + TrailSpace.gap8
         val wrapSearch = maxWidth < controlsWidth + titleWidth
@@ -113,11 +115,15 @@ internal fun TrailHistorySearch(
     query: String,
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
-    focusRequester: FocusRequester,
+    requestFocus: Boolean,
     onFocused: (Boolean) -> Unit,
 ) {
     val colors = LocalTrailColors.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(requestFocus, global) {
+        if (requestFocus && focusRequester.requestFocus()) keyboard?.show()
+    }
     val hint = stringResource(if (global) R.string.local_drawer_search_hint else R.string.trail_history_filter_hint)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TrailIconAction(FeatherIcons.ArrowLeft, stringResource(R.string.common_back), onBack)

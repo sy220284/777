@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.ui.components.StateDot
 import com.labteto.dshmobile.ui.components.StateDotState
 import com.shenyan.designsystem.foundation.LocalSyMotionTempo
@@ -88,4 +89,15 @@ internal fun Modifier.currentSessionMark(current: Boolean): Modifier {
                 strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
         }
     }
+}
+
+/** Match the actual row, not an obsolete override or the first object of a batch. */
+internal fun historyDeleteTitle(
+    ids: Set<String>,
+    sessions: List<LocalSessionSummary>,
+    titleOverrides: Map<String, String>,
+): String? {
+    val id = ids.singleOrNull() ?: return null
+    val session = sessions.firstOrNull { it.id == id } ?: return null
+    return (titleOverrides[id] ?: session.title).takeIf { it.isNotBlank() }
 }

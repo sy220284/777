@@ -346,6 +346,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerDialogTest",
             "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest",
             "com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest",
             "com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest",

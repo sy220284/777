@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage
 import com.labteto.dshmobile.local.session.LocalSessionSectionSnapshot
+import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import com.labteto.dshmobile.ui.theme.DshTheme
 import org.junit.Assert.assertEquals
@@ -60,7 +61,7 @@ class LibraryNavigationInteractionTest {
         compose.setContent {
             DshTheme {
                 LocalSessionDrawer(
-                    currentSessionId = "", sessions = emptyList(),
+                    currentSessionId = "", sessions = listOf(LocalSessionSummary("back-row", "筛选示例", 1L)),
                     drawerOpen = opened.value,
                     pinnedSessionIds = emptySet(), sessionTitleOverrides = emptyMap(),
                     sectionCatalog = LocalSessionSectionSnapshot(), onCreateSection = { false },
@@ -117,5 +118,23 @@ class LibraryNavigationInteractionTest {
         compose.runOnIdle { assertEquals(listOf(0, 4, 4), offsets) }
         back()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
+
+        // A selection toolbar has no editable node. Reopening History while that toolbar
+        // is mounted must not dispatch focus to the previous filter request.
+        compose.onNodeWithTag("trail-history-search").performClick()
+        compose.onNodeWithTag("trail-history-filter-field").performTextInput("示例")
+        compose.onNodeWithTag("trail-history-filter-field").performImeAction()
+        compose.onNodeWithTag("trail-history-more:back-row").performClick()
+        compose.onNodeWithText(activity.getString(R.string.local_drawer_multi_select)).performClick()
+        compose.onNodeWithText(activity.getString(R.string.local_selected_count, 1)).assertExists()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle { opened.value = false }
+        compose.runOnIdle {
+            historyRequest.value++
+            opened.value = true
+        }
+        compose.onNodeWithTag("trail-history-new").assertExists()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(0, 4, 4), offsets) }
     }
 }

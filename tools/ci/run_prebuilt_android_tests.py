@@ -247,6 +247,10 @@ JOURNEY_METHODS = {
         "separateDraftRowsOpenTheirOwnIdAndDiscardDoesNotAlsoOpen",
         "repeatedHomeWorkspaceAndTaskTapsRemainLiveTogether",
     ),
+    "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerDialogTest": (
+        "renameRejectsBlankAndCommitsOnlyTrimmedText",
+        "confirmationShowsItsTargetAndRequiresAnExplicitTap",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest": (
         "historyHeaderAtDoubleTextSeparatesFilteringFromNavigation",
         "inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows",
