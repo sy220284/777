@@ -59,6 +59,72 @@ if args[0]=='rm':(store/Path(args[-1]).name).unlink(missing_ok=True);sys.exit(0)
 raise Exception(args)
 '''
 
+class MotionSettingsTest(unittest.TestCase):
+    keys = ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale')
+
+    def fake_device(self):
+        values = dict(zip(self.keys, ('0', '0.0', 'null'), strict=True))
+        calls = []
+
+        def checked(argv):
+            self.assertEqual(argv[:5], ['adb', 'shell', '-n', 'settings', argv[4]])
+            action, namespace, key = argv[4:7]
+            self.assertIn(action, ('get', 'put', 'delete'))
+            self.assertEqual(namespace, 'global')
+            self.assertIn(key, values)
+            calls.append(action)
+            if action == 'get':
+                return values[key] + '\r\n'
+            values[key] = argv[7] if action == 'put' else 'null'
+            return ''
+
+        return values, calls, checked
+
+    def test_normal_motion_restores_numeric_and_absent_settings(self):
+        from device_video import normal_animation_scales
+        values, _, checked = self.fake_device()
+        original = values.copy()
+        with normal_animation_scales(checked) as active:
+            self.assertEqual(active, {key: '1.0' for key in self.keys})
+            self.assertEqual(active, values)
+        self.assertEqual(values, original)
+
+    def test_failed_instrumentation_still_restores_device(self):
+        from device_video import normal_animation_scales
+        values, _, checked = self.fake_device()
+        original = values.copy()
+        with self.assertRaisesRegex(RuntimeError, 'real test red'):
+            with normal_animation_scales(checked):
+                raise RuntimeError('real test red')
+        self.assertEqual(values, original)
+
+    def test_a_setting_write_that_reports_failure_is_reverted(self):
+        from device_video import normal_animation_scales
+        values, _, real_checked = self.fake_device()
+        original = values.copy()
+
+        def checked(argv):
+            result = real_checked(argv)
+            if argv[4:] == ['put', 'global', self.keys[1], '1.0']:
+                raise RuntimeError('settings command interrupted after write')
+            return result
+
+        with self.assertRaisesRegex(RuntimeError, 'interrupted after write'):
+            with normal_animation_scales(checked):
+                self.fail('must not run instrumented test after an ambiguous write')
+        self.assertEqual(values, original)
+
+    def test_bad_settings_response_stops_before_any_mutation(self):
+        from device_video import normal_animation_scales
+        values, calls, checked = self.fake_device()
+        values[self.keys[1]] = 'unexpected'
+        with self.assertRaisesRegex(RuntimeError, 'animation scale'):
+            with normal_animation_scales(checked):
+                self.fail('must not run when the original setting is unknown')
+        self.assertTrue(calls)
+        self.assertTrue(all(x == 'get' for x in calls))
+
+
 class VideoTest(unittest.TestCase):
     def setup_recorder(self, root, **kwargs):
         adb=root/'adb'

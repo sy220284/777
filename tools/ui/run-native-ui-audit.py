@@ -3,7 +3,7 @@
 from html import escape
 from pathlib import Path
 import json,os,re,shutil,subprocess,sys,tempfile,urllib.request
-from device_video import DeviceVideoRecorder
+from device_video import DeviceVideoRecorder, normal_animation_scales
 from component_evidence import check_frames, expected_frames
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -51,6 +51,7 @@ CLASSES=[
  'com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest',
  'com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalColdStartupRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest',
  'com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest',
  'com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest',
@@ -152,7 +153,12 @@ for name in CLASSES:
   if "INSTRUMENTATION_STATUS: ui_frame=" in text:frame_outputs[name]=text
   if name in PERFORMANCE:performance_outputs[name]=text
   return {'class':name,'tests':len(cases),'methods':[method for _,method,_,_ in cases]}
- phase(name.rsplit('.',1)[1],run_class,record=True)
+ def run_at_selected_scale(run=run_class,name=name):
+  if name != 'com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest':
+   return run()
+  with normal_animation_scales(checked) as scales:
+   return {**run(), 'android_animation_scales': scales, 'motion_scope': 'compose-controls-and-injected-back-progress'}
+ phase(name.rsplit('.',1)[1],run_at_selected_scale,record=True)
  # Bundled CLI startup is a prerequisite for every subsequent Work/Agent UI
  # journey. If its real Android smoke fails, preserve its video and manifest,
  # then stop before repeating half an hour of unrelated UI steps. A green run

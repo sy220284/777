@@ -212,6 +212,10 @@ JOURNEY_METHODS = {
         "deepWorkspaceDirectoryProvidesExactAncestorNavigation",
         "fullscreenDialogHasOwnSceneBackground",
     ),
+    "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest": (
+        "physicalTapsDuringAnInterruptedEntranceBelongToTheLatestPageOnly",
+        "predictivePreviewReversesAndIsStationaryWithReducedMotionOrDrawer",
+    ),
     "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest": (
         "drawerShowsOnlyFeatureEntriesWithoutInventoryBadges",
         "flatSettingsEntryRemainsClickable",
