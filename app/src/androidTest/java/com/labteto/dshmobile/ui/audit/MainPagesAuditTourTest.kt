@@ -116,7 +116,8 @@ class MainPagesAuditTourTest {
                     .fetchSemanticsNodes().isNotEmpty()
         }
         if (compose.onAllNodesWithText(onboardingSkip).fetchSemanticsNodes().isNotEmpty()) {
-            captureUiAudit(compose, "main-first-launch")
+            captureUiAudit(compose, "main-first-launch",
+                visibleTarget = compose.onNodeWithText(onboardingSkip))
             compose.onNodeWithText(onboardingSkip).performClick()
         }
         compose.waitUntil(30_000) {
@@ -149,23 +150,21 @@ class MainPagesAuditTourTest {
             }
             compose.onNodeWithContentDescription(text(R.string.tasks_new)).performClick()
             compose.onNodeWithTag("menu-item:${text(R.string.tasks_create_manual)}").performClick()
-            captureUiAudit(compose, "main-task-editor")
-            compose.onAllNodes(hasSetTextAction())[0].performClick().performTextInput("整理本周的阅读笔记和后续研究问题")
-            captureUiAudit(compose, "main-task-editor-keyboard")
+            val field = compose.onAllNodes(hasSetTextAction())[0]
+            captureUiAudit(compose, "main-task-editor", visibleTarget = field)
+            field.performClick().performTextInput("整理本周的阅读笔记和后续研究问题")
+            captureUiAudit(compose, "main-task-editor-keyboard", visibleTarget = field, expectedIme = true)
             Espresso.pressBack()
-            captureUiAudit(compose, "main-task-editor-keyboard-dismissed")
-            // A Back press while editing can first dismiss the IME. Ensure the
-            // editor's own Back action is exercised before leaving the task page.
+            captureUiAudit(compose, "main-task-editor-keyboard-dismissed", visibleTarget = field, expectedIme = false)
+            // Back must dismiss only the keyboard. Now leave via the editor's real Back action.
             val taskRootAction = text(R.string.tasks_new)
-            if (compose.onAllNodes(hasContentDescription(taskRootAction))
-                    .fetchSemanticsNodes().isEmpty()) {
-                compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
-            }
+            compose.onNodeWithContentDescription(text(R.string.common_back)).performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasContentDescription(taskRootAction))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            captureUiAudit(compose, "main-task-editor-closed")
+            captureUiAudit(compose, "main-task-editor-closed",
+                visibleTarget = compose.onNodeWithContentDescription(taskRootAction))
         }
         page(R.string.tools_title, "main-tools") {
             // One capability directory replaces the former plugin/skill/connector tabs.
@@ -211,7 +210,9 @@ class MainPagesAuditTourTest {
         page(R.string.settings_title, "main-settings") {
             compose.onNode(hasText(text(R.string.settings_page_models)) and hasClickAction()).performScrollTo().performClick()
             compose.onNodeWithText(text(R.string.local_api_model_add)).performClick()
-            captureUiAudit(compose, "main-model-connection-form")
+            val form = compose.onNodeWithText(text(R.string.local_model_add))
+            compose.waitUntil(10_000) { form.isDisplayed() }
+            captureUiAudit(compose, "main-model-connection-form", visibleTarget = form)
             back()
             back()
         }

@@ -2,6 +2,7 @@ package com.labteto.dshmobile.ui.audit
 
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.WindowInsets
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -25,15 +26,25 @@ fun captureUiAudit(
     name: String,
     tag: String? = null,
     visibleTarget: SemanticsNodeInteraction? = null,
+    expectedIme: Boolean? = null,
 ) {
     compose.waitForIdle()
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext
+    require(expectedIme == null || visibleTarget != null)
+    var imeHeight: Int? = null
+    var capturedRoot: ViewRootForTest? = null
     // A sheet can be in its own window. Waiting for the activity decor would then
     // prove only that the obscured activity, not the requested action, has drawn.
     if (visibleTarget != null) {
         require(tag == null)
         val root = requireNotNull(visibleTarget.assertIsDisplayed().fetchSemanticsNode().root as? ViewRootForTest)
+        capturedRoot = root
+        if (expectedIme != null) {
+            compose.waitUntil(10_000) {
+                compose.runOnUiThread { imeBottom(root, expectedIme) != null }
+            }
+        }
         val presented = AtomicBoolean(false)
         compose.runOnUiThread {
             val view = root.view.rootView
@@ -49,6 +60,9 @@ fun captureUiAudit(
         compose.waitUntil(10_000) { presented.get() }
         visibleTarget.assertIsDisplayed()
         check(visibleTarget.fetchSemanticsNode().root === root) { "Target window changed before $name" }
+        if (expectedIme != null) {
+            imeHeight = compose.runOnUiThread { requireNotNull(imeBottom(root, expectedIme)) }
+        }
     }
     val directory = File(context.getExternalFilesDir(null), "ui-audit").apply { mkdirs() }
     val file = File(directory, "$name.png")
@@ -62,9 +76,27 @@ fun captureUiAudit(
             if (tag == null) bitmap.recycle()
         }
     }
-    visibleTarget?.assertIsDisplayed()
+    if (visibleTarget != null) {
+        val target = visibleTarget.assertIsDisplayed().fetchSemanticsNode().root
+        check(target === capturedRoot) { "Target window changed during $name" }
+        if (expectedIme != null) {
+            val height = compose.runOnUiThread { imeBottom(requireNotNull(capturedRoot), expectedIme) }
+            check(imeHeight == height) { "Keyboard insets changed during $name" }
+        }
+    }
     val sha256 = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toHexString()
-    instrumentation.sendStatus(2, Bundle().apply { putString("ui_frame", file.name + " " + sha256) })
+    instrumentation.sendStatus(2, Bundle().apply {
+        putString("ui_frame", file.name + " " + sha256)
+        if (expectedIme != null) putString("ui_ime", if (expectedIme) "visible:$imeHeight" else "hidden:0")
+    })
+}
+
+// Focus and entered text alone do not establish that a soft keyboard was on screen.
+private fun imeBottom(root: ViewRootForTest, visible: Boolean): Int? {
+    val insets = root.view.rootView.rootWindowInsets ?: return null
+    val type = WindowInsets.Type.ime()
+    val bottom = insets.getInsets(type).bottom
+    return bottom.takeIf { insets.isVisible(type) == visible && (it > 0) == visible }
 }
 
 /** Keep the lower portions too: a first-viewport screenshot cannot audit a long settings page. */

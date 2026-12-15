@@ -32,7 +32,8 @@ PUBLISHED_PAGES = {
 }
 # Candidate destinations may evolve without extending a reviewed release.
 PAGES = {
-    'workspace': (*PUBLISHED_PAGES['workspace'], 'local_workspace_tasks'),
+    'workspace': ('chatlist_workspace_files', 'app_project_title', 'local_files_refresh',
+                  'journey_workspace_search', 'local_workspace_tasks'),
     # These are live selectors, not empty-state copy or text from an archived plan.
     'tasks-work': (*PUBLISHED_PAGES['tasks-work'], 'tasks_board_pending', 'tasks_board_scheduled'),
     'tools': PUBLISHED_PAGES['tools'],

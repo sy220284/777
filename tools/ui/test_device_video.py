@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from device_video import DeviceVideoRecorder
+from component_evidence import check_frames, expected_frames
 
 ADB_STUB = r'''#!/usr/bin/env python3
 import os,sys,time,signal,shutil
@@ -211,6 +212,7 @@ class PageEvidenceTest(unittest.TestCase):
     }
 
     candidate = {route: labels[:] for route, labels in workbench_427.items()}
+    candidate['workspace'] = ['返回', '项目与文件', '刷新', '整个工作区 · 文件名或路径', '任务文件', '交付成果']
     workbench_tag = 'v0.12.0-777.427'
     workbench_commit = '17626c171e8440e42b97f44f1de3f61425a08dff'
     workbench_digest = 'e9621ce2fea6aae577c309fa29423a15401006b7d464dfb9bdcd4beac4ad2e44'
@@ -246,6 +248,20 @@ class PageEvidenceTest(unittest.TestCase):
             return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
         return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', 320, 640, 8, 2, 0, 0, 0)) +
                 chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
+
+    def test_workspace_scope_does_not_alias_the_signed_427_placeholder(self):
+        from unittest.mock import patch
+        with patch.dict(self.screens, self.workbench_427):
+            signed = self.audit.PACKAGES[0]
+            historical = self.frame("workspace", signed)
+            fresh = self.frame("workspace")
+            def classify(tree, package):
+                return self.audit.identify(tree, package, pages=self.audit.WORKBENCH_PAGES,
+                                           strings=self.audit.WORKBENCH_STRINGS)
+            self.assertEqual(classify(historical, signed), "workspace")
+            self.assertEqual(self.audit.identify(fresh, self.package), "workspace")
+            self.assertNotEqual(self.audit.identify(historical, signed), "workspace")
+            self.assertNotEqual(classify(fresh, self.package), "workspace")
 
     def test_route_anchors_distinguish_each_screen_from_the_drawer_and_all_others(self):
         for screen in self.candidate:
@@ -947,6 +963,95 @@ class PageEvidenceTest(unittest.TestCase):
             self.assertFalse((out/'coverage.json').exists())
             self.assertFalse(list(out.glob('*.png')))
             self.assertTrue((out/'failure.json').exists())
+
+
+PNG = PageEvidenceTest.png()
+DIGEST = hashlib.sha256(PNG).hexdigest()
+NAME = "com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest"
+METHOD = "allMainRoutesKeepTheirRealNavigationAndNativeAppearance"
+
+
+def reported(name="main-skills.png", method=METHOD, digest=DIGEST):
+    start = f"INSTRUMENTATION_STATUS: class={NAME}\nINSTRUMENTATION_STATUS: test={method}\n"
+    return (start + "INSTRUMENTATION_STATUS_CODE: 1\n"
+            f"INSTRUMENTATION_STATUS: ui_frame={name} {digest}\nINSTRUMENTATION_STATUS_CODE: 2\n"
+            + start + "INSTRUMENTATION_STATUS_CODE: 0\n")
+
+
+class ComponentEvidenceTest(unittest.TestCase):
+    def test_current_test_and_transferred_png_must_agree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            required = {"main-skills.png": (NAME, METHOD)}
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                check_frames(root, {NAME: reported()}, required)
+            (root/"main-skills.png").write_bytes(PNG)
+            result = check_frames(root, {NAME: reported()}, required)
+            self.assertEqual(result["main-skills.png"], {"class": NAME, "method": METHOD, "sha256": DIGEST})
+            # A matching old file, duplicate capture, wrong method, wrong phase, changed
+            # bytes or a failed test must never satisfy this head's coverage receipt.
+            for output in ({}, {NAME: ""}, {NAME: reported(method="another")},
+                           {NAME: reported(digest="0"*64)}, {"another": reported()},
+                           {NAME: reported() + reported()}, {NAME: reported(name="main-connectors.png")},
+                           {NAME: reported().replace("STATUS_CODE: 0", "STATUS_CODE: -2")},
+                           {NAME: reported().replace("STATUS_CODE: 2", "STATUS_CODE: 1")},
+                           {NAME: reported().replace("STATUS_CODE: 1", "STATUS_CODE: 2")}):
+                with self.subTest(output=output), self.assertRaises(ValueError):
+                    check_frames(root, output, required)
+            for broken in (b"", PNG[:-2], b"not a screenshot"):
+                (root/"main-skills.png").write_bytes(broken)
+                raw = reported(digest=hashlib.sha256(broken).hexdigest())
+                with self.assertRaises((ValueError, RuntimeError)):
+                    check_frames(root, {NAME: raw}, required)
+
+    def test_original_parameterized_scenes_keep_decimal_pixel_names(self):
+        settings = "com.labteto.dshmobile.ui.audit.SettingsPageAuditTest"
+        content = "com.labteto.dshmobile.ui.audit.ContentPagesAuditTest"
+        cases = {
+            settings: ("render[ROOT-MATTE_BLACK-2-320dp]", "render[MODELS-LIGHT-1-390dp]"),
+            content: ("content[task-content-SYSTEM-2-320dp]",),
+        }
+        required = expected_frames(cases)
+        self.assertEqual(required["settings-ROOT-MATTE_BLACK-2.0-320.png"], (settings, cases[settings][0]))
+        self.assertEqual(required["settings-MODELS-LIGHT-1.0-390.png"], (settings, cases[settings][1]))
+        self.assertEqual(required["sample-task-content-SYSTEM-2.0-320.png"], (content, cases[content][0]))
+        for item in ("main-skills.png", "main-connectors.png", "main-tools-discover.png", "main-workspace.png"):
+            self.assertEqual(required[item], (NAME, METHOD))
+
+    def test_keyboard_claims_require_matching_measured_insets_for_that_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for suffix, state in (("keyboard", "visible"), ("keyboard-dismissed", "hidden")):
+                frame = f"main-task-editor-{suffix}.png"
+                (root / frame).write_bytes(PNG)
+                required = {frame: (NAME, METHOD)}
+                base = reported(frame)
+                def measured(value):
+                    return base.replace("INSTRUMENTATION_STATUS_CODE: 2",
+                        "INSTRUMENTATION_STATUS: ui_ime=" + value + "\nINSTRUMENTATION_STATUS_CODE: 2")
+                for bad in (base, measured("hidden" if state == "visible" else "visible"),
+                            measured("visible:0"), measured("hidden:551")):
+                    with self.subTest(frame=frame, output=bad), self.assertRaises(ValueError):
+                        check_frames(root, {NAME: bad}, required)
+                value = "visible:882" if state == "visible" else "hidden:0"
+                result = check_frames(root, {NAME: measured(value)}, required)
+                self.assertEqual(result[frame]["ime"], value)
+
+    def test_every_required_frame_has_one_selected_instrumented_owner(self):
+        # Inspect the real job list without executing its adb entry point.
+        import ast
+        import runpy
+        tool = Path(__file__).resolve()
+        runner = runpy.run_path(str(tool.parents[1] / "ci" / "run_prebuilt_android_tests.py"))
+        selected = ast.parse(tool.with_name("run-native-ui-audit.py").read_text())
+        classes = next(ast.literal_eval(node.value) for node in selected.body
+                       if isinstance(node, ast.Assign)
+                       and any(getattr(target, "id", None) == "CLASSES" for target in node.targets))
+        journeys = runner["JOURNEY_METHODS"]
+        for frame, (suite, method) in expected_frames(journeys).items():
+            with self.subTest(frame=frame):
+                self.assertEqual(classes.count(suite), 1)
+                self.assertEqual(journeys[suite].count(method), 1)
 
 
 if __name__=='__main__':

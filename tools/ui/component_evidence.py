@@ -144,7 +144,12 @@ def check_frames(directory, outputs, required):
                             or filename in reports or filename in pending
                             or not re.fullmatch("[0-9a-f]{64}", digest)):
                         raise ValueError("Unexpected screenshot receipt: " + filename)
-                    pending[filename] = digest
+                    ime = fields.get('ui_ime')
+                    if filename == "main-task-editor-keyboard.png" and not re.fullmatch(r"visible:[1-9][0-9]*", ime or ""):
+                        raise ValueError("No visible keyboard in the editor's window")
+                    if filename == "main-task-editor-keyboard-dismissed.png" and ime != "hidden:0":
+                        raise ValueError("Unconfirmed keyboard dismissal in the editor's window")
+                    pending[filename] = (digest, ime)
             if code <= 0:
                 if code == 0 and method == active:
                     reports.update(pending)
@@ -157,9 +162,12 @@ def check_frames(directory, outputs, required):
     for name, (suite, method) in required.items():
         data = (directory/name).read_bytes()
         verify_png(data)
-        if hashlib.sha256(data).hexdigest() != reports[name]:
+        digest, ime = reports[name]
+        if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("Transferred screenshot differs from device: " + name)
-        verified[name] = {"class": suite, "method": method, "sha256": reports[name]}
+        verified[name] = {"class": suite, "method": method, "sha256": digest}
+        if ime is not None:
+            verified[name]["ime"] = ime
     return verified
 
 

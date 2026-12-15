@@ -444,7 +444,9 @@ class SharedApkDeviceTests(unittest.TestCase):
             with patch.object(sys, "path", [str(SCRIPT.parents[1] / "ui"), *sys.path]):
                 from component_evidence import expected_frames
             frames = expected_frames(tool.JOURNEY_METHODS)
-            self.assertGreaterEqual(len(frames), 94)
+            self.assertGreaterEqual(len(frames), 119)
+            ime = {"main-task-editor-keyboard.png": "visible:882",
+                   "main-task-editor-keyboard-dismissed.png": "hidden:0"}
             def chunk(kind, data):
                 return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
             pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">II5B", 1, 1, 8, 2, 0, 0, 0)) +
@@ -483,7 +485,9 @@ class SharedApkDeviceTests(unittest.TestCase):
                             continue
                         start = f"INSTRUMENTATION_STATUS: test={method}\nINSTRUMENTATION_STATUS_CODE: 1\n"
                         raw = raw.replace(start, start + f"INSTRUMENTATION_STATUS: ui_frame={filename} "
-                                          + image_digest + "\nINSTRUMENTATION_STATUS_CODE: 2\n")
+                                          + image_digest + "\n"
+                                          + (f"INSTRUMENTATION_STATUS: ui_ime={ime[filename]}\n" if filename in ime else "")
+                                          + "INSTRUMENTATION_STATUS_CODE: 2\n")
                 return subprocess.CompletedProcess(argv, 0, raw, "")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -524,6 +528,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                 data = json.loads(manifest.read_text())
                 self.assertEqual(data["apks"], json.loads(receipt.read_text()))
                 self.assertEqual(set(data["frames"]), set(frames))
+                self.assertEqual({n: f["ime"] for n, f in data["frames"].items() if "ime" in f}, ime)
                 self.assertEqual(export["result"]["sha256"], tool.file_sha256(manifest))
             else:
                 # Empty fake adb pull must independently fail, despite all methods passing.
