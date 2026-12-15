@@ -97,25 +97,29 @@ fun SyValueRow(label: String, value: String?, modifier: Modifier = Modifier, hin
         masked && value.length > 4 -> "••••••••${value.takeLast(4)}"
         else -> value
     }
-    Row(modifier.fillMaxWidth().heightIn(min = SyMetric.touch)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, color = p.textSecondary, style = MaterialTheme.typography.bodyMedium)
-            Text(display, color = if (value.isNullOrBlank()) p.textTertiary else p.text,
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = if (masked) androidx.compose.ui.text.font.FontFamily.Monospace else MaterialTheme.typography.bodyMedium.fontFamily,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            hint?.let { Text(it, color = p.textTertiary, style = MaterialTheme.typography.labelSmall, maxLines = 2) }
+    Column(modifier.fillMaxWidth().heightIn(min = SyMetric.touch)
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = p.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                Text(display, color = if (value.isNullOrBlank()) p.textTertiary else p.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = if (masked) androidx.compose.ui.text.font.FontFamily.Monospace
+                        else MaterialTheme.typography.bodyMedium.fontFamily,
+                    maxLines = if (masked) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+            }
+            configured?.let {
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.size(8.dp).background(if (it) p.mint else p.clay, CircleShape))
+            }
+            if (onClick != null && trailingIcon != null) {
+                Spacer(Modifier.width(12.dp))
+                Icon(trailingIcon, contentDescription = null, tint = p.textTertiary)
+            }
         }
-        configured?.let {
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(8.dp).background(if (it) p.mint else p.clay, CircleShape))
-        }
-        if (onClick != null && trailingIcon != null) {
-            Spacer(Modifier.width(12.dp))
-            Icon(trailingIcon, contentDescription = null, tint = p.textTertiary)
-        }
+        // The hint can describe a separate operational limit. Give it the whole reading width.
+        hint?.let { Text(it, color = p.textTertiary, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

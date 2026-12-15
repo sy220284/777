@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.max
 import kotlin.math.roundToInt
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -161,6 +162,7 @@ fun SyMaterialSurface(
     tonalElevation: Dp = 0.dp,
     shadowElevation: Dp? = null,
     protectTextEntry: Boolean = false,
+    contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable () -> Unit,
 ) {
     val c = LocalSyColors.current
@@ -232,7 +234,7 @@ fun SyMaterialSurface(
         else -> border ?: BorderStroke(1.dp, c.border)
     }
     @Composable fun Interior() {
-        Box(Modifier.clip(shape)) {
+        Box(Modifier.clip(shape), contentAlignment = contentAlignment) {
             val sampled = if (refract) {
                 backdrop ?: if (liveBacking != null || scene != null) {
                     @Composable {

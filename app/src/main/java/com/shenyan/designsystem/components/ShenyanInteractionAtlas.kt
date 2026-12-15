@@ -99,6 +99,7 @@ data class SyActionEntry(
     val icon: ImageVector? = null,
     val destructive: Boolean = false,
     val enabled: Boolean = true,
+    val section: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,7 +123,11 @@ fun SyActionSheet(
                 style = SyButtonStyle.SECONDARY)
         },
     ) {
-        entries.forEach { entry ->
+        entries.forEachIndexed { index, entry ->
+            if (entry.section != null && entry.section != entries.getOrNull(index - 1)?.section) {
+                Text(entry.section, style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
+            }
             SyMaterialSurface(
                 onClick = {
                     if (entry.destructive && confirmDestructive) destructiveChoice = entry

@@ -62,6 +62,22 @@ internal class LocalSessionDraftCache {
         return true
     }
 
+    /** Read the latest text at tap time, including a not-yet-mounted editor's disk draft. */
+    fun appendSuggestion(store: SharedPreferences, sessionId: String, suggestion: String): SuggestionEdit? {
+        attach(store)
+        if (sessionId.isBlank() || suggestion.isBlank() || LocalSessionDraftKeys.isDeleted(sessionId)) return null
+        val original = this[sessionId].orEmpty()
+        val updated = if (original.isEmpty()) suggestion else original + "\n\n" + suggestion
+        putLocalDraft(sessionId, updated)
+        return SuggestionEdit(sessionId, original, updated)
+    }
+
+    data class SuggestionEdit(val sessionId: String, val original: String, val updated: String)
+
+    fun undoSuggestion(edit: SuggestionEdit) {
+        if (this[edit.sessionId] == edit.updated) putLocalDraft(edit.sessionId, edit.original)
+    }
+
     fun putLocalDraft(sessionId: String, value: String) {
         val text = value.takeIf(String::isNotBlank)
         if (text == null) values.remove(sessionId) else values[sessionId] = text

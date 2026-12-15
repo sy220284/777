@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="usage_no_records">暂无记录</string>
+    <string name="usage_report_missing">未上报</string>
+    <string name="usage_report_missing_note">服务商未返回用量，Token 和费用均未计入。</string>
+    <string name="usage_reported_only">已上报 %1$s</string>
+    <string name="usage_price_unknown">计价未知</string>
+    <string name="usage_price_unpriced">未计价</string>
+    <string name="usage_price_estimate">估算费用 %1$s</string>
+    <string name="usage_price_subtotal">已知小计 %1$s</string>
+    <string name="usage_model_in_scope">当前模型：%1$s</string>
+    <string name="usage_partial_averages">有请求未上报用量，相关平均值暂不显示。</string>
+    <string name="usage_turn_missing">本轮用量 · 未上报</string>
+    <string name="usage_sample_summary">%1$s · 输入 %2$d / 输出 %3$d Token · %4$s</string>
+    <string name="mcp_inventory_changed">原目标已变更或移除，请返回后重新选择。</string>
+    <string name="mcp_focused_server">当前服务：%1$s</string>
+    <string name="settings_deepseek_balance">DeepSeek 官方账户余额</string>
+    <string name="settings_balance_setup">先配置或切换支持余额查询的模型</string>
+</resources>

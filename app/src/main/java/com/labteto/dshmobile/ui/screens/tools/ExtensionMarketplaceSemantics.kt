@@ -18,16 +18,15 @@ internal data class ExtensionMarketState(
 internal fun installedSkillMarketState(
     modelInvocable: Boolean,
     sourceWarning: String?,
-    requirements: List<UiSkillRequirement>,
+    requirements: List<SkillDependency>,
 ): ExtensionMarketState {
     if (sourceWarning != null) return ExtensionMarketState(
         ExtensionMarketStatus.FAILED, "来源需核验", sourceWarning,
     )
-    val missing = requirements.filterNot { it.registered }
+    val missing = requirements.filter { it.action != null }
     if (missing.isNotEmpty()) return ExtensionMarketState(
-        ExtensionMarketStatus.NEEDS_SETUP, "待连接",
-        "有 ${missing.size} 项运行依赖尚未连接：" +
-            missing.joinToString("、") { it.description.ifBlank { it.value } },
+        ExtensionMarketStatus.NEEDS_SETUP, "依赖待处理",
+        "有 ${missing.size} 项运行依赖待处理",
     )
     if (!modelInvocable) return ExtensionMarketState(
         ExtensionMarketStatus.MANUAL_ONLY, "手动调用", "此技能已关闭模型自动调用",
@@ -52,7 +51,7 @@ internal fun connectorMarketState(
         ExtensionMarketState(ExtensionMarketStatus.CONNECTING, "正在断开")
     else -> ExtensionMarketState(
         ExtensionMarketStatus.REGISTERED, "已登记 · 待验证",
-        "已发现 MCP 工具；健康检查与单次工具授权在使用时完成",
+        "登记不代表服务在线，实际使用时仍需逐次检查工具授权。",
     )
 }
 

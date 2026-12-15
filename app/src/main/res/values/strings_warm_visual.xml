@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pricing_unit_per_million">每百万 Token 单价（人民币元）</string>
+</resources>

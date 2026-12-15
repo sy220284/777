@@ -8,6 +8,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.performTextReplacement
+import com.labteto.dshmobile.uicontract.UiDocumentReceipt
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
@@ -121,5 +126,36 @@ class NativeV6DocumentModalHostTest {
             editable = false
         }
         compose.onNodeWithText("紧急").assertIsNotEnabled()
+    }
+
+    @Test fun invalidChartAndRejectedSaveBothKeepTheEditableValue() {
+        val submitted = mutableListOf<String>()
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            DshTheme {
+                if (visible) NativeDocumentEditDialog("weekly", NativeDocumentEdit.ChartPoint("sales", 1),
+                    original = "5", current = true, onClose = { visible = false },
+                    onSave = { value ->
+                        submitted += value
+                        if (submitted.size == 1) UiDocumentReceipt.Failed("空间不足，修改未保存")
+                        else UiDocumentReceipt.Published("weekly")
+                    })
+            }
+        }
+        compose.onNodeWithTag("document-edit-value").performTextReplacement("-3")
+        compose.onNodeWithText("保存修改").performClick()
+        compose.onNodeWithText("请输入 0 到 1 万亿之间的数字").assertIsDisplayed()
+        compose.onNodeWithTag("document-edit-value").assertTextContains("-3")
+        compose.runOnIdle { assertEquals(emptyList<String>(), submitted) }
+        compose.onNodeWithTag("document-edit-value").performTextReplacement("12.5")
+        compose.onNodeWithText("保存修改").performClick()
+        compose.onNodeWithText("空间不足，修改未保存").assertIsDisplayed()
+        com.labteto.dshmobile.ui.audit.captureUiAudit(
+            compose, "warm-document-edit", visibleTarget = compose.onNodeWithText("空间不足，修改未保存"),
+        )
+        compose.onNodeWithTag("document-edit-value").assertTextContains("12.5")
+        compose.onNodeWithText("保存修改").performClick()
+        compose.onNodeWithTag("document-edit-value").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("12.5", "12.5"), submitted) }
     }
 }

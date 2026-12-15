@@ -2,6 +2,7 @@ package com.shenyan.designsystem.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
@@ -17,12 +18,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -30,10 +33,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.ui.theme.DshTheme
+import com.shenyan.designsystem.foundation.LocalSyReduceMotion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.After
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import org.junit.Rule
 import org.junit.Test
@@ -42,7 +45,42 @@ import org.junit.Test
 class MobileActionReadabilityTest {
     @get:Rule val compose = createComposeRule()
 
-    @After fun keepRenderedLayoutEvidence() = captureUiAudit(compose, "long-action-200pct")
+    @Test fun secondaryContentCentersWithoutStretchingCompactButtonsOrMovingCards() {
+        val style = mutableStateOf(SyButtonStyle.SECONDARY)
+        compose.setContent {
+            DshTheme {
+                CompositionLocalProvider(LocalSyReduceMotion provides true) {
+                    Column(Modifier.width(280.dp).testTag("action-fixture")) {
+                        SyButton("通过会话创建", { }, Modifier.fillMaxWidth().height(68.dp).testTag("action"),
+                            style = style.value)
+                        SyButton("取消", { }, Modifier.testTag("compact"), style = style.value, compact = true)
+                        SyMaterialSurface(modifier = Modifier.fillMaxWidth().height(68.dp).testTag("surface")) {
+                            Text("普通内容")
+                        }
+                    }
+                }
+            }
+        }
+        fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        fun textBounds(text: String) =
+            compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val expected = bounds("action")
+        val compact = bounds("compact")
+        assertTrue("A short action must wrap, not fill the row", compact.width < expected.width / 2)
+        for (variant in listOf(SyButtonStyle.SECONDARY, SyButtonStyle.PRIMARY,
+            SyButtonStyle.INFO, SyButtonStyle.OUTLINE, SyButtonStyle.SECONDARY)) {
+            compose.runOnIdle { style.value = variant }
+            val label = textBounds("通过会话创建")
+            assertEquals(variant.name, expected, bounds("action"))
+            assertEquals(variant.name, compact.width, bounds("compact").width, 1f)
+            assertEquals(variant.name, expected.center.x, label.center.x, 1f)
+            assertEquals(variant.name, expected.center.y, label.center.y, 1f)
+            assertEquals(variant.name, compact.center.x, textBounds("取消").center.x, 1f)
+            assertEquals(variant.name, compact.center.y, textBounds("取消").center.y, 1f)
+        }
+        assertEquals(bounds("surface").topLeft, textBounds("普通内容").topLeft)
+        captureUiAudit(compose, "secondary-action-geometry", "action-fixture")
+    }
 
     @Test fun descriptiveActionWrapsCompletelyAtLargeFontAndStillSubmitsOnce() {
         val label = "继续完成账号授权与连接检查"
@@ -62,6 +100,7 @@ class MobileActionReadabilityTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue("Expected real composed text layout", layouts.isNotEmpty())
         assertFalse("The action's purpose must remain visible at 200% text size", layouts.single().hasVisualOverflow)
+        captureUiAudit(compose, "long-action-200pct")
         compose.onNodeWithText(label).performClick()
         compose.runOnIdle { assertEquals(1, clicks) }
     }

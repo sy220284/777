@@ -54,6 +54,7 @@ internal fun NativeV6DocumentGenerationDialog(
                 text = if (busy) "正在生成…" else "确认生成",
                 enabled = !busy && prompt.isNotBlank(),
                 onClick = {
+                    if (busy || prompt.isBlank()) return@SyButton
                     busy = true
                     feedback = null
                     val request = prompt.trim()

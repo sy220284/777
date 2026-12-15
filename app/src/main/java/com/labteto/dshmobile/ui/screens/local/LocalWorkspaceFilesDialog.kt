@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ColorFilter
@@ -67,6 +68,7 @@ import com.labteto.dshmobile.local.files.LocalWorkspaceDirectoryPage
 import com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage
 import com.labteto.dshmobile.local.files.LocalWorkspaceFileChange
 import com.labteto.dshmobile.local.session.LocalConversationFiles
+import com.labteto.dshmobile.local.work.LocalWorkProjectSnapshot
 import com.labteto.dshmobile.local.presentation.LocalRemoteGitDiffUi
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFilePreview
@@ -74,6 +76,7 @@ import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.shenyan.designsystem.components.SyCheckboxControl
+import com.shenyan.designsystem.components.SyCategoryRow
 import com.shenyan.designsystem.components.SyEmptyState
 import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialTier
@@ -608,12 +611,17 @@ internal fun LocalWorkspaceFilesDialog(
         }
     }
 
-    fun transferPreview(download: Boolean) {
-        val expected = preview ?: return
-        val target = previewTarget?.takeIf { it.source == previewPath } ?: return
+    fun transferPreview(
+        expected: LocalWorkspaceFilePreview?,
+        boundTarget: WorkspacePreviewTarget?,
+        epoch: Long,
+        download: Boolean,
+        external: Boolean = false,
+    ) {
+        if (expected == null || preview !== expected || previewEpoch != epoch || previewTarget !== boundTarget) return
+        val target = boundTarget?.takeIf { it.source == previewPath } ?: return
         if (sharing || saving || !isShareableWorkspacePath(expected.file.path) ||
             !workspaceCanTransferPreview(target.path, expected, loading, previewLoading, error)) return
-        val epoch = previewEpoch
         previewLoading = true
         previewJob = scope.launch {
             try {
@@ -624,7 +632,18 @@ internal fun LocalWorkspaceFilesDialog(
                     return@launch
                 }
                 val paths = listOf(expected.file.path)
-                if (download) save(paths, epoch) else share(paths, epoch)
+                if (external) {
+                    val intent = withContext(Dispatchers.IO) {
+                        workspaceViewIntent(context, ReadOnlyResource(workspacePath, expected.file))
+                    }
+                    if (!ownsDelivery(epoch, paths) || preview !== expected) return@launch
+                    shareError = null
+                    try {
+                        context.startActivity(Intent.createChooser(intent, "选择查看应用"))
+                    } catch (_: Exception) {
+                        shareError = "未能打开查看应用，可保存到下载后再试。"
+                    }
+                } else if (download) save(paths, epoch) else share(paths, epoch)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -936,7 +955,7 @@ internal fun LocalWorkspaceFilesDialog(
                     else -> stringResource(R.string.local_files_conversation_title)
                 }
                 val headerSubtitle = when {
-                    preview != null -> preview?.file?.path
+                    preview != null -> null // Full path and producer version are selectable in the reader.
                     mode == LocalFilesMode.WORKSPACE && section >= 0 ->
                         directory.takeIf(String::isNotEmpty)?.replace("/", " / ")
                             ?: stringResource(R.string.app_project_title)
@@ -978,7 +997,8 @@ internal fun LocalWorkspaceFilesDialog(
                 }
 
                 if (previewPath == null) SySearchField(query, ::changeQuery,
-                    placeholder = stringResource(R.string.fluid_files_search),
+                    placeholder = stringResource(if (mode == LocalFilesMode.WORKSPACE)
+                        R.string.journey_workspace_search else R.string.journey_conversation_files_search),
                     modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd))
 
                 if (mode == LocalFilesMode.WORKSPACE && previewPath == null && !selecting) {
@@ -1097,6 +1117,8 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                 }
                 val currentTarget = previewTarget?.takeIf { it.source == previewPath }
+                val displayedPreview = preview
+                val displayedEpoch = previewEpoch
                 if (workspaceCanTransferPreview(currentTarget?.path, preview, loading, previewLoading, error) &&
                     currentTarget?.path?.let(::isShareableWorkspacePath) == true) {
                     FlowRow(
@@ -1117,13 +1139,13 @@ internal fun LocalWorkspaceFilesDialog(
                         }
                         SyButton(
                             text = stringResource(R.string.local_files_share_one),
-                            onClick = { transferPreview(download = false) },
+                            onClick = { transferPreview(displayedPreview, currentTarget, displayedEpoch, download = false) },
                             enabled = !sharing && !saving,
                             size = SyButtonSize.Small,
                         )
                         SyButton(
                             text = "保存到下载",
-                            onClick = { transferPreview(download = true) },
+                            onClick = { transferPreview(displayedPreview, currentTarget, displayedEpoch, download = true) },
                             enabled = !saving && !sharing,
                             size = SyButtonSize.Small,
                             variant = SyButtonVariant.Outline,
@@ -1193,6 +1215,9 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                     preview != null -> LocalFilePreviewBody(
                         preview = preview!!,
+                        workspacePath = workspacePath,
+                        onOpenExternal = if (currentTarget == null || saving || sharing || previewLoading) null
+                            else ({ transferPreview(displayedPreview, currentTarget, displayedEpoch, download = false, external = true) }),
                         origin = previewOrigin?.takeIf { it.matches(sessionId, previewPath) },
                         versionAtCreation = workspacePreviewVersion(
                             sessionId, previewPath ?: preview!!.file.path, previewOrigin, conversation.versionsAtCreation,
@@ -1223,8 +1248,14 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                     mode == LocalFilesMode.WORKSPACE -> {
                         if (section == -1) {
+                            val projectIndex = if (frame.isEntry && !selecting && sessionId.isNotBlank()) {
+                                projectActions?.snapshots?.collectAsStateWithLifecycle()?.value
+                            } else null
                             LocalWorkspaceRootList(
                                 listing, openConversation.takeIf { frame.isEntry && sessionId.isNotBlank() && !selecting },
+                                sessionId = sessionId,
+                                snapshot = projectIndex,
+                                onProjects = { projectsSheetOpen = true },
                             ) { category ->
                                 section = category
                                 directory = when (category) {
@@ -1679,9 +1710,23 @@ internal fun workspaceSectionFiles(files: List<LocalWorkspaceFile>, section: Int
 private fun LocalWorkspaceRootList(
     listState: LazyListState,
     onConversation: (() -> Unit)?,
+    sessionId: String,
+    snapshot: LocalWorkProjectSnapshot?,
+    onProjects: () -> Unit,
     onOpen: (Int) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
+        // Association is not a directory filter. Opening the chooser leaves both untouched.
+        val linked = snapshot?.projects?.firstOrNull { it.id == snapshot.sessionProjects[sessionId] }
+        if (linked != null) item(key = "workspace-current-project") {
+            SyCategoryRow(
+                icon = FeatherIcons.Folder,
+                title = stringResource(R.string.journey_current_project, linked.name),
+                subtitle = stringResource(R.string.journey_manage_project),
+                onClick = onProjects,
+                modifier = Modifier.padding(horizontal = SyMetric.gapLg).testTag("work_project_current"),
+            )
+        }
         item(key = "workspace-task-folders") {
             LocalDirectoryRow(
                 name = stringResource(R.string.local_workspace_tasks),
@@ -2221,6 +2266,8 @@ private fun LocalFileRow(
 @Composable
 private fun LocalFilePreviewBody(
     preview: LocalWorkspaceFilePreview,
+    workspacePath: String,
+    onOpenExternal: (() -> Unit)?,
     origin: WorkspaceFileOrigin?,
     versionAtCreation: String?,
     loadingPage: Boolean = false,
@@ -2229,7 +2276,8 @@ private fun LocalFilePreviewBody(
     onNext: () -> Unit = {},
 ) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg),
+        Modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg)
+            .then(if (preview.text == null) Modifier.verticalScroll(rememberScrollState()) else Modifier),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
     ) {
         Column(
@@ -2259,13 +2307,7 @@ private fun LocalFilePreviewBody(
                     )
                 }
             }
-            if (preview.text == null) {
-                Text(
-                    stringResource(R.string.local_files_binary_hint),
-                    modifier = Modifier.padding(vertical = SyMetric.gapLg),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                )
-            } else if (preview.truncated) {
+            if (preview.text != null && preview.truncated) {
                 Text(
                     "文件仍有后续内容。当前起点：" + formatBytes(preview.offset),
                     style = SyType.caption11.withReadingWeight(),
@@ -2273,7 +2315,9 @@ private fun LocalFilePreviewBody(
                 )
             }
         }
-        if (preview.text != null) {
+        if (preview.text == null) {
+            WorkspaceReadOnlyPreview(ReadOnlyResource(workspacePath, preview.file), onOpenExternal)
+        } else {
             // Compose must never lay out half a megabyte as one Text paragraph.
             // Virtualized chunks preserve the full bounded preview and selection
             // without a single pathological text-measurement operation.

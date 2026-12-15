@@ -20,7 +20,6 @@ internal fun ConversationActionsMenu(
     onTogglePin: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
-    onOpenWorkEvidence: (() -> Unit)? = null,
     onOpenDocuments: (() -> Unit)? = null,
     onOpenSample: (() -> Unit)? = null,
     onSearchMessages: (() -> Unit)? = null,
@@ -39,25 +38,28 @@ internal fun ConversationActionsMenu(
         tint = colors.textSecondary,
     )
     if (expanded) {
+        val browse = stringResource(R.string.journey_browse_group)
+        val manage = stringResource(R.string.journey_session_group)
         val entries = buildList {
             if (onSearchMessages != null) add(SyActionEntry("search",
-                stringResource(R.string.sy_v6_search_messages), icon = FeatherIcons.Search))
-            // The title already opens the execution record; keep it here only as a fallback.
+                stringResource(R.string.sy_v6_search_messages), icon = FeatherIcons.Search, section = browse))
+            // WorkSurfaceHeader owns the single entry to records, even if files are unavailable.
             if (onOpenWorkspaceFiles != null) add(SyActionEntry("files",
-                stringResource(R.string.local_files_conversation_title), icon = FeatherIcons.Folder))
-            else if (onOpenWorkEvidence != null) add(SyActionEntry("evidence",
-                stringResource(R.string.work_evidence_title), icon = ConversationMenuIcons.WorkEvidence))
+                stringResource(R.string.local_files_conversation_title), icon = FeatherIcons.Folder, section = browse))
             if (onOpenDocuments != null) add(SyActionEntry("documents",
-                stringResource(R.string.local_session_documents), icon = ConversationMenuIcons.InteractiveDocument))
+                stringResource(R.string.local_session_documents), icon = ConversationMenuIcons.InteractiveDocument,
+                section = browse))
+            val sessionGroup = manage.takeIf { isNotEmpty() }
             if (onOpenSample != null) add(SyActionEntry("sample",
-                stringResource(R.string.local_session_sample_title), icon = FeatherIcons.Sparkles))
+                stringResource(R.string.local_session_sample_title), icon = FeatherIcons.Sparkles,
+                subtitle = stringResource(R.string.journey_sample_usage), section = sessionGroup))
             add(SyActionEntry("rename", stringResource(R.string.common_rename),
-                icon = ConversationMenuIcons.Rename))
+                icon = ConversationMenuIcons.Rename, section = sessionGroup))
             add(SyActionEntry("pin", stringResource(
                 if (pinned) R.string.local_unpin_session else R.string.advanced_pin),
-                icon = ConversationMenuIcons.Pin))
+                icon = ConversationMenuIcons.Pin, section = sessionGroup))
             add(SyActionEntry("delete", stringResource(R.string.local_delete_session),
-                icon = ConversationMenuIcons.Delete, destructive = true))
+                icon = ConversationMenuIcons.Delete, destructive = true, section = sessionGroup))
         }
         SyActionSheet(
             title = stringResource(R.string.local_session_actions),
@@ -66,7 +68,6 @@ internal fun ConversationActionsMenu(
             confirmDestructive = false,
             onChoose = { id -> source.ifCurrent { when (id) {
                 "search" -> onSearchMessages?.invoke()
-                "evidence" -> onOpenWorkEvidence?.invoke()
                 "files" -> onOpenWorkspaceFiles?.invoke()
                 "documents" -> onOpenDocuments?.invoke()
                 "sample" -> onOpenSample?.invoke()

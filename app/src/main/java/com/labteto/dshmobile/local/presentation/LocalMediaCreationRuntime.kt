@@ -399,9 +399,34 @@ class LocalMediaCreationRuntime @Inject internal constructor(
             publishMediaToDownloads(file)
         }
     }
-    suspend fun submitTranscribe(offer: LocalMediaOffer, uri: Uri, sessionId: String, sourceMessageId: String? = null, revisionOf: String? = null): LocalMediaCreationJob {
+    internal suspend fun prepareRecording(
+        owner: com.labteto.dshmobile.uicontract.UiSessionIdentity, offer: LocalMediaOffer,
+        sourceMessageId: String?, revisionOf: String?,
+        activeOwner: () -> com.labteto.dshmobile.uicontract.UiSessionIdentity?,
+    ): RecordingConsent {
+        require(activeOwner() == owner) { "会话已变化" }
         validate(offer, LocalMediaKind.TRANSCRIBE)
-        return submit(offer, sessionId, null, sourceMessageId, revisionOf) { id ->
+        require(offer.profile in modelGateway.configuredProfiles()) { "创作账户已变化" }
+        val signature = requireNotNull(credentialResolver.mediaCredentialSignature(offer.profile))
+        return RecordingConsent(owner, offer, sourceMessageId, revisionOf, signature, activeOwner)
+    }
+
+    internal suspend fun uploadReviewedRecording(review: RecordingConsent, uri: Uri): LocalMediaCreationJob =
+        submitTranscribe(review.offer, uri, review.owner.sessionId, review.sourceMessageId, review.revisionOf, review)
+
+    private suspend fun submitTranscribe(
+        offer: LocalMediaOffer, uri: Uri, sessionId: String,
+        sourceMessageId: String?, revisionOf: String?, review: RecordingConsent? = null,
+    ): LocalMediaCreationJob {
+        validate(offer, LocalMediaKind.TRANSCRIBE)
+        return submit(offer, sessionId, null, sourceMessageId, revisionOf, beforeAdmission = { frozen ->
+            if (review != null) {
+                require(offer.profile in modelGateway.configuredProfiles() &&
+                    review.claim(offer, uri.toString(), frozen.signature)) {
+                    "录音或创作账户已变化，请重新选择"
+                }
+            }
+        }) { id ->
             val text = when (offer.provider) {
                 LocalMediaProvider.MINIMAX -> miniMax.transcribe(offer.profile, uri)
                 LocalMediaProvider.OPENAI -> api.transcription(offer, uri)
@@ -411,12 +436,19 @@ class LocalMediaCreationRuntime @Inject internal constructor(
             store.addResult(offer, LocalMediaKind.TRANSCRIBE, sessionId, operationId = id, text = text, sourceMessageId = sourceMessageId, revisionOf = revisionOf)
         }
     }
-    private suspend fun submit(offer: LocalMediaOffer, sessionId: String, prompt: String?, sourceMessageId: String?, revisionOf: String? = null, execute: suspend (String) -> Unit): LocalMediaCreationJob {
+    private suspend fun submit(
+        offer: LocalMediaOffer, sessionId: String, prompt: String?, sourceMessageId: String?,
+        revisionOf: String? = null, beforeAdmission: (LocalMediaCredentialBinding) -> Unit = {},
+        execute: suspend (String) -> Unit,
+    ): LocalMediaCreationJob {
         val binding = LocalMediaCredentialBinding(offer.profile,
             credentialResolver.resolve(offer.profile.model, offer.profile.baseUrl, offer.profile))
         val signature = binding.signature
         return scope.admitMediaReceipt(
-            begin = { store.beginCreation(offer, sessionId, prompt, sourceMessageId, revisionOf, signature) },
+            begin = {
+                beforeAdmission(binding)
+                store.beginCreation(offer, sessionId, prompt, sourceMessageId, revisionOf, signature)
+            },
             failed = { job, failure -> store.creationFailure(job.id, failure) },
         ) { job ->
             val admission = LocalMediaRequestAdmission(

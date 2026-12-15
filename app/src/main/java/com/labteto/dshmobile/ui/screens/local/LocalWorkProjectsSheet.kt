@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.local.work.LocalWorkProjectSnapshot
+import com.labteto.dshmobile.local.work.LocalWorkProject
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
@@ -30,14 +31,14 @@ import kotlinx.coroutines.flow.StateFlow
 internal data class LocalWorkProjectsUiActions(
     val snapshots: StateFlow<LocalWorkProjectSnapshot>,
     val create: (String, String) -> Unit,
-    val importExisting: (String, String, String?) -> Unit,
+    val importExisting: (String, String) -> Unit,
     val rename: (String, String) -> Boolean,
     val update: (String, String, String) -> Boolean,
     val changeRoot: (String, String) -> Boolean,
     val moveDirectory: (String, String, String) -> Boolean,
     val move: (String, Int) -> Boolean,
     val delete: (String) -> Boolean,
-    val assignCurrentSession: (String, String?) -> Boolean,
+    val assignCurrentSession: (String, String?, Long) -> Boolean,
 )
 
 /**
@@ -63,6 +64,21 @@ internal fun LocalWorkProjectsSheet(
     var confirmDeleteId by remember { mutableStateOf<String?>(null) }
     var moveDestination by remember { mutableStateOf("") }
     var confirmingMove by remember { mutableStateOf(false) }
+    val owner = rememberConversationActionOwner(sessionId)
+    val original = snapshot.projects.firstOrNull { it.id == snapshot.sessionProjects[sessionId] }
+    val revision = snapshot.revision
+    var pendingChange by remember(owner, revision) {
+        mutableStateOf<Pair<LocalWorkProject, LocalWorkProject>?>(null)
+    }
+
+    fun assign(target: String?) = owner.ifCurrent {
+        error = try {
+            if (actions.assignCurrentSession(sessionId, target, revision)) null
+            else "项目或会话已变化，请重新选择"
+        } catch (failure: Exception) {
+            failure.message ?: "会话关联失败"
+        }
+    }
 
     fun openCreate(useCurrent: Boolean) {
         creating = true
@@ -78,8 +94,9 @@ internal fun LocalWorkProjectsSheet(
     SyResponsiveSheet(
         title = if (creating) (if (importing) "导入现有文件夹" else "新建项目")
             else if (editing != null) "编辑项目" else "项目管理",
-        subtitle = if (creating) "建立项目索引，保留原有文件和 Git 历史"
-            else if (editing != null) "修改项目资料与当前会话归属"
+        subtitle = if (creating && importing) "仅登记文件夹，不会更改当前会话归属"
+            else if (creating) "建立项目索引，保留原有文件和 Git 历史"
+            else if (editing != null) "修改项目名称与文件夹位置"
             else "集中管理工作、文件夹与相关会话",
         onDismiss = {
             if (creating || editorId != null) {
@@ -108,7 +125,8 @@ internal fun LocalWorkProjectsSheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("重新关联只修改项目指向；下面的“移动实际文件夹”会迁移文件及 Git 历史。", modifier = projectNote,
+                Text(if (importing) "保留原有文件和 Git 历史。保存后可在项目列表另行关联会话。"
+                    else "重新关联只修改项目指向；下面的“移动实际文件夹”会迁移文件及 Git 历史。", modifier = projectNote,
                     style = SyType.caption11, color = colors.textSecondary)
                 SyButton(
                     text = "使用当前目录",
@@ -147,7 +165,7 @@ internal fun LocalWorkProjectsSheet(
                 onClick = {
                     try {
                         if (creating) {
-                            if (importing) actions.importExisting(name, folder, sessionId.takeIf(String::isNotBlank))
+                            if (importing) actions.importExisting(name, folder)
                             else actions.create(name, folder)
                         } else if (editing != null) {
                             actions.update(editing.id, name, folder)
@@ -201,11 +219,10 @@ internal fun LocalWorkProjectsSheet(
                         associated = associated,
                         canAssign = sessionId.isNotBlank(),
                         onAssign = {
-                            try {
-                                val target = if (associated) null else project.id
-                                error = if (actions.assignCurrentSession(sessionId, target)) null else "会话关联未更新"
-                            } catch (failure: Exception) {
-                                error = failure.message ?: "会话关联失败"
+                            when {
+                                associated -> assign(null)
+                                original == null -> assign(project.id)
+                                else -> pendingChange = original to project
                             }
                         },
                         onEdit = {
@@ -227,6 +244,21 @@ internal fun LocalWorkProjectsSheet(
                 }
             }
         }
+    }
+    pendingChange?.let { change ->
+        val (previous, target) = change
+        ConfirmDialog(
+            title = "更改当前会话归属",
+            body = "${previous.name} → ${target.name}\n只更改当前会话的关联，不移动文件，也不改写已有记录。",
+            confirmLabel = "确认改绑",
+            onDismiss = { if (pendingChange === change) pendingChange = null },
+            onConfirm = {
+                if (pendingChange === change && actions.snapshots.value.revision == revision) {
+                    pendingChange = null
+                    assign(target.id)
+                }
+            },
+        )
     }
     if (confirmingMove && editing != null) {
         val destination = moveDestination.trim()

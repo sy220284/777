@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.settings
 
+import com.labteto.dshmobile.uicontract.UiBalanceSearchTarget
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -47,6 +48,43 @@ class SettingsSearchTest {
         assertEquals(setOf(SettingsDestination.MODELS), matching("API Key"))
         assertEquals(setOf(SettingsDestination.PERMISSIONS), matching("设备授权"))
         assertEquals(setOf(SettingsDestination.MODEL_PERFORMANCE), matching("温度"))
+    }
+
+    @Test fun missingAliasesResolveToTheirActualControlOrTab() {
+        val expected = mapOf(
+            "检查更新" to "check-update", "网络诊断" to "network-check", "诊断报告" to "diagnostic-report",
+            "长期规则" to "long-term-rules", "字重" to "text-weight", "搜索消耗" to "search-usage",
+            "手动审批" to "approval", "通知读取" to "notification-access", "会话备份" to "storage",
+        )
+        val hits = expected.keys.associateWith { query ->
+            searchSettingsEntries(query) { "" }.singleOrNull()?.id
+        }
+        assertEquals(expected, hits)
+    }
+
+    @Test fun unconfiguredSearchCannotDirectlyOpenAccountBalanceOrQuota() {
+        assertTrue(searchSettingsEntries("MiniMax") { "" }.none { it.destination == SettingsDestination.MINIMAX_QUOTA })
+        assertEquals(SettingsDestination.MODELS, searchSettingsEntries("余额") { "" }.single().destination)
+    }
+
+    @Test fun balanceShortcutsAreMutuallyExclusiveAndResolveToTheOriginalService() {
+        val deep = visibleSettingsSearchEntries(UiBalanceSearchTarget.DEEPSEEK)
+        val mini = visibleSettingsSearchEntries(UiBalanceSearchTarget.MINIMAX)
+        assertEquals("deepseek-balance", searchSettingsEntries("余额", deep) { "" }.single().id)
+        assertTrue(searchSettingsEntries("MiniMax", deep) { "" }.isEmpty())
+        assertEquals("minimax", searchSettingsEntries("余额", mini) { "" }.single().id)
+        assertEquals(SettingsDestination.MINIMAX_QUOTA, searchSettingsEntries("MiniMax", mini) { "" }.single().destination)
+        assertTrue(searchSettingsEntries("DeepSeek 余额", mini) { "" }.isEmpty())
+        for (entries in listOf(deep, mini, settingsSearchEntries)) {
+            assertEquals(entries.size, entries.map { it.id }.distinct().size)
+        }
+    }
+
+    @Test fun searchUsageTargetsItsOwnSegmentAndNeverTheTokenTotals() {
+        val result = searchSettingsEntries("搜索消耗") { "" }.single()
+        assertEquals(SettingsDestination.USAGE, result.destination)
+        assertTrue(result.showSearchUsage)
+        assertFalse(searchSettingsEntries("token") { "" }.single().showSearchUsage)
     }
 
     @Test fun previousModelAndUsageLabelsStillFindTheirExistingPages() {

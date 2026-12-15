@@ -71,14 +71,24 @@ class TaskSelectionGenerationTest {
         save(null, null)
         check(submitted.last() is AutomationUiCommand.Create)
 
-        for (action in listOf(vm::cancel, vm::pause, vm::resume, vm::runNow)) {
+        for (action in listOf(vm::cancel, vm::pause, vm::resume)) {
             action(displayed)
             vm.state.first { it.busyIds.isEmpty() }
         }
         check(submitted.drop(2) == listOf(
             AutomationUiCommand.Delete("task", 3), AutomationUiCommand.Pause("task", 3),
-            AutomationUiCommand.Resume("task", 3), AutomationUiCommand.RunNow("task", 3),
+            AutomationUiCommand.Resume("task", 3),
         ))
+        // A confirmed one-off run must not target either the stale prompt or its replacement.
+        val before = submitted.size
+        vm.runNow(displayed)
+        vm.state.first { it.busyIds.isEmpty() }
+        check(submitted.size == before)
+        check(submitted.none { it is AutomationUiCommand.RunNow })
+        // Only a new decision against the exact visible task can issue a single command.
+        vm.runNow(replacement)
+        vm.state.first { it.busyIds.isEmpty() }
+        check(submitted.drop(before) == listOf(AutomationUiCommand.RunNow("task", 4)))
         check(vm.state.value.notice == TasksNotice.OPERATION_REJECTED)
         check(vm.state.value.tasks == listOf(replacement))
     }

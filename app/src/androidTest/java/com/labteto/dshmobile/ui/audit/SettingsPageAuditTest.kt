@@ -11,6 +11,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -129,19 +134,46 @@ class SettingsPageAuditTest(
             // Model configuration is focused on model management and image processing.
             compose.onNodeWithText(modelUsageTitle).assertDoesNotExist()
         }
+        if (destination == SettingsDestination.USAGE_LOG) {
+            val retention = compose.activity.getString(R.string.usage_log_retention)
+            compose.onNodeWithText(retention, useUnmergedTree = true).performScrollTo()
+                .assertRenderedTextContrast(retention)
+        }
+        if (destination == SettingsDestination.MEMORY_SETTINGS) {
+            val hint = compose.activity.getString(R.string.advanced_user_rules_hint)
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(hint, useUnmergedTree = true).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult,
+            ) { it(layouts) }
+            val result = layouts.single()
+            assertFalse("Both the stored and injected limits must remain visible", result.didOverflowHeight)
+            assertEquals(hint.length, result.getLineEnd(result.lineCount - 1, visibleEnd = true))
+            compose.onNodeWithText(compose.activity.getString(R.string.advanced_user_rules))
+                .performScrollTo().performClick()
+            // The same long hint must not take permanent space from the editor when the IME opens.
+            compose.onNode(hasText(hint) and hasAnyAncestor(hasTestTag("bottomSheetScrollBody")),
+                useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            val editor = compose.onNodeWithTag("personalizationRulesInput")
+            editor.performScrollTo().performClick().assertIsFocused()
+            val save = compose.onNodeWithTag("personalizationRulesSave").assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            val field = editor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("Save obscures the focused rules field: $field / $save", field.bottom <= save.top + 1f)
+            // Never modify a rule or save a draft in the real-settings tour.
+            compose.onNodeWithContentDescription("关闭面板").performClick()
+            editor.assertDoesNotExist()
+        }
         if (destination == SettingsDestination.PRICING) {
+            val decimal = Regex("[0-9]+(\\.[0-9]+)?")
             val prices = compose.onAllNodes(SemanticsMatcher("complete numeric prices") { node ->
-                node.config.getOrNull(SemanticsProperties.Text)?.any {
-                    it.text.matches(Regex("[0-9]+(\\.[0-9]+)?"))
-                } == true
+                node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text?.matches(decimal) == true
             }, useUnmergedTree = true)
-            assertTrue("The real price table must contain values", prices.fetchSemanticsNodes().isNotEmpty())
-            for (index in prices.fetchSemanticsNodes().indices) {
-                val layouts = mutableListOf<TextLayoutResult>()
-                prices[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                assertTrue(layouts.isNotEmpty())
-                assertFalse("Prices must not be clipped", layouts.single().hasVisualOverflow)
-                assertEquals("A decimal price must stay on one reading line", 1, layouts.single().lineCount)
+            val labels = prices.fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].single().text }
+            assertEquals("Two models × two rate periods × three price categories", 12, labels.size)
+            val frame = compose.onNodeWithTag("settings-audit-frame")
+            for ((index, label) in labels.withIndex()) {
+                prices[index].assertReadablePrice(compose, label, frame, "$theme $fontScale× $width dp",
+                    scrollToPrice = true)
             }
         }
     }

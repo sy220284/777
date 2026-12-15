@@ -59,7 +59,7 @@ import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import com.labteto.dshmobile.ui.theme.DshTheme
 
-val LocalFileOpener = staticCompositionLocalOf<(String) -> Unit> { {} }
+val LocalFileOpener = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 /**
  * Block-level Markdown renderer: fenced code blocks, #-#### headings, bullet and
@@ -442,12 +442,12 @@ private fun InlineMarkdown(text: String, style: TextStyle, modifier: Modifier = 
         fontFamily = SyType.codeFont,
         color = colors.text,
     )
-    val openFile by rememberUpdatedState(LocalFileOpener.current)
+    val openFile = LocalFileOpener.current
     val uriHandler by rememberUpdatedState(LocalUriHandler.current)
-    val result = remember(text, codeStyle, colors) {
-        buildInlineContent(text, codeStyle, colors) { target ->
+    val result = remember(text, codeStyle, colors, openFile) {
+        buildInlineContent(text, codeStyle, colors, openFile != null) { target ->
             if (target.web) runCatching { uriHandler.openUri(target.value) }
-            else openFile(target.value)
+            else openFile?.invoke(target.value)
         }
     }
     // Plain paragraphs are readable text, not a single misleading click target.
@@ -458,6 +458,7 @@ private fun buildInlineContent(
     text: String,
     codeStyle: TextStyle,
     colors: SyColors,
+    localLinksAvailable: Boolean,
     onLink: (MarkdownLinkTarget) -> Unit,
 ): AnnotatedString {
     val builder = AnnotatedString.Builder()
@@ -472,7 +473,7 @@ private fun buildInlineContent(
             ) { append(segment.text) }
             is InlineSegment.Link -> {
                 val target = markdownLinkTarget(segment.url)
-                if (target == null || segment.text.isBlank()) {
+                if (target == null || (!target.web && !localLinksAvailable) || segment.text.isBlank()) {
                     builder.append(segment.text)
                 } else {
                     builder.pushLink(LinkAnnotation.Clickable(
@@ -782,7 +783,7 @@ internal fun markdownLinkTarget(value: String): MarkdownLinkTarget? {
 private fun localPreviewPath(value: String): String? {
     val raw = value.trim().removeSurrounding("<", ">")
     if (raw.isEmpty() || raw.startsWith('#')) return null
-    if (raw.startsWith("file://")) return runCatching { java.net.URI(raw).path }.getOrNull()
+    if (raw.startsWith("file://")) return runCatching { java.net.URI(raw).takeIf { it.rawAuthority.isNullOrEmpty() }?.path }.getOrNull()
     if (Regex("^[A-Za-z]:[/\\\\]").containsMatchIn(raw)) return raw
     if (Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(raw)) return null
     return raw.substringBefore('#')

@@ -15,6 +15,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -60,14 +61,16 @@ internal fun SettingsSearchResults(
     query: String,
     onQueryChange: (String) -> Unit,
     onSelect: (SettingsSearchEntry) -> Unit,
+    entries: List<SettingsSearchEntry> = settingsSearchEntries,
 ) {
     val resources = LocalResources.current
     val focus = LocalFocusManager.current
     val colors = LocalSyColors.current
     val configuration = LocalConfiguration.current
-    val results = remember(query, configuration) {
-        searchSettingsEntries(query, title = { resources.getString(it) })
+    val results = remember(query, configuration, entries) {
+        searchSettingsEntries(query, entries) { resources.getString(it) }
     }
+    val currentResults by rememberUpdatedState(results)
     Column(Modifier.fillMaxSize()) {
         SySearchField(query, onQueryChange,
             modifier = Modifier.fillMaxWidth().testTag("settings-search-input"),
@@ -84,7 +87,12 @@ internal fun SettingsSearchResults(
                     subtitle = page?.takeUnless { it.id == entry.id }?.let {
                         stringResource(R.string.settings_search_path, stringResource(it.titleRes))
                     },
-                    onClick = { focus.clearFocus(); onSelect(entry) },
+                    onClick = {
+                        if (entry in currentResults) {
+                            focus.clearFocus()
+                            onSelect(entry)
+                        }
+                    },
                     compact = true,
                 )
             }

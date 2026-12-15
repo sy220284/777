@@ -27,6 +27,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.isActive
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,7 +84,8 @@ private data class InventoryRow(
     val rollbackAvailable: Boolean = false,
     val sourceLabel: String = "",
     val marketState: ExtensionMarketState = ExtensionMarketState(ExtensionMarketStatus.BUILTIN, "内置能力 · 按需授权"),
-    val requirements: List<com.labteto.dshmobile.uicontract.UiSkillRequirement> = emptyList(),
+    val requirements: List<SkillDependency> = emptyList(),
+    val service: McpServerSnapshot? = null,
 )
 
 /** Browses real installed/connected plugin inventory; does not advertise unsupported storefront apps. */
@@ -102,7 +106,7 @@ internal fun PluginInventoryBrowser(
     error: String? = null,
     onRetry: (() -> Unit)? = null,
     onBack: () -> Unit,
-    onManageConnections: () -> Unit,
+    onManageConnections: (McpServerSnapshot?) -> Unit,
     onOpenSettings: () -> Unit = {},
     githubConfigured: Boolean = false,
     onGitHub: () -> Unit = {},
@@ -203,7 +207,8 @@ internal fun PluginInventoryBrowser(
         InventoryRow(
             id = "service:" + server.id,
             name = if (server.id.equals("github", ignoreCase = true)) "GitHub · MCP" else copy.title,
-            detail = "已连接 · " + server.tools.size + " 项工具 · " + server.transport.uppercase(),
+            detail = stringResource(R.string.tools_server_summary, server.transport.uppercase(), server.tools.size),
+            service = server,
             connectedService = true,
             available = false,
             sourceLabel = "MCP · ${server.transport.uppercase()}",
@@ -213,6 +218,9 @@ internal fun PluginInventoryBrowser(
         )
     }
     val installedSkills = skills.map { skill ->
+        val dependencies = remember(skill.requirements, connectedServices, onConnectSkillMcp != null) {
+            skillDependencyPlan(skill.requirements, connectedServices, canAuthorize = onConnectSkillMcp != null)
+        }
         val copy = extensionPresentation(skill.name, skill.displayName, skill.description, ExtensionKind.SKILL)
         InventoryRow("skill:" + skill.name, copy.title, copy.description,
             connectedService = false, icon = copy.icon, group = copy.group,
@@ -221,9 +229,9 @@ internal fun PluginInventoryBrowser(
             sourceUrl = skill.sourceUrl,
             sourceWarning = skill.sourceWarning,
             rollbackAvailable = skill.rollbackAvailable,
-            requirements = skill.requirements,
+            requirements = dependencies,
             sourceLabel = if (skill.sourceUrl != null) "GitHub · 已固定来源" else "777 · 本地技能",
-            marketState = installedSkillMarketState(skill.modelInvocable, skill.sourceWarning, skill.requirements))
+            marketState = installedSkillMarketState(skill.modelInvocable, skill.sourceWarning, dependencies))
     }
     val installedSkillIds = skills.mapTo(hashSetOf()) { it.name }
     val availablePresets = presets.filterNot { it.installed || it.id in installedSkillIds }.map { preset ->
@@ -285,7 +293,7 @@ internal fun PluginInventoryBrowser(
         }
     }
     val matchesSearch: (InventoryRow) -> Boolean = { item ->
-        (listOf(item.id, item.name, item.detail, item.sourceLabel) + originalSkillText[item.id].orEmpty())
+        (listOf(item.id, item.name, item.detail, item.sourceLabel, item.marketState.label) + originalSkillText[item.id].orEmpty())
             .any { it.contains(query, ignoreCase = true) }
     }
     val owned = catalogue.filter(isAdded).filter(matchesSearch).sortedBy { it.name }
@@ -305,7 +313,7 @@ internal fun PluginInventoryBrowser(
             InventorySection("discover-connectors", "可连接的服务", visible.filter(isConnector)),
         ) + if (showOwnedInDiscover) listOf(
             InventorySection("discover-owned-extensions", "已添加的技能与插件", owned.filterNot(isConnector)),
-            InventorySection("discover-owned-connectors", "已连接或内置的服务", owned.filter(isConnector)),
+            InventorySection("discover-owned-connectors", "已登记或内置的服务", owned.filter(isConnector)),
         ) else emptyList()
     }
 
@@ -458,53 +466,68 @@ internal fun PluginInventoryBrowser(
     }
     selectedRow?.let { selected ->
         // Reproject from the authoritative inventory after installs or connection changes.
-        val item = catalogue.firstOrNull { it.id == selected.id } ?: selected
+        val item = catalogue.firstOrNull { it.id == selected.id }
+        if (item == null || (selected.service != null && selected.service.resolveIn(connectedServices) == null)) {
+            ExtensionDetailPage(
+                title = selected.name,
+                onDismiss = { selectedRow = null },
+                footer = {
+                    SyButton(
+                        text = stringResource(R.string.common_back),
+                        onClick = { selectedRow = null },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+            ) { Text(stringResource(R.string.mcp_inventory_changed)) }
+            return@let
+        }
         var requirementsExpanded by remember(item.id) { mutableStateOf(false) }
+        val primary = item.requirements.firstNotNullOfOrNull { it.action }
+        // An old click must not authorize a different service, even after A → B → A.
+        val revision = remember(item.id, item.requirements, connectedServices, loading, error) { Any() }
+        val current by rememberUpdatedState(revision)
+        val scope = rememberCoroutineScope()
+        val actionable = !loading && error == null
+        fun perform(action: DependencyAction) {
+            if (!actionable || !scope.isActive || current !== revision || selectedRow !== selected) return
+            action.perform(
+                connect = { id, endpoint ->
+                    selectedRow = null
+                    onConnectSkillMcp?.invoke(id, endpoint)
+                },
+                inspect = { service ->
+                    selectedRow = null
+                    onManageConnections(service)
+                },
+                review = { requirementsExpanded = true },
+            )
+        }
         ExtensionDetailPage(
             title = item.name,
             onDismiss = { selectedRow = null },
             footer = {
-                val knownUnreadySkillServer = item.requirements.any { requirement ->
-                    !requirement.registered && requirement.type.equals("mcp", ignoreCase = true) &&
-                        connectedServices.any { it.id == requirement.value }
-                }
-                val endpoint = item.requirements.firstNotNullOfOrNull { requirement ->
-                    if (requirement.registered || (requirement.type.equals("mcp", ignoreCase = true) &&
-                            connectedServices.any { it.id == requirement.value })) null
-                    else skillMcpHttpsEndpoint(requirement)?.let { requirement.value to it }
-                }
                 val usePrompt = if (item.installedSkill)
                     "@skill:${item.id.substringAfter(":")}\n"
                 else stringResource(R.string.plugin_use_prompt, item.name, item.id.substringAfter(":"))
                 val canInstallPreset = item.installablePreset && onInstallPreset != null
-                val canConnectSkill = endpoint != null && onConnectSkillMcp != null
-                val canInspectSkill = knownUnreadySkillServer && item.installedSkill
-                val needsOtherSkillSetup = item.installedSkill &&
-                    item.requirements.any { !it.registered } && !canConnectSkill && !canInspectSkill
                 SyButton(
                     text = when {
                         loading -> "正在安装或授权…"
                         canInstallPreset -> "安装"
-                        canConnectSkill -> "连接并授权"
-                        canInspectSkill -> "检查连接"
-                        needsOtherSkillSetup -> "查看待处理依赖"
-                        item.installedSkill && item.requirements.all { it.registered } -> "使用"
-                        item.connectedService -> "管理连接"
+                        primary != null -> primary.label
+                        item.installedSkill -> "使用"
+                        item.service != null -> "管理连接 · ${item.service.id}"
                         onUseCapability != null && item.available -> "使用"
                         else -> "返回对话"
                     },
                     modifier = Modifier.fillMaxWidth().testTag("plugin-detail-primary-action"),
-                    enabled = !loading,
+                    enabled = !loading && ((primary == null && item.service == null) || actionable),
                     size = SyButtonSize.Large,
                     onClick = {
                         when {
                             canInstallPreset -> onInstallPreset?.invoke(item.id.substringAfter(":"))
-                            canInspectSkill -> { selectedRow = null; onManageConnections() }
-                            needsOtherSkillSetup -> requirementsExpanded = true
-                            canConnectSkill -> requireNotNull(endpoint).let { (serverId, url) ->
-                                onConnectSkillMcp?.invoke(serverId, url)
-                            }
-                            item.connectedService -> { selectedRow = null; onManageConnections() }
+                            primary != null -> perform(primary)
+                            item.service != null -> perform(DependencyAction.Inspect(item.service))
                             onUseCapability != null && item.available -> {
                                 selectedRow = null
                                 onUseCapability(usePrompt)
@@ -547,7 +570,8 @@ internal fun PluginInventoryBrowser(
             }
             Text(item.marketState.label, style = SyType.small13Strong.withReadingWeight(),
                 color = if (item.marketState.status in setOf(ExtensionMarketStatus.NEEDS_SETUP,
-                    ExtensionMarketStatus.FAILED, ExtensionMarketStatus.UNSUPPORTED))
+                    ExtensionMarketStatus.FAILED, ExtensionMarketStatus.UNSUPPORTED,
+                    ExtensionMarketStatus.REGISTERED, ExtensionMarketStatus.CONNECTING))
                     colors.warningInk else colors.successInk)
             if (item.marketState.advice.isNotBlank() && item.requirements.isEmpty()) {
                 Text(item.marketState.advice, style = SyType.small13.withReadingWeight(),
@@ -570,44 +594,33 @@ internal fun PluginInventoryBrowser(
                     }
                 }
                 if (requirementsExpanded) {
-                    item.requirements.forEach { requirement ->
+                    item.requirements.forEach { step ->
+                        val requirement = step.requirement
+                        val action = step.action
                         Text(
-                            "${if (requirement.registered) "已就绪" else if (requirement.type.equals("mcp", true)) "待连接或检查" else "待配置"} · ${requirement.description.ifBlank { requirement.value }}",
+                            "${step.label} · ${requirement.description.ifBlank { requirement.value }}",
                             style = SyType.small13.withReadingWeight(),
-                            color = if (requirement.registered) colors.successInk else colors.warningInk,
+                            color = if (action == null && !requirement.type.equals("mcp", true)) {
+                                colors.successInk
+                            } else colors.warningInk,
                         )
-                        val endpoint = if (!requirement.registered)
-                            skillMcpHttpsEndpoint(requirement) else null
-                        if (endpoint != null) {
-                            val current = com.labteto.dshmobile.uicontract.uiMcpDeclaredConnection(
-                                connectedServices, requirement.value, endpoint)
-                            when (current) {
-                                com.labteto.dshmobile.uicontract.UiMcpDeclaredConnection.ABSENT -> {
-                                    if (onConnectSkillMcp != null)
-                                        SyButton(
-                                            text = "连接并授权",
-                                            enabled = !loading,
-                                            variant = SyButtonVariant.Info,
-                                            onClick = {
-                                                selectedRow = null
-                                                onConnectSkillMcp(requirement.value, endpoint)
-                                            },
-                                        )
-                                }
-                                else -> SyButton(
-                                    text = "检查连接",
-                                    enabled = !loading,
-                                    variant = SyButtonVariant.Info,
-                                    onClick = { selectedRow = null; onManageConnections() },
-                                )
-                            }
+                        if (action != null && action !== primary && action !is DependencyAction.Review) {
+                            SyButton(
+                                text = action.label,
+                                enabled = actionable,
+                                variant = SyButtonVariant.Info,
+                                onClick = { perform(action) },
+                            )
                         }
                     }
-                    if (item.requirements.any { !it.registered && skillMcpHttpsEndpoint(it) == null }) {
-                        Text("部分依赖没有公开连接地址，可在连接器中查看本机可用的服务。",
-                            style = SyType.small13, color = colors.textSecondary)
-                        SyButton(text = "查看连接器", variant = SyButtonVariant.Ghost,
-                            onClick = { selectedRow = null; onManageConnections() })
+                    if (item.requirements.any { it.action is DependencyAction.Review }) {
+                        Text("请核对技能声明，确认目标后再手动管理连接。", style = SyType.small13, color = colors.textSecondary)
+                        SyButton(
+                            text = "查看连接器",
+                            enabled = actionable,
+                            variant = SyButtonVariant.Ghost,
+                            onClick = { selectedRow = null; onManageConnections(null) },
+                        )
                     }
                 }
             }

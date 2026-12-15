@@ -608,8 +608,8 @@
     <string name="tools_subtitle">管理网络搜索、技能与外部连接</string>
     <string name="tools_refresh">刷新能力状态</string>
     <string name="tools_external_services">外部工具服务</string>
-    <string name="tools_no_services">暂无已连接服务</string>
-    <string name="tools_server_summary">%1$s · %2$d 个工具 · 已连接</string>
+    <string name="tools_no_services">暂无登记服务</string>
+    <string name="tools_server_summary">%1$s · %2$d 项工具</string>
     <string name="tools_disconnect">断开</string>
     <string name="tools_server_name">服务名称</string>
     <string name="tools_endpoint">HTTP / HTTPS 地址</string>
@@ -647,7 +647,7 @@
     <string name="local_workspace_deliverables_hint">集中查看任务完成后交付的文件</string>
     <string name="local_workspace_other_files">其他文件</string>
     <string name="local_workspace_other_hint">保留原路径的项目和历史文件</string>
-    <string name="local_workspace_search_scope">按文件名或路径查找，结果会自动连续显示；超大工作区可能只扫描部分目录。</string>
+    <string name="local_workspace_search_scope">搜索整个工作区的文件名和路径；超大工作区可能只扫描部分目录。</string>
     <string name="local_workspace_tasks_empty_title">还没有任务文件</string>
     <string name="local_workspace_tasks_empty_body">创建工作目标后，任务资料将按任务分别保存在这里。</string>
     <string name="local_workspace_deliverables_empty_title">还没有交付成果</string>
@@ -964,7 +964,7 @@
     <string name="tasks_create">创建</string>
     <string name="tasks_edit">编辑</string>
     <string name="tasks_save">保存</string>
-    <string name="tasks_try_now">立即试一次</string>
+    <string name="tasks_try_now">立即运行一次</string>
     <string name="tasks_create_invalid">请填写有效任务和时间；自定义间隔至少 15 分钟。</string>
     <string name="tools_external_services_hint">需要时再连接 HTTP 工具服务</string>
     <string name="tools_github_connector">GitHub 连接器</string>
@@ -1729,7 +1729,7 @@
     <string name="settings_notifications_open_system">打开通知设置</string>
     <string name="settings_notifications_only_events">仅事件完成、失败、需要审批等真正需要关注的结果才应触发通知；运行过程的进度刷新不应反复提醒。</string>
     <string name="settings_device_supported_not_granted">API 可用 · 非屏幕授权</string>
-    <string name="local_drawer_search_hint">搜索会话、任务和文件…</string>
+    <string name="local_drawer_search_hint">会话标题、任务、文件路径</string>
     <string name="local_drawer_search_empty_both">没有匹配的结果，试试其他关键词。</string>
     <string name="settings_notifications_request">允许通知</string>
     <string name="local_model_inventory_summary">已配置 %1$d 个 API 模型 · 使用中 %2$d 个</string>
@@ -1786,7 +1786,7 @@
     <string name="sy_v6_search_no_messages">当前已加载消息中没有匹配内容</string>
     <string name="sy_v6_search_user">我发送的消息</string>
     <string name="sy_v6_search_assistant">回复消息</string>
-    <string name="sy_v6_search_all">搜索其他会话、任务与文件</string>
+    <string name="sy_v6_search_all">改搜会话标题、任务与文件路径</string>
     <!-- Compact model-list accessible capability labels. -->
     <string name="local_model_capability_image_understand">图片理解</string>
     <string name="local_model_capability_image_or_generate">图片理解或生成</string>
@@ -1878,7 +1878,7 @@
     <string name="tasks_approve_resume">审批并继续</string>
     <string name="tasks_approve_resume_title">确认本次工具操作</string>
     <string name="tasks_approve_resume_warning">确认后仅批准本次显示的操作，执行记录将保留。运行中断时会先核对已执行结果，避免重复操作。</string>
-    <string name="work_open_execution_record">查看执行记录</string>
+    <string name="work_open_execution_record">查看工作记录与交付</string>
     <string name="tasks_list_load_failed">无法读取任务列表</string>
     <string name="tasks_refresh_list">刷新任务列表</string>
     <string name="capability_filter_skill_action">只看技能</string>

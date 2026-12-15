@@ -1,9 +1,9 @@
 {
   "schema": "777.v6.current-ui/1",
-  "baselineCommit": "af19d8a695af74378217743b373ba79d15d4cdbd",
-  "asOf": "2026-12-14",
+  "baselineCommit": "17626c171e8440e42b97f44f1de3f61425a08dff",
+  "asOf": "2026-12-15",
   "platform": "Android mobile",
-  "sourceOfTruth": "Android Compose development candidate based on af19d8a6; navigation and labels only, not release or device evidence",
+  "sourceOfTruth": "Android Compose warm-paper candidate based on 17626c17; navigation and labels only, not release or device evidence",
   "routes": [
     {
       "id": "HOME",
@@ -16,6 +16,7 @@
       "entries": [
         "侧栏「会话首页」回到当前会话；新建会话是单独操作",
         "普通发送（无工具）",
+        "快捷建议追加到草稿；撤销带入保留原内容和附件",
         "交给它执行（仅本条）",
         "执行选项：交给它执行／团队协作执行（仅本次草稿；空白时禁用提交）",
         "拍照／图片／文件／多模态创作（按条件）",
@@ -37,6 +38,7 @@
         "预览 → 所在目录 → 返回原预览及原筛选；成果当时版本与当前文件分开标识",
         "所在目录：每次最多检查原目录三页文件名，命中即停；未查完可继续定位，失败可重试，普通浏览仍按滚动分页",
         "导入手机文件；有可选内容时可直接选择文件",
+        "会话关联 → 查看或切换项目；登记不改绑，换绑须确认",
         "更多操作（读屏：更多文件操作）：管理项目、代码审查、打开下载，按条件显示",
         "筛选外的选择仍计入分享和保存；取消关联与移除登记分开确认"
       ]
@@ -49,7 +51,7 @@
       "entries": [
         "待处理：会话审批或追问回原会话；自动化核对本次操作后审批或拒绝",
         "运行中：排队与正在执行分开；停止本次不删排程，周期任务暂停后续不打断本次",
-        "定时：已排期及已暂停的计划、创建和编辑；受理与刷新分开反馈",
+        "定时：已排期及已暂停的计划、创建和编辑；立即运行一次需确认；受理与刷新分开反馈",
         "历史：已结束任务、只读旧任务、自动化回执及可用时的本次会话工作记录"
       ],
       "sections": [
@@ -79,6 +81,7 @@
       "entries": [
         "已添加／发现（默认已添加；发现优先列可添加项目，已有项按需展开）",
         "本机插件、技能、MCP 与 GitHub 连接同页展示",
+        "已登记不代表连接可用；按服务逐项连接或检查",
         "详情、安装、授权、升级与移除沿用原运行时",
         "按名称、说明与来源本地查找",
         "能力设置：网络搜索、DeepSeek 高质量搜索（按条件付费）、工具执行审批（跳转同一设置页）"
@@ -258,6 +261,7 @@
     "finalIncrementVerification": "Historical source review only; no Android result asserted for this source baseline."
   },
   "managementMenu": {
+    "phonePresentation": "inline",
     "label": "管理",
     "routes": [
       "TOOLS",

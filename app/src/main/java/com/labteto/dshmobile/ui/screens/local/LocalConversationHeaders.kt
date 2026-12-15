@@ -64,16 +64,26 @@ internal fun WorkSurfaceHeader(
     val density = LocalDensity.current
     val mark = 20.dp
     val arrow = 16.dp
+    val records = stringResource(R.string.journey_records_short)
+    val recordsStyle = SyType.small13.withReadingWeight()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // The surrounding host already reserved its drawer button, team controls and insets.
+        val actions = with(density) { SyMetric.touch.roundToPx() * 2 }
+        val chevron = with(density) { arrow.roundToPx() + SyMetric.gapXs.roundToPx() }
+        val headingWidth = measure.measure(title, style = titleStyle, softWrap = false, maxLines = 1).size.width
+        val hintWidth = measure.measure(records, style = recordsStyle, softWrap = false, maxLines = 1).size.width +
+            with(density) { SyMetric.gapXs.roundToPx() }
+        val minTitle = with(density) { kotlin.math.ceil(titleStyle.fontSize.toPx() * 6).toInt() }
+        val showHint = onOpenWorkEvidence != null &&
+            constraints.maxWidth - actions - chevron - hintWidth >= minOf(minTitle, headingWidth)
         val fit = with(density) {
             conversationHeaderFit(
                 available = constraints.maxWidth,
-                mainActions = SyMetric.touch.roundToPx() * 2,
+                mainActions = actions,
                 identityMark = mark.roundToPx() + SyMetric.gapMd.roundToPx(),
-                disclosure = if (onOpenWorkEvidence == null) 0 else arrow.roundToPx() + SyMetric.gapXs.roundToPx(),
-                minTitle = kotlin.math.ceil(titleStyle.fontSize.toPx() * 6).toInt(),
-                fullTitle = measure.measure(title, style = titleStyle, softWrap = false, maxLines = 1).size.width,
+                disclosure = if (onOpenWorkEvidence == null) 0 else chevron + if (showHint) hintWidth else 0,
+                minTitle = minTitle,
+                fullTitle = headingWidth,
             )
         }
         Row(
@@ -110,6 +120,8 @@ internal fun WorkSurfaceHeader(
                             modifier = Modifier.weight(1f, fill = false).semantics { heading() },
                         )
                         if (onOpenWorkEvidence != null) {
+                            if (showHint) Text(records, style = recordsStyle, color = colors.textSecondary,
+                                maxLines = 1, softWrap = false)
                             Icon(
                                 FeatherIcons.ChevronRight, contentDescription = null,
                                 tint = colors.textSecondary, modifier = Modifier.size(arrow),
@@ -149,7 +161,6 @@ internal fun WorkSurfaceHeader(
                 onTogglePin = onTogglePin,
                 onRename = onRenameSession,
                 onDelete = onDeleteSession,
-                onOpenWorkEvidence = onOpenWorkEvidence,
                 onOpenDocuments = onOpenDocuments,
                 onOpenSample = onOpenSample,
                 onSearchMessages = onSearchMessages,

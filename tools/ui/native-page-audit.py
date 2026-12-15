@@ -5,14 +5,14 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import struct
 import subprocess
 import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
-import zlib
 from zipfile import ZipFile
+
+from component_evidence import verify_png
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS = {
@@ -32,7 +32,8 @@ PUBLISHED_PAGES = {
 }
 # Candidate destinations may evolve without extending a reviewed release.
 PAGES = {
-    'workspace': (*PUBLISHED_PAGES['workspace'], 'local_workspace_tasks'),
+    'workspace': ('chatlist_workspace_files', 'app_project_title', 'local_files_refresh',
+                  'journey_workspace_search', 'local_workspace_tasks'),
     # These are live selectors, not empty-state copy or text from an archived plan.
     'tasks-work': (*PUBLISHED_PAGES['tasks-work'], 'tasks_board_pending', 'tasks_board_scheduled'),
     'tools': PUBLISHED_PAGES['tools'],
@@ -65,6 +66,33 @@ UNIFIED_RELEASES = {
                         'd7d5d8b1fc40b1df0c1f990402d19d98a15d49d6804e056b4394c6f76e658b5c'),
     'v0.12.0-777.426': ('459cefae19a4325a12046690dce47b7a37151f0b',
                         '3039d769bf89a735fb030a9f8424320098848f091a82f77937f6b8a54c613a7f'),
+}
+# .427 is the first signed four-entry workbench. Keep its observed selectors
+# separate from the mutable development resources and from the old six pages.
+WORKBENCH_RELEASES = {
+    'v0.12.0-777.427': ('17626c171e8440e42b97f44f1de3f61425a08dff',
+                        'e9621ce2fea6aae577c309fa29423a15401006b7d464dfb9bdcd4beac4ad2e44'),
+}
+WORKBENCH_STRINGS = {
+    'common_back': '返回', 'shenyan_onboarding_skip': '跳过引导',
+    'app_open_navigation': '打开侧栏', 'local_session_actions': '对话操作',
+    'chat_composer_send': '发送消息', 'local_execution_options': '执行选项',
+    'drawer_workbench_home': '会话首页', 'drawer_management': '管理',
+    'chatlist_workspace_files': '项目与文件', 'app_project_title': '项目与文件',
+    'local_files_refresh': '刷新', 'fluid_files_search': '搜索文件名或路径',
+    'local_workspace_tasks': '任务文件', 'local_workspace_deliverables': '交付成果',
+    'tasks_title': '任务与自动化', 'tasks_new': '新建自动化',
+    'tasks_board_pending': '待处理', 'tasks_board_running': '运行中',
+    'tasks_board_scheduled': '定时', 'tasks_board_history': '历史',
+    'tools_title': '能力与连接', 'tools_refresh': '刷新能力状态', 'extension_discover': '发现',
+    'settings_title': '设置', 'settings_search_title': '搜索设置', 'settings_page_models': 'API 模型配置',
+}
+WORKBENCH_PAGES = {
+    'workspace': (*PUBLISHED_PAGES['workspace'], 'local_workspace_tasks', 'local_workspace_deliverables'),
+    'tasks-work': (*PUBLISHED_PAGES['tasks-work'], 'tasks_board_pending', 'tasks_board_running',
+                   'tasks_board_scheduled', 'tasks_board_history'),
+    'tools': PUBLISHED_PAGES['tools'],
+    'settings-root': PUBLISHED_PAGES['settings-root'],
 }
 UNIFIED_STRINGS = {
     'common_back': '返回', 'shenyan_onboarding_skip': '跳过引导',
@@ -119,7 +147,7 @@ def candidates(nodes, key, strings=STRINGS):
             and any(n.get(field) == strings[key] for field in fields)}
 
 
-def identify(tree, package, *, strings=STRINGS, pages=PAGES):
+def identify(tree, package, *, strings=STRINGS, pages=PAGES, workbench=True):
     nodes = visible(tree, package)
     def has(key):
         return bool(candidates(nodes, key, strings))
@@ -127,7 +155,7 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
         return 'intro' if not has('app_open_navigation') else None
     # A sheet still sliding out can show a page heading *and* adjacent drawer entries.
     adjacent = sum(has(spec[0]) for spec in pages.values()) >= 2
-    if pages is PAGES:
+    if workbench:
         # A focusable menu may be reported as a separate window or over the drawer.
         if adjacent or has('drawer_management') or has('drawer_workbench_home'):
             if has('common_back'):
@@ -135,7 +163,7 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
             # A disabled entry is still a visible entry. Check merged labels too.
             if any(line.strip() in RETIRED_ENTRIES for n in nodes for field in ('text', 'content-desc')
                    for line in n.get(field, '').splitlines()):
-                raise RuntimeError('Retired library entry visible in candidate navigation')
+                raise RuntimeError('Retired library entry visible in workbench navigation')
             if all(map(has, MANAGEMENT)):
                 return 'management'
             if any(map(has, MANAGEMENT)):
@@ -146,7 +174,7 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
     if has('app_open_navigation'):
         editor = any(n.get('class') == 'android.widget.EditText' and n.get('enabled') == 'true'
                      for n in nodes)
-        if pages is PAGES:
+        if workbench:
             # A new draft can have disabled controls, but both real icons must be
             # visible to accessibility. A message containing either label is not an action.
             controls = ('chat_composer_send', 'local_execution_options')
@@ -162,36 +190,18 @@ def identify(tree, package, *, strings=STRINGS, pages=PAGES):
 
 
 def contour(tree, package):
-    keys = ('class', 'resource-id', 'text', 'content-desc', 'bounds', 'selected', 'enabled', 'checked')
+    keys = ('class', 'resource-id', 'text', 'content-desc', 'bounds', 'selected', 'enabled', 'checked',
+            'focused', 'clickable', 'scrollable')
     return tuple(tuple(n.get(k) for k in keys) for n in visible(tree, package))
-
-
-def verify_png(data):
-    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
-        raise RuntimeError('Missing native PNG')
-    offset = 8
-    has_pixels = False
-    while offset + 12 <= len(data):
-        size, kind = struct.unpack_from('>I4s', data, offset)
-        end = offset + 8 + size
-        if end + 4 > len(data) or zlib.crc32(data[offset+4:end]) != struct.unpack_from('>I', data, end)[0]:
-            break
-        if offset == 8 and (kind != b'IHDR' or size != 13 or not all(struct.unpack_from('>II', data, 16))):
-            break
-        if kind == b'IDAT' and size:
-            has_pixels = True
-        offset = end + 4
-        if kind == b'IEND' and size == 0 and has_pixels and offset == len(data):
-            return
-    raise RuntimeError('Incomplete or damaged native PNG')
 
 
 class Tour:
     strings = STRINGS
     pages = PAGES
+    workbench = True
 
     def route(self, tree):
-        return identify(tree, self.package, strings=self.strings, pages=self.pages)
+        return identify(tree, self.package, strings=self.strings, pages=self.pages, workbench=self.workbench)
 
     def __init__(self, package, out):
         self.package = package
@@ -245,7 +255,8 @@ class Tour:
         pixels = self.adb('exec-out', 'screencap', '-p')
         verify_png(pixels)
         after = self.tree()
-        if self.route(after) != route or contour(after, self.package) != contour(tree, self.package):
+        if (self.route(after) != route or (accept is not None and not accept(after))
+                or contour(after, self.package) != contour(tree, self.package)):
             raise RuntimeError(f'Route changed while capturing {name}')
         ET.ElementTree(after).write(self.out / (name + '.xml'), encoding='utf-8')
         (self.out / (name + '.png')).write_bytes(pixels)
@@ -388,6 +399,7 @@ class WorkbenchTour(Tour):
 
 class PublishedReleaseTour(Tour):
     pages = PUBLISHED_PAGES
+    workbench = False
     target_route = None
 
     def visit(self, home, route, entry):
@@ -414,6 +426,16 @@ class PublishedReleaseTour(Tour):
                         for runtime, abis in packaged.items() if choice and choice not in abis],
         }
         return installed
+
+
+# PublishedReleaseTour wraps the workbench journey with release-only install
+# checks and failure attribution; it must precede WorkbenchTour in the MRO.
+class PublishedWorkbenchTour(PublishedReleaseTour, WorkbenchTour):
+    contract = 'published-workbench-v1'
+    workbench = True
+    releases = WORKBENCH_RELEASES
+    strings = WORKBENCH_STRINGS
+    pages = WORKBENCH_PAGES
 
 
 class UnifiedReleaseTour(PublishedReleaseTour):
@@ -596,7 +618,7 @@ def run(apk, package, out, expected=None, *, optimized_abi=None, serial=None,
         try:
             if release:
                 receipt_info.update(baseline_tag=baseline_tag, baseline_commit=baseline_commit)
-                profiles = [cls for cls in (LegacyReleaseTour, UnifiedReleaseTour)
+                profiles = [cls for cls in (LegacyReleaseTour, UnifiedReleaseTour, PublishedWorkbenchTour)
                             if cls.releases.get(baseline_tag) == (baseline_commit, expected)]
                 if optimized_abi is not None or not expected or not baseline_tag or len(profiles) != 1:
                     raise RuntimeError('Unreviewed release tag, source or digest; no baseline contract')

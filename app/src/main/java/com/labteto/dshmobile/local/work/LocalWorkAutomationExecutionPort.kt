@@ -5,6 +5,8 @@ internal typealias LocalWorkAutomationStatus = LocalExecutionStatus
 
 /** WorkFeature-owned Automation entrypoint. Automation receives only a bounded execution result. */
 internal interface LocalWorkAutomationExecutionPort {
+    fun projectForReceipt(sessionId: String): String? = null
+
     suspend fun prepareSession(text: String, preferredSessionId: String? = null, recoverInterrupted: Boolean = false): String
 
     suspend fun run(

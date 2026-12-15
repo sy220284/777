@@ -98,9 +98,8 @@ body[data-theme="light"] .bottom-sheet:active::after{opacity:1}
 .drawer .list-item .descr{font-size:12px}
 .actions-scroll button:focus-visible,.drawer button:focus-visible{outline-offset:-2px}
 @media(max-width:360px){.composer{margin-inline:6px}.compose-send{padding-inline:9px}.actions-scroll button{padding-inline:6px}}
-.bottom-sheet.management-popup{bottom:14px;left:14px;right:auto;width:min(286px,calc(100% - 28px));padding:12px;border-radius:18px}
-.management-popup h3{font-size:14px;margin:4px 10px 6px}
-.management-popup .list-item{min-height:48px}
+.drawer .management-children{padding-inline-start:20px}
+.drawer .management-children .list-item,.drawer [data-action="management-toggle"]{min-height:48px}
 
 .task-sections{display:flex;flex-wrap:nowrap;overflow-x:auto}
 .task-sections button{flex:1 0 auto;white-space:nowrap;min-width:48px;min-height:48px}

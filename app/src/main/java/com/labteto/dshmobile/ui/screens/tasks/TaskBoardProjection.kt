@@ -8,6 +8,59 @@ import java.security.MessageDigest
 
 internal enum class TaskBoardSection { PENDING, RUNNING, SCHEDULED, HISTORY }
 
+private fun AutomationTask.linksTo(sessionId: String) =
+    !isReadOnlyArchive && (boardSourceSession == sessionId || runReceipts.any { it.sessionId == sessionId })
+
+/** Exists only while the displayed task/tab still owns the navigation request. */
+internal class TaskSessionVisit(
+    private val entry: Int,
+    private val section: TaskBoardSection,
+    private val task: AutomationTask?,
+) {
+    private var active = true
+    fun retire() { active = false }
+    fun canOpen(sessionId: String, currentEntry: Int) =
+        active && entry == currentEntry && sessionId.isNotBlank() && task?.linksTo(sessionId) != false
+
+    fun arrived(sessionId: String, currentEntry: Int): TaskReturnLink? {
+        if (!canOpen(sessionId, currentEntry)) return null
+        retire()
+        return TaskReturnLink(sessionId, entry, section, task)
+    }
+}
+
+internal data class TaskReturnDestination(val section: TaskBoardSection, val taskId: String?)
+
+/** One in-memory navigation link. Never retain a prompt, approval, editor or executable callback. */
+internal class TaskReturnLink(
+    private val sessionId: String,
+    private val entry: Int,
+    private val section: TaskBoardSection,
+    task: AutomationTask?,
+) {
+    private val id = task?.id
+    private val createdAt = task?.createdAt
+    private val generation = task?.scheduleGeneration
+    private val review = task?.reviewKey?.reference
+    private var used = false
+
+    fun matches(visibleSession: String, currentEntry: Int) =
+        !used && sessionId == visibleSession && entry == currentEntry
+
+    fun consume(visibleSession: String, currentEntry: Int, tasks: List<AutomationTask>): TaskReturnDestination? {
+        if (!matches(visibleSession, currentEntry)) return null
+        used = true
+        val current = tasks.firstOrNull {
+            it.id == id && it.createdAt == createdAt && it.scheduleGeneration == generation &&
+                it.reviewKey?.reference == review && it.linksTo(sessionId)
+        }
+        return TaskReturnDestination(section, current?.id)
+    }
+}
+
+internal val AutomationTask.canRequestManualRun: Boolean
+    get() = !isReadOnlyArchive && !occurrenceOwnsPlan && status != AutomationStatus.BLOCKED
+
 internal val AutomationTask.occurrenceOwnsPlan: Boolean
     get() = activeExecutionId != null || activeManualRunId != null || activeManualStartedAt != null ||
         pendingApproval != null || status == AutomationStatus.RUNNING || status == AutomationStatus.QUEUED
@@ -100,8 +153,7 @@ private fun readableName(title: String?, kind: String, id: String): String {
     return "$kind #$label"
 }
 
-/** The run's original project is immutable. An old receipt without a captured project can only
- * describe a present-day association, and only for the receipt's own session. */
+/** Only the plan itself may describe today's association. Past work never borrows that label. */
 data class TaskBoardSources(
     val sessionTitles: Map<String, String> = emptyMap(),
     val projectNames: Map<String, String> = emptyMap(),
@@ -113,6 +165,23 @@ data class TaskBoardSources(
     internal fun live(work: UiActiveWork): String =
         listOfNotNull(session(work.sessionId), work.projectId?.takeIf(String::isNotBlank)?.let(::project))
             .joinToString(" · ")
+
+    private fun captured(sessionId: String?, projectId: String?): String? {
+        if (sessionId.isNullOrBlank()) return null
+        return listOfNotNull(session(sessionId), projectId?.takeIf(String::isNotBlank)?.let(::project))
+            .joinToString(" · ")
+    }
+
+    internal fun receipt(value: AutomationRunReceipt): String? = captured(value.sessionId, value.projectId)
+
+    internal fun forTask(task: AutomationTask): String? = when {
+        task.isReadOnlyArchive -> null
+        task.boardSection == TaskBoardSection.HISTORY -> task.runReceipts.lastOrNull()?.let(::receipt)
+            ?: captured(task.boardSourceSession, null)
+        task.occurrenceOwnsPlan || task.boardSection == TaskBoardSection.PENDING ->
+            captured(task.boardSourceSession, task.activeRunProjectId)
+        else -> record(task.boardSourceSession)
+    }
 
     internal fun record(sessionId: String?): String? {
         if (sessionId.isNullOrBlank()) return null

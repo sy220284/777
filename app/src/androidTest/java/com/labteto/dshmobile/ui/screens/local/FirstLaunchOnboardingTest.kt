@@ -1,14 +1,26 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.ui.audit.assertRenderedTextContrast
+import com.labteto.dshmobile.ui.audit.captureScrollableUiAudit
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.theme.ThemePreference
@@ -66,6 +78,52 @@ class FirstLaunchOnboardingTest {
         compose.onNodeWithTag("permissionSetupFlow").assertDoesNotExist()
         compose.runOnIdle { assertEquals(emptyList<String>(), calls) }
         click(R.string.shenyan_onboarding_choose_permissions)
+        click(R.string.permission_setup_later)
+        compose.runOnIdle { assertEquals(listOf("start"), calls) }
+    }
+
+    @Test fun darkPermissionChoicesStepsAndSkippedSummaryKeepTheirTitlesReadable() {
+        val frame = "permission-dark-frame"
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                DshTheme(preference = ThemePreference.MATTE_BLACK) {
+                    Box(Modifier.width(320.dp).fillMaxHeight().testTag(frame)) {
+                        FirstLaunchOnboarding(
+                            onSkip = { calls += "skip" },
+                            onConfigureModel = { calls += "model" },
+                            onStart = { calls += "start" },
+                        )
+                    }
+                }
+            }
+        }
+        fun readable(resource: Int) {
+            val title = context.getString(resource)
+            compose.onNodeWithText(title, useUnmergedTree = true).performScrollTo()
+                .assertRenderedTextContrast(title)
+        }
+        click(R.string.shenyan_onboarding_permissions)
+        click(R.string.shenyan_onboarding_choose_permissions)
+        compose.onNodeWithTag("permissionSetupFlow").assertIsDisplayed()
+        captureScrollableUiAudit(compose, "permission-choose-MATTE_BLACK-2.0-320", frame)
+        readable(R.string.permission_setup_choose)
+        readable(R.string.permission_setup_screen)
+        readable(R.string.permission_setup_task_alerts)
+        readable(R.string.permission_setup_read_notifications)
+        compose.onNodeWithTag("permissionFeature_NOTIFICATION_READ").performScrollTo()
+            .performClick().assertIsOn()
+        click(R.string.permission_setup_begin)
+        compose.onNodeWithTag("permissionSetupStatus").assertExists()
+        captureScrollableUiAudit(compose, "permission-step-MATTE_BLACK-2.0-320", frame)
+        readable(R.string.permission_setup_read_notifications)
+        click(R.string.permission_setup_skip)
+        compose.onNodeWithTag("permissionSummary_NOTIFICATION_READ").assertExists()
+        captureScrollableUiAudit(compose, "permission-skipped-MATTE_BLACK-2.0-320", frame)
+        readable(R.string.permission_setup_summary)
+        readable(R.string.permission_setup_read_notifications)
+        compose.onNodeWithText(context.getString(R.string.permission_setup_retry)).assertExists()
+        back()
+        compose.onNodeWithTag("permissionFeature_NOTIFICATION_READ").assertIsOn()
         click(R.string.permission_setup_later)
         compose.runOnIdle { assertEquals(listOf("start"), calls) }
     }

@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.model.LOCAL_SESSION_SAMPLE_MAX_PROMPT_BYTES
 import com.labteto.dshmobile.local.model.LocalConversationSampleResult
+import com.labteto.dshmobile.ui.screens.settings.positiveEstimateText
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
@@ -132,16 +133,19 @@ internal fun LocalSessionSampleSheet(
                     color = colors.text,
                 )
                 Text(preview.content, style = SyType.std14.withReadingWeight(), color = colors.text)
-                Text(
-                    if (preview.usageReported) {
-                        val price = preview.estimatedCostCny?.let { " · 估算费用 ¥%.6f".format(it) }
-                            ?: " · 价格未提供"
-                        "${preview.model} · 输入 ${preview.inputTokens} / 输出 ${preview.outputTokens} tokens$price"
-                    } else stringResource(R.string.local_session_sample_usage_unreported),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textSecondary,
-                )
+                LocalSessionSampleUsage(preview)
             }
         }
     }
+}
+
+@Composable
+internal fun LocalSessionSampleUsage(preview: LocalConversationSampleResult) {
+    val summary = if (preview.usageReported) {
+        val price = positiveEstimateText(preview.estimatedCostCny, sample = true)
+            ?.let { stringResource(R.string.usage_price_estimate, it) }
+            ?: stringResource(R.string.usage_price_unknown)
+        stringResource(R.string.usage_sample_summary, preview.model, preview.inputTokens, preview.outputTokens, price)
+    } else stringResource(R.string.local_session_sample_usage_unreported)
+    Text(summary, style = SyType.caption11.withReadingWeight(), color = LocalSyColors.current.textSecondary)
 }

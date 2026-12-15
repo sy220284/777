@@ -484,6 +484,8 @@ internal fun LocalConversationComposer(
                         )
                     } else {
                         ImportedAttachmentRow(
+                            workspacePath = state.workspacePath,
+                            identity = state.composerIdentity,
                             attachment = attachment,
                             target = target,
                             onSelectPages = onSelectPdfPages?.let { select ->
@@ -627,15 +629,17 @@ internal fun localAttachmentDisplaySize(bytes: Long): String = when {
 
 @Composable
 private fun ImportedAttachmentRow(
+    workspacePath: String,
+    identity: com.labteto.dshmobile.uicontract.UiSessionIdentity?,
     attachment: LocalImportedAttachment,
     target: String,
     onRemove: () -> Unit,
     onSelectPages: ((List<Int>) -> Unit)? = null,
 ) {
     val isPdf = attachment.canSelectPdfPages()
-    var selectPages by remember(attachment.relativePath) { mutableStateOf(false) }
+    var selectPages by remember(attachment, identity, workspacePath) { mutableStateOf(false) }
     if (selectPages && onSelectPages != null) {
-        LocalPdfPageSelectionDialog(attachment.pdfPages, onDismiss = { selectPages = false }) {
+        LocalPdfPageSelectionDialog(attachment, workspacePath, identity, onDismiss = { selectPages = false }) {
             onSelectPages(it)
             selectPages = false
         }
@@ -672,6 +676,7 @@ private fun ImportedAttachmentRow(
                 when {
                     attachment.pdfPages.isNotEmpty() ->
                         stringResource(R.string.local_pdf_selected_pages, attachment.pdfPages.joinToString(", "))
+                    isPdf && onSelectPages != null -> "自动读取 · 可选页"
                     isPdf -> stringResource(R.string.local_pdf_auto_pages)
                     else -> "$kind · ${localAttachmentDisplaySize(attachment.bytes)}"
                 },

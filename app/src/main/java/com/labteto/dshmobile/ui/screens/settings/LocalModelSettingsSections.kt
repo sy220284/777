@@ -76,9 +76,12 @@ import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
 import com.labteto.dshmobile.ui.theme.wallpaperSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -719,11 +722,6 @@ internal fun DeepSeekPricingCard(
             color = colors.textTertiary,
         )
 
-        Text(
-            "价格单位：人民币（元）/ 每百万 Token",
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textSecondary,
-        )
         state.models.forEach { model ->
             Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -741,6 +739,8 @@ internal fun DeepSeekPricingCard(
                         style = SyType.caption11.withReadingWeight(),
                         color = colors.textSecondary,
                     )
+                    Text(stringResource(R.string.pricing_unit_per_million),
+                        style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
                     PriceComparisonTable(
                         offPeak = PricePeriodValues(
                             label = stringResource(R.string.pricing_period_off_peak),
@@ -785,8 +785,18 @@ internal fun DeepSeekPricingCard(
     }
 }
 
-private fun formatDeepSeekPrice(value: Double): String =
-    String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+private val priceDisplayPrecision = MathContext(15, RoundingMode.HALF_EVEN)
+
+/** A rate per million tokens is not a bill rounded to cents. Only tidy a floating-point tail
+ * next to a shorter decimal (e.g. 0.1 + 0.2); keep genuine long rates and never imply free. */
+internal fun formatDeepSeekPrice(value: Double?): String {
+    if (value == null || !value.isFinite() || value < 0) return "—"
+    val rate = BigDecimal.valueOf(value).stripTrailingZeros()
+    val tidy = rate.round(priceDisplayPrecision).stripTrailingZeros()
+    val floatNoise = tidy.precision() < priceDisplayPrecision.precision &&
+        abs(tidy.toDouble() - value) <= 2 * Math.ulp(value)
+    return (if (floatNoise) tidy else rate).toPlainString()
+}
 
 /** Client-side required-field feedback; canonical credential and endpoint checks remain in the model gateway. */
 internal data class ApiModelEditorFormErrors(

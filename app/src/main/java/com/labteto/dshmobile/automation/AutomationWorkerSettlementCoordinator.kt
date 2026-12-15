@@ -68,6 +68,7 @@ internal class AutomationWorkerSettlementCoordinator(
             }
             current.copy(
                 activeExecutionId = null,
+                activeRunProjectId = null,
                 pendingApproval = null,
                 activeManualRunId = if (manualRun) null else current.activeManualRunId,
                 activeManualStartedAt = if (manualRun) null else current.activeManualStartedAt,
@@ -85,6 +86,7 @@ internal class AutomationWorkerSettlementCoordinator(
                         finishedAt = finished,
                         status = receiptStatus,
                         sessionId = run.sessionId,
+                        projectId = current.projectForReceipt(run.sessionId),
                         resultPreview = truncateWithoutSplittingSurrogatePair(
                             resultText.replace("\n", " "),
                             320,
@@ -126,15 +128,17 @@ internal class AutomationWorkerSettlementCoordinator(
                 ownsAutomationSettlement(it, requestedGeneration, started, manualRun, manualExecutionId, task.activeExecutionId)
             },
         ) { current ->
+            val pending = current.approvalAfterBlock(
+                manualRun, sessionId, approvalBlockSequence, truncateWithoutSplittingSurrogatePair(detail, 4_000),
+            )
             current.copy(
                 activeExecutionId = null,
+                activeRunProjectId = pending?.let { current.projectForReceipt(it.sessionId) },
                 activeManualRunId = if (manualRun) null else current.activeManualRunId,
                 activeManualStartedAt = if (manualRun) null else current.activeManualStartedAt,
                 workSessionId = if (current.pendingApproval == null) sessionId ?: current.workSessionId
                     else current.workSessionId,
-                pendingApproval = current.approvalAfterBlock(
-                    manualRun, sessionId, approvalBlockSequence, truncateWithoutSplittingSurrogatePair(detail, 4_000),
-                ),
+                pendingApproval = pending,
                 status = if (manualRun) current.status else AutomationStatus.BLOCKED,
                 lastError = truncateWithoutSplittingSurrogatePair(detail, 4_000),
                 runReceipts = appendAutomationReceipt(
@@ -145,6 +149,7 @@ internal class AutomationWorkerSettlementCoordinator(
                         finishedAt = finished,
                         status = AutomationStatus.BLOCKED,
                         sessionId = sessionId,
+                        projectId = current.projectForReceipt(sessionId),
                         errorPreview = truncateWithoutSplittingSurrogatePair(detail, 320),
                     ),
                 ),
@@ -196,6 +201,7 @@ internal class AutomationWorkerSettlementCoordinator(
                         finishedAt = finished,
                         status = receiptStatus,
                         sessionId = sessionId,
+                        projectId = current.projectForReceipt(sessionId),
                         errorPreview = truncateWithoutSplittingSurrogatePair(detail, 320),
                     ),
                 ),

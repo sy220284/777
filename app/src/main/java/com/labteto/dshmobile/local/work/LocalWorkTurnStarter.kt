@@ -33,6 +33,7 @@ internal class LocalWorkTurnStarter(
     private val runtimeStateStore: LocalRuntimeStateStore,
     private val sessionStorage: LocalSessionStorageRuntime,
     private val workRunRegistry: LocalWorkRunRegistry,
+    private val projectForReceipt: (String) -> String?,
     private val runTurn: suspend (
         input: String,
         memoryInput: String,
@@ -196,6 +197,7 @@ internal class LocalWorkTurnStarter(
         val runHandle = runtimeStateStore.foregroundRunHandle
         val binding = LocalWorkRunBinding(
             sessionId = sessionId,
+            runProject = projectForReceipt(sessionId),
             initialState = foreground
                 .copy(
                     modelState = admittedRoute,

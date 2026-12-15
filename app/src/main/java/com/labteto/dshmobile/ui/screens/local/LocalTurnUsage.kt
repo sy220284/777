@@ -35,6 +35,8 @@ import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.screens.settings.UsageGroupDetailPage
 import com.labteto.dshmobile.ui.screens.settings.UsageRequestDetailPage
+import com.labteto.dshmobile.ui.screens.settings.UsageReport
+import com.labteto.dshmobile.ui.screens.settings.reading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,8 +60,12 @@ internal fun LocalTurnUsageButton(aggregate: TokenUsageAggregate, onClick: () ->
         ) {
             Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    stringResource(if (aggregate.unreportedRequestCount > 0) R.string.local_chat_turn_usage_incomplete
-                        else R.string.local_chat_turn_usage_known, aggregate.totalTokens),
+                    when (aggregate.reading().report) {
+                        UsageReport.EMPTY -> stringResource(R.string.usage_no_records)
+                        UsageReport.UNREPORTED -> stringResource(R.string.usage_turn_missing)
+                        UsageReport.PARTIAL -> stringResource(R.string.local_chat_turn_usage_incomplete, aggregate.totalTokens)
+                        UsageReport.REPORTED -> stringResource(R.string.local_chat_turn_usage_known, aggregate.totalTokens)
+                    },
                     style = SyType.caption11.withReadingWeight(),
                     color = LocalSyColors.current.textTertiary,
                 )
@@ -125,7 +131,6 @@ internal fun LocalTurnUsageController(
             requestId != null -> UsageRequestDetailPage(request)
             else -> {
                 detail?.aggregate?.let { aggregate ->
-                    Text(stringResource(R.string.local_run_usage_known, aggregate.totalTokens))
                     if (aggregate.unreportedRequestCount > 0) Text(stringResource(R.string.local_run_usage_missing, aggregate.unreportedRequestCount))
                 }
                 UsageGroupDetailPage(detail, onOpenRequest = { requestId = it })

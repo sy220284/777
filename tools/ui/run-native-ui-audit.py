@@ -2,12 +2,13 @@
 """Run native UI checks and preserve playable videos of every interaction journey."""
 from html import escape
 from pathlib import Path
-import json,os,re,shutil,subprocess,sys,urllib.request
+import json,os,re,shutil,subprocess,sys,tempfile,urllib.request
 from device_video import DeviceVideoRecorder
+from component_evidence import check_frames, expected_frames
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/ci'))
-from run_prebuilt_android_tests import APK_FILES, PERFORMANCE, file_sha256, parse_results, performance_samples, verify_apks
+from run_prebuilt_android_tests import APK_FILES, JOURNEY_METHODS, PERFORMANCE, file_sha256, parse_results, performance_samples, verify_apks
 OUT=ROOT/'app/build/outputs/ui-audit';OUT.mkdir(parents=True,exist_ok=True)
 VIDEOS=OUT/'videos';VIDEOS.mkdir(exist_ok=True)
 CLASSES=[
@@ -72,12 +73,18 @@ CLASSES=[
  'com.labteto.dshmobile.local.session.SqliteRestoreCompatibilityAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.FirstLaunchOnboardingTest',
  'com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest',
+ 'com.labteto.dshmobile.ui.screens.local.NativeV6DocumentGenerationDialogTest',
+ 'com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest',
+ 'com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest',
+ 'com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest',
  'com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest',
  'com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.WorkBackgroundReplyAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalWorkToolDisclosureAndroidTest',
  'com.labteto.dshmobile.ui.screens.settings.PermissionSetupFlowAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.TaskSourceReturnAndroidTest',
  'com.labteto.dshmobile.notify.NotificationRoutingAndroidTest',
 ]
 summary=[]
@@ -133,6 +140,7 @@ tested_apks={str(path.relative_to(ROOT)):digest for path,digest in verified.item
 for apk in (debug,test):checked(['adb','install','--no-streaming','-r',str(apk)])
 
 performance_outputs={}
+frame_outputs={}
 for name in CLASSES:
  def run_class(name=name):
   p=subprocess.run(['adb','shell','-n','am','instrument','-w','-r','-e','class',name,
@@ -141,6 +149,7 @@ for name in CLASSES:
   (OUT/(name.rsplit('.',1)[1]+'.txt')).write_text(text)
   if p.returncode:raise RuntimeError('Android instrumentation failed: '+text[-5000:])
   cases=parse_results(text,[name])
+  if "INSTRUMENTATION_STATUS: ui_frame=" in text:frame_outputs[name]=text
   if name in PERFORMANCE:performance_outputs[name]=text
   return {'class':name,'tests':len(cases),'methods':[method for _,method,_,_ in cases]}
  phase(name.rsplit('.',1)[1],run_class,record=True)
@@ -178,7 +187,17 @@ def check_performance():
 phase('performance-sample-coverage',check_performance)
 
 def export_components():
- return checked(['adb','pull','/sdcard/Android/data/com.sy220284.dshmobile.debug/files/ui-audit/.',str(OUT/'components')])
+ # Raw diagnostics remain available when a check fails. Only this run's successful
+ # method receipts and matching current device bytes can enter the coverage manifest.
+ directory=OUT/'components'
+ manifest=OUT/'component-coverage.json'
+ manifest.unlink(missing_ok=True)
+ with tempfile.TemporaryDirectory(dir=OUT) as fresh:
+  checked(['adb','pull','/sdcard/Android/data/com.sy220284.dshmobile.debug/files/ui-audit/.',fresh])
+  shutil.copytree(fresh,directory,dirs_exist_ok=True)
+  frames=check_frames(Path(fresh),frame_outputs,expected_frames(JOURNEY_METHODS))
+ manifest.write_text(json.dumps({'apks':tested_apks,'frames':frames},indent=2),encoding='utf-8')
+ return {'verified':len(frames),'manifest':manifest.name,'sha256':file_sha256(manifest)}
 phase('export-native-component-images',export_components)
 
 # The repository retains only its latest three formal releases. Resolve and verify the

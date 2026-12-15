@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.model.DeepSeekProviderBalance
 import com.labteto.dshmobile.local.model.LocalModelProfile
 import com.labteto.dshmobile.ui.shenyan.SyButton
@@ -54,7 +56,8 @@ internal fun DeepSeekBalanceCard(
             modifier = Modifier.fillMaxWidth().padding(SyMetric.gapSection),
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
         ) {
-            Text("DeepSeek 官方账户余额", style = SyType.std14Strong.withReadingWeight(),
+            val title = stringResource(R.string.settings_deepseek_balance)
+            Text(title, modifier = Modifier.settingsSearchAnchor(title), style = SyType.std14Strong.withReadingWeight(),
                 color = colors.text)
             Text("使用已保存的官方 API Key 查询。金额来自服务商账户，不以本机用量推算。",
                 style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)

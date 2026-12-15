@@ -591,8 +591,8 @@ internal fun LocalTranscriptImage(
                     modifier = Modifier.size(24.dp),
                 )
                 Text(
-                    stringResource(if (loading) R.string.media_chat_preview_pending
-                        else R.string.media_chat_preview_unavailable),
+                    stringResource(if (loading) R.string.warm_image_loading
+                        else R.string.warm_image_unavailable),
                     color = colors.textSecondary,
                     style = SyType.caption11.withReadingWeight(),
                 )
@@ -628,17 +628,18 @@ private fun LocalTranscriptUnknown(block: LocalMessageBlock.Unknown) {
 @Composable
 internal fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: String) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val context = LocalContext.current
-    val localFile = remember(workspacePath, file.relativePath) {
-        resolveLocalTranscriptFile(workspacePath, file.relativePath)
+    val owner = LocalAttachmentReaderOwner.current
+    val openWorkspace = com.labteto.dshmobile.ui.components.LocalFileOpener.current
+    val imported = remember(file) { file.importedAttachment() }
+    val canRead = if (imported != null) owner != null && LocalAttachmentInspection.current != null
+        else openWorkspace != null
+    var open by remember(owner, file, workspacePath, LocalSessionOverlayEpoch.current) { mutableStateOf(false) }
+    if (open && owner != null && imported != null) {
+        TranscriptAttachmentReader(owner, imported, workspacePath) { open = false }
     }
     SyMaterialSurface(
-        modifier = Modifier.widthIn(max = 316.dp).clickable(enabled = localFile != null) {
-            localFile?.let { attached ->
-                viewMediaFile(context, attached, file.mediaType) { error ->
-                    Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
-                }
-            }
+        modifier = Modifier.widthIn(max = 316.dp).clickable(enabled = canRead) {
+            if (imported != null) open = true else openWorkspace?.invoke(file.relativePath)
         },
         shape = SyShapes.block,
         tier = SyMaterialTier.L3_CARD,
@@ -665,7 +666,7 @@ internal fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: St
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    if (localFile == null) stringResource(R.string.media_chat_work_file_missing)
+                    if (!canRead) "当前会话暂时无法预览"
                     else "${file.name.substringAfterLast('.', "").uppercase().take(7)} · ${localAttachmentDisplaySize(file.bytes)}",
                     style = SyType.caption11.withReadingWeight(),
                     color = colors.textSecondary,
@@ -673,7 +674,7 @@ internal fun LocalTranscriptFile(file: LocalMessageBlock.File, workspacePath: St
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (localFile != null) {
+            if (canRead) {
                 Icon(
                     FeatherIcons.ChevronRight,
                     contentDescription = stringResource(R.string.media_chat_open_result),
@@ -740,9 +741,8 @@ internal const val MAX_LOCAL_IMAGE_SELECTION = 20
 internal fun resolveLocalTranscriptFile(workspacePath: String, relativePath: String): File? =
     runCatching {
         if (workspacePath.isBlank() || relativePath.isBlank()) return@runCatching null
-        val root = File(workspacePath).canonicalFile
-        val file = File(root, relativePath).canonicalFile
-        file.takeIf { it.isFile && it.toPath().startsWith(root.toPath()) }
+        if (!com.labteto.dshmobile.local.files.isSafeLocalArtifactPath(relativePath)) return@runCatching null
+        resolveLocalWorkspaceShareFiles(File(workspacePath), listOf(relativePath)).single()
     }.getOrNull()
 
 internal fun decodeLocalAttachmentThumbnail(

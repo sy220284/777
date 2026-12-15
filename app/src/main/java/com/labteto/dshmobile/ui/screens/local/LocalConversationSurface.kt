@@ -186,7 +186,7 @@ internal class LocalConversationSurfaceArgs(
     val skillDisplayNames: Map<String, String>,
     val onConsumeComposerHandoff: () -> Unit,
     val onOpenDrawer: (() -> Unit)?,
-    val onOpenGlobalSearch: () -> Unit,
+    val onOpenGlobalSearch: (String) -> Unit,
     val onOpenWorkspaceFiles: () -> Unit,
     val onOpenNativeDocuments: () -> Unit,
     val usageRevision: StateFlow<Long>?,
@@ -240,7 +240,7 @@ internal fun LocalConversationSurface(
     skillDisplayNames: Map<String, String> = emptyMap(),
     onConsumeComposerHandoff: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
-    onOpenGlobalSearch: () -> Unit = {},
+    onOpenGlobalSearch: (String) -> Unit = {},
     onOpenWorkspaceFiles: () -> Unit = {},
     onOpenNativeDocuments: () -> Unit = {},
     usageRevision: StateFlow<Long>? = null,
@@ -320,7 +320,10 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
     val sendFeedback = args.sendFeedback
     val streamingState = args.streamingState
     val transcriptHistory = args.transcriptHistory
-    var searchJumpTarget by remember(state.sessionId) { mutableStateOf<LocalTranscriptJumpTarget?>(null) }
+    val toastFeedback = androidx.compose.runtime.key(source) {
+        com.labteto.dshmobile.ui.shenyan.rememberSyToast()
+    }
+    var searchJumpTarget by remember(source) { mutableStateOf<LocalTranscriptJumpTarget?>(null) }
     val transcriptJumpTarget = searchJumpTarget
     val onConfigure = args.onConfigure
     val onSelectModel = args.onSelectModel
@@ -705,7 +708,13 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             }
             else -> {
                 transcriptInitialPositionReady = true
-                if (searchJumpTarget == target) searchJumpTarget = null
+                if (searchJumpTarget == target) {
+                    searchJumpTarget = null
+                    source.ifCurrent {
+                        toastFeedback.second(appContext.getString(if (transcriptHistoryError != null)
+                            R.string.journey_message_read_failed else R.string.journey_message_missing))
+                    }
+                }
             }
         }
     }
@@ -787,9 +796,6 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
         isReaderPaused = workReaderPaused,
     )
 
-    val toastFeedback = androidx.compose.runtime.key(source) {
-        com.labteto.dshmobile.ui.shenyan.rememberSyToast()
-    }
     val pageHeader: @Composable () -> Unit = {
         SyMaterialSurface(
             modifier = Modifier.fillMaxWidth()
@@ -931,9 +937,7 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
                 } else if (showEmptyWorkbench) {
                     item(key = "local-empty-guide") {
                         Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                                EmptyLocalHarness { suggestion ->
-                                    drafts.putLocalDraft(state.sessionId, suggestion)
-                                }
+                            EmptyLocalHarness(drafts, draftPreferences, state.sessionId, source)
                         }
                     }
                 }
@@ -1494,21 +1498,31 @@ private fun LocalConversationSurfaceBody(args: LocalConversationSurfaceArgs) {
             LocalMediaStudioSheetContent(
                 profiles = state.modelProfiles,
                 sessionId = state.sessionId,
+                sessionBinding = state.composerIdentity?.takeUnless { state.loading },
+                currentPage = mediaPage,
+                onOlder = { source.ifCurrent {
+                    mediaLimit = Math.addExact(mediaLimit, com.labteto.dshmobile.local.presentation.LocalMediaCreationRuntime.PAGE_SIZE)
+                } },
+                onLocate = { messageId -> source.ifCurrent {
+                    showMediaStudio = false
+                    searchJumpTarget = LocalTranscriptJumpTarget(state.sessionId, messageId)
+                } },
+                onConfigure = { source.ifCurrent { showMediaStudio = false; onConfigure() } },
                 viewModel = mediaStudioViewModel,
-                onDelivered = { showMediaStudio = false },
+                onDelivered = { source.ifCurrent { showMediaStudio = false } },
                 initialPrompt = mediaInitialPrompt,
                 sourceMessageId = mediaSourceMessageId,
                 revision = mediaRevision,
                 personaVoiceStyle = "",
                 initialKind = com.labteto.dshmobile.local.model.LocalMediaKind.valueOf(mediaInitialKind),
-                onInsertTranscript = { transcription ->
+                onInsertTranscript = { transcription -> source.ifCurrent {
                     val previous = drafts[state.sessionId].orEmpty()
                     drafts.putLocalDraft(
                         state.sessionId,
                         listOf(previous, transcription).filter(String::isNotBlank).joinToString("\n\n"),
                     )
                     showMediaStudio = false
-                },
+                } },
             )
         }
     }
@@ -1590,14 +1604,23 @@ internal fun shouldShowEmptyLocalHarness(
 ): Boolean = usageMode == LocalUsageMode.WORK && transcriptEmpty
 
 @Composable
-private fun EmptyLocalHarness(
-    onSuggestion: (String) -> Unit,
+internal fun EmptyLocalHarness(
+    drafts: LocalSessionDraftCache,
+    draftPreferences: android.content.SharedPreferences,
+    sessionId: String,
+    source: ConversationActionOwner,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val filesPrompt = stringResource(R.string.local_prompt_files)
     val researchPrompt = stringResource(R.string.local_prompt_research)
     val tasksPrompt = stringResource(R.string.local_prompt_tasks)
-    var suggestionsOpen by remember { mutableStateOf(false) }
+    var suggestionsOpen by remember(source) { mutableStateOf(false) }
+    var recentEdit by remember(source) { mutableStateOf<LocalSessionDraftCache.SuggestionEdit?>(null) }
+    val onSuggestion: (String) -> Unit = { suggestion ->
+        source.ifCurrent {
+            recentEdit = drafts.appendSuggestion(draftPreferences, sessionId, suggestion)
+        }
+    }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1626,6 +1649,18 @@ private fun EmptyLocalHarness(
                     SyMenuItem(stringResource(R.string.local_suggestion_research), com.labteto.dshmobile.ui.components.SyEntryIcons.Search, onClick = { onSuggestion(researchPrompt) }),
                     SyMenuItem(stringResource(R.string.local_suggestion_tasks), com.labteto.dshmobile.ui.components.SyEntryIcons.Tasks, onClick = { onSuggestion(tasksPrompt) }),
                 ),
+            )
+        }
+        recentEdit?.takeIf { drafts[sessionId] == it.updated }?.let { edit ->
+            SyButton(
+                text = stringResource(R.string.journey_undo_suggestion),
+                variant = SyButtonVariant.Ghost,
+                onClick = { source.ifCurrent {
+                    if (recentEdit === edit) {
+                        drafts.undoSuggestion(edit)
+                        recentEdit = null
+                    }
+                } },
             )
         }
     }

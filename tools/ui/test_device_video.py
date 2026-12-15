@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from device_video import DeviceVideoRecorder
+from component_evidence import check_frames, expected_frames
 
 ADB_STUB = r'''#!/usr/bin/env python3
 import os,sys,time,signal,shutil
@@ -199,8 +200,8 @@ class PageEvidenceTest(unittest.TestCase):
         'diary': ['返回', '人物手记', '写给自己的一点心里话'],
     }
 
-    # Only development builds use the new labels. Published snapshots are immutable.
-    candidate = {
+    # Reviewed .427 labels. Future candidates may diverge independently.
+    workbench_427 = {
         'home': ['打开侧栏', '对话操作', '执行选项', '发送消息'],
         'sidebar': ['会话首页', '项目与文件', '任务与自动化', '管理'],
         'management': ['能力与连接', '设置'],
@@ -209,6 +210,12 @@ class PageEvidenceTest(unittest.TestCase):
         'tools': ['返回', '能力与连接', '刷新能力状态', '发现'],
         'settings-root': ['返回', '设置', '搜索设置', 'API 模型配置'],
     }
+
+    candidate = {route: labels[:] for route, labels in workbench_427.items()}
+    candidate['workspace'] = ['返回', '项目与文件', '刷新', '整个工作区 · 文件名或路径', '任务文件', '交付成果']
+    workbench_tag = 'v0.12.0-777.427'
+    workbench_commit = '17626c171e8440e42b97f44f1de3f61425a08dff'
+    workbench_digest = 'e9621ce2fea6aae577c309fa29423a15401006b7d464dfb9bdcd4beac4ad2e44'
 
     @classmethod
     def setUpClass(cls):
@@ -242,6 +249,20 @@ class PageEvidenceTest(unittest.TestCase):
         return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', 320, 640, 8, 2, 0, 0, 0)) +
                 chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
 
+    def test_workspace_scope_does_not_alias_the_signed_427_placeholder(self):
+        from unittest.mock import patch
+        with patch.dict(self.screens, self.workbench_427):
+            signed = self.audit.PACKAGES[0]
+            historical = self.frame("workspace", signed)
+            fresh = self.frame("workspace")
+            def classify(tree, package):
+                return self.audit.identify(tree, package, pages=self.audit.WORKBENCH_PAGES,
+                                           strings=self.audit.WORKBENCH_STRINGS)
+            self.assertEqual(classify(historical, signed), "workspace")
+            self.assertEqual(self.audit.identify(fresh, self.package), "workspace")
+            self.assertNotEqual(self.audit.identify(historical, signed), "workspace")
+            self.assertNotEqual(classify(fresh, self.package), "workspace")
+
     def test_route_anchors_distinguish_each_screen_from_the_drawer_and_all_others(self):
         for screen in self.candidate:
             with self.subTest(screen=screen):
@@ -273,7 +294,7 @@ class PageEvidenceTest(unittest.TestCase):
         published = self.audit.PACKAGES[0]
         self.assertEqual(self.audit.identify(self.frame('settings-root', published), published,
                                              strings=self.audit.UNIFIED_STRINGS,
-                                             pages=self.audit.PUBLISHED_PAGES), 'settings-root')
+                                             pages=self.audit.PUBLISHED_PAGES, workbench=False), 'settings-root')
 
     def test_current_home_accepts_disabled_draft_actions_not_labels_or_legacy_controls(self):
         tree = self.frame('home')
@@ -294,7 +315,7 @@ class PageEvidenceTest(unittest.TestCase):
             node.set('package', self.package)
         self.assertIsNone(self.audit.identify(old, self.package))
         self.assertEqual(self.audit.identify(old, self.package, strings=self.audit.UNIFIED_STRINGS,
-                                             pages=self.audit.PUBLISHED_PAGES), 'home')
+                                             pages=self.audit.PUBLISHED_PAGES, workbench=False), 'home')
 
     def test_current_task_board_rejects_an_empty_title_or_partial_set_of_tabs(self):
         original = self.frame('tasks-work')
@@ -371,6 +392,7 @@ class PageEvidenceTest(unittest.TestCase):
         from zipfile import ZipFile
 
         release = package == self.audit.PACKAGES[0]
+        signed_workbench = release and self.unified_tag == self.workbench_tag
         current = 'intro' if release else 'home'
         routes = ('workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary')
         def adb(*args):
@@ -380,7 +402,7 @@ class PageEvidenceTest(unittest.TestCase):
                     current = 'home'
                 elif current == 'home':
                     current = 'sidebar'
-                elif release:
+                elif release and not signed_workbench:
                     self.assertEqual(current, 'sidebar')
                     current = routes[(int(args[-1])-30)//50]
                 elif current == 'management':
@@ -423,13 +445,116 @@ class PageEvidenceTest(unittest.TestCase):
             if release:
                 # Only the fixture APK's digest is substituted. Release anchors must
                 # remain usable if candidate navigation and copy change independently.
-                stack.enter_context(patch.dict(self.audit.UNIFIED_RELEASES,
-                                               {self.unified_tag: (self.unified_commit, digest)}))
+                registry = self.audit.UNIFIED_RELEASES
+                if signed_workbench:
+                    registry = self.audit.WORKBENCH_RELEASES
+                    stack.enter_context(patch.dict(self.screens, self.workbench_427))
+                stack.enter_context(patch.dict(registry, {self.unified_tag: (self.unified_commit, digest)}))
                 stack.enter_context(patch.dict(self.audit.STRINGS, {'tools_title': '新版工具'}))
                 stack.enter_context(patch.dict(self.audit.PAGES, {'future': ('future', 'future')}))
                 return self.audit.run(apk, package, out, digest, baseline_tag=self.unified_tag,
                                       baseline_commit=self.unified_commit)
             return self.audit.run(apk, package, out)
+
+    def test_published_workbench_pins_signed_bytes_source_and_tag(self):
+        from unittest.mock import patch
+        tag, source, digest = self.workbench_tag, self.workbench_commit, self.workbench_digest
+        package, debug = self.audit.PACKAGES
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.Tour, 'install') as install:
+            out = Path(tmp)
+            apk = out/'not-the-published.apk'
+            apk.write_bytes(b'fixture')
+            with self.assertRaisesRegex(RuntimeError, 'APK SHA256'):
+                self.audit.run(apk, package, out, digest, baseline_tag=tag, baseline_commit=source)
+            for pkg, label, commit, sha, abi in (
+                    (package, tag, source, self.unified_digest, None),
+                    (package, tag, self.unified_commit, digest, None),
+                    (package, 'v0.12.0-777.426', source, digest, None),
+                    (package, 'v0.12.0-777.428', source, digest, None),
+                    (package, tag, source, digest, 'arm64-v8a'),
+                    (debug, tag, source, digest, None)):
+                with self.subTest(label=label, sha=sha, pkg=pkg, abi=abi), self.assertRaisesRegex(
+                        RuntimeError, 'Unreviewed release|candidate cannot'):
+                    self.audit.run(apk, pkg, out, sha, baseline_tag=label, baseline_commit=commit,
+                                   optimized_abi=abi)
+            install.assert_not_called()
+            self.assertFalse((out/'coverage.json').exists())
+
+    def test_published_workbench_walk_uses_frozen_anchors_and_real_management_return(self):
+        from unittest.mock import patch
+        package = self.audit.PACKAGES[0]
+        with patch.multiple(self, unified_tag=self.workbench_tag, unified_commit=self.workbench_commit):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                result = self.unified_walk(out, package, version=self.workbench_tag[1:])
+                self.assertEqual(result, json.loads((out/'coverage.json').read_text()))
+                self.assertEqual(result['contract'], 'published-workbench-v1')
+                self.assertEqual((result['baseline_tag'], result['baseline_commit']),
+                                 (self.workbench_tag, self.workbench_commit))
+                self.assertEqual(set(result['captured']), {
+                    'first-launch-0', 'home-initial', 'management', 'sidebar-work', 'home-work',
+                    'workspace', 'tasks-work', 'tools', 'settings-root'})
+                self.assertEqual(result['routes']['management']['returned_to'], 'sidebar')
+                self.assertEqual(result['routes']['management']['home_entry'], 'home')
+                for name in ('workspace', 'tasks-work', 'tools', 'settings-root'):
+                    visit = result['routes'][name]
+                    via = 'management' if name in ('tools', 'settings-root') else 'sidebar'
+                    self.assertEqual((visit['observed'], visit['entered_via'], visit['returned_via'],
+                                      visit['returned_to']), (name, via, 'sidebar', 'home'))
+                    self.assertEqual(hashlib.sha256((out/(name+'.png')).read_bytes()).hexdigest(),
+                                     visit['png_sha256'])
+            for kwargs, error in (({'lose_tools': True}, 'Foreground window'),
+                                  ({'version': '0.12.0-777.426'}, 'versionName'),
+                                  ({'fault': 'direct-home'}, 'No stable application route'),
+                                  ({'fault': 'stuck-management'}, 'No stable application route'),
+                                  ({'fault': 'wrong-menu-target'}, 'No stable application route')):
+                with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as tmp:
+                    out = Path(tmp)
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        self.unified_walk(out, package, **{'version': self.workbench_tag[1:], **kwargs})
+                    failure = json.loads((out/'failure.json').read_text())
+                    self.assertEqual(failure['contract'], 'published-workbench-v1')
+                    if 'lose_tools' in kwargs:
+                        self.assertEqual(failure['target_route'], 'tools')
+                    self.assertFalse((out/'coverage.json').exists())
+                    self.assertFalse(list(out.glob('*.png')))
+
+    def test_signed_workbench_rejects_missing_controls_and_disabled_retired_entries(self):
+        from unittest.mock import patch
+        package = self.audit.PACKAGES[0]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(self.screens, self.workbench_427):
+            tour = self.audit.PublishedWorkbenchTour(package, Path(tmp))
+            for page in ('workspace', 'tasks-work', 'sidebar', 'management', 'settings-root'):
+                tree = self.frame(page, package)
+                self.assertEqual(tour.route(tree), page)
+                for node in tree[0]:
+                    node.set('visible-to-user', 'false')
+                    self.assertNotEqual(tour.route(tree), page)
+                    node.set('visible-to-user', 'true')
+            for page in ('sidebar', 'management'):
+                for field in ('text', 'content-desc'):
+                    tree = self.frame(page, package, extra=[''])
+                    tree[0][-1].set('enabled', 'false')
+                    tree[0][-1].set(field, '旧入口\n人物手记')
+                    with self.assertRaisesRegex(RuntimeError, 'Retired library entry'):
+                        tour.route(tree)
+
+    def test_capture_rechecks_same_page_acceptance_and_interactivity_after_pixels(self):
+        from unittest.mock import Mock, patch
+        for key in ('focused', 'clickable', 'scrollable', 'predicate'):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.time, 'sleep'):
+                tour = self.audit.Tour(self.package, Path(tmp))
+                before = self.frame('tasks-work')
+                after = self.frame('tasks-work')
+                if key != 'predicate':
+                    after[0][-1].set(key, 'true')
+                tour.tree = Mock(side_effect=[before, before, after])
+                tour.adb = Mock(return_value=self.png())
+                with self.assertRaisesRegex(RuntimeError, 'Route changed'):
+                    tour.capture('tasks-work', 'tasks-work',
+                                 accept=lambda tree: key != 'predicate' or tree is before)
+                self.assertFalse(tour.visited)
+                self.assertFalse(list(Path(tmp).iterdir()))
 
     def test_workbench_requires_real_management_and_two_back_steps(self):
         for fault in ('direct-home', 'stuck-management', 'wrong-menu-target'):
@@ -838,6 +963,95 @@ class PageEvidenceTest(unittest.TestCase):
             self.assertFalse((out/'coverage.json').exists())
             self.assertFalse(list(out.glob('*.png')))
             self.assertTrue((out/'failure.json').exists())
+
+
+PNG = PageEvidenceTest.png()
+DIGEST = hashlib.sha256(PNG).hexdigest()
+NAME = "com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest"
+METHOD = "allMainRoutesKeepTheirRealNavigationAndNativeAppearance"
+
+
+def reported(name="main-skills.png", method=METHOD, digest=DIGEST):
+    start = f"INSTRUMENTATION_STATUS: class={NAME}\nINSTRUMENTATION_STATUS: test={method}\n"
+    return (start + "INSTRUMENTATION_STATUS_CODE: 1\n"
+            f"INSTRUMENTATION_STATUS: ui_frame={name} {digest}\nINSTRUMENTATION_STATUS_CODE: 2\n"
+            + start + "INSTRUMENTATION_STATUS_CODE: 0\n")
+
+
+class ComponentEvidenceTest(unittest.TestCase):
+    def test_current_test_and_transferred_png_must_agree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            required = {"main-skills.png": (NAME, METHOD)}
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                check_frames(root, {NAME: reported()}, required)
+            (root/"main-skills.png").write_bytes(PNG)
+            result = check_frames(root, {NAME: reported()}, required)
+            self.assertEqual(result["main-skills.png"], {"class": NAME, "method": METHOD, "sha256": DIGEST})
+            # A matching old file, duplicate capture, wrong method, wrong phase, changed
+            # bytes or a failed test must never satisfy this head's coverage receipt.
+            for output in ({}, {NAME: ""}, {NAME: reported(method="another")},
+                           {NAME: reported(digest="0"*64)}, {"another": reported()},
+                           {NAME: reported() + reported()}, {NAME: reported(name="main-connectors.png")},
+                           {NAME: reported().replace("STATUS_CODE: 0", "STATUS_CODE: -2")},
+                           {NAME: reported().replace("STATUS_CODE: 2", "STATUS_CODE: 1")},
+                           {NAME: reported().replace("STATUS_CODE: 1", "STATUS_CODE: 2")}):
+                with self.subTest(output=output), self.assertRaises(ValueError):
+                    check_frames(root, output, required)
+            for broken in (b"", PNG[:-2], b"not a screenshot"):
+                (root/"main-skills.png").write_bytes(broken)
+                raw = reported(digest=hashlib.sha256(broken).hexdigest())
+                with self.assertRaises((ValueError, RuntimeError)):
+                    check_frames(root, {NAME: raw}, required)
+
+    def test_original_parameterized_scenes_keep_decimal_pixel_names(self):
+        settings = "com.labteto.dshmobile.ui.audit.SettingsPageAuditTest"
+        content = "com.labteto.dshmobile.ui.audit.ContentPagesAuditTest"
+        cases = {
+            settings: ("render[ROOT-MATTE_BLACK-2-320dp]", "render[MODELS-LIGHT-1-390dp]"),
+            content: ("content[task-content-SYSTEM-2-320dp]",),
+        }
+        required = expected_frames(cases)
+        self.assertEqual(required["settings-ROOT-MATTE_BLACK-2.0-320.png"], (settings, cases[settings][0]))
+        self.assertEqual(required["settings-MODELS-LIGHT-1.0-390.png"], (settings, cases[settings][1]))
+        self.assertEqual(required["sample-task-content-SYSTEM-2.0-320.png"], (content, cases[content][0]))
+        for item in ("main-skills.png", "main-connectors.png", "main-tools-discover.png", "main-workspace.png"):
+            self.assertEqual(required[item], (NAME, METHOD))
+
+    def test_keyboard_claims_require_matching_measured_insets_for_that_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for suffix, state in (("keyboard", "visible"), ("keyboard-dismissed", "hidden")):
+                frame = f"main-task-editor-{suffix}.png"
+                (root / frame).write_bytes(PNG)
+                required = {frame: (NAME, METHOD)}
+                base = reported(frame)
+                def measured(value):
+                    return base.replace("INSTRUMENTATION_STATUS_CODE: 2",
+                        "INSTRUMENTATION_STATUS: ui_ime=" + value + "\nINSTRUMENTATION_STATUS_CODE: 2")
+                for bad in (base, measured("hidden" if state == "visible" else "visible"),
+                            measured("visible:0"), measured("hidden:551")):
+                    with self.subTest(frame=frame, output=bad), self.assertRaises(ValueError):
+                        check_frames(root, {NAME: bad}, required)
+                value = "visible:882" if state == "visible" else "hidden:0"
+                result = check_frames(root, {NAME: measured(value)}, required)
+                self.assertEqual(result[frame]["ime"], value)
+
+    def test_every_required_frame_has_one_selected_instrumented_owner(self):
+        # Inspect the real job list without executing its adb entry point.
+        import ast
+        import runpy
+        tool = Path(__file__).resolve()
+        runner = runpy.run_path(str(tool.parents[1] / "ci" / "run_prebuilt_android_tests.py"))
+        selected = ast.parse(tool.with_name("run-native-ui-audit.py").read_text())
+        classes = next(ast.literal_eval(node.value) for node in selected.body
+                       if isinstance(node, ast.Assign)
+                       and any(getattr(target, "id", None) == "CLASSES" for target in node.targets))
+        journeys = runner["JOURNEY_METHODS"]
+        for frame, (suite, method) in expected_frames(journeys).items():
+            with self.subTest(frame=frame):
+                self.assertEqual(classes.count(suite), 1)
+                self.assertEqual(journeys[suite].count(method), 1)
 
 
 if __name__=='__main__':

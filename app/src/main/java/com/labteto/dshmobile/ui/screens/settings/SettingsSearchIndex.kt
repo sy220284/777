@@ -1,6 +1,7 @@
 package com.labteto.dshmobile.ui.screens.settings
 
 import com.labteto.dshmobile.R
+import com.labteto.dshmobile.uicontract.UiBalanceSearchTarget
 import java.text.Normalizer
 import java.util.Locale
 
@@ -12,6 +13,7 @@ internal data class SettingsSearchEntry(
     val aliases: List<String>,
     val anchorTitleRes: Int? = null,
     val expandAppearance: Boolean = false,
+    val showSearchUsage: Boolean = false,
 )
 
 internal val settingsPageEntries = listOf(
@@ -20,7 +22,7 @@ internal val settingsPageEntries = listOf(
     SettingsSearchEntry("performance", SettingsDestination.MODEL_PERFORMANCE, R.string.settings_model_performance_title, listOf("思考", "reasoning", "温度", "temperature", "上下文摘要")),
     SettingsSearchEntry("account", SettingsDestination.ACCOUNT, R.string.chatgpt_account_title, listOf("登录", "ChatGPT", "订阅", "account")),
     SettingsSearchEntry("model-usage", SettingsDestination.MODEL_USAGE, R.string.settings_page_model_usage, listOf("模型价格与消耗", "消耗", "usage", "费用")),
-    SettingsSearchEntry("minimax", SettingsDestination.MINIMAX_QUOTA, R.string.minimax_quota_title, listOf("MiniMax", "额度", "quota")),
+    SettingsSearchEntry("minimax", SettingsDestination.MINIMAX_QUOTA, R.string.minimax_quota_title, listOf("MiniMax", "额度", "quota", "余额", "MiniMax 余额", "balance")),
     SettingsSearchEntry("pricing", SettingsDestination.PRICING, R.string.settings_page_pricing, listOf("price", "价格", "计费")),
     SettingsSearchEntry("usage", SettingsDestination.USAGE, R.string.usage_calculation_title, listOf("token", "用量", "花费", "消耗统计")),
     SettingsSearchEntry("usage-log", SettingsDestination.USAGE_LOG, R.string.usage_log_title, listOf("请求记录", "usage log")),
@@ -40,18 +42,27 @@ internal val settingsPageEntries = listOf(
 private fun row(id: String, page: SettingsDestination, title: Int, vararg aliases: String,
     expandAppearance: Boolean = false) = SettingsSearchEntry(id, page, title, aliases.toList(), title, expandAppearance)
 
-internal val settingsSearchEntries = settingsPageEntries + listOf(
+private val commonSearchEntries = settingsPageEntries.filterNot {
+    it.destination == SettingsDestination.MINIMAX_QUOTA
+} + listOf(
+    row("check-update", SettingsDestination.ROOT, R.string.settings_update_check, "检查更新", "版本更新", "check for updates"),
+    row("network-check", SettingsDestination.DIAGNOSTICS, R.string.settings_network_diagnostic, "网络诊断", "网络检查", "network diagnostic"),
+    row("diagnostic-report", SettingsDestination.DIAGNOSTICS, R.string.settings_export_diagnostics, "诊断报告", "运行报告", "diagnostic report"),
+    row("long-term-rules", SettingsDestination.MEMORY_SETTINGS, R.string.advanced_user_rules, "长期规则", "回答偏好", "用户规则"),
+    SettingsSearchEntry("search-usage", SettingsDestination.USAGE, R.string.usage_search_tab,
+        listOf("搜索消耗", "搜索用量", "联网搜索", "search usage"), showSearchUsage = true),
     row("theme", SettingsDestination.APPEARANCE, R.string.settings_appearance, "深色", "浅色", "明暗", "跟随系统", "dark", "light"),
     row("accent", SettingsDestination.APPEARANCE, R.string.settings_accent_theme, "颜色", "color", "accent"),
     row("reading", SettingsDestination.APPEARANCE, R.string.settings_reading_preferences, "排版", "reading"),
     row("text-size", SettingsDestination.APPEARANCE, R.string.settings_text_size, "字号", "字体大小", "font size"),
+    row("text-weight", SettingsDestination.APPEARANCE, R.string.settings_text_weight, "字重", "加粗", "粗体", "font weight"),
     row("wallpaper", SettingsDestination.APPEARANCE, R.string.settings_background_image, "壁纸", "图片背景", "wallpaper"),
     row("advanced-appearance", SettingsDestination.APPEARANCE, R.string.settings_advanced_appearance, "玻璃", "透明度", "动态材质", "glass", "blur", expandAppearance = true),
     row("motion", SettingsDestination.APPEARANCE, R.string.settings_advanced_motion, "动画", "动效", "animation", "motion", expandAppearance = true),
     row("api-models", SettingsDestination.MODELS, R.string.local_api_models_title, "API Key", "密钥", "接口地址", "base url", "添加模型"),
     row("image-mode", SettingsDestination.MODELS, R.string.local_model_image_mode_title, "视觉", "图片理解", "原生图片", "image input"),
     row("approval", SettingsDestination.PERMISSIONS, R.string.settings_approval_mode_title, "自动审批", "全自动", "默认审批",
-        "手动批准", "工具审批", "别问我", "自动执行", "执行确认", "approval"),
+        "手动批准", "手动审批", "工具审批", "别问我", "自动执行", "执行确认", "approval"),
     row("device", SettingsDestination.PERMISSIONS, R.string.advanced_device_capabilities, "手机操控", "设备授权", "device"),
     row("accessibility", SettingsDestination.PERMISSIONS, R.string.advanced_accessibility, "无障碍", "屏幕控制", "accessibility"),
     row("notification-access", SettingsDestination.PERMISSIONS, R.string.advanced_notification_access, "通知读取", "通知使用权", "notification access"),
@@ -62,6 +73,22 @@ internal val settingsSearchEntries = settingsPageEntries + listOf(
     row("reasoning", SettingsDestination.MODEL_PERFORMANCE, R.string.settings_model_performance_reasoning, "推理深度", "思考档位", "reasoning effort"),
     row("temperature", SettingsDestination.MODEL_PERFORMANCE, R.string.settings_model_performance_temperature, "温度", "表达变化", "temperature"),
 )
+
+/** Never present a saved route or an unknown credential as a ready balance shortcut. */
+internal fun visibleSettingsSearchEntries(target: UiBalanceSearchTarget?): List<SettingsSearchEntry> =
+    commonSearchEntries + when (target) {
+        UiBalanceSearchTarget.DEEPSEEK -> row(
+            "deepseek-balance", SettingsDestination.MODEL_USAGE, R.string.settings_deepseek_balance,
+            "余额", "账户余额", "DeepSeek 余额", "balance",
+        )
+        UiBalanceSearchTarget.MINIMAX -> settingsPageEntries.single { it.destination == SettingsDestination.MINIMAX_QUOTA }
+        null -> SettingsSearchEntry(
+            "balance-setup", SettingsDestination.MODELS, R.string.settings_balance_setup,
+            listOf("余额", "账户余额", "balance"), anchorTitleRes = R.string.local_api_models_title,
+        )
+    }
+
+internal val settingsSearchEntries = visibleSettingsSearchEntries(null)
 
 internal fun settingsPageEntry(page: SettingsDestination): SettingsSearchEntry? =
     settingsPageEntries.firstOrNull { it.destination == page }

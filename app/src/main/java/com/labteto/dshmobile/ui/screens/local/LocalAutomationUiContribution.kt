@@ -7,11 +7,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSources
+import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSection
 import com.labteto.dshmobile.local.feature.LocalFeatureModuleId
 import com.labteto.dshmobile.ui.screens.tasks.TasksScreen
 
 internal fun localAutomationFeatureUiContribution(
     taskMode: AutomationMode?,
+    initialSection: TaskBoardSection?,
     searchedTaskId: String?,
     initialReviewReference: String?,
     entryRequest: Int,
@@ -55,11 +57,12 @@ internal fun localAutomationFeatureUiContribution(
                 onTaskModeChange(null)
                 onPopFeature()
             },
-            onOpenSession = { sessionId ->
+            onOpenSession = { sessionId, source ->
                 // Keep the task page until the new conversation is actually visible.
-                actions.switchSession(sessionId)
+                actions.switchSession(sessionId, source)
             },
             initialMode = taskMode,
+            initialSection = initialSection,
             initialSelectedTaskId = searchedTaskId,
             initialReviewReference = initialReviewReference,
             entryRequest = entryRequest,

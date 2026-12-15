@@ -1,6 +1,10 @@
 package com.labteto.dshmobile.local.presentation
 
 import com.labteto.dshmobile.local.model.LocalModelProbe
+import com.labteto.dshmobile.local.model.deepSeekBalanceCardProfile
+import com.labteto.dshmobile.local.model.supportsBalanceShortcut
+import com.labteto.dshmobile.uicontract.UiBalanceSearchTarget
+import com.labteto.dshmobile.uicontract.UiSettingsSnapshot
 import com.labteto.dshmobile.local.LocalWebProvider
 import com.labteto.dshmobile.local.security.LocalManagedExecutionPolicy
 import com.labteto.dshmobile.uicontract.UiExecutionPolicySnapshot
@@ -47,7 +51,8 @@ class LocalSettingsRuntime @Inject internal constructor(
     runtimeStateStore: LocalRuntimeStateStore,
 ) : com.labteto.dshmobile.uicontract.SettingsUiPort {
     private val runtimeState = runtimeStateStore.state
-    override val state: Flow<com.labteto.dshmobile.uicontract.UiSettingsSnapshot> = runtimeState.map { it.toSettingsUiState().toNeutralSnapshot() }.distinctUntilChanged()
+    override val state: Flow<UiSettingsSnapshot> = runtimeState.map { it.toSettingsUiState() }
+        .distinctUntilChanged().map { it.toNeutralSnapshot() }
     override val initialState get() = runtimeState.value.toSettingsUiState().toNeutralSnapshot()
     override val apiModelPresets get() = LocalModelPresets.entries
     override val chatGptState: StateFlow<ChatGptUiState> = chatGpt.state
@@ -121,10 +126,23 @@ class LocalSettingsRuntime @Inject internal constructor(
     override fun clearCredential() = modelRuntime.clearCredential()
 }
 
-private fun LocalHarnessSettingsState.toNeutralSnapshot() = com.labteto.dshmobile.uicontract.UiSettingsSnapshot(
-    loading, model, baseUrl, modelSelection, mainMaxSteps, subagentMaxSteps, modelAttempts,
-    imageInputMode, userRules, autoRecall, autoMemory, usage, error, miniMaxQuotaProfile,
-)
+internal fun LocalHarnessSettingsState.toNeutralSnapshot(): UiSettingsSnapshot {
+    val mini = miniMaxQuotaProfile
+    val deep = modelSelection.deepSeekBalanceCardProfile()
+    // configured is only known for the active profile. Saved metadata alone proves nothing.
+    val lookup = when {
+        loading || error != null || !activeModelConfigured -> null
+        mini != null -> UiBalanceSearchTarget.MINIMAX
+        deep != null && modelSelection.activeProfile == deep && deep.supportsBalanceShortcut() ->
+            UiBalanceSearchTarget.DEEPSEEK
+        else -> null
+    }
+    return UiSettingsSnapshot(
+        loading, model, baseUrl, modelSelection, mainMaxSteps, subagentMaxSteps, modelAttempts,
+        imageInputMode, userRules, autoRecall, autoMemory, usage, error, miniMaxQuotaProfile = mini,
+        deepSeekBalanceProfile = deep, balanceSearchTarget = lookup,
+    )
+}
 
 @dagger.Module
 @dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)

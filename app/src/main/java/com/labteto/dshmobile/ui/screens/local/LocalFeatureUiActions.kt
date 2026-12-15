@@ -104,5 +104,5 @@ internal data class LocalWorkFeatureUiActions(
 )
 
 internal data class LocalAutomationFeatureUiActions(
-    val switchSession: (String) -> Boolean,
+    val switchSession: (String, com.labteto.dshmobile.ui.screens.tasks.TaskSessionVisit) -> Boolean,
 )

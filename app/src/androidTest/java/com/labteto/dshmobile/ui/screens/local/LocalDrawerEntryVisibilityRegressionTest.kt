@@ -1,8 +1,12 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +20,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -40,6 +48,7 @@ import com.labteto.dshmobile.ui.theme.DshTheme
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import com.shenyan.designsystem.components.SyLiveGlassScene
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.LocalSyReduceMotion
 import com.shenyan.designsystem.foundation.syInkContrastRatio
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -116,6 +125,66 @@ class LocalDrawerEntryVisibilityRegressionTest {
         compose.onNodeWithText(context.getString(R.string.drawer_management)).performClick()
         compose.onNodeWithText(context.getString(R.string.tools_title)).performClick()
         compose.runOnIdle { assertEquals(1, openToolsCount) }
+    }
+
+    @Test
+    fun inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows() {
+        val label = context.getString(R.string.drawer_management)
+        val settings = context.getString(R.string.settings_title)
+        val tools = context.getString(R.string.tools_title)
+        lateinit var back: OnBackPressedDispatcher
+        var returned = 0
+        var opened = 0
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            BackHandler { returned++ }
+            DshTheme(preference = ThemePreference.MATTE_BLACK) {
+                CompositionLocalProvider(
+                    LocalSyReduceMotion provides true,
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    Column(Modifier.width(248.dp).testTag("management-fixture")) {
+                        DrawerQuickActions(
+                            onHome = {},
+                            onTasks = {},
+                            onWorkspaceFiles = {},
+                            onTools = { opened++ },
+                            onSettings = {},
+                        )
+                        DrawerSectionTitle("会话分区")
+                    }
+                }
+            }
+        }
+        val heading = compose.onNodeWithText("会话分区")
+        val originalTop = heading.fetchSemanticsNode().boundsInRoot.top
+        val toggle = compose.onNodeWithText(label)
+        toggle.performClick().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, context.getString(R.string.common_state_expanded),
+        ))
+        val rows = listOf(label, tools, settings).map {
+            compose.onNodeWithText(it).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode().boundsInRoot
+        }
+        val moved = heading.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Expanding must move the section, not cover it", moved.top > originalTop)
+        (rows + moved).zipWithNext().forEach { (a, b) -> assertTrue("$a overlaps $b", a.bottom <= b.top) }
+        captureUiAudit(compose, "management-inline-MATTE_BLACK-2.0-248", "management-fixture")
+        compose.runOnIdle { back.onBackPressed() }
+        compose.onNodeWithText(settings).assertDoesNotExist()
+        toggle.assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, context.getString(R.string.common_state_collapsed),
+        ))
+        assertEquals(originalTop, heading.fetchSemanticsNode().boundsInRoot.top, 1f)
+        toggle.performClick()
+        compose.onNodeWithTag("menu-item:$tools").performClick()
+        compose.onNodeWithText(tools).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, opened)
+            assertEquals(0, returned)
+            back.onBackPressed()
+            assertEquals(1, returned)
+        }
     }
 
     @Test
@@ -267,7 +336,7 @@ class LocalDrawerEntryVisibilityRegressionTest {
     }
 
     @Test
-    fun wideHeaderKeepsExecutionRecordOnTitleAndInActions() {
+    fun wideHeaderKeepsExecutionRecordOnTitleAndNeverDuplicatesItInActions() {
         val status = mutableStateOf("等待工具授权")
         var opened = 0
         compose.setContent {
@@ -282,13 +351,15 @@ class LocalDrawerEntryVisibilityRegressionTest {
             }
         }
         compose.onNodeWithText(status.value, useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithTag("work-status-summary").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("work-status-summary").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { status.value = "任务步骤失败 · 可查看工作记录" }
         compose.onNodeWithText(status.value, useUnmergedTree = true).assertIsDisplayed()
         captureUiAudit(compose, "conversation-wide-work-light", "conversation-header-fixture")
         compose.onNodeWithContentDescription(context.getString(R.string.local_session_actions)).performClick()
-        compose.onNodeWithTag("sy-action:evidence").assertIsEnabled().performClick()
-        compose.runOnIdle { assertEquals(2, opened) }
+        compose.onNodeWithTag("sy-action:rename").assertIsDisplayed()
+        compose.onNodeWithTag("sy-action:evidence").assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.work_evidence_title)).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, opened) }
     }
 
     @Test

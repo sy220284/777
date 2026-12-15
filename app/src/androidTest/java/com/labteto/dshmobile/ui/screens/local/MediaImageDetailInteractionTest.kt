@@ -199,6 +199,33 @@ class MediaImageDetailInteractionTest {
         compose.onNodeWithText("分享链接").assertIsDisplayed()
         compose.onNodeWithText("保存").assertDoesNotExist()
     }
+    @Test fun failedImageRecoversTheOriginalWithoutASecondGeneration() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val local = File.createTempFile("restored", ".png", context.cacheDir)
+        val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+        local.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            compose.setContent {
+                DshTheme {
+                    MediaImageDetailDialog(null, "https://example.invalid:8443/image.png", {},
+                        retryOriginal = { reads.incrementAndGet(); local })
+                }
+            }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("originalImageRetry").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("originalImageRetry").assertIsDisplayed()
+            com.labteto.dshmobile.ui.audit.captureUiAudit(
+                compose, "warm-retry-original", visibleTarget = compose.onNodeWithTag("originalImageRetry"),
+            )
+            compose.onNodeWithTag("originalImageRetry").assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("mediaImageContent").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("mediaImageActions").performClick()
+            compose.onNodeWithText("保存").assertIsDisplayed()
+            compose.runOnIdle { assertTrue(reads.get() == 1) }
+        } finally { local.delete() }
+    }
+
     @Test fun studioTabsPreserveFortyEightDpTouchTargets() {
         compose.setContent {
             DshTheme {

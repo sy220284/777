@@ -67,8 +67,11 @@ for key, entries, expected in (
     declaration = re.search(rf"const\s+{key}\s*=\s*\[([^\]]*)\]", html)
     if not declaration or re.findall(r"'([A-Z_]+)'", declaration.group(1)) != entries or entries != expected:
         parser.error(f"Drawer navigation mismatch: {key}")
-if manifest["managementMenu"]["label"] != "管理" or "sheet:management" not in html:
-    parser.error("Missing management disclosure")
+if (manifest["managementMenu"]["label"] != "管理" or
+        manifest["managementMenu"].get("phonePresentation") != "inline" or
+        'data-action="management-toggle"' not in html or 'aria-expanded="${state.managementOpen}"' not in html or
+        '${links}${management}' not in html or "sheet:management" in html):
+    parser.error("Phone management must expand inside the drawer, after the three shortcuts")
 
 # Only the four home groups are direct navigation. The update action is not a destination.
 groups = manifest["settingsHome"]["groups"]
@@ -103,7 +106,7 @@ task_tabs = [[item["id"], item["label"]] for item in task_sections]
 decl = re.search(r"const TASK_SECTIONS=(.+);", html)
 if task_tabs != [["PENDING", "待处理"], ["RUNNING", "运行中"], ["SCHEDULED", "定时"], ["HISTORY", "历史"]] or not decl or json.loads(decl.group(1)) != task_tabs:
     parser.error("Task board must keep all four in-page destinations in order")
-for term in ("查看待确认操作", "停止本次", "暂停后续", "本次会话的工作记录"):
+for term in ("查看待确认操作", "停止本次", "暂停后续", "本次会话的工作记录", "立即运行一次", "确认运行一次"):
     if term not in html:
         parser.error(f"Missing task board projection: {term}")
 

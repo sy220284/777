@@ -1,4 +1,4 @@
-/* 神言 V6.3 · 离线交互示例。核对来源：Android Compose 开发候选（基于 af19d8a6）。
+/* 神言 V6.3 · 离线交互示例。核对来源：Android Compose 开发候选（基于 17626c17）。
  * 本演示不加载用户数据、不请求网络、不执行模型/插件/工具或文件操作。
  * 五条主路由；旧会话仅供浏览，演示状态在刷新时清除。
  */
@@ -39,7 +39,7 @@ const state={
     theme:['dark','matte'].includes(Q.get('theme'))?'matte':'light',
     settings:Object.hasOwn(SETTINGS,Q.get('settings'))?Q.get('settings'):'ROOT',
     toolView:Q.get('toolView')==='discover'?'discover':'installed',toolPane:'catalog',
-    toolOwnedExpanded:false,toolAdvanced:false,drawer:Q.get('drawer')==='1',sheet:'',
+    toolOwnedExpanded:false,toolAdvanced:false,drawer:Q.get('drawer')==='1',managementOpen:false,sheet:'',
     advanced:Q.get('advanced')==='1',wallpaper:false,tempo:1,
     settingsStack:['ROOT'],settingsReturnToTools:false,conversationFiles:false,fileTrail:[],fileQuery:'',taskSection:'PENDING',settingsQuery:'',toolQuery:'',usageCategory:'tokens',days:7,session:0
 };
@@ -87,7 +87,7 @@ const demoFiles=[
 function fileRows(query){
     const key=query.trim().toLowerCase();
     return (current().sample?demoFiles:[]).map(([group,name,folder],id)=>
-        name.toLowerCase().includes(key)?kicker(group)+list(name,folder,'preview:'+id,'WorkspaceFiles'):''
+        (folder+'/'+name).toLowerCase().includes(key)?kicker(group)+list(name,folder,'preview:'+id,'WorkspaceFiles'):''
     ).join('')||'<p>没有匹配的示例文件。</p>';
 }
 function renderWorkspace(){
@@ -103,9 +103,9 @@ function renderWorkspace(){
             action('选择文件','sheet:selectFiles','secondary');
     }
     if(view==='conversation')return `${hero('WORK / FILES','本次对话文件','示例按来源分组，支持按附件原名查找。')}
-        <input type="search" id="files-query" class="text-field" aria-label="搜索本次对话文件" value="${safe(state.fileQuery)}" placeholder="搜索文件">
+        <input type="search" id="files-query" class="text-field" aria-label="搜索本次对话文件" value="${safe(state.fileQuery)}" placeholder="本次对话 · 文件名或路径">
         <div id="file-results">${fileRows(state.fileQuery)}</div>`;
-    return `${hero('WORK / FILES','项目与文件','示例不读取或修改真实文件。')}
+    return `${hero('WORK / FILES','项目与文件','查找范围：整个工作区 · 文件名或路径（仅示例）')}
         <div class="row wrap">${action('导入手机文件','sheet:importFile','secondary')}
         <button class="action quiet" aria-label="更多文件操作" data-action="sheet:fileActions">更多操作</button></div>
         ${list('任务文件','草稿、资料和过程文件','folder:2','WorkspaceFiles')}
@@ -135,7 +135,8 @@ function renderTasks(){
             break;
         case 'SCHEDULED':
             content=box('每日工作速览',`<p>每天早晨汇总新的项目动态和需要处理的事项。</p>
-                <div class="row wrap">${action('详情','sheet:task','secondary')}${action('编辑','sheet:editTask','quiet')}</div>`);
+                <div class="row wrap">${action('详情','sheet:task','secondary')}${action('编辑','sheet:editTask','quiet')}
+                ${action('立即运行一次','sheet:runOnce','secondary')}</div>`);
             break;
         case 'HISTORY':
             content=action('本次会话的工作记录','sheet:workDetail','secondary')+
@@ -146,7 +147,7 @@ function renderTasks(){
         <div class="segmented task-sections" role="group" aria-label="任务分类">${tabs}</div>
         ${content}<p class="small">仅示意，不创建任务、不审批或停止实际操作。</p>`;
 }
-const skillList=[["本机技能","本地已安装技能","查看说明与来源，按任务需要执行。","已添加","Advanced","installed"],["GitHub 连接","已登记仓库连接","管理仓库、分支、PR 和实际授权状态。","已添加","Tools","installed"],["内置插件","本机已有插件","查看插件提供的能力及依赖状态。","已添加","Models","installed"],["MiniMax 技能","可添加的创作技能","安装前检查来源、权限和实际运行条件。","可添加","Quota","discover"],["添加 MCP 连接","手动连接 MCP 服务","添加并授权后，使用真实发现的工具。","可配置","Tools","discover"]];
+const skillList=[["本机技能","本地已安装技能","查看说明与来源，按任务需要执行。","已添加","Advanced","installed"],["GitHub 连接","已登记仓库连接","管理仓库、分支、PR 和实际授权状态。","已添加","Tools","installed"],["内置插件","本机已有插件","查看插件提供的能力及依赖状态。","已添加","Models","installed"],["MiniMax 技能","可添加的创作技能","安装前检查来源、权限和实际运行条件。","可添加","Quota","discover"],["添加 MCP 连接","手动连接 MCP 服务","登记和工具数量不等于可用；须核对目标并验证连接。","可配置","Tools","discover"]];
 function renderTools(){
 if(state.toolPane==='settings')return `${kicker('常用能力')}${list('网络搜索','连接可用时优先使用已配置搜索服务','sheet:pluginManage','Tools')}${list('DeepSeek 高质量搜索','付费 · 仅成功且有结果的请求计费','sheet:pluginManage','Tools')}${list('工具执行审批','默认（示例） · 前往审批与设备权限','tool:approval','Permissions')}${list('智能体设置','本机智能体运行配置','sheet:pluginManage','Advanced')}${kicker('高级配置')}${list('高级运行配置',state.toolAdvanced?'已展开':'按需展开','tool:advanced','Advanced')}${state.toolAdvanced?list('代理执行器','远端授权与连接验证','sheet:pluginManage','Advanced')+list('实时工具目录','检索实际注册的工具','sheet:pluginInfo','Tools'):''}<div class="notice">这是离线设计示意，真实开关状态、授权和工具目录由 Android 运行时提供。</div>`;
 const matches=s=>[s[0],s[1],s[2]].join(' ').toLowerCase().includes(state.toolQuery.toLowerCase());
@@ -197,7 +198,7 @@ if(s==='USAGE'){
         ${box('统计范围',`${tokens?list('全部模型','可选择已配置或有历史记录的模型','sheet:usageModel','Models'):''}
         <div class="segmented">${[7,30,90].map(d=>`<button data-action="days:${d}" class="${state.days===d?'active':''}">${d} 天</button>`).join('')}</div>
         <p>最近 ${state.days} 天 · 未读取真实${tokens?'模型用量':'搜索消耗'}。</p>`)}
-        ${tokens?box('查看记录',list('日志','按实际请求查看明细','settings:USAGE_LOG','Usage')+list('API 价格','金额依赖实际单价','settings:PRICING','ChatStyle')):''}`;
+        ${tokens?box('查看记录',list('日志','未上报不按零计算；部分费用只显示已知小计','settings:USAGE_LOG','Usage')+list('API 价格','金额依赖实际单价','settings:PRICING','ChatStyle')):''}`;
 }
 if(s==='USAGE_LOG')return `${hero('REQUESTS','Token 消耗日志','按时间查看模型请求。')}
     ${box('请求列表',`<div class="empty-state"><strong>当前示例没有真实请求记录</strong>
@@ -283,6 +284,14 @@ p.innerHTML=({HOME:renderHome,WORKSPACE:renderWorkspace,TASKS:renderTasks,TOOLS:
 function renderDrawer(){
     const q=$('drawer-search').value.trim().toLowerCase();
     const matches=label=>label.toLowerCase().includes(q);
+    if(q||!state.drawer)state.managementOpen=false;
+    const children=state.managementOpen?MANAGEMENT_ROUTES.map(id=>
+        list(ROUTE_META[id][0],'',`route:${id}`,ROUTE_META[id][2])).join(''):'';
+    const management=`<button class="list-item" data-action="management-toggle"
+        aria-expanded="${state.managementOpen}" aria-controls="management-children">
+        ${icon('Settings',true)}<span class="slot"><span class="label">管理</span></span>
+        <span class="trailing" aria-hidden="true">${state.managementOpen?'⌃':'⌄'}</span></button>
+        <div id="management-children" class="management-children"${children?'':' hidden'}>${children}</div>`;
     const links=q?'':DRAWER_SHORTCUTS.map(id=>
         list(ROUTE_META[id][0],'',`route:${id}`,ROUTE_META[id][2])).join('');
     const sessionsList=sessions.map((s,i)=>matches(s.title)?
@@ -292,30 +301,29 @@ function renderDrawer(){
     const file=q&&matches('V6 全局设计规范.md')?list('V6 全局设计规范.md','项目与文件','sheet:file','WorkspaceFiles'):'';
     const results=links+sessionsList+archive+task+file;
     $('drawer-items').innerHTML=`${action('新建会话','sheet:newSession','block secondary')}
-        ${links?`<div class="drawer-group">功能入口</div><div class="drawer-list">${links}</div>`:''}
+        ${links?`<div class="drawer-group">功能入口</div><div class="drawer-list">${links}${management}</div>`:''}
         ${sessionsList||archive?`<div class="drawer-group">最近会话</div><div class="drawer-list">${sessionsList}${archive}</div>`:''}
-        ${task}${file}${results?'':'<p class="small">没有匹配的示例</p>'}
-        ${list('管理','','sheet:management','Settings')}`;
+        ${task}${file}${results?'':'<p class="small">没有匹配的示例</p>'}`;
     $('drawer').classList.toggle('visible',state.drawer);
     $('drawer-scrim').classList.toggle('visible',state.drawer);
     $('drawer').inert=!state.drawer||!!state.sheet;
     syncFocusLayer();
 }
 const dialogs={
-    management:['管理',''],
     conversationMore:['更多','当前会话'],
     executionOptions:['执行选项','只提交本次草稿，不会改变之后的普通发送。'],
     confirmStop:['停止本次任务？','未提交的草稿会保留。'],
     fileActions:['更多操作','具体可用项由项目、目录和权限决定。'],
     importFile:['导入手机文件','本演示不会打开系统文件选择器。'],
     selectFiles:['选择文件','筛选不会清除已选文件。分享或保存前请核对隐藏的已选项。本演示不导出数据。'],
-    projects:['管理项目','取消关联不会移除登记。移除登记需确认，不删除文件、仓库或会话历史。'],
+    projects:['管理项目','登记文件夹不自动改绑，切换已关联项目需确认。取消关联不会移除登记。移除登记需确认，不删除文件、仓库或会话历史。'],
     review:['代码审查','「同时审查新建文件」只对本次面板和本仓库有效。示例不会读取仓库。'],
     downloads:['打开下载','示例不会打开设备目录。'],
     file:['文件预览','V6 全局设计规范.md · 示意内容，不打开真实文件。'],
     createTask:['新建自动化','设置任务、时间和重复方式。此处不会创建计划。'],
     createManual:['手动创建','实际任务需要确认时间和重复方式，此处为流程示意。'],
     createViaChat:['通过会话创建','先与助手确认目标、时间和重复规则。演示不提交草稿。'],
+    runOnce:['立即运行一次','每日工作速览 · 汇总新的项目动态和需要处理的事项。正式应用会在任务专用会话执行，可能访问外部服务；定时规则不变。这里不会实际执行。'],
     editTask:['编辑自动化','本页仅示意，不改变真实任务时间。'],
     taskReview:['确认本次工具操作','先核实原会话和操作范围。仅当前请求可选择「审批并继续」或「拒绝本次」，关闭不等于拒绝。离线稿不作决定。'],
     stopOccurrence:['停止本次','仅结束本次执行，不删除排程。本页仅为说明。'],
@@ -359,7 +367,6 @@ function renderSheet(){
     const el=$('sheet');
     const open=Boolean(state.sheet);
     el.classList.toggle('visible',open);
-    el.classList.toggle('management-popup',state.sheet==='management');
     $('sheet-scrim').classList.toggle('visible',open);
     el.setAttribute('aria-hidden',String(!open));
     $('phone').toggleAttribute('data-modal',open);
@@ -368,10 +375,6 @@ function renderSheet(){
     const [title,text]=Object.hasOwn(dialogs,state.sheet)?dialogs[state.sheet]:['操作详情','示例不接入真实数据，不提交任何操作。'];
     el.setAttribute('aria-label',title);
     let html=`<div class="sheet-handle"></div><h3>${title}</h3><p class="small">${text}</p>`;
-    if(state.sheet==='management'){
-        html=`<h3>管理</h3>`+MANAGEMENT_ROUTES.map(id=>
-            list(ROUTE_META[id][0],'',`route:${id}`,ROUTE_META[id][2])).join('');
-    }
     if(state.sheet==='createTask')html+=list('手动创建','','sheet:createManual','Tasks')+
         list('通过会话创建','','sheet:createViaChat','MessageCircle');
     if(state.sheet==='fileActions')html+=list('管理项目','','sheet:projects','WorkspaceFiles')+
@@ -403,6 +406,7 @@ function renderSheet(){
     if(state.sheet==='question')html+=`<label class="form-line"><span>选项一（示例）</span><input type="radio" name="demo" checked></label>
         <label class="form-line"><span>选项二（示例）</span><input type="radio" name="demo"></label>`;
     html+=`<div class="sheet-footer">${action('关闭','close-sheet','secondary')}
+        ${state.sheet==='runOnce'?action('确认运行一次（仅演示）','close-sheet','primary'):''}
         ${state.sheet==='archive'?action('新建会话','new:archive','primary'):''}
         ${['approval','question'].includes(state.sheet)?action('仅演示确认','close-sheet','primary'):''}</div>`;
     el.innerHTML=html;
@@ -411,14 +415,12 @@ function renderSheet(){
 }
 let returnToDrawer=false,focusOrigin=null;
 function closeSheet(){
-    const fromManagement=state.sheet==='management';
     state.sheet='';
     state.drawer=returnToDrawer;
     returnToDrawer=false;
     renderSheet();
     renderDrawer();
     if(focusOrigin?.isConnected&&!focusOrigin.closest('[inert]'))focusOrigin.focus();
-    else if(state.drawer&&fromManagement)$('drawer').querySelector('[data-action="sheet:management"]')?.focus();
     else if(state.drawer)$('drawer-search').focus();
     focusOrigin=null;
 }
@@ -497,9 +499,15 @@ function dispatch(code){
             drawPage();break;
         case 'sheet':
             if(!state.sheet){returnToDrawer=state.drawer;focusOrigin=document.activeElement;}
-            state.drawer=state.drawer&&arg==='management';
+            state.drawer=false;
             state.sheet=arg;renderDrawer();renderSheet();break;
         case 'close-sheet':closeSheet();break;
+        case 'management-toggle':
+            if(!state.drawer||$('drawer-search').value.trim())break;
+            state.managementOpen=!state.managementOpen;
+            renderDrawer();
+            $('drawer').querySelector('[data-action="management-toggle"]')?.focus();
+            break;
         case 'drawer':state.drawer=true;renderDrawer();$('drawer').querySelector('button').focus();break;
         case 'close-drawer':state.drawer=false;renderDrawer();document.querySelector('.topbar button').focus();break;
         case 'file-conversation':state.fileTrail.push(['conversation']);state.fileQuery='';drawPage();break;
@@ -556,6 +564,7 @@ document.addEventListener('keydown',e=>{
     }
     if(e.key==='Escape'){
         if(state.sheet)closeSheet();
+        else if(state.drawer&&state.managementOpen)dispatch('management-toggle');
         else if(state.drawer)dispatch('close-drawer');
         else if(state.route==='WORKSPACE'&&(state.fileTrail.length||state.conversationFiles))backFiles();
         else if(state.route==='SETTINGS'&&state.settings!=='ROOT')backSettings();

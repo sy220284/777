@@ -114,16 +114,16 @@ class LocalHarnessViewModel @Inject constructor(
     internal val projectActions = LocalWorkProjectsUiActions(
         snapshots = workProjectUi.snapshots,
         create = { name, root -> workProjectUi.create(name, root); Unit },
-        importExisting = { name, root, sessionId -> workProjectUi.importExisting(name, root, sessionId); Unit },
+        importExisting = { name, root -> workProjectUi.importExisting(name, root); Unit },
         rename = workProjectUi::rename,
         update = workProjectUi::update,
         changeRoot = workProjectUi::changeRoot,
         moveDirectory = workProjectUi::moveDirectory,
         move = workProjectUi::move,
         delete = workProjectUi::delete,
-        assignCurrentSession = { sessionId, projectId ->
+        assignCurrentSession = { sessionId, projectId, revision ->
             if (state.value.usageMode != LocalUsageMode.WORK || state.value.sessionId != sessionId) false
-            else workProjectUi.assign(setOf(sessionId), projectId)
+            else workProjectUi.assign(setOf(sessionId), projectId, revision)
         },
     )
     internal suspend fun archivedPage(
@@ -215,6 +215,9 @@ class LocalHarnessViewModel @Inject constructor(
     suspend fun importAttachment(
         command: com.labteto.dshmobile.uicontract.ImportUiAttachmentCommand,
     ): com.labteto.dshmobile.uicontract.UiAttachmentReceipt = appServer.attachments.import(command)
+    internal suspend fun inspectAttachment(
+        command: com.labteto.dshmobile.uicontract.InspectUiAttachmentCommand,
+    ): com.labteto.dshmobile.uicontract.UiAttachmentInspectionReceipt = appServer.attachments.inspect(command)
     internal suspend fun remoteGitBranchesForUi(repository: String) =
         toolsUi.remoteGitBranchesForUi(repository)
     internal suspend fun compareLocalGitForUi(repository: String, includeUntracked: Boolean) =

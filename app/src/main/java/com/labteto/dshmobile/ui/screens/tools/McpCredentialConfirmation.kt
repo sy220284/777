@@ -80,12 +80,14 @@ internal fun McpCredentialButton(
     val id = serverId.trim()
     val address = endpoint.trim()
     val revoke = action == McpCredentialAction.REVOKE
-    val service = state.servers.firstOrNull { it.id == id }
+    val matching = state.servers.filter { it.id == id }
+    val service = matching.singleOrNull()
+    val unavailable = state.loading || state.loadFailed || matching.size > 1
     // Invalidate stale clicks and delayed permission results, even after switching back to the same ID.
-    val identity = remember(action, id, address, service?.transport, service?.target, state.loading) { Any() }
+    val identity = remember(action, id, address, service?.transport, service?.target, unavailable) { Any() }
     val currentIdentity by rememberUpdatedState(identity)
     val scope = rememberCoroutineScope()
-    val blocked by rememberUpdatedState(state.loading || permissionPending)
+    val blocked by rememberUpdatedState(unavailable || permissionPending)
     var review by remember(identity) { mutableStateOf<McpCredentialReview?>(null) }
     val ready = id.isNotEmpty() && (!revoke || address.isNotEmpty())
 

@@ -147,6 +147,8 @@ fun SyButton(
             tint = if (style == SyButtonStyle.INFO) c.primary.copy(alpha = .16f) else Color.Unspecified,
             contentColor = foreground, shape = buttonShape,
             border = buttonBorder,
+            // Center the measured icon + label, without forcing wrap-content buttons to grow.
+            contentAlignment = Alignment.Center,
         ) { buttonBody() }
     } else {
         Surface(
