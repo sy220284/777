@@ -1013,7 +1013,21 @@ internal fun ToolsScreen(
     var showExternalConfig by remember(destination) { mutableStateOf(destination == CapabilityDestination.MCP) }
     var showMcpAdvanced by rememberSaveable { mutableStateOf(false) }
     var showMcpStdio by rememberSaveable { mutableStateOf(false) }
-    var expandedMcpServer by remember { mutableStateOf<String?>(null) }
+    var focusedServer by remember(destination) { mutableStateOf<McpServerSnapshot?>(null) }
+    fun openMcpManager(service: McpServerSnapshot?) {
+        // A display target can omit a tenant query. Never copy it into a credential-bearing form.
+        if (service != null || focusedServer != null) {
+            serverId = service?.id.orEmpty()
+            endpoint = ""
+            mcpBearer = ""
+            mcpClientId = ""
+            stdioCommand = ""
+            stdioWorkingDirectory = ""
+            pendingLocalNetworkAction = null
+        }
+        focusedServer = service
+        showExternalConfig = true
+    }
     var showAgentSettings by remember { mutableStateOf(false) }
     val catalogueStateHolder = rememberSaveableStateHolder()
     var showCapabilitySettings by rememberSaveable(destination) { mutableStateOf(destination == CapabilityDestination.SETTINGS) }
@@ -1130,7 +1144,7 @@ internal fun ToolsScreen(
                                 presets = state.presets,
                                 githubConfigured = state.githubConfigured,
                                 onGitHub = { showGitHubConfig = true },
-                                onAddMcp = { showExternalConfig = true },
+                                onAddMcp = { openMcpManager(null) },
                                 pendingSkillUpdates = state.pendingSkillUpdates,
                                 upToDateSkills = state.upToDateSkills,
                                 createdSkillId = state.createdSkillId,
@@ -1142,7 +1156,7 @@ internal fun ToolsScreen(
                                     stringResource(R.string.tools_load_failed) else null,
                                 onRetry = viewModel::refresh,
                                 onBack = onClose,
-                                onManageConnections = { showExternalConfig = true },
+                                onManageConnections = ::openMcpManager,
                                 onOpenSettings = { showCapabilitySettings = true },
                                 onReturnToChat = onClose,
                                 onUseCapability = onUseCapability,
@@ -1463,75 +1477,23 @@ internal fun ToolsScreen(
                 mcpClientId = ""
             },
         ) {
-            if (state.servers.isEmpty()) {
-                Text(
-                    stringResource(R.string.tools_no_services),
-                    style = SyType.small13.withReadingWeight(),
-                    color = colors.textTertiary,
-                )
-            } else {
-                state.servers.forEach { server ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = SyMetric.gapSm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                    ) {
-                        StateDot(StateDotState.Done)
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                server.id,
-                                style = SyType.std14Strong.withReadingWeight(),
-                                color = colors.text,
-                            )
-                            Text(
-                                stringResource(
-                                    R.string.tools_server_summary,
-                                    server.transport.uppercase(),
-                                    server.tools.size,
-                                ),
-                                style = SyType.caption11.withReadingWeight(),
-                                color = colors.textTertiary,
-                            )
-                        }
-                        SyButton(
-                            text = stringResource(R.string.cap_center_view_tools),
-                            onClick = { expandedMcpServer = if (expandedMcpServer == server.id) null else server.id },
-                            enabled = server.tools.isNotEmpty() || server.unavailableTools.isNotEmpty(),
-                            size = SyButtonSize.Small,
-                            variant = SyButtonVariant.Ghost,
-                        )
-                        SyButton(
-                            text = stringResource(R.string.tools_disconnect),
-                            onClick = { viewModel.disconnect(server.id) },
-                            enabled = !state.loading,
-                            size = SyButtonSize.Small,
-                            variant = SyButtonVariant.Ghost,
-                        )
-                    }
-                    if (expandedMcpServer == server.id) {
-                        Text(
-                            buildString {
-                                append(server.tools.joinToString(" · "))
-                                server.unavailableTools.forEach { (name, reason) ->
-                                    append("\n未注册工具 ").append(name).append("：").append(reason)
-                                }
-                            },
-                            style = SyType.caption11.withReadingWeight(),
-                            color = colors.textSecondary,
-                            modifier = Modifier.padding(bottom = SyMetric.gapMd),
-                        )
-                    }
-                }
+            val original = focusedServer
+            McpServiceInventory(
+                servers = state.servers,
+                original = original,
+                busy = state.loading || state.loadFailed || pendingLocalNetworkAction != null,
+                onDisconnect = viewModel::disconnect,
+            )
+            if (original != null && (state.loadFailed || original.resolveIn(state.servers) == null)) {
+                if (state.loadFailed) Text(stringResource(R.string.tools_load_failed))
+                return@SyResponsiveSheet
             }
-
             SyTextField(
                 value = serverId,
                 onValueChange = { serverId = it.take(24) },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.tools_server_name)) },
-                enabled = !state.loading,
+                enabled = !state.loading && original == null,
                 singleLine = true,
                 shape = SyShapes.row,
             )

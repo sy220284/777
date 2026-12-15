@@ -608,8 +608,8 @@
     <string name="tools_subtitle">管理网络搜索、技能与外部连接</string>
     <string name="tools_refresh">刷新能力状态</string>
     <string name="tools_external_services">外部工具服务</string>
-    <string name="tools_no_services">暂无已连接服务</string>
-    <string name="tools_server_summary">%1$s · %2$d 个工具 · 已连接</string>
+    <string name="tools_no_services">暂无登记服务</string>
+    <string name="tools_server_summary">%1$s · %2$d 项工具</string>
     <string name="tools_disconnect">断开</string>
     <string name="tools_server_name">服务名称</string>
     <string name="tools_endpoint">HTTP / HTTPS 地址</string>

@@ -31,6 +31,12 @@ VERSION_TESTS = {
 }
 # A green class with a different subset of methods is not sufficient evidence.
 JOURNEY_METHODS = {
+    "com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest": (
+        "registrationAndToolCountsNeverImplyHealth",
+        "mixedDependenciesRouteOnlyTheNamedFirstTarget",
+        "delayedConsentCannotSurviveFailedReadsOrAReusedServiceId",
+        "replacedRegistrationAndAmbiguousDeclarationsCannotRetargetActions",
+    ),
     "com.labteto.dshmobile.ui.screens.local.FirstLaunchOnboardingTest": (
         "firstPageReachesModelSettingsWithoutChoosingAModeOrRequestingPermissions",
         "permissionChoiceIsOptionalAndReturningDoesNotFinishOnboarding",

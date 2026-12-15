@@ -75,6 +75,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest',
  'com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest',
  'com.labteto.dshmobile.ui.screens.local.NativeV6DocumentGenerationDialogTest',
+ 'com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest',
  'com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest',
  'com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest',

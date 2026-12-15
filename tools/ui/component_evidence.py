@@ -94,6 +94,14 @@ def expected_frames(journeys):
         "com.labteto.dshmobile.ui.screens.local.FirstLaunchOnboardingTest",
         "darkPermissionChoicesStepsAndSkippedSummaryKeepTheirTitlesReadable",
     )
+    frames["warm-mcp-mixed.png"] = (
+        "com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest",
+        "mixedDependenciesRouteOnlyTheNamedFirstTarget",
+    )
+    frames["warm-mcp-target.png"] = (
+        "com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest",
+        "mixedDependenciesRouteOnlyTheNamedFirstTarget",
+    )
     return frames
 
 

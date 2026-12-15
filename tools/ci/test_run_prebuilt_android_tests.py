@@ -310,6 +310,7 @@ class SharedApkDeviceTests(unittest.TestCase):
         # Include the startup identity fixture changed after the original coverage audit.
         # Check Kotlin independently of the runner; a stub/renamed test is not a witness.
         for name in (
+            "com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest",
             "com.labteto.dshmobile.ui.screens.local.FirstLaunchOnboardingTest",
             "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentGenerationDialogTest",
             "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest",
