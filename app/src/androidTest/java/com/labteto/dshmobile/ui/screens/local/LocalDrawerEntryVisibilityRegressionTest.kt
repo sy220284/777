@@ -2,7 +2,6 @@ package com.labteto.dshmobile.ui.screens.local
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -42,12 +42,16 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.espresso.Espresso
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.session.LocalSessionSummary
 import com.labteto.dshmobile.ui.theme.DshTheme
+import com.labteto.dshmobile.ui.components.FeatherIcons
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.components.TrailIconAction
 import com.labteto.dshmobile.ui.audit.captureUiAudit
 import com.shenyan.designsystem.components.SyLiveGlassScene
-import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.LocalTrailColors
 import com.shenyan.designsystem.foundation.LocalSyReduceMotion
 import com.shenyan.designsystem.foundation.syInkContrastRatio
 import org.junit.Assert.assertEquals
@@ -66,13 +70,13 @@ class LocalDrawerEntryVisibilityRegressionTest {
         var ink = Color.Unspecified
         compose.setContent {
             DshTheme(preference = theme.value) {
-                ink = LocalSyColors.current.text
+                ink = LocalTrailColors.current.text
                 SyLiveGlassScene(
                     modifier = Modifier.size(280.dp, 320.dp).testTag("drawer-reading-scene"),
                     underlay = { Box(Modifier.fillMaxSize().background(conversation.value)) },
                     glass = {
                         Box(Modifier.width(224.dp).fillMaxHeight()) {
-                            DrawerReadingSurface(docked = false) { Box(Modifier.fillMaxSize()) }
+                            DrawerReadingSurface { Box(Modifier.fillMaxSize()) }
                         }
                     },
                 )
@@ -99,124 +103,104 @@ class LocalDrawerEntryVisibilityRegressionTest {
         }
     }
 
+    @Composable
+    private fun DockFixture(
+        select: (TrailAnchor) -> Unit = {},
+        showTools: () -> Unit = {},
+        showSettings: () -> Unit = {},
+    ) {
+        val open = androidx.compose.runtime.remember { mutableStateOf(false) }
+        val selected = androidx.compose.runtime.remember { mutableStateOf(TrailAnchor.CONVERSATION) }
+        Column(Modifier.width(248.dp)) {
+            TrailTopBar("会话", actions = {
+                TrailIconAction(FeatherIcons.SettingsOutline, context.getString(R.string.trail_manage),
+                    onClick = { open.value = true })
+            })
+            Text("会话分区")
+            TrailAnchors(selected.value, hasPendingReview = false,
+                onSelect = { selected.value = it; select(it) }, rail = false)
+        }
+        if (open.value) TrailManagement(close = { open.value = false },
+            showCapabilities = { open.value = false; showTools() },
+            showSettings = { open.value = false; showSettings() })
+    }
+
     @Test
     fun drawerDisplaysEntriesDirectlyWithoutExtraExpandButton() {
         var openToolsCount = 0
-        compose.setContent {
-            DshTheme {
-                DrawerQuickActions(
-                    onHome = {},
-                    onSettings = {},
-                    onTasks = {},
-                    onWorkspaceFiles = {},
-                    onTools = { openToolsCount++ },
-                )
-            }
+        compose.setContent { DshTheme { DockFixture(showTools = { openToolsCount++ }) } }
+        listOf("conversation", "projects", "tasks").forEach {
+            compose.onNodeWithTag("trail-anchor-$it").assertIsDisplayed()
         }
-
-        compose.onNodeWithText(context.getString(R.string.app_extended_capabilities)).assertDoesNotExist()
+        listOf(R.string.app_extended_capabilities, R.string.local_run_center,
+            R.string.local_drawer_projects_plain_hint, R.string.local_drawer_workspace_plain_hint,
+            R.string.tools_title).forEach { compose.onNodeWithText(context.getString(it)).assertDoesNotExist() }
         compose.onNodeWithText("工作项目").assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.local_run_center)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.chatlist_workspace_files)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.local_drawer_projects_plain_hint)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.local_drawer_workspace_plain_hint)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.tasks_title)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.tools_title)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.drawer_management)).performClick()
-        compose.onNodeWithText(context.getString(R.string.tools_title)).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.trail_manage)).performClick()
+        compose.onNodeWithTag("trail-management-tools").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, openToolsCount) }
     }
 
     @Test
     fun inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows() {
-        val label = context.getString(R.string.drawer_management)
-        val settings = context.getString(R.string.settings_title)
-        val tools = context.getString(R.string.tools_title)
-        lateinit var back: OnBackPressedDispatcher
         var returned = 0
         var opened = 0
         compose.setContent {
-            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
             BackHandler { returned++ }
             DshTheme(preference = ThemePreference.MATTE_BLACK) {
-                CompositionLocalProvider(
-                    LocalSyReduceMotion provides true,
-                    LocalDensity provides Density(LocalDensity.current.density, 2f),
-                ) {
-                    Column(Modifier.width(248.dp).testTag("management-fixture")) {
-                        DrawerQuickActions(
-                            onHome = {},
-                            onTasks = {},
-                            onWorkspaceFiles = {},
-                            onTools = { opened++ },
-                            onSettings = {},
-                        )
-                        DrawerSectionTitle("会话分区")
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val density = LocalDensity.current
+                    val px = with(density) { maxWidth.toPx() }
+                    CompositionLocalProvider(LocalSyReduceMotion provides true, LocalDensity provides Density(px / 248f, 2f)) {
+                        DockFixture(showTools = { opened++ })
                     }
                 }
             }
         }
         val heading = compose.onNodeWithText("会话分区")
-        val originalTop = heading.fetchSemanticsNode().boundsInRoot.top
-        val toggle = compose.onNodeWithText(label)
-        toggle.performClick().assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.StateDescription, context.getString(R.string.common_state_expanded),
-        ))
-        val rows = listOf(label, tools, settings).map {
-            compose.onNodeWithText(it).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-                .fetchSemanticsNode().boundsInRoot
-        }
-        val moved = heading.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue("Expanding must move the section, not cover it", moved.top > originalTop)
-        (rows + moved).zipWithNext().forEach { (a, b) -> assertTrue("$a overlaps $b", a.bottom <= b.top) }
-        captureUiAudit(compose, "management-inline-MATTE_BLACK-2.0-248", "management-fixture")
-        compose.runOnIdle { back.onBackPressed() }
-        compose.onNodeWithText(settings).assertDoesNotExist()
-        toggle.assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.StateDescription, context.getString(R.string.common_state_collapsed),
-        ))
-        assertEquals(originalTop, heading.fetchSemanticsNode().boundsInRoot.top, 1f)
+        val original = heading.fetchSemanticsNode().boundsInRoot
+        val toggle = compose.onNodeWithContentDescription(context.getString(R.string.trail_manage))
         toggle.performClick()
-        compose.onNodeWithTag("menu-item:$tools").performClick()
-        compose.onNodeWithText(tools).assertDoesNotExist()
-        compose.runOnIdle {
-            assertEquals(1, opened)
-            assertEquals(0, returned)
-            back.onBackPressed()
-            assertEquals(1, returned)
+        val tools = compose.onNodeWithTag("trail-management-tools")
+        val settings = compose.onNodeWithTag("trail-management-settings")
+        val bounds = listOf(tools, settings).map {
+            it.assertIsDisplayed().assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
         }
+        assertTrue("Native management entries overlap", bounds[0].bottom <= bounds[1].top)
+        captureUiAudit(compose, "trail-management-MATTE_BLACK-2.0-248",
+            visibleTarget = tools)
+        Espresso.pressBack()
+        settings.assertDoesNotExist()
+        assertEquals(original, heading.fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle {
+            assertEquals(0, opened)
+            assertEquals(0, returned)
+        }
+        toggle.performClick()
+        tools.performClick()
+        tools.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, opened) }
+        Espresso.pressBack()
+        compose.runOnIdle { assertEquals(1, returned) }
     }
 
     @Test
     fun oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch() {
         val opened = mutableListOf<String>()
         compose.setContent {
-            DshTheme(textScale = 1.3f) {
-                Box(Modifier.width(248.dp)) {
-                    DrawerQuickActions(
-                        onHome = { opened += "home" },
-                        onSettings = { opened += "settings" },
-                        onTasks = { opened += "tasks" },
-                        onWorkspaceFiles = { opened += "workspace" },
-                        onTools = { opened += "tools" },
-                    )
-                }
+            DshTheme(textScale = 2f) {
+                DockFixture(select = { opened += it.name }, showTools = { opened += "tools" },
+                    showSettings = { opened += "settings" })
             }
         }
-        listOf(
-            R.string.chatlist_workspace_files to "workspace",
-            R.string.tasks_title to "tasks",
-            R.string.tools_title to "tools",
-            R.string.drawer_workbench_home to "home",
-            R.string.settings_title to "settings",
-        ).forEach { (label, action) ->
-            if (action == "tools" || action == "settings") {
-                compose.onNodeWithText(context.getString(R.string.drawer_management)).assertIsDisplayed().performClick()
-            }
-            compose.onNodeWithText(context.getString(label)).assertIsDisplayed().performClick()
-            compose.runOnIdle { assertEquals(action, opened.last()) }
+        listOf("projects", "tasks", "conversation").forEach {
+            compose.onNodeWithTag("trail-anchor-$it").assertIsDisplayed().performClick().assertIsSelected()
         }
-        compose.runOnIdle { assertEquals(5, opened.size) }
+        listOf("tools", "settings").forEach {
+            compose.onNodeWithContentDescription(context.getString(R.string.trail_manage)).assertIsDisplayed().performClick()
+            compose.onNodeWithTag("trail-management-$it").assertIsDisplayed().performClick()
+        }
+        compose.runOnIdle { assertEquals(listOf("PROJECTS", "TASKS", "CONVERSATION", "tools", "settings"), opened) }
         listOf("聊天模式", "工作模式", "群聊", "沉浸阅读").forEach {
             compose.onNodeWithText(it).assertDoesNotExist()
         }
@@ -401,11 +385,40 @@ class LocalDrawerEntryVisibilityRegressionTest {
             }
         }
         val live = context.getString(R.string.local_drawer_running)
-        compose.onNodeWithText(title).assertIsSelected().performClick()
+        compose.onNodeWithText(title).assertIsSelected().assertHeightIsAtLeast(64.dp).performClick()
+        compose.onNodeWithTag("trail-history-more:work").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("menu-item:" + context.getString(R.string.common_rename)).performClick()
         compose.onNodeWithText(live, useUnmergedTree = true).assertIsDisplayed()
         captureUiAudit(compose, "conversation-drawer-running", "history-focus")
         compose.runOnIdle { assertEquals(1, opened); running.value = false }
         compose.onNodeWithText(live).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.sy_v5_session_current)).assertIsDisplayed()
+    }
+
+    @Test
+    fun historyHeaderAtDoubleTextSeparatesFilteringFromNavigation() {
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(preference = ThemePreference.MATTE_BLACK) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    Box(Modifier.width(248.dp).testTag("history-header-double-text")) {
+                        TrailHistoryHeader(
+                            drawerOpen = true,
+                            onNew = { calls += "new" },
+                            onClose = { calls += "close" },
+                            onFilter = { calls += "filter" },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.trail_history_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.tasks_title)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.chatlist_workspace_files)).assertDoesNotExist()
+        captureUiAudit(compose, "conversation-history-320-200-dark", "history-header-double-text")
+        for (name in listOf("search", "new", "close")) {
+            compose.onNodeWithTag("trail-history-" + name).assertHeightIsAtLeast(48.dp).assertIsDisplayed().performClick()
+        }
+        compose.runOnIdle { assertEquals(listOf("filter", "new", "close"), calls) }
     }
 }

@@ -1,18 +1,12 @@
 package com.labteto.dshmobile.ui.sidebar
 
-import com.shenyan.designsystem.foundation.SyMetric
-
-
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import com.shenyan.designsystem.components.SyFlatSurface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,15 +19,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.SySlider
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.shenyan.designsystem.components.SyFlatSurface
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 @Composable
 internal fun SidebarAvatarCropper(
@@ -43,6 +41,8 @@ internal fun SidebarAvatarCropper(
     onCancel: () -> Unit,
     onConfirm: (SidebarAvatarCrop) -> Unit,
 ) {
+    val colors = LocalTrailColors.current
+    val zoomLabel = stringResource(R.string.sidebar_avatar_crop_zoom)
     var crop by remember(prepared.file.absolutePath) {
         mutableStateOf(SidebarAvatarCrop())
     }
@@ -55,17 +55,23 @@ internal fun SidebarAvatarCropper(
 
     SyResponsiveSheet(
         title = stringResource(R.string.sidebar_avatar_crop_title),
-        subtitle = stringResource(R.string.sidebar_avatar_crop_subtitle),
         onDismiss = { if (!busy) onCancel() },
+        scrollable = true,
+        seamlessBackground = false,
     ) {
+        Text(
+            stringResource(R.string.sidebar_avatar_crop_subtitle),
+            style = TrailType.support.withTrailReadingWeight(),
+            color = colors.supporting,
+        )
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
             SyFlatSurface(
                 modifier = Modifier
-                    .fillMaxWidth(0.82f)
                     .widthIn(max = 300.dp)
+                    .fillMaxWidth(0.82f)
                     .aspectRatio(1f)
                     .onSizeChanged { viewport = it }
                     .pointerInput(prepared.file.absolutePath, prepared.width, prepared.height, busy) {
@@ -82,8 +88,8 @@ internal fun SidebarAvatarCropper(
                         }
                     },
                 shape = CircleShape,
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.lilac.copy(alpha = .18f),
-                border = BorderStroke(2.dp, com.shenyan.designsystem.foundation.LocalSyColors.current.lilac),
+                color = colors.trace,
+                border = BorderStroke(2.dp, colors.accent),
             ) {
                 SidebarAvatarImage(
                     source = previewSource,
@@ -95,17 +101,18 @@ internal fun SidebarAvatarCropper(
 
         Text(
             text = stringResource(R.string.sidebar_avatar_crop_gesture_hint),
-            style = SyType.small13.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+            style = TrailType.support.withTrailReadingWeight(),
+            color = colors.supporting,
             modifier = Modifier.fillMaxWidth(),
         )
 
         Text(
-            text = stringResource(R.string.sidebar_avatar_crop_zoom),
-            style = SyType.small13Strong.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
+            text = zoomLabel,
+            style = TrailType.rowTitle.withTrailReadingWeight(),
+            color = colors.text,
         )
         SySlider(
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = zoomLabel },
             value = crop.zoom,
             onValueChange = { zoom ->
                 if (!busy) {
@@ -123,30 +130,19 @@ internal fun SidebarAvatarCropper(
         error?.let {
             Text(
                 text = it,
-                style = SyType.small13.withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.dangerInk,
-                modifier = Modifier.fillMaxWidth(),
+                style = TrailType.support.withTrailReadingWeight(),
+                color = colors.danger,
+                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            SyButton(
-                text = stringResource(R.string.common_cancel),
-                onClick = onCancel,
-                modifier = Modifier.weight(1f),
-                enabled = !busy,
-                variant = SyButtonVariant.Ghost,
-            )
-            SyButton(
-                text = stringResource(R.string.sidebar_avatar_crop_confirm),
-                onClick = { onConfirm(crop) },
-                modifier = Modifier.weight(1f),
-                enabled = !busy,
-            )
-        }
+        SidebarAvatarActions(
+            primary = stringResource(R.string.sidebar_avatar_crop_confirm),
+            secondary = stringResource(R.string.common_cancel),
+            onPrimary = { onConfirm(crop) },
+            onSecondary = onCancel,
+            enabled = !busy,
+        )
     }
 }
 

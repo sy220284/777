@@ -30,4 +30,26 @@ class LocalSessionDrawerArchiveTest {
         assertEquals(listOf(old), renamed.pinned)
         assertTrue(renamed.recent.isEmpty())
     }
+
+    @Test fun onlyAnExplicitGlobalRequestMaySearchTasksAndWorkspacePaths() {
+        assertEquals("", TrailHistoryPresentation.HISTORY.globalNeedle("notes"))
+        assertEquals("", TrailHistoryPresentation.SESSION_SEARCH.globalNeedle("notes"))
+        assertEquals("", TrailHistoryPresentation.GLOBAL_SEARCH.globalNeedle("   "))
+        assertEquals("notes", TrailHistoryPresentation.GLOBAL_SEARCH.globalNeedle("  notes  "))
+    }
+
+    @Test fun onlyARealRunInALiveCurrentConversationCanBeShownAsRunning() {
+        assertEquals(HistoryRowState.ARCHIVED, historyRowState(current = true, running = true, archived = true))
+        assertEquals(HistoryRowState.RECENT, historyRowState(current = false, running = true, archived = false))
+        assertEquals(HistoryRowState.RUNNING, historyRowState(current = true, running = true, archived = false))
+        assertEquals(HistoryRowState.CURRENT, historyRowState(current = true, running = false, archived = false))
+    }
+
+    @Test fun deletionUsesOnlyAnExistingSingleTargetsVisibleTitle() {
+        val overrides = mapOf("live" to "海岸勘景", "missing" to "已消失")
+        assertEquals("海岸勘景", historyDeleteTitle(setOf("live"), sessions, overrides))
+        assertEquals("Book", historyDeleteTitle(setOf("old"), sessions, overrides))
+        assertEquals(null, historyDeleteTitle(setOf("missing"), sessions, overrides))
+        assertEquals(null, historyDeleteTitle(setOf("live", "old"), sessions, overrides))
+    }
 }

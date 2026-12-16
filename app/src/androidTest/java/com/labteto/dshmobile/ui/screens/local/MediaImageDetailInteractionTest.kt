@@ -43,6 +43,8 @@ class MediaImageDetailInteractionTest {
                 }
             }
             compose.onNodeWithTag("syFullscreenMediaOverlay").assertIsDisplayed()
+            compose.onNodeWithContentDescription("关闭图片预览").assertIsDisplayed()
+            compose.onNodeWithText("本机文件").assertIsDisplayed()
             compose.onNodeWithText("保存").assertDoesNotExist()
             compose.onNodeWithText("分享").assertDoesNotExist()
             compose.onNodeWithText("还原大小").assertDoesNotExist()

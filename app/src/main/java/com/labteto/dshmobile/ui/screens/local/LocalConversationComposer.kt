@@ -7,6 +7,10 @@ import com.shenyan.designsystem.foundation.SyMetric
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,14 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import com.shenyan.designsystem.components.SyFlatSurface
-import com.shenyan.designsystem.components.SyMaterialSurface
-import com.shenyan.designsystem.components.SyMaterialTier
-import com.shenyan.designsystem.components.SySceneBackgroundSurface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -47,7 +50,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntSize
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.ui.components.rememberHapticPulse
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
@@ -62,44 +64,31 @@ import com.labteto.dshmobile.local.send.LocalSendResult
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.labteto.dshmobile.ui.shenyan.SyGlassCard
 import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.labteto.dshmobile.ui.shenyan.SyComposerAction
-import com.labteto.dshmobile.ui.shenyan.SyComposerField
-import com.labteto.dshmobile.ui.shenyan.SyConversationComposer
+import com.labteto.dshmobile.ui.shenyan.SY_COMPOSER_FIELD_TAG
+import com.labteto.dshmobile.ui.shenyan.SY_CONVERSATION_COMPOSER_TAG
 import com.shenyan.designsystem.components.SyIconButton
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.theme.SyAnimations
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.AppBackgroundState
-import com.labteto.dshmobile.ui.theme.BackgroundRegion
-import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
-import com.shenyan.designsystem.foundation.LocalSyColors
-import com.shenyan.designsystem.foundation.SyColors
-import com.labteto.dshmobile.ui.theme.LocalAppBackgroundState
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailComposerDock
+import com.shenyan.designsystem.components.TrailDraftField
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Preserve the V6 L2 material instead of pre-compositing an opaque input slab.
- * Wallpaper mode reuses bottom-region contrast analysis; both themes use live glass.
- */
-internal fun v6ConversationComposerSurface(background: AppBackgroundState, palette: SyColors): Color =
-    if (!background.hasImage || palette.materialL2.alpha == 1f) {
-        palette.materialL2
-    } else {
-        background.wallpaperSurface(
-            base = palette.materialL5,
-            level = WallpaperSurfaceLevel.INPUT,
-            region = BackgroundRegion.BOTTOM,
-        )
-    }
-
 private enum class ComposerDelivery { ORDINARY, TASK, TEAM, ADJUST }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalConversationComposer(
     state: LocalConversationSurfaceState,
@@ -131,11 +120,10 @@ internal fun LocalConversationComposer(
     composerBound: Boolean = true,
     onCancelAttachmentImport: (() -> Unit)? = null,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val skillCallTransformation = remember(colors.linkInk, skillDisplayNames) {
-        LocalSkillCallVisualTransformation(colors.linkInk, skillDisplayNames)
+    val palette = LocalTrailColors.current
+    val skillCallTransformation = remember(palette.accentStrong, skillDisplayNames) {
+        LocalSkillCallVisualTransformation(palette.accentStrong, skillDisplayNames)
     }
-    val backgroundState = LocalAppBackgroundState.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -152,7 +140,7 @@ internal fun LocalConversationComposer(
     var capabilityPanel by remember(state.sessionId) { mutableStateOf<String?>(null) }
     val options = remember(
         state.sessionId, state.composerIdentity, LocalSessionOverlayEpoch.current, state.running,
-        input, renderedAttachments, composerBound, state.loading, attachmentImportProgress != null,
+        input, renderedAttachments, composerBound, state.loading, state.configured, attachmentImportProgress != null,
     ) { mutableStateOf(false) }
     val currentOptions by rememberUpdatedState(options)
     var optionsOpen by options
@@ -183,10 +171,14 @@ internal fun LocalConversationComposer(
     val modes = LocalReasoningControls.availableModes(activeModelProfile, withTools, modelLimits.reasoningCeiling)
     val reasoningLabel = stringResource(composerReasoningLabel(reasoningMode, modes,
         LocalReasoningControls.requiresBasicReasoning(activeModelProfile, withTools)))
-    val modelLabel = activeModelProfile?.pickerTitle
-        ?: stringResource(R.string.models_title)
-    val canSend = composerBound && !submissionPending && !state.loading && attachmentImportProgress == null &&
-        (input.isNotBlank() || attachments.isNotEmpty())
+    val chooseModel = stringResource(R.string.local_model_choose)
+    val modelLabel = if (state.configured) activeModelProfile?.pickerTitle ?: state.model.ifBlank { chooseModel }
+        else chooseModel
+    val canSend = composerCanSubmit(
+        configured = state.configured,
+        ready = composerBound && !submissionPending && !state.loading && attachmentImportProgress == null,
+        hasContent = input.isNotBlank() || attachments.isNotEmpty(),
+    )
     val moreActionsLabel = stringResource(R.string.local_composer_more_actions)
     // This argument belongs to this click alone, never a remembered mode or a slash-command guess.
     fun submit(delivery: ComposerDelivery = ComposerDelivery.ORDINARY) {
@@ -245,45 +237,48 @@ internal fun LocalConversationComposer(
                 focusManager.clearFocus(force = true)
                 onOpenAttachmentPicker()
             },
-            tint = colors.text,
+            tint = palette.text,
             containerColor = Color.Transparent,
         )
     }
 
     @Composable
-    fun ModelControl() {
-        SyMaterialSurface(
-            onClick = {
-                capabilityPanel = null
-                keyboardController?.hide()
-                focusManager.clearFocus(force = true)
-                onOpenModelPicker()
-            },
-            enabled = !state.loading,
-            tier = SyMaterialTier.L3_CARD,
-            // The model chip is nested inside the composer lens. Supply an aligned
-            // underlay explicitly so this control has its own genuine optical rim.
-            backdrop = { SySceneBackgroundSurface(
-                modifier = Modifier.fillMaxSize(),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(SyMetric.radiusControl),
-            ) {} },
-            tint = colors.primary.copy(alpha = .10f),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(SyMetric.radiusControl),
-            modifier = Modifier.fillMaxWidth().heightIn(min = SyMetric.touch)
-                .testTag("composer-model-selection"),
-        ) {
+    fun ModelControl(compact: Boolean) {
+        val openPicker: () -> Unit = {
+            capabilityPanel = null
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+            onOpenModelPicker()
+        }
+        var focused by remember { mutableStateOf(false) }
+        val shape = RoundedCornerShape(TrailSpace.radiusControl)
+        val modelModifier = Modifier.fillMaxWidth().heightIn(min = TrailSpace.hit)
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focused) Modifier.border(2.dp, palette.focus, shape) else Modifier)
+            .clip(shape).testTag("composer-model-selection")
+            .clickable(enabled = !state.loading, role = Role.Button, onClickLabel = chooseModel,
+                onClick = openPicker)
+        if (compact) {
+            Box(modelModifier.semantics { contentDescription = "$chooseModel：$modelLabel" },
+                contentAlignment = Alignment.Center) {
+                Icon(FeatherIcons.Gauge, null, tint = palette.accentStrong,
+                    modifier = Modifier.size(TrailSpace.icon))
+            }
+        } else {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                modelModifier.padding(horizontal = TrailSpace.gap8, vertical = TrailSpace.gap4),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(modelLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = SyType.small13Strong.withReadingWeight(), color = colors.text)
-                    Text("思考 · $reasoningLabel", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+                        style = TrailType.rowTitle.withTrailReadingWeight(),
+                        color = if (state.configured) palette.text else palette.accentStrong)
+                    if (state.configured) Text("思考 · $reasoningLabel",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = TrailType.metadata.withTrailReadingWeight(), color = palette.supporting)
                 }
-                Icon(FeatherIcons.ChevronDown, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                Icon(FeatherIcons.ChevronDown, null, tint = palette.supporting, modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -292,11 +287,10 @@ internal fun LocalConversationComposer(
     fun TaskControl() {
         if (onSendTask == null || reviewAdjustment) return
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SyButton(
-                text = stringResource(R.string.local_execute_once),
-                variant = SyButtonVariant.Outline, enabled = canSend,
+            TrailButton(
+                label = stringResource(R.string.local_execute_once),
+                kind = TrailButtonKind.SECONDARY, enabled = canSend,
                 onClick = { submit(ComposerDelivery.TASK) },
-                size = SyButtonSize.Small,
                 modifier = Modifier.weight(1f, fill = false).testTag("composer-execute-once"),
             )
             if (!state.running && onSendTeam != null) {
@@ -311,7 +305,7 @@ internal fun LocalConversationComposer(
                             keyboardController?.hide()
                             optionsOpen = true
                         },
-                        tint = colors.text, bare = true,
+                        tint = palette.text, bare = true,
                     )
                     SyPopupMenu(expanded = optionsOpen, onDismiss = { optionsOpen = false }) {
                         SyMenuRow(
@@ -343,7 +337,7 @@ internal fun LocalConversationComposer(
         SyDialog(title = "停止本次任务？", onDismiss = { confirmingStop = false }) {
             Text(
                 "同时取消 ${state.queuedInputCount} 个待发项，不会自动重发。未提交的草稿会保留。",
-                style = SyType.std14.withReadingWeight(), color = colors.text,
+                style = SyType.std14.withReadingWeight(), color = palette.text,
             )
             SyButton(
                 "停止并取消待发项", variant = SyButtonVariant.Danger,
@@ -368,13 +362,9 @@ internal fun LocalConversationComposer(
     fun PrimaryActionControl() {
         val stopPrimary = state.running
         SyComposerAction(
-            icon = null,
-            iconPainter = painterResource(
-                if (stopPrimary) R.drawable.ic_ui_button_stop_glyph
-                else R.drawable.ic_ui_button_send_glyph,
-            ),
-            iconSize = 32.dp,
-            tint = if ((stopPrimary && composerBound) || canSend) colors.onPrimary else colors.text,
+            icon = if (stopPrimary) FeatherIcons.Square else FeatherIcons.ArrowUp,
+            iconSize = 21.dp,
+            tint = palette.onAccent,
             contentDescription = when {
                 stopPrimary && state.queuedInputCount > 0 -> "停止任务并取消 ${state.queuedInputCount} 个待发项"
                 stopPrimary -> stringResource(R.string.chat_composer_stop)
@@ -390,18 +380,20 @@ internal fun LocalConversationComposer(
                 }
             },
             enabled = (stopPrimary && composerBound) || canSend,
-            containerColor = colors.primary,
-            visualSize = 32.dp,
+            containerColor = palette.accent,
+            disabledTint = palette.supporting,
+            disabledContainerColor = palette.surface,
+            visualSize = 36.dp,
         )
     }
 
-    val draftContent: @Composable (Int) -> Unit = { editorMaxLines ->
+    val draftContent: @Composable () -> Unit = {
         if (!composerBound && !state.loading) {
             Text(
                 stringResource(R.string.local_composer_binding_sync),
                 modifier = Modifier.testTag("composer-binding-sync"),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.text,
+                style = TrailType.metadata.withTrailReadingWeight(),
+                color = palette.text,
             )
         }
         if (submissionUnconfirmed) {
@@ -409,13 +401,13 @@ internal fun LocalConversationComposer(
                 stringResource(R.string.local_composer_send_unconfirmed),
                 modifier = Modifier.testTag("composer-send-unconfirmed").composerPoliteFeedback(),
                 style = SyType.caption11.withReadingWeight(),
-                color = colors.dangerInk,
+                color = palette.danger,
             )
         }
         if (state.planMode) {
             Text(stringResource(R.string.composer_plan_active),
                 modifier = Modifier.testTag("composer-plan-state"),
-                style = SyType.caption11.withReadingWeight(), color = colors.linkInk)
+                style = TrailType.metadata.withTrailReadingWeight(), color = palette.accentStrong)
         }
         if (!submissionPending && state.running &&
             (input.isNotBlank() || attachments.isNotEmpty())) {
@@ -444,8 +436,8 @@ internal fun LocalConversationComposer(
                         "正在添加附件 ${attachmentImportProgress.first}/${attachmentImportProgress.second}"
                     } else "已添加 ${attachments.size} 个附件",
                     modifier = Modifier.weight(1f),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textSecondary,
+                    style = TrailType.metadata.withTrailReadingWeight(),
+                    color = palette.supporting,
                 )
                 if (attachmentImportProgress != null && onCancelAttachmentImport != null) {
                     SyButton(
@@ -498,62 +490,76 @@ internal fun LocalConversationComposer(
             }
         }
 
-        LocalConversationComposerActions(
-            editorControl = {
-                SyComposerField(
-                    value = input, onValueChange = onInputChange,
-                    visualTransformation = skillCallTransformation,
-                    placeholder = stringResource(R.string.local_message_hint),
-                    modifier = Modifier.fillMaxWidth(), maxLines = editorMaxLines,
-                    onFocusedChange = onFocusChanged,
-                )
-            },
-            menuControl = { AttachmentControl() },
-            modelControl = { ModelControl() },
-            taskControl = { TaskControl() },
-            planControl = {
-                LocalComposerPlanAction(
-                    selected = state.planMode,
-                    enabled = !state.running,
-                    waitingForApproval = state.pendingQuestion?.let(::localPlanReviewOf) != null,
-                    onToggle = { onPlanModeChange(!state.planMode) },
-                )
-            },
-            capabilityControls = {
-                LocalComposerCapabilityActions(
-                    profile = activeModelProfile,
-                    withTools = withTools,
-                    reasoningMode = reasoningMode,
-                    temperatureLevel = temperatureLevel,
-                    temperaturePosition = temperaturePosition,
-                    temperatureEnabled = temperatureEnabled,
-                    temperatureSaveFailed = temperatureSaveFailed,
-                    temperatureSaving = temperatureSaving,
-                    onTemperatureLevelChange = {
-                        if (!state.running) onTemperatureLevelChange(it)
-                    },
-                    running = state.running,
-                    showLabels = false,
-                    openPanel = capabilityPanel,
-                    onSelectPanel = { capabilityPanel = it },
-                    onReasoningModeChange = { if (!state.running) onReasoningModeChange(it) },
-                )
-            },
-            primaryAction = { if (!state.running) PrimaryActionControl() },
+    }
+
+    @Composable
+    fun ConfigurationControls() {
+        LocalComposerCapabilityActions(
+            profile = activeModelProfile,
+            withTools = withTools,
+            reasoningMode = reasoningMode,
+            temperatureLevel = temperatureLevel,
+            temperaturePosition = temperaturePosition,
+            temperatureEnabled = temperatureEnabled,
+            temperatureSaveFailed = temperatureSaveFailed,
+            temperatureSaving = temperatureSaving,
+            onTemperatureLevelChange = { if (!state.running) onTemperatureLevelChange(it) },
+            running = state.running,
+            showLabels = false,
+            openPanel = capabilityPanel,
+            onSelectPanel = { capabilityPanel = it },
+            onReasoningModeChange = { if (!state.running) onReasoningModeChange(it) },
+        )
+        LocalComposerPlanAction(
+            selected = state.planMode,
+            enabled = !state.running,
+            waitingForApproval = state.pendingQuestion?.let(::localPlanReviewOf) != null,
+            onToggle = { onPlanModeChange(!state.planMode) },
         )
     }
-    SyConversationComposer(
-        surfaceColor = v6ConversationComposerSurface(backgroundState, LocalSyColors.current),
-        shadowElevation = 0.dp,
-        // This composer owns a targeted row reveal. Avoid a second parent size animation while
-        // the IME is already animating the whole surface.
-        animateSize = false,
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.weight(1f)) {
-                ComposerDraftViewport(state.sessionId, draftContent)
+
+    val density = LocalDensity.current
+    TrailComposerDock(Modifier.testTag(SY_CONVERSATION_COMPOSER_TAG)) {
+        // A tall keyboard/approval panel never takes model or stop out of the reachable rail.
+        val compact = maxHeight < (112f + 44f * density.fontScale).dp
+        val bodyStyle = TrailType.body.withTrailReadingWeight()
+        val lineHeight = with(density) { bodyStyle.lineHeight.toDp().value }
+        val cap = if (compact) 1 else localComposerMaxLines((maxHeight.value - 56f).coerceAtLeast(0f), lineHeight)
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.weight(1f, fill = false)) {
+                ComposerDraftViewport(state.sessionId) {
+                    draftContent()
+                    if (compact) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().testTag("composer-configuration-actions"),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        ) {
+                            ConfigurationControls()
+                            TaskControl()
+                        }
+                    }
+                }
             }
-            if (state.running) PrimaryActionControl()
+            LocalConversationComposerActions(
+                compact = compact,
+                editorControl = {
+                    TrailDraftField(
+                        value = input,
+                        onValueChange = onInputChange,
+                        placeholder = stringResource(R.string.local_message_hint),
+                        modifier = Modifier.testTag(SY_COMPOSER_FIELD_TAG),
+                        maxLines = cap,
+                        compact = compact,
+                        visualTransformation = skillCallTransformation,
+                        onFocusChanged = onFocusChanged,
+                    )
+                },
+                menuControl = { AttachmentControl() },
+                modelControl = { ModelControl(it) },
+                capabilityControls = { ConfigurationControls() },
+                taskControl = { TaskControl() },
+                primaryAction = { PrimaryActionControl() },
+            )
         }
     }
 }

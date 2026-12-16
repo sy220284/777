@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.ui.screens.settings
 
+import kotlinx.coroutines.ensureActive
+
 import com.shenyan.designsystem.foundation.SyMetric
 
 import androidx.compose.foundation.layout.Arrangement
@@ -42,10 +44,11 @@ internal fun MiniMaxQuotaPage(
     LaunchedEffect(profile, refresh, loadingProfile) {
         if (loadingProfile || profile == null) return@LaunchedEffect
         loading = true
-        usage = null
         error = null
         try {
-            usage = queryQuota(profile)
+            val result = queryQuota(profile)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            usage = result
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -104,6 +107,10 @@ internal fun MiniMaxQuotaPage(
         }
     }
 
+    if (usage != null && (loading || error != null)) Text(
+        stringResource(R.string.trail_settings_provider_previous_result),
+        style = SyType.small13.withReadingWeight(), color = colors.textSecondary,
+    )
     when (val result = usage) {
         is MiniMaxProviderUsage.AccountBalance -> {
             AppSettingsSection {

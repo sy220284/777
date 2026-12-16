@@ -1,5 +1,12 @@
 package com.labteto.dshmobile.ui.screens.tools
 
+import androidx.compose.ui.res.stringResource
+import com.labteto.dshmobile.R
+import com.labteto.dshmobile.ui.screens.settings.TrailManagementHeading
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -70,14 +77,17 @@ internal fun AgentBackendSettings(viewModel: ToolsViewModel) {
     var consent by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var reviewRevoke by remember(status) { mutableStateOf(false) }
+    val trail = LocalTrailColors.current
     val errors = if (attempted) validateAgentBackendForm(host, port, pin, token, consent)
         else AgentBackendFormErrors()
 
     LaunchedEffect(Unit) { viewModel.refreshAgentBackend() }
     Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-        Text("代理执行器")
-        Text("远端负责控制循环；模型请求、审批和工具执行保留在本机。")
-        Text(status)
+        TrailManagementHeading("代理执行器")
+        Text("远端负责控制循环；模型请求、审批和工具执行保留在本机。",
+            color = trail.supporting, style = TrailType.support.withTrailReadingWeight())
+        Text(status, color = trail.text, style = TrailType.rowTitle.withTrailReadingWeight())
         if (status.contains("已保存远端授权") || status.contains("验证成功") || status.contains("连接验证失败")) {
             SyButton(text = "检查远端连接和证书", onClick = viewModel::probeAgentBackend)
         }
@@ -159,8 +169,22 @@ internal fun AgentBackendSettings(viewModel: ToolsViewModel) {
             SyButton(
                 text = "撤销远端授权并停止相关执行",
                 enabled = !saving,
-                onClick = { viewModel.revokeAgentBackend(); token = "" },
+                onClick = { reviewRevoke = true },
             )
         }
     }
+    if (expanded && reviewRevoke && !saving) TrailCapabilityReviewDialog(
+        title = stringResource(R.string.trail_backend_revoke_title),
+        detail = stringResource(R.string.trail_backend_revoke_explain),
+        confirmLabel = stringResource(R.string.trail_backend_revoke_confirm),
+        danger = true,
+        onConfirm = {
+            if (reviewRevoke) {
+                reviewRevoke = false
+                viewModel.revokeAgentBackend()
+                token = ""
+            }
+        },
+        onDismiss = { reviewRevoke = false },
+    )
 }

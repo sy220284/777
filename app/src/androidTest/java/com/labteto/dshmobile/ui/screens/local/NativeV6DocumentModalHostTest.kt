@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import com.labteto.dshmobile.ui.audit.captureUiAudit
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,8 @@ class NativeV6DocumentModalHostTest {
         compose.onAllNodesWithTag("reply_document_open:msg").assertCountEquals(1)
         compose.onNodeWithTag("reply_document_open:msg").performClick()
         compose.onNodeWithText("当前内容：第二份").assertExists()
+        compose.onNodeWithText("其他关联文档").assertExists()
+        captureUiAudit(compose, "trail-document-reading", visibleTarget = compose.onNodeWithText("当前内容：第二份"))
         compose.onNodeWithText("第一份").performClick()
         compose.onNodeWithText("当前内容：第一份").assertExists()
         compose.onNodeWithText("关闭").performClick()

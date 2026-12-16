@@ -1,5 +1,10 @@
 package com.labteto.dshmobile.ui.screens.settings
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+
 import com.shenyan.designsystem.foundation.SyMetric
 
 import android.graphics.BitmapFactory
@@ -28,6 +33,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -52,6 +58,9 @@ import com.labteto.dshmobile.ui.shenyan.SySegmented
 import com.labteto.dshmobile.ui.components.ToggleRow
 import com.labteto.dshmobile.ui.shenyan.SyUserBubble
 import com.labteto.dshmobile.ui.theme.AccentPalettes
+import com.labteto.dshmobile.ui.theme.ThemePreference
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.labteto.dshmobile.ui.theme.resolveActiveTrailTheme
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
@@ -236,8 +245,18 @@ internal fun AccentThemeRow(settings: AppSettings, onSelect: (String) -> Unit) {
     val labelStyle = SyType.caption11.withReadingWeight()
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val swatchWidth = AccentPalettes.ALL.maxOf { palette ->
-        with(density) { measurer.measure(palette.cnName, style = labelStyle, softWrap = false).size.width.toDp() }
+    val defaultAccentLabel = stringResource(R.string.trail_accent_default)
+    val highContrast = LocalTrailColors.current.highContrast
+    val paints = remember(highContrast, defaultAccentLabel) {
+        AccentPalettes.ALL.map { palette ->
+            val name = if (palette.key == AccentPalettes.DEFAULT.key) defaultAccentLabel else palette.cnName
+            val light = resolveActiveTrailTheme(ThemePreference.LIGHT, palette.key, false, highContrast)
+            val dark = resolveActiveTrailTheme(ThemePreference.MATTE_BLACK, palette.key, false, highContrast)
+            Triple(palette.key, name, light.trail.accent to dark.trail.accent)
+        }
+    }
+    val swatchWidth = paints.maxOf { (_, name, _) ->
+        with(density) { measurer.measure(name, style = labelStyle, softWrap = false).size.width.toDp() }
     }.plus(16.dp).coerceAtLeast(68.dp)
     Column(modifier = Modifier.padding(vertical = SyMetric.gapMd)) {
         Row(
@@ -245,8 +264,8 @@ internal fun AccentThemeRow(settings: AppSettings, onSelect: (String) -> Unit) {
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
             val resolvedAccentKey = AccentPalettes.of(settings.accentTheme).key
-            AccentPalettes.ALL.forEach { palette ->
-                val selected = resolvedAccentKey == palette.key
+            paints.forEach { (key, name, ink) ->
+                val selected = resolvedAccentKey == key
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -264,24 +283,24 @@ internal fun AccentThemeRow(settings: AppSettings, onSelect: (String) -> Unit) {
                         .selectable(
                             selected = selected,
                             role = Role.RadioButton,
-                            onClick = { onSelect(palette.key) },
+                            onClick = { onSelect(key) },
                         )
                         .padding(8.dp),
                 ) {
                     // 色卡本体：亮档/暗档/浅衬 三段色条
                     Row(Modifier.fillMaxWidth().height(24.dp).clip(SyShapes.row)) {
-                        Box(Modifier.weight(1f).fillMaxHeight().background(palette.lightAccent))
-                        Box(Modifier.weight(1f).fillMaxHeight().background(palette.darkAccent))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(ink.first))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(ink.second))
                         Box(
                             Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .background(palette.lightAccent.copy(alpha = 0.35f)),
+                                .background(ink.first.copy(alpha = 0.35f)),
                         )
                     }
                     Spacer(Modifier.height(SyMetric.gapSm))
                     Text(
-                        palette.cnName,
+                        name,
                         style = labelStyle,
                         softWrap = false,
                         color = if (selected) colors.text else colors.textSecondary,
@@ -327,6 +346,7 @@ private fun AppearanceChip(label: String, selected: Boolean, onClick: () -> Unit
  * picker is enough here: it is also the picker this app already uses for attachments, and one
  * picker is one thing to keep working.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BackgroundRow(
     path: String?,
@@ -337,10 +357,10 @@ internal fun BackgroundRow(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onPick(uri)
     }
-    Column(modifier = Modifier.padding(vertical = SyMetric.gapMd)) {
-        if (path != null) {
-            val imagePath = path
-            val thumbnail by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath) {
+    val thumbnailResult = if (path != null) {
+        val imagePath = path
+        androidx.compose.runtime.key(imagePath) {
+            val thumbnail by produceState<Result<ImageBitmap?>?>(initialValue = null) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -351,34 +371,35 @@ internal fun BackgroundRow(
                         val sample = wallpaperDecodeSample(bounds.outWidth, bounds.outHeight, 256)
                         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
                         BitmapFactory.decodeFile(imagePath, opts)?.asImageBitmap()
-                    }.getOrNull()
+                    }
                 }
             }
-            thumbnail?.let {
-                Image(
-                    bitmap = it,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 96.dp, height = 56.dp)
-                        .clip(SyShapes.cube),
-                )
-                Spacer(Modifier.height(SyMetric.gapMd))
-            }
+            thumbnail
+        }
+    } else null
+    Column(modifier = Modifier.padding(vertical = SyMetric.gapMd)) {
+        thumbnailResult?.getOrNull()?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(width = 96.dp, height = 56.dp).clip(SyShapes.cube),
+            )
+            Spacer(Modifier.height(SyMetric.gapMd))
         }
         Text(
-            stringResource(
-                if (path == null) {
-                    R.string.settings_background_image_none
-                } else {
-                    R.string.settings_background_image_active
-                },
-            ),
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textTertiary,
+            stringResource(when {
+                path == null -> R.string.settings_background_image_none
+                thumbnailResult == null -> R.string.common_loading
+                thumbnailResult.getOrNull() == null -> R.string.trail_settings_background_unavailable
+                else -> R.string.settings_background_image_active
+            }),
+            style = TrailType.support.withTrailReadingWeight(),
+            color = colors.textSecondary,
         )
         Spacer(Modifier.height(SyMetric.gapMd))
-        Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+            verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
             AppearanceChip(stringResource(R.string.settings_background_image_choose), false) {
                 picker.launch(arrayOf("image/*"))
             }

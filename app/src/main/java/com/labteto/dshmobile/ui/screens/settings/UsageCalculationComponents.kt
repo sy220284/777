@@ -9,6 +9,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 
 
@@ -19,6 +23,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -427,13 +433,13 @@ internal fun UsageAggregateHero(
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(SyMetric.gapSection),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+            modifier = Modifier.padding(vertical = TrailSpace.gap12),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
-                    style = SyType.small13Strong.withReadingWeight(),
+                    style = TrailType.rowTitle.withTrailReadingWeight(),
                     color = colors.textSecondary,
                     modifier = Modifier.weight(1f),
                 )
@@ -443,7 +449,7 @@ internal fun UsageAggregateHero(
             }
             Text(
                 reading.totalLabel(),
-                style = SyType.display24.withReadingWeight(),
+                style = TrailType.display.withTrailReadingWeight().copy(fontFeatureSettings = "tnum"),
                 color = colors.text,
                 modifier = Modifier.testTag("usage-hero-total"),
             )
@@ -467,10 +473,11 @@ internal fun UsageMetricPair(
     firstLabel: String, firstValue: String,
     secondLabel: String, secondValue: String,
     testTag: String = "usageCompactMetric",
+    secondTestTag: String = testTag,
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val valueStyle = SyType.large20.withReadingWeight().copy(fontFeatureSettings = "tnum")
+    val valueStyle = TrailType.title.withTrailReadingWeight().copy(fontFeatureSettings = "tnum")
     val widest = with(density) {
         maxOf(measurer.measure(firstValue, style = valueStyle, softWrap = false).size.width,
             measurer.measure(secondValue, style = valueStyle, softWrap = false).size.width).toDp()
@@ -479,12 +486,12 @@ internal fun UsageMetricPair(
         if ((widest + SyMetric.gapMd * 2) * 2 + SyMetric.gapMd <= maxWidth) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
                 CompactMetric(firstLabel, firstValue, Modifier.weight(1f), testTag)
-                CompactMetric(secondLabel, secondValue, Modifier.weight(1f), testTag)
+                CompactMetric(secondLabel, secondValue, Modifier.weight(1f), secondTestTag)
             }
         } else {
             Column(Modifier.fillMaxWidth()) {
                 CompactMetric(firstLabel, firstValue, Modifier.fillMaxWidth(), testTag)
-                CompactMetric(secondLabel, secondValue, Modifier.fillMaxWidth(), testTag)
+                CompactMetric(secondLabel, secondValue, Modifier.fillMaxWidth(), secondTestTag)
             }
         }
     }
@@ -499,10 +506,10 @@ internal fun CompactMetric(label: String, value: String, modifier: Modifier = Mo
             .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
     ) {
-        Text(label, style = SyType.caption11.withReadingWeight(), color = colors.textTertiary)
+        Text(label, style = TrailType.metadata.withTrailReadingWeight(), color = colors.textSecondary)
         Text(
             value,
-            style = SyType.large20.withReadingWeight().copy(fontFeatureSettings = "tnum"),
+            style = TrailType.title.withTrailReadingWeight().copy(fontFeatureSettings = "tnum"),
             color = colors.text,
             // Responsive columns already reserve space for the entire numeric value.
             // Regular layout keeps complete text readable without an inner horizontal scroller.
@@ -513,7 +520,7 @@ internal fun CompactMetric(label: String, value: String, modifier: Modifier = Mo
 
 @Composable
 internal fun SectionHeading(text: String) {
-    com.shenyan.designsystem.components.SySectionHeader(text)
+    TrailManagementHeading(text)
 }
 
 @Composable
@@ -528,30 +535,29 @@ internal fun EmptyUsageDetail(message: String? = null) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UsageValueLine(label: String, value: String, padded: Boolean = true) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Row(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (padded) Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
     ) {
-        Text(label, style = SyType.small13.withReadingWeight(), color = colors.textSecondary, modifier = Modifier.weight(1f))
+        Text(label, style = TrailType.support.withTrailReadingWeight(), color = colors.textSecondary,
+            modifier = Modifier.padding(end = TrailSpace.gap8))
         if (value.isNotEmpty()) {
-            Text(value, style = SyType.small13Strong.withReadingWeight(), color = colors.text)
+            Text(value, style = TrailType.rowTitle.withTrailReadingWeight().copy(fontFeatureSettings = "tnum"),
+                color = colors.text)
         }
     }
 }
 
 @Composable
 internal fun UsageDivider() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(com.shenyan.designsystem.foundation.LocalSyColors.current.border),
-    )
+    TrailRule()
 }
 
 @Composable

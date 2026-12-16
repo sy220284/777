@@ -2,9 +2,15 @@ package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.foundation.SyMetric
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.ui.agentOperationLabelRes
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 
@@ -130,8 +135,7 @@ internal fun userFacingWorkToolAction(toolName: String?): String? {
     }
 }
 
-/** A readable chronological step, with optional explanation instead of a hidden disclosure. */
-/** Public prose uses the same reading style before and after the streaming commit. */
+/** Public narrative is prose, not a fabricated tool receipt. */
 @Composable
 internal fun WorkTimelineStepRow(
     message: com.labteto.dshmobile.local.session.LocalHarnessMessage,
@@ -146,21 +150,19 @@ internal fun WorkTimelineStepRow(
         val content = localWorkTimelineText(message.content) ?: return
         val action = localWorkPublicActionLabel(content)
         if (action != null) {
-            val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+            val palette = LocalTrailColors.current
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 30.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
             ) {
-                Icon(FeatherIcons.Sparkles, contentDescription = null,
-                    tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                Text(action, style = SyType.small13.withReadingWeight(),
-                    color = colors.textSecondary)
+                Icon(FeatherIcons.Activity, contentDescription = null,
+                    tint = if (active) palette.accentStrong else palette.supporting, modifier = Modifier.size(18.dp))
+                Text(action, style = TrailType.support.withTrailReadingWeight(),
+                    color = if (active) palette.accentStrong else palette.supporting)
             }
         } else {
-            SelectionContainer(Modifier.fillMaxWidth().padding(vertical = SyMetric.gapSm)) {
-                MarkdownText(content, bodyStyle = SyType.workBody.withReadingWeight())
-            }
+            TrailConversationMarkdown(content, Modifier.padding(vertical = TrailSpace.gap8))
         }
         return
     }
@@ -188,9 +190,9 @@ internal fun WorkTimelineStepRow(
     if (findingText.isNotBlank()) {
         Text(
             findingText,
-            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, top = 2.dp, bottom = 8.dp),
-            style = SyType.std14.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
+            modifier = Modifier.fillMaxWidth().padding(start = 34.dp, top = 2.dp, bottom = 8.dp),
+            style = TrailType.support.withTrailReadingWeight(),
+            color = LocalTrailColors.current.text,
             maxLines = 3,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
@@ -263,67 +265,65 @@ internal fun workToolPhaseText(phase: LocalToolUiPhase): String = when (phase) {
     LocalToolUiPhase.OUTCOME_UNKNOWN -> "结果待确认"
 }
 
-/** Labels and status can wrap independently; narrow screens never squeeze the action column. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Independent text and symbols keep status meaningful even without colour. */
 @Composable
 private fun WorkToolStatusRow(
     name: String?,
     phase: LocalToolUiPhase,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
     argumentsPreview: String? = null,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     repeatCount: Int = 1,
     labelOverride: String? = null,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     val provider = userFacingWorkToolProvider(name)
     val action = workToolActionLabel(name, argumentsPreview)
-    // Provider is already visible via the icon. Repeating it in every title adds noise.
-    val label = labelOverride ?: if (repeatCount > 1) "$action · 已检查 " + repeatCount + " 次" else action
+    val label = labelOverride ?: if (repeatCount > 1) "$action · 已检查 $repeatCount 次" else action
     val status = workToolPhaseText(phase)
-    val tint = when (phase) {
-        LocalToolUiPhase.FAILED -> colors.dangerInk
-        LocalToolUiPhase.OUTCOME_UNKNOWN -> colors.warningInk
-        LocalToolUiPhase.RUNNING -> colors.successInk
-        LocalToolUiPhase.DECLARED -> colors.warningInk
-        else -> colors.textSecondary
+    val pending = phase == LocalToolUiPhase.DECLARED || phase == LocalToolUiPhase.OUTCOME_UNKNOWN
+    val fill = when {
+        pending -> palette.attention
+        phase == LocalToolUiPhase.COMPLETED || phase == LocalToolUiPhase.RUNNING -> palette.trace
+        else -> palette.surface
+    }
+    val ink = when {
+        pending -> palette.attentionInk
+        phase == LocalToolUiPhase.FAILED -> palette.danger
+        phase == LocalToolUiPhase.CANCELLED -> palette.supporting
+        else -> palette.accentStrong
+    }
+    val symbol = when (phase) {
+        LocalToolUiPhase.COMPLETED -> FeatherIcons.Check
+        LocalToolUiPhase.DECLARED -> FeatherIcons.Clock
+        LocalToolUiPhase.RUNNING -> FeatherIcons.Activity
+        LocalToolUiPhase.CANCELLED -> FeatherIcons.Square
+        LocalToolUiPhase.FAILED, LocalToolUiPhase.OUTCOME_UNKNOWN -> FeatherIcons.AlertTriangle
     }
     val clickable = if (onClick != null) Modifier.clickable(role = Role.Button,
         onClickLabel = "查看工具回执", onClick = onClick) else Modifier
     Row(
         modifier = modifier.fillMaxWidth().then(clickable)
-            .heightIn(min = if (onClick == null) 30.dp else SyMetric.touch)
+            .heightIn(min = if (onClick == null) 44.dp else TrailSpace.hit)
             .semantics(mergeDescendants = true) {
                 stateDescription = if (provider != null) "$provider，$status" else status
-            },
+            }.padding(vertical = TrailSpace.gap8),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
     ) {
-        Icon(imageVector = when {
-            phase == LocalToolUiPhase.FAILED || phase == LocalToolUiPhase.OUTCOME_UNKNOWN -> FeatherIcons.AlertTriangle
-            phase == LocalToolUiPhase.RUNNING || phase == LocalToolUiPhase.DECLARED || phase == LocalToolUiPhase.CANCELLED -> FeatherIcons.Clock
-            provider == "GitHub" -> FeatherIcons.GitBranch
-            provider == "Figma" -> FeatherIcons.Palette
-            else -> when (com.labteto.dshmobile.ui.agentOperationKind(name)) {
-                com.labteto.dshmobile.ui.AgentOperationKind.Search -> FeatherIcons.Search
-                com.labteto.dshmobile.ui.AgentOperationKind.Update -> FeatherIcons.Edit3
-                com.labteto.dshmobile.ui.AgentOperationKind.Execute -> FeatherIcons.Code
-                else -> FeatherIcons.FileText
-            }
-        }, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-        FlowRow(modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = SyType.small13.withReadingWeight(),
-                color = if (phase == LocalToolUiPhase.FAILED) tint else colors.textSecondary)
-            if (phase != LocalToolUiPhase.COMPLETED) {
-                Text(status, style = SyType.small13.withReadingWeight(), color = tint)
-            }
+        Box(Modifier.size(24.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+            Icon(symbol, null, tint = ink, modifier = Modifier.size(15.dp))
         }
-        if (onClick != null) {
-            Icon(imageVector = FeatherIcons.ChevronRight, contentDescription = "展开操作明细",
-                tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = TrailType.rowTitle.withTrailReadingWeight(), color = palette.text)
+            Text(status, style = TrailType.metadata.withTrailReadingWeight(), color = when (phase) {
+                LocalToolUiPhase.FAILED -> palette.danger
+                LocalToolUiPhase.RUNNING -> palette.accentStrong
+                else -> palette.supporting
+            })
         }
+        if (onClick != null) Icon(FeatherIcons.ChevronRight, null,
+            tint = palette.supporting, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -359,8 +359,7 @@ internal fun WorkPendingToolRow(activity: com.labteto.dshmobile.local.presentati
 internal fun WorkToolStatusNotice(
     message: String = "工具状态同步暂不可用，正在自动恢复；已保存的回复仍可查看",
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Text(message,
-        modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapMd),
-        style = SyType.std14.withReadingWeight(), color = colors.warningInk)
+    val palette = LocalTrailColors.current
+    Text(message, modifier = Modifier.fillMaxWidth().padding(vertical = TrailSpace.gap12),
+        style = TrailType.support.withTrailReadingWeight(), color = palette.danger)
 }

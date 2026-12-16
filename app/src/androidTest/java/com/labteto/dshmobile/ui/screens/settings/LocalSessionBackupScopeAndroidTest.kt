@@ -35,13 +35,14 @@ class LocalSessionBackupScopeAndroidTest {
 
     private val actions = mutableListOf<String>()
 
-    private fun render(status: LocalSessionStorageStatus?) {
+    private fun render(status: LocalSessionStorageStatus?, reading: Boolean = false) {
         compose.setContent {
             DshTheme {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     LocalSessionStorageCard(
                         status = status,
                         busy = false,
+                        reading = reading,
                         onRefresh = {},
                         onCompact = {},
                         onExport = {},
@@ -54,6 +55,14 @@ class LocalSessionBackupScopeAndroidTest {
                 }
             }
         }
+    }
+
+    @Test fun initialStorageReadDoesNotPresentUnknownUsageOrAllowImport() {
+        render(null, reading = true)
+        compose.onNodeWithText(context.getString(R.string.trail_storage_reading)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.trail_storage_read_failed)).assertDoesNotExist()
+        compose.onNodeWithText("导入会话备份（重启后生效）").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(emptyList<String>(), actions) }
     }
 
     @Test fun backupScopeWarningAppearsBeforeStorageStatsFinishLoading() {

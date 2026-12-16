@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -59,6 +60,9 @@ class FirstLaunchOnboardingTest {
     @Test fun firstPageReachesModelSettingsWithoutChoosingAModeOrRequestingPermissions() {
         launch()
         compose.onNodeWithTag("sy-onboarding-pages").assertIsDisplayed()
+        compose.onNodeWithTag("trail-intro-model").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.sy_v5_model_unconfigured)).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(emptyList<String>(), calls) }
         compose.onNodeWithText("选择你的开始方式").assertDoesNotExist()
         compose.onNodeWithText("聊天与人物").assertDoesNotExist()
         compose.onNodeWithText("工作与任务").assertDoesNotExist()
@@ -71,6 +75,8 @@ class FirstLaunchOnboardingTest {
     @Test fun permissionChoiceIsOptionalAndReturningDoesNotFinishOnboarding() {
         launch(dark = true)
         click(R.string.shenyan_onboarding_permissions)
+        compose.onNodeWithTag("trail-intro-privacy").assertIsDisplayed()
+        compose.onNodeWithTag("permissionSetupFlow").assertDoesNotExist()
         captureUiAudit(compose, "unified-welcome-privacy-dark")
         click(R.string.shenyan_onboarding_choose_permissions)
         compose.onNodeWithTag("permissionSetupFlow").assertExists()
@@ -102,7 +108,17 @@ class FirstLaunchOnboardingTest {
             compose.onNodeWithText(title, useUnmergedTree = true).performScrollTo()
                 .assertRenderedTextContrast(title)
         }
-        click(R.string.shenyan_onboarding_permissions)
+        fun reachable(resource: Int) = compose.onNodeWithText(context.getString(resource))
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+
+        readable(R.string.shenyan_onboarding_welcome)
+        reachable(R.string.shenyan_onboarding_setup_model)
+        reachable(R.string.shenyan_onboarding_skip)
+        reachable(R.string.shenyan_onboarding_permissions).performClick()
+        readable(R.string.shenyan_onboarding_permission_later)
+        reachable(R.string.shenyan_onboarding_choose_permissions)
+        compose.onNodeWithTag("permissionSetupFlow").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emptyList<String>(), calls) }
         click(R.string.shenyan_onboarding_choose_permissions)
         compose.onNodeWithTag("permissionSetupFlow").assertIsDisplayed()
         captureScrollableUiAudit(compose, "permission-choose-MATTE_BLACK-2.0-320", frame)

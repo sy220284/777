@@ -4,6 +4,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
@@ -21,39 +23,32 @@ class V6SeamlessNavigationInteractionTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun drawerShowsOnlyFeatureEntriesWithoutInventoryBadges() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        var opened = ""
+        val selected = androidx.compose.runtime.mutableStateOf(TrailAnchor.PROJECTS)
         compose.setContent {
             DshTheme {
-                DrawerQuickActions(
-                    onHome = { opened = "home" },
-                    onSettings = {},
-                    onTasks = {},
-                    onWorkspaceFiles = {},
-                    onTools = {},
-                )
+                TrailAnchors(selected.value, hasPendingReview = false,
+                    onSelect = { selected.value = it }, rail = false)
             }
         }
-        compose.onNodeWithText(ctx.getString(R.string.drawer_workbench_home)).performClick()
-        compose.runOnIdle { assertEquals("home", opened) }
-        listOf("群聊", "聊天", "工作", "聊天模式", "工作模式").forEach {
+        compose.onNodeWithTag("trail-anchor-conversation").performClick().assertIsSelected()
+        compose.onNodeWithTag("trail-anchor-projects").assertIsDisplayed()
+        compose.onNodeWithTag("trail-anchor-tasks").assertIsDisplayed()
+        listOf("群聊", "聊天", "工作", "聊天模式", "工作模式", "2").forEach {
             compose.onNodeWithText(it).assertDoesNotExist()
         }
-        compose.onNodeWithText("2").assertDoesNotExist()
     }
 
     @Test fun flatSettingsEntryRemainsClickable() {
         var opens = 0
+        val shown = androidx.compose.runtime.mutableStateOf(true)
         compose.setContent {
             DshTheme {
-                DrawerQuickAction(
-                    icon = com.labteto.dshmobile.ui.components.SyEntryIcons.Settings,
-                    title = "设置",
-                    onClick = { opens++ },
-                )
+                if (shown.value) TrailManagement(close = { shown.value = false },
+                    showCapabilities = {}, showSettings = { opens++; shown.value = false })
             }
         }
-        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithTag("trail-management-settings").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("trail-management").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, opens) }
     }
 
@@ -61,11 +56,8 @@ class V6SeamlessNavigationInteractionTest {
         var backs = 0
         compose.setContent {
             DshTheme {
-                com.shenyan.designsystem.components.SyTopBar(
-                    title = "消耗计算",
-                    onBack = { backs++ },
-                    backContentDescription = "返回",
-                    backIcon = com.labteto.dshmobile.ui.components.FeatherIcons.ChevronLeft,
+                com.shenyan.designsystem.components.TrailTopBar(
+                    title = "消耗计算", onBack = { backs++ },
                 )
             }
         }

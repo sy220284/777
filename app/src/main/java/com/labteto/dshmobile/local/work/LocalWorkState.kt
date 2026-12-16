@@ -78,7 +78,10 @@ data class LocalAgentTeamUiState(
                         blockedTask = member.activity == "blocked",
                     ).name.lowercase()
                 } else member.activity
-                member.copy(activity = activity)
+                member.copy(
+                    activity = activity,
+                    runtimeActivation = byId[member.jobId]?.runtimeActivation.takeIf { activity == "running" },
+                )
             },
         )
     }
@@ -102,6 +105,7 @@ data class LocalAgentTeamMemberUiState(
     val displayName: String = "",
     val mutableToolsEnabled: Boolean = false,
     val grantedExtensions: Set<String> = emptySet(),
+    val runtimeActivation: Long? = null,
 ) {
     val friendlyName: String
         get() = displayName.ifBlank { teamMemberFriendlyName(name) }

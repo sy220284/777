@@ -1,5 +1,7 @@
 package com.labteto.dshmobile.ui.screens.settings
 
+import kotlinx.coroutines.ensureActive
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,16 +34,17 @@ internal fun DeepSeekBalanceCard(
     queryBalance: suspend (LocalModelProfile) -> DeepSeekProviderBalance,
 ) {
     val colors = LocalSyColors.current
-    var refresh by remember(profile.id) { mutableIntStateOf(0) }
-    var loading by remember(profile.id) { mutableStateOf(true) }
-    var balance by remember(profile.id) { mutableStateOf<DeepSeekProviderBalance?>(null) }
-    var error by remember(profile.id) { mutableStateOf<String?>(null) }
+    var refresh by remember(profile) { mutableIntStateOf(0) }
+    var loading by remember(profile) { mutableStateOf(true) }
+    var balance by remember(profile) { mutableStateOf<DeepSeekProviderBalance?>(null) }
+    var error by remember(profile) { mutableStateOf<String?>(null) }
     LaunchedEffect(profile, refresh) {
         loading = true
-        balance = null
         error = null
         try {
-            balance = queryBalance(profile)
+            val result = queryBalance(profile)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            balance = result
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -72,6 +75,10 @@ internal fun DeepSeekBalanceCard(
                 Text("余额查询失败：$it", style = SyType.small13.withReadingWeight(),
                     color = colors.dangerInk)
             }
+            if (balance != null && (loading || error != null)) Text(
+                stringResource(R.string.trail_settings_provider_previous_result),
+                style = SyType.small13.withReadingWeight(), color = colors.textSecondary,
+            )
             balance?.let { latest ->
                 Text(
                     if (latest.available) "服务商状态：账户可调用" else "服务商状态：余额不足或不可调用",

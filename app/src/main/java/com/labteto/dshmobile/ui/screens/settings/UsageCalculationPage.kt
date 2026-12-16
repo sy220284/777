@@ -448,48 +448,30 @@ internal fun UsageLogPage(
     selectedModel: String?,
     loadPage: suspend (String?, String?) -> com.labteto.dshmobile.uicontract.UiUsageHistoryPage,
     onOpenRequest: (String) -> Unit,
+    viewport: UsageLogViewport = remember(selectedModel) { UsageLogViewport() },
 ) {
-    var records by remember(selectedModel) { mutableStateOf(emptyList<TokenUsageRecord>()) }
-    var cursor by remember(selectedModel) { mutableStateOf<String?>(null) }
-    var request by remember(selectedModel) { mutableIntStateOf(0) }
-    var loading by remember(selectedModel) { mutableStateOf(true) }
-    var error by remember(selectedModel) { mutableStateOf(false) }
-
-    LaunchedEffect(selectedModel, request) {
-        val from = if (error) null else cursor
-        loading = true
-        error = false
-        try {
-            val page = loadPage(selectedModel, from)
-            records = if (from == null) page.records else records + page.records
-            cursor = page.nextCursor
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            error = true
-        } finally {
-            loading = false
-        }
+    LaunchedEffect(viewport, selectedModel, viewport.request) {
+        viewport.readCurrentPage(selectedModel, loadPage)
     }
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     Column(modifier = Modifier.fillMaxWidth().wallpaperReadingBand()) {
         UsageModelScope(selectedModel)
         Text(stringResource(R.string.usage_log_retention), style = SyType.small13.withReadingWeight(),
             color = colors.textSecondary)
-        records.forEachIndexed { index, record ->
+        viewport.records.forEachIndexed { index, record ->
             UsageRequestRow(record = record, onClick = { onOpenRequest(record.requestId) })
-            if (index != records.lastIndex) UsageDivider()
+            if (index != viewport.records.lastIndex) UsageDivider()
         }
-        if (loading) Text(stringResource(R.string.common_loading),
+        if (viewport.loading) Text(stringResource(R.string.common_loading),
             style = SyType.std14.withReadingWeight(), color = colors.textSecondary)
-        if (error) Text(stringResource(R.string.usage_log_load_failed),
+        if (viewport.error) Text(stringResource(R.string.usage_log_load_failed),
             style = SyType.std14.withReadingWeight(), color = colors.dangerInk)
-        if (!loading && !error && records.isEmpty()) {
+        if (!viewport.loading && !viewport.error && viewport.records.isEmpty()) {
             EmptyUsageDetail(message = stringResource(R.string.usage_log_empty))
         }
-        if (!loading && (error || cursor != null)) SyButton(
-            text = stringResource(if (error) R.string.common_retry else R.string.usage_log_older),
-            onClick = { request++ },
+        if (!viewport.loading && (viewport.error || viewport.cursor != null)) SyButton(
+            text = stringResource(if (viewport.error) R.string.common_retry else R.string.usage_log_older),
+            onClick = viewport::requestMore,
             variant = SyButtonVariant.Ghost,
         )
     }

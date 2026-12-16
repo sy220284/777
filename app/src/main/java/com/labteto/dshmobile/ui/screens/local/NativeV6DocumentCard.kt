@@ -3,6 +3,23 @@ package com.labteto.dshmobile.ui.screens.local
 import com.shenyan.designsystem.components.SyProgressBar
 import com.shenyan.designsystem.foundation.SyPhase
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import com.labteto.dshmobile.ui.components.FeatherIcons
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.shenyan.designsystem.components.SySliderControl
 import com.shenyan.designsystem.components.SySwitch
 import com.shenyan.designsystem.components.SyTextField
@@ -92,81 +109,58 @@ internal fun NativeV6DocumentModalHost(
 
     val selected = documents.firstOrNull { it.document.documentId == selectedId }
     val latest = documents.last()
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     val summary = if (latest.recoveryNotice != null)
         "历史内容，仅支持查看"
     else localReplyDocumentPreview(latest.document)
-    // A reply-owned document reads as content, not an unrelated modal-launch button.
-    Column(
-        modifier = Modifier.fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag("reply_document_open:${messageId}")
-            .clickable(enabled = dismissEnabled) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("reply_document_open:$messageId")
+            .heightIn(min = TrailSpace.rowMin)
+            .clip(RoundedCornerShape(TrailSpace.radiusMedia)).background(palette.surface)
+            .clickable(enabled = dismissEnabled, role = Role.Button, onClickLabel = "查看交互文档") {
                 selectedId = latest.document.documentId
                 open = true
             }
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(TrailSpace.gap12),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
     ) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Icon(
-                com.labteto.dshmobile.ui.components.FeatherIcons.FileText,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = colors.textSecondary,
-            )
-            Text(latest.document.title,
-                style = com.labteto.dshmobile.ui.theme.SyType.small13Strong,
-                color = colors.text,
-                modifier = Modifier.weight(1f),
-                maxLines = 2,
-            )
-            androidx.compose.material3.Icon(
-                com.labteto.dshmobile.ui.components.FeatherIcons.ChevronRight,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = colors.textSecondary,
-            )
+        Icon(FeatherIcons.FileText, null, tint = palette.accentStrong, modifier = Modifier.size(TrailSpace.icon))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+            Text(latest.document.title, style = TrailType.rowTitle.withTrailReadingWeight(),
+                color = palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            summary?.let { Text(it, style = TrailType.support.withTrailReadingWeight(),
+                color = palette.supporting, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            if (documents.size > 1) Text("关联文档 ${documents.size} 份",
+                color = palette.supporting, style = TrailType.metadata.withTrailReadingWeight())
         }
-        summary?.let { text ->
-            Text(text, style = com.labteto.dshmobile.ui.theme.SyType.small13,
-                color = colors.textSecondary,
-                modifier = Modifier.padding(start = 26.dp),
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        if (documents.size > 1) {
-            Text("关联文档 ${documents.size} 份",
-                style = com.labteto.dshmobile.ui.theme.SyType.caption11,
-                color = colors.textTertiary, modifier = Modifier.padding(start = 26.dp))
-        }
+        Icon(FeatherIcons.ChevronRight, null, tint = palette.supporting, modifier = Modifier.size(16.dp))
     }
     if (open && selected != null) {
         val close = { open = false }
         SyResponsiveSheet(
             title = selected.document.title,
-            onDismiss = close,
-            scrollable = true,
-            seamlessBackground = false,
+            subtitle = if (selected.recoveryNotice != null) "历史内容 · 只读" else "原回复关联文档",
+            onDismiss = close, scrollable = true, scrollBodyHeightFraction = .80f,
             dismissEnabled = dismissEnabled,
             trailing = {
-                SyButton("关闭", onClick = close, enabled = dismissEnabled,
-                    size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
+                TrailButton("关闭", onClick = close, enabled = dismissEnabled, kind = TrailButtonKind.QUIET)
             },
         ) {
             if (documents.size > 1) {
-                Text("选择要查看的文档", style = MaterialTheme.typography.labelMedium)
-                documents.forEach { snapshot ->
-                    SyButton(
-                        text = snapshot.document.title,
-                        onClick = { selectedId = snapshot.document.documentId },
-                        enabled = dismissEnabled,
-                        size = SyButtonSize.Small,
-                        variant = if (snapshot.document.documentId == selected.document.documentId)
-                            SyButtonVariant.Primary else SyButtonVariant.Ghost,
-                    )
-                }
+                Text("其他关联文档", modifier = Modifier.semantics { heading() },
+                    style = TrailType.rowTitle.withTrailReadingWeight(), color = palette.text)
+                documents.filterNot { it.document.documentId == selected.document.documentId }
+                    .forEach { snapshot ->
+                        TrailListRow(
+                            title = snapshot.document.title,
+                            supporting = if (snapshot.recoveryNotice != null) "历史内容 · 只读" else null,
+                            enabled = dismissEnabled, onClick = { selectedId = snapshot.document.documentId },
+                            leading = { Icon(FeatherIcons.FileText, null, tint = palette.supporting,
+                                modifier = Modifier.size(TrailSpace.icon)) },
+                        )
+                    }
+                TrailRule()
             }
             content(selected, close)
         }
@@ -184,7 +178,8 @@ internal fun NativeV6DocumentMessage(
     var feedback by remember(messageId) { mutableStateOf<String?>(null) }
     var busy by remember(messageId) { mutableStateOf(false) }
     NativeV6DocumentModalHost(messageId, documents, dismissEnabled = !busy) { snapshot, close ->
-        feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        feedback?.let { Text(it, style = TrailType.support.withTrailReadingWeight(),
+            color = LocalTrailColors.current.supporting, modifier = Modifier.composerPoliteFeedback()) }
         NativeV6DocumentCard(snapshot, controller, readOnly,
             onFeedback = { feedback = it },
             onPreparedDraft = { close(); onPreparedDraft() },

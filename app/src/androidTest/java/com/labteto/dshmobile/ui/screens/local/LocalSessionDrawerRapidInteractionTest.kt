@@ -5,6 +5,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import com.labteto.dshmobile.local.session.LocalPendingDraft
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.labteto.dshmobile.R
@@ -43,27 +45,29 @@ class LocalSessionDrawerRapidInteractionTest {
     }
 
     @Test fun repeatedHomeWorkspaceAndTaskTapsRemainLiveTogether() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val selected = androidx.compose.runtime.mutableStateOf(TrailAnchor.CONVERSATION)
         var home = 0
         var workspace = 0
         var tasks = 0
         compose.setContent {
             DshTheme {
-                Column {
-                    DrawerQuickActions(
-                        onHome = { home++ },
-                        onSettings = {},
-                        onTasks = { tasks++ },
-                        onWorkspaceFiles = { workspace++ },
-                        onTools = {},
-                    )
-                }
+                TrailAnchors(
+                    selected = selected.value, hasPendingReview = false, rail = false,
+                    onSelect = {
+                        selected.value = it
+                        when (it) {
+                            TrailAnchor.CONVERSATION -> home++
+                            TrailAnchor.PROJECTS -> workspace++
+                            TrailAnchor.TASKS -> tasks++
+                        }
+                    },
+                )
             }
         }
         repeat(40) {
-            compose.onNodeWithText(context.getString(R.string.drawer_workbench_home)).performClick()
-            compose.onNodeWithText(context.getString(R.string.chatlist_workspace_files)).performClick()
-            compose.onNodeWithText(context.getString(R.string.tasks_title)).performClick()
+            compose.onNodeWithTag("trail-anchor-conversation").performClick().assertIsSelected()
+            compose.onNodeWithTag("trail-anchor-projects").performClick().assertIsSelected()
+            compose.onNodeWithTag("trail-anchor-tasks").performClick().assertIsSelected()
         }
         compose.runOnIdle {
             assertEquals(40, home)

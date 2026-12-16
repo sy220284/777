@@ -7,16 +7,18 @@ import android.content.Intent
 import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -32,12 +34,24 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
+import com.shenyan.designsystem.components.LocalTrailChromeActions
 import com.shenyan.designsystem.components.SyFlatSurface
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,11 +69,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
@@ -68,7 +78,7 @@ import com.labteto.dshmobile.local.files.LocalWorkspaceDirectoryPage
 import com.labteto.dshmobile.local.files.LocalWorkspaceSearchPage
 import com.labteto.dshmobile.local.files.LocalWorkspaceFileChange
 import com.labteto.dshmobile.local.session.LocalConversationFiles
-import com.labteto.dshmobile.local.work.LocalWorkProjectSnapshot
+import com.labteto.dshmobile.local.work.LocalWorkProject
 import com.labteto.dshmobile.local.presentation.LocalRemoteGitDiffUi
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFilePreview
@@ -76,20 +86,15 @@ import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.shenyan.designsystem.components.SyCheckboxControl
-import com.shenyan.designsystem.components.SyCategoryRow
 import com.shenyan.designsystem.components.SyEmptyState
 import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialTier
-import com.shenyan.designsystem.components.SyLoadingState
 import com.labteto.dshmobile.ui.shenyan.SySearchField
-import com.labteto.dshmobile.ui.shenyan.SyTopBar
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
-import com.labteto.dshmobile.ui.theme.rootSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
@@ -939,10 +944,20 @@ internal fun LocalWorkspaceFilesDialog(
             selecting || query.isNotBlank()
     FeatureBackHandler(enabled = hasInternalBackLayer, onBack = ::navigateBack)
 
-    SyFlatSurface(Modifier.fillMaxSize(), color = com.shenyan.designsystem.foundation.LocalSyColors.current.rootSurface()) {
+    val chrome = LocalTrailChromeActions.current
+    val trailColors = LocalTrailColors.current
+    val workspaceHome = mode == LocalFilesMode.WORKSPACE && frame.isEntry && section == -1 &&
+        previewPath == null && !selecting
+    val projectIndex = if (workspaceHome && query.isBlank()) {
+        projectActions?.snapshots?.collectAsStateWithLifecycle()?.value
+    } else null
+    val linkedProject = projectIndex?.projects?.firstOrNull { it.id == projectIndex.sessionProjects[sessionId] }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val pageInset = TrailSpace.pageInset(maxWidth)
+        SyFlatSurface(Modifier.fillMaxSize(), color = trailColors.paper) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val headerTitle = when {
-                    preview != null -> preview?.file?.path?.substringAfterLast('/').orEmpty()
+                    previewPath != null -> previewPath?.substringAfterLast('/').orEmpty()
                     mode == LocalFilesMode.WORKSPACE && directory.contains('/') ->
                         directory.substringAfterLast('/')
                     mode == LocalFilesMode.WORKSPACE && section == 0 ->
@@ -954,37 +969,42 @@ internal fun LocalWorkspaceFilesDialog(
                     mode == LocalFilesMode.WORKSPACE -> stringResource(R.string.app_project_title)
                     else -> stringResource(R.string.local_files_conversation_title)
                 }
-                val headerSubtitle = when {
-                    preview != null -> null // Full path and producer version are selectable in the reader.
-                    mode == LocalFilesMode.WORKSPACE && section >= 0 ->
-                        directory.takeIf(String::isNotEmpty)?.replace("/", " / ")
-                            ?: stringResource(R.string.app_project_title)
-                    else -> null
-                }
-                SyTopBar(
-                    title = headerTitle,
-                    subtitle = headerSubtitle,
-                    onBack = ::navigateBack,
-                    backContentDescription = stringResource(
-                        if (preview != null || previewPath != null || directory.isNotEmpty() || frame.anchor != null) {
-                            R.string.local_files_back_to_files
-                        } else {
-                            R.string.local_files_back
-                        },
-                    ),
-                    modifier = Modifier.let { base ->
-                        val selectedPath = previewPath ?: targetPath
-                        if (!selectedPath.isNullOrBlank()) {
-                            base.localArtifactSharedBounds(workspacePath, selectedPath)
-                        } else base
-                    },
-                    largeTitle = preview == null && directory.isEmpty() &&
-                        (mode != LocalFilesMode.WORKSPACE || section == -1),
-                    actionIcon = FeatherIcons.RefreshCw,
-                    actionContentDescription = stringResource(R.string.local_files_refresh),
-                    actionEnabled = !loading && !previewLoading && !sharing && !saving,
-                    onAction = { requestFiles() },
+                val backLabel = stringResource(
+                    if (previewPath != null || directory.isNotEmpty() || frame.anchor != null)
+                        R.string.local_files_back_to_files else R.string.local_files_back,
                 )
+                val canRefresh = !loading && !previewLoading && !sharing && !saving
+                CompositionLocalProvider(LocalTrailChromeActions provides chrome.copy(backLabel = backLabel)) {
+                    TrailTopBar(
+                        title = headerTitle,
+                        onBack = if (!chrome.isAnchorRoot || hasInternalBackLayer || !workspaceHome) ::navigateBack else null,
+                        modifier = Modifier.let { base ->
+                            val selectedPath = previewPath ?: targetPath
+                            if (!selectedPath.isNullOrBlank()) {
+                                base.localArtifactSharedBounds(workspacePath, selectedPath)
+                            } else base
+                        },
+                        actions = {
+                            if (projectIndex != null && linkedProject == null) TrailIconAction(
+                                icon = FeatherIcons.Folder,
+                                label = stringResource(R.string.trail_workspace_choose_project),
+                                onClick = { projectsSheetOpen = true },
+                                modifier = Modifier.testTag("trail_workspace_choose_project"),
+                            )
+                            TrailIconAction(
+                                icon = FeatherIcons.RefreshCw,
+                                label = stringResource(R.string.local_files_refresh),
+                                enabled = canRefresh, onClick = { requestFiles() },
+                            )
+                            if (workspaceHome && chrome.isAnchorRoot) chrome.onManage?.let {
+                                TrailIconAction(
+                                    icon = FeatherIcons.MoreVertical, label = stringResource(R.string.trail_tasks_manage),
+                                    onClick = it,
+                                )
+                            }
+                        },
+                    )
+                }
 
                 if (mode == LocalFilesMode.WORKSPACE && section >= 0 &&
                     previewPath == null && query.isBlank()) {
@@ -999,7 +1019,7 @@ internal fun LocalWorkspaceFilesDialog(
                 if (previewPath == null) SySearchField(query, ::changeQuery,
                     placeholder = stringResource(if (mode == LocalFilesMode.WORKSPACE)
                         R.string.journey_workspace_search else R.string.journey_conversation_files_search),
-                    modifier = Modifier.padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd))
+                    modifier = Modifier.padding(horizontal = pageInset, vertical = TrailSpace.gap8))
 
                 if (mode == LocalFilesMode.WORKSPACE && previewPath == null && !selecting) {
                     LocalWorkspaceBrowseToolbar(
@@ -1008,7 +1028,8 @@ internal fun LocalWorkspaceFilesDialog(
                         onImport = if (section == -1 && query.isBlank() && importFromPhone != null) {
                             { phoneFilePicker.launch(arrayOf("*/*")) }
                         } else null,
-                        onProjects = if (projectActions != null) ({ projectsSheetOpen = true }) else null,
+                        onProjects = if (projectActions != null && (!workspaceHome || query.isNotBlank()))
+                            ({ projectsSheetOpen = true }) else null,
                         onReview = if (compareLocalGit != null || compareCommitGit != null ||
                             (remoteGitBranches != null && compareRemoteGit != null)) ({
                             when {
@@ -1021,7 +1042,7 @@ internal fun LocalWorkspaceFilesDialog(
                         onSelect = if (!loading && error == null && visibleSharePaths.isNotEmpty()) {
                             { selecting = true }
                         } else null,
-                        modifier = Modifier.padding(horizontal = SyMetric.gapLg),
+                        modifier = Modifier.padding(horizontal = pageInset),
                     )
                 }
                 if (exportDirectoryArchive != null) WorkspaceDirectoryArchiveAction(
@@ -1193,26 +1214,15 @@ internal fun LocalWorkspaceFilesDialog(
                     ),
                 ) {
                 when {
-                    loading || (previewLoading && preview == null) -> {
-                        SyLoadingState(
-                            icon = FeatherIcons.Folder,
-                            label = stringResource(R.string.local_files_loading),
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    error != null -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            SyEmptyState(
-                                icon = FeatherIcons.AlertTriangle,
-                                title = if (previewPath != null) previewFailed else readFilesFailed,
-                                body = error.orEmpty(),
-                                actionText = stringResource(R.string.common_retry),
-                                onAction = { requestFiles() },
-                                modifier = Modifier.padding(horizontal = SyMetric.gapLg)
-                                    .verticalScroll(rememberScrollState()).wallpaperReadingBand(),
-                            )
-                        }
-                    }
+                    loading || (previewLoading && preview == null) -> WorkspaceReadNotice(
+                        title = stringResource(R.string.local_files_loading),
+                        busy = true,
+                    )
+                    error != null -> WorkspaceReadNotice(
+                        title = if (previewPath != null) previewFailed else readFilesFailed,
+                        body = error.orEmpty(),
+                        onRetry = { requestFiles() },
+                    )
                     preview != null -> LocalFilePreviewBody(
                         preview = preview!!,
                         workspacePath = workspacePath,
@@ -1248,14 +1258,11 @@ internal fun LocalWorkspaceFilesDialog(
                     }
                     mode == LocalFilesMode.WORKSPACE -> {
                         if (section == -1) {
-                            val projectIndex = if (frame.isEntry && !selecting && sessionId.isNotBlank()) {
-                                projectActions?.snapshots?.collectAsStateWithLifecycle()?.value
-                            } else null
                             LocalWorkspaceRootList(
                                 listing, openConversation.takeIf { frame.isEntry && sessionId.isNotBlank() && !selecting },
-                                sessionId = sessionId,
-                                snapshot = projectIndex,
-                                onProjects = { projectsSheetOpen = true },
+                                linked = linkedProject,
+                                onProjects = if (linkedProject != null) ({ projectsSheetOpen = true }) else null,
+                                pageInset = pageInset,
                             ) { category ->
                                 section = category
                                 directory = when (category) {
@@ -1307,6 +1314,7 @@ internal fun LocalWorkspaceFilesDialog(
                 }
             }
         }
+    }
     if (projectsSheetOpen && mode == LocalFilesMode.WORKSPACE && projectActions != null) {
         LocalWorkProjectsSheet(
             actions = projectActions,
@@ -1710,22 +1718,40 @@ internal fun workspaceSectionFiles(files: List<LocalWorkspaceFile>, section: Int
 private fun LocalWorkspaceRootList(
     listState: LazyListState,
     onConversation: (() -> Unit)?,
-    sessionId: String,
-    snapshot: LocalWorkProjectSnapshot?,
-    onProjects: () -> Unit,
+    linked: LocalWorkProject?,
+    onProjects: (() -> Unit)?,
+    pageInset: androidx.compose.ui.unit.Dp,
     onOpen: (Int) -> Unit,
 ) {
-    LazyColumn(Modifier.fillMaxSize(), state = listState) {
-        // Association is not a directory filter. Opening the chooser leaves both untouched.
-        val linked = snapshot?.projects?.firstOrNull { it.id == snapshot.sessionProjects[sessionId] }
-        if (linked != null) item(key = "workspace-current-project") {
-            SyCategoryRow(
-                icon = FeatherIcons.Folder,
-                title = stringResource(R.string.journey_current_project, linked.name),
-                subtitle = stringResource(R.string.journey_manage_project),
-                onClick = onProjects,
-                modifier = Modifier.padding(horizontal = SyMetric.gapLg).testTag("work_project_current"),
-            )
+    val colors = LocalTrailColors.current
+    // Project association is context, not a directory filter.
+    LazyColumn(Modifier.fillMaxSize().testTag("trail_project_root"), state = listState) {
+        item(key = "workspace-project-scope") {
+            if (onProjects != null && linked != null) {
+                SyMaterialSurface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = pageInset, vertical = TrailSpace.gap4),
+                    tier = SyMaterialTier.L5_SOLID,
+                    shape = RoundedCornerShape(TrailSpace.radiusControl),
+                    tint = colors.trace, contentColor = colors.text, shadowElevation = 0.dp,
+                ) {
+                    TrailListRow(
+                        title = stringResource(R.string.journey_current_project, linked.name),
+                        supporting = stringResource(R.string.trail_workspace_choose_project),
+                        modifier = Modifier.padding(horizontal = TrailSpace.gap12).testTag("work_project_current"),
+                        trailing = {
+                            Icon(FeatherIcons.ChevronDown, contentDescription = null, tint = colors.accent,
+                                modifier = Modifier.size(TrailSpace.icon))
+                        },
+                        onClick = onProjects,
+                    )
+                }
+            } else {
+                Text(
+                    stringResource(R.string.trail_workspace_local) + " · " + stringResource(R.string.trail_workspace_files_group),
+                    color = colors.supporting, style = TrailType.metadata.withTrailReadingWeight(),
+                    modifier = Modifier.padding(horizontal = pageInset, vertical = TrailSpace.gap12),
+                )
+            }
         }
         item(key = "workspace-task-folders") {
             LocalDirectoryRow(
@@ -1744,7 +1770,7 @@ private fun LocalWorkspaceRootList(
         if (onConversation != null) item(key = "workspace-conversation-files") {
             LocalDirectoryRow(
                 name = stringResource(R.string.local_files_conversation_title),
-                subtitle = "查看这次对话的附件、成果和引用文件",
+                subtitle = stringResource(R.string.trail_workspace_conversation_scope),
                 onClick = onConversation,
             )
         }
@@ -1957,36 +1983,41 @@ private fun LocalWorkspaceDirectoryList(
 }
 
 @Composable
-private fun LocalFilesEmpty(title: String, body: String) {
+private fun WorkspaceReadNotice(
+    title: String,
+    body: String? = null,
+    busy: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+) {
+    val colors = LocalTrailColors.current
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = SyMetric.gapPage).verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = TrailSpace.gap16, vertical = TrailSpace.gap24)
+            .wallpaperReadingBand().padding(TrailSpace.gap8),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
     ) {
-        Image(
-            painter = painterResource(R.drawable.ic_ui_project_empty),
-            contentDescription = null,
-            colorFilter = ColorFilter.tint(com.shenyan.designsystem.foundation.LocalSyColors.current.textTertiary.copy(alpha = 0.72f)),
-            modifier = Modifier.size(100.dp),
-        )
-        Column(
-            modifier = Modifier.padding(top = SyMetric.gapMd).wallpaperReadingBand().padding(SyMetric.gapSm),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                title,
-                style = SyType.base16Strong.withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.text,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                body,
-                style = SyType.small13.withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = SyMetric.gapSm),
-            )
+        if (busy) SyActivityIndicator(Modifier.size(24.dp), color = colors.accent)
+        Text(title, style = TrailType.title.withTrailReadingWeight(), color = colors.text)
+        if (body != null) SelectionContainer {
+            Text(body, style = TrailType.body.withTrailReadingWeight(), color = colors.supporting)
         }
+        if (onRetry != null) TrailButton(
+            label = stringResource(R.string.common_retry), onClick = onRetry,
+            kind = TrailButtonKind.SECONDARY,
+        )
+    }
+}
+
+@Composable
+private fun LocalFilesEmpty(title: String, body: String) {
+    val colors = LocalTrailColors.current
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = TrailSpace.gap16, vertical = TrailSpace.gap24),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+    ) {
+        Text(title, style = TrailType.title.withTrailReadingWeight(), color = colors.text)
+        Text(body, style = TrailType.body.withTrailReadingWeight(), color = colors.supporting)
     }
 }
 
@@ -2130,56 +2161,22 @@ private fun LocalDirectoryRow(
     onClick: () -> Unit,
     subtitle: String? = null,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val dark = colors.canvas.luminance() < 0.5f
-    SyMaterialSurface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapXs),
-        tier = SyMaterialTier.L3_CARD,
-        shape = SyShapes.row,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 62.dp)
-                .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-        ) {
-            Image(
-                painter = painterResource(
-                    if (dark) R.drawable.ic_ui_filefolder_dark
-                    else R.drawable.ic_ui_filefolder_light,
-                ),
-                contentDescription = null,
-                modifier = Modifier.size(40.dp),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-            ) {
-                Text(
-                    name,
-                    style = SyType.std14Strong.withReadingWeight(),
-                    color = colors.text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    subtitle ?: stringResource(R.string.panel_folder),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textTertiary,
-                    maxLines = 1,
-                )
-            }
-            Icon(
-                FeatherIcons.ChevronRight,
-                contentDescription = null,
-                tint = colors.textTertiary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
+    val colors = LocalTrailColors.current
+    Column(Modifier.padding(horizontal = TrailSpace.gap16)) {
+        TrailListRow(
+            title = name,
+            supporting = subtitle ?: stringResource(R.string.panel_folder),
+            leading = {
+                Icon(FeatherIcons.Folder, contentDescription = null, tint = colors.accent,
+                    modifier = Modifier.size(TrailSpace.icon))
+            },
+            trailing = {
+                Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.supporting,
+                    modifier = Modifier.size(TrailSpace.icon))
+            },
+            onClick = onClick,
+        )
+        TrailRule()
     }
 }
 
@@ -2192,78 +2189,46 @@ private fun LocalFileRow(
     located: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
     val controls = LocalFileSelectionUi.current
-    val canShare = isShareableWorkspacePath(file.path)
+    val canShare = isShareableWorkspacePath(file.path) && controls != null
     val selecting = canShare && controls?.active == true
     val selected = controls?.selected?.contains(file.path) == true
     val fileName = file.path.substringAfterLast('/')
-    val dark = colors.canvas.luminance() < 0.5f
-    val fileIconRes = workspaceFileIcon(fileName, dark)
-    SyMaterialSurface(
-        modifier = Modifier.fillMaxWidth()
-            .then(if (located) Modifier.testTag("workspace_located_file") else Modifier)
-            .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapXs)
-            .combinedClickable(
-                onClick = { if (selecting) controls?.toggle?.invoke(file.path) else onClick() },
-                onLongClick = if (canShare) ({ controls?.begin?.invoke(file.path) }) else null,
-            ),
-        tier = SyMaterialTier.L3_CARD,
-        shape = SyShapes.row,
-        tint = if (selected || located) colors.selected.copy(alpha = .28f)
-            else androidx.compose.ui.graphics.Color.Unspecified,
-    ) {
-        Row(
+    Column(Modifier.padding(horizontal = TrailSpace.gap16)) {
+        val location = stringResource(R.string.trail_workspace_located)
+        TrailListRow(
+            title = displayName ?: fileName,
+            supporting = if (showPath) "${file.path} · ${formatBytes(file.bytes)}"
+                else if (located) "$location · ${formatBytes(file.bytes)}" else formatBytes(file.bytes),
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 70.dp)
-                .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-        ) {
-            Image(
-                painter = painterResource(fileIconRes),
-                contentDescription = null,
-                modifier = Modifier.size(width = 38.dp, height = 50.dp),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-            ) {
-                Text(
-                    displayName ?: fileName,
-                    style = SyType.std14Strong.withReadingWeight(),
-                    color = colors.text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                .then(if (located) Modifier.testTag("workspace_located_file") else Modifier)
+                .then(if (selected || located) Modifier.background(colors.trace) else Modifier)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = { if (selecting) controls?.toggle?.invoke(file.path) else onClick() },
+                    onLongClick = if (canShare) ({ controls?.begin?.invoke(file.path) }) else null,
                 )
-                Text(
-                    if (showPath) "${file.path} · ${formatBytes(file.bytes)}"
-                    else if (located) "当前文件 · " + formatBytes(file.bytes) else formatBytes(file.bytes),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textTertiary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (selecting) {
-                SyCheckboxControl(
-                    checked = selected,
-                    onCheckedChange = { controls?.toggle?.invoke(file.path) },
-                )
-            } else {
-                Icon(
-                    FeatherIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.textTertiary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
+                .then(if (selected || located) Modifier.padding(horizontal = TrailSpace.gap8) else Modifier),
+            leading = {
+                Icon(FeatherIcons.FileText, contentDescription = null, tint = colors.accent,
+                    modifier = Modifier.size(TrailSpace.icon))
+            },
+            trailing = {
+                if (selecting) {
+                    SyCheckboxControl(checked = selected, onCheckedChange = { controls?.toggle?.invoke(file.path) })
+                } else {
+                    Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.supporting,
+                        modifier = Modifier.size(TrailSpace.icon))
+                }
+            },
+        )
+        TrailRule()
     }
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun LocalFilePreviewBody(
     preview: LocalWorkspaceFilePreview,
     workspacePath: String,
@@ -2275,69 +2240,66 @@ private fun LocalFilePreviewBody(
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
 ) {
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = SyMetric.gapLg)
-            .then(if (preview.text == null) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
+    val colors = LocalTrailColors.current
+    val metadata: @Composable () -> Unit = {
         Column(
-            modifier = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = SyMetric.gapXs),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+            modifier = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = TrailSpace.gap8),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
         ) {
             SelectionContainer {
                 Text(
                     "${preview.file.path} · ${formatBytes(preview.file.bytes)}",
-                    style = SyType.caption11.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
+                    style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting,
                     modifier = Modifier.testTag("workspace_preview_full_path"),
                 )
             }
             if (origin != null && origin.path != preview.file.path) {
-                Text("来源路径：" + origin.path, style = SyType.caption11.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                    modifier = Modifier.testTag("workspace_preview_source_path"))
+                Text("来源路径：" + origin.path, style = TrailType.metadata.withTrailReadingWeight(),
+                    color = colors.supporting, modifier = Modifier.testTag("workspace_preview_source_path"))
             }
             workspaceVersionLabel(origin, versionAtCreation)?.let { description ->
                 SelectionContainer {
-                    Text(
-                        description,
-                        style = SyType.caption11.withReadingWeight(),
-                        color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                        modifier = Modifier.testTag("workspace_preview_created_version"),
-                    )
+                    Text(description, style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting,
+                        modifier = Modifier.testTag("workspace_preview_created_version"))
                 }
             }
-            if (preview.text != null && preview.truncated) {
-                Text(
-                    "文件仍有后续内容。当前起点：" + formatBytes(preview.offset),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-                )
-            }
+            if (preview.text != null && preview.truncated) Text(
+                "文件仍有后续内容。当前起点：" + formatBytes(preview.offset),
+                style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting,
+            )
+            TrailRule()
         }
-        if (preview.text == null) {
+    }
+    if (preview.text == null) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = TrailSpace.gap16),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
+        ) {
+            metadata()
             WorkspaceReadOnlyPreview(ReadOnlyResource(workspacePath, preview.file), onOpenExternal)
-        } else {
-            // Compose must never lay out half a megabyte as one Text paragraph.
-            // Virtualized chunks preserve the full bounded preview and selection
-            // without a single pathological text-measurement operation.
-            val previewChunks = remember(preview.text) { chunkWorkspacePreviewText(preview.text) }
-            LazyColumn(Modifier.fillMaxSize()) {
+        }
+    } else {
+        // Long paths and large accessibility fonts scroll in the same lane as the preview.
+        val previewChunks = remember(preview.text) { chunkWorkspacePreviewText(preview.text) }
+        key(preview.file.path, preview.offset) {
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = TrailSpace.gap16),
+                verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            ) {
+                item(key = "preview-metadata") { metadata() }
                 items(previewChunks.size) { index ->
                     SelectionContainer {
-                        Text(previewChunks[index], style = SyType.mdCode)
+                        Text(previewChunks[index], style = SyType.mdCode.withReadingWeight(), color = colors.text)
                     }
                 }
                 item(key = "preview-paging-actions") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                        if (hasPrevious) SyButton(
-                            text = "上一段", onClick = onPrevious, enabled = !loadingPage,
-                            size = SyButtonSize.Small, variant = SyButtonVariant.Outline,
-                        )
-                        if (preview.nextOffset != null) SyButton(
-                            text = "继续阅读", onClick = onNext, enabled = !loadingPage,
-                            size = SyButtonSize.Small,
-                        )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+                        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+                    ) {
+                        if (hasPrevious) TrailButton(label = "上一段", onClick = onPrevious, enabled = !loadingPage,
+                            kind = TrailButtonKind.SECONDARY)
+                        if (preview.nextOffset != null) TrailButton(label = "继续阅读", onClick = onNext, enabled = !loadingPage)
                     }
                 }
             }

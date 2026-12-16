@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import com.labteto.dshmobile.uicontract.WorkTeamUiCommand
 import android.net.Uri
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
 import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
@@ -28,7 +29,7 @@ internal data class LocalShellFeatureUiActions(
     val teamMemberOutput: TeamOutputReader,
     val sendTeamMemberMessage: suspend (String, String) -> LocalWorkUiActionResult,
     val stopTeamMember: suspend (String) -> LocalWorkUiActionResult,
-    val stopTeam: suspend () -> LocalWorkUiActionResult,
+    val stopTeam: suspend (WorkTeamUiCommand.StopTeam) -> LocalWorkUiActionResult,
     val editAndResend: suspend (String, String) -> LocalChatUserEditResult,
     val regenerate: (String) -> Boolean,
     val sampleSession: suspend (String, String) -> com.labteto.dshmobile.local.model.LocalConversationSampleResult,

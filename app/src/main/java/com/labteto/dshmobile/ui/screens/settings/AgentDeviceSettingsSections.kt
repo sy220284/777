@@ -1,6 +1,9 @@
 package com.labteto.dshmobile.ui.screens.settings
 
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 
 import androidx.compose.foundation.layout.Arrangement
@@ -101,6 +104,8 @@ internal fun DeviceCapabilitiesCard(
             variant = SyButtonVariant.Outline,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (state.permissionsProbed) {
+        TrailRule()
         CapabilityRow(
             label = stringResource(R.string.advanced_accessibility),
             enabled = permissionSetupStatus(PermissionSetupFeature.SCREEN_CONTROL, state) == PermissionSetupStatus.READY,
@@ -110,6 +115,7 @@ internal fun DeviceCapabilitiesCard(
             actionLabel = stringResource(R.string.advanced_enable_accessibility),
             onAction = viewModel::openAccessibilitySettings,
         )
+        TrailRule()
         CapabilityRow(
             label = stringResource(R.string.advanced_notification_access),
             enabled = permissionSetupStatus(PermissionSetupFeature.NOTIFICATION_READ, state) == PermissionSetupStatus.READY,
@@ -120,13 +126,16 @@ internal fun DeviceCapabilitiesCard(
                 R.string.permission_setup_rebind_notification else R.string.advanced_enable_notifications),
             onAction = viewModel::repairNotificationAccess,
         )
+        TrailRule()
         TaskNotificationPermissionRow(state, onRequestPostingPermission, viewModel::openTaskNotificationSettings)
+        TrailRule()
         CapabilityRow(
             label = stringResource(R.string.advanced_virtual_display),
             enabled = state.virtualDisplay,
             hint = stringResource(R.string.advanced_virtual_display_hint),
             successLabel = stringResource(R.string.settings_device_supported_not_granted),
         )
+        } // A missing probe is not a user denial.
         SyButton(
             text = stringResource(R.string.common_refresh),
             onClick = viewModel::refreshDeviceCapabilities,
@@ -214,10 +223,10 @@ private fun CapabilityRow(
             horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
             StateDot(if (enabled) StateDotState.Done else StateDotState.Idle)
             Text(label, modifier = Modifier.weight(1f),
-                style = SyType.std14.withReadingWeight(), color = colors.text)
+                style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
         }
         Text(hint, modifier = Modifier.fillMaxWidth(),
-            style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
+            style = TrailType.support.withTrailReadingWeight(), color = colors.textSecondary)
         if (enabled) {
             Text(
                 successLabel ?: stringResource(R.string.advanced_available),

@@ -23,6 +23,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,23 +68,25 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.labteto.dshmobile.BuildConfig
 import com.labteto.dshmobile.observability.AppLog
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.connection.AppSettings
 import com.labteto.dshmobile.uicontract.UiExecutionPolicySnapshot
-import com.labteto.dshmobile.local.TokenUsageGroupDetail
-import com.labteto.dshmobile.local.TokenUsageRecord
 import com.labteto.dshmobile.local.interaction.LocalApprovalMode
 import com.labteto.dshmobile.local.session.LocalSessionStorageStatus
-import com.shenyan.designsystem.components.SyMaterialFrame
-import com.shenyan.designsystem.components.SyMaterialTier
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SySegment
 import com.labteto.dshmobile.ui.shenyan.SySegmented
 import com.labteto.dshmobile.ui.shenyan.SyToastHost
-import com.labteto.dshmobile.ui.shenyan.SyTopBar
 import com.labteto.dshmobile.ui.shenyan.SyHierarchyPage
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
@@ -94,7 +96,6 @@ import com.labteto.dshmobile.ui.shenyan.rememberSyToast
 import com.labteto.dshmobile.ui.theme.AccentPalettes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.WallpaperSurfaceLevel
-import com.labteto.dshmobile.ui.theme.rootSurface
 import com.labteto.dshmobile.ui.theme.wallpaperSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.CancellationException
@@ -181,6 +182,24 @@ fun SettingsScreen(
     updateStatus: String? = null,
     handleRootSystemBack: Boolean = true,
     viewModel: SettingsViewModel = hiltViewModel(),
+) = TrailManagementReadingPlane {
+    SettingsRouteContent(
+        onClose, initialDestination, entryRequest, memorySourceSessionId, memorySourceMessageId,
+        onCheckUpdate, updateStatus, handleRootSystemBack, viewModel,
+    )
+}
+
+@Composable
+private fun SettingsRouteContent(
+    onClose: () -> Unit,
+    initialDestination: SettingsDestination,
+    entryRequest: Int,
+    memorySourceSessionId: String?,
+    memorySourceMessageId: String?,
+    onCheckUpdate: () -> Unit,
+    updateStatus: String?,
+    handleRootSystemBack: Boolean,
+    viewModel: SettingsViewModel,
 ) {
     val settings by viewModel.state.collectAsStateWithLifecycle()
     val localHarness by viewModel.localHarnessState.collectAsStateWithLifecycle()
@@ -323,11 +342,26 @@ fun SettingsScreen(
         mutableStateOf<UsageDetailSelection?>(null)
     }
     var selectedUsageModel by rememberSaveable { mutableStateOf<String?>(null) }
+    val usageLogViewport = remember(selectedUsageModel) { UsageLogViewport() }
     var showDiagnostic by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryRequest)
     var showEnvironment by com.labteto.dshmobile.ui.components.rememberNavigationEntryState(false, entryRequest)
-    var environmentInfo by remember { mutableStateOf<String?>(null) }
+    var environmentRevision by remember { mutableStateOf(0) }
     var localSessionStorageStatus by viewModel.storageOperations.status
     val localSessionStorageBusy by viewModel.storageOperations.busy
+    var storageReading by remember(entryRequest) { mutableStateOf(true) }
+    suspend fun readStorage() {
+        storageReading = true
+        try {
+            localSessionStorageStatus = viewModel.localSessionStorageStatus()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppLog.failure("Settings", "read_storage", error)
+            localSessionStorageStatus = null
+        } finally {
+            storageReading = false
+        }
+    }
     val storageNotice by viewModel.storageOperations.notice
     LaunchedEffect(storageNotice) {
         storageNotice?.let { toast.second(it); viewModel.storageOperations.notice.value = null }
@@ -434,22 +468,19 @@ fun SettingsScreen(
                 memorySourceMessageId.takeIf { focus },
             )
         }
-        if (page == SettingsDestination.SESSION_STORAGE) {
-            try {
-                localSessionStorageStatus = viewModel.localSessionStorageStatus()
-            } catch (cancelled: CancellationException) { throw cancelled
-            } catch (error: Exception) {
-                AppLog.failure("Settings", "read_storage", error)
-                localSessionStorageStatus = null
-                viewModel.storageOperations.notice.value = "读取存储信息失败，请重新读取"
-            }
-        }
+        if (page == SettingsDestination.SESSION_STORAGE) readStorage()
     }
-    LaunchedEffect(showEnvironment) {
-        environmentInfo = if (showEnvironment) {
-            runCatching { viewModel.environmentInfo() }.getOrElse { it.message.orEmpty() }
-        } else {
-            null
+    val environmentInfo by produceState<Result<String>?>(null, showEnvironment, environmentRevision) {
+        value = null
+        if (showEnvironment) {
+            value = try {
+                Result.success(viewModel.environmentInfo())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.failure("Settings", "read_environment", failure)
+                Result.failure(failure)
+            }
         }
     }
 
@@ -457,16 +488,26 @@ fun SettingsScreen(
     val executionPolicyResult by produceState<Result<UiExecutionPolicySnapshot>?>(
         initialValue = null, key1 = page, key2 = executionPolicyRefresh,
     ) {
-        value = if (page == SettingsDestination.ADVANCED) {
-            withContext(Dispatchers.IO) { runCatching { viewModel.executionPolicySummary() } }
-        } else null
+        value = null
+        if (page == SettingsDestination.ADVANCED) {
+            value = try {
+                Result.success(withContext(Dispatchers.IO) { viewModel.executionPolicySummary() })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.failure("Settings", "read_execution_policy", failure)
+                Result.failure(failure)
+            }
+        }
     }
 
     val title = when (page) {
         SettingsDestination.ROOT -> stringResource(R.string.settings_title)
         SettingsDestination.SEARCH -> stringResource(R.string.settings_search_title)
-        SettingsDestination.USAGE, SettingsDestination.USAGE_LOG, SettingsDestination.USAGE_DETAIL ->
+        SettingsDestination.USAGE, SettingsDestination.USAGE_LOG ->
             stringResource(R.string.usage_calculation_title)
+        SettingsDestination.USAGE_DETAIL -> stringResource(if (usageDetailSelection is UsageDetailSelection.Request)
+            R.string.usage_request_detail else R.string.usage_group_detail)
         else -> stringResource(requireNotNull(settingsPageEntry(page)).titleRes)
     }
 
@@ -480,28 +521,27 @@ fun SettingsScreen(
         )
         return
     }
-    SyFlatSurface(modifier = Modifier.fillMaxSize(), color = colors.rootSurface()) {
-        Box {
+    val trailColors = LocalTrailColors.current
+    SyFlatSurface(modifier = Modifier.fillMaxSize(), color = trailColors.paper) {
+        BoxWithConstraints {
+            val pageInset = TrailSpace.pageInset(maxWidth)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .safeDrawingPadding(),
             ) {
-                SyTopBar(
+                TrailTopBar(
                     title = title,
                     onBack = ::navigateBack,
-                    backContentDescription = stringResource(R.string.common_back),
-                    largeTitle = page == SettingsDestination.ROOT,
-                    plainBackButton = page == SettingsDestination.ROOT,
                     modifier = Modifier.fillMaxWidth(),
-                    actionIcon = when (page) {
-                        SettingsDestination.SEARCH -> null
-                        else -> FeatherIcons.Search
-                    },
-                    actionContentDescription = stringResource(R.string.settings_search_title),
-                    onAction = when (page) {
-                        SettingsDestination.SEARCH -> null
-                        else -> { { openPage(SettingsDestination.SEARCH) } }
+                    actions = {
+                        if (page != SettingsDestination.SEARCH && page != SettingsDestination.ROOT) {
+                            TrailIconAction(
+                                icon = FeatherIcons.Search,
+                                label = stringResource(R.string.settings_search_title),
+                                onClick = { openPage(SettingsDestination.SEARCH) },
+                            )
+                        }
                     },
                 )
 
@@ -561,7 +601,7 @@ fun SettingsScreen(
                         .then(if (usageSection) Modifier.testTag("settings-usage-viewport") else Modifier)
                         .then(if (shownPage == SettingsDestination.SEARCH) Modifier
                             else Modifier.verticalScroll(pageScroll))
-                        .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapMd),
+                        .padding(horizontal = pageInset, vertical = TrailSpace.gap12),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
                 ) {
                 when (shownPage) {
@@ -573,46 +613,15 @@ fun SettingsScreen(
                             settingsSearchTargetId = entry.id
                             pageStack = settingsNavigationPush(pageStack, entry.destination)
                         })
-                    SettingsDestination.ROOT -> {
-                        SettingsHomeSection.entries.forEach { section ->
-                            AppSettingsMenuGroup(stringResource(section.titleRes)) {
-                                section.destinations.forEachIndexed { index, destination ->
-                                    if (index > 0) AppSettingsDivider()
-                                    val status = when (destination) {
-                                        SettingsDestination.MODELS -> localHarness.apiProfileCount?.let {
-                                            stringResource(R.string.fluid_item_count, it)
-                                        }
-                                        SettingsDestination.PERMISSIONS -> when (val ready = deviceCapabilities.readyPermissionCount) {
-                                            null -> stringResource(if (deviceCapabilities.error != null)
-                                                R.string.settings_permissions_check_failed else R.string.common_loading)
-                                            PermissionSetupFeature.entries.size -> stringResource(R.string.advanced_device_status_ready)
-                                            else -> stringResource(R.string.permission_setup_enabled_count, ready)
-                                        }
-                                        else -> null
-                                    }
-                                    AppSettingsRow(
-                                        icon = destination.settingsIcon,
-                                        title = stringResource(checkNotNull(settingsPageEntry(destination)).titleRes),
-                                        value = status,
-                                        onClick = { openPage(destination) },
-                                        compact = true,
-                                    )
-                                }
-                                if (section == SettingsHomeSection.SYSTEM) {
-                                    AppSettingsDivider()
-                                    UpdateCheckSettingsRow(updateStatus, onCheckUpdate)
-                                }
-                            }
-                        }
-                        Text(
-                            "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
-                            style = SyType.caption11.withReadingWeight(),
-                            color = colors.textTertiary,
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(top = SyMetric.gapMd)
-                                .wrapContentWidth(Alignment.CenterHorizontally),
-                        )
-                    }
+                    SettingsDestination.ROOT -> TrailSettingsHome(
+                        modelCount = localHarness.apiProfileCount,
+                        readyPermissions = deviceCapabilities.readyPermissionCount,
+                        permissionReadFailed = deviceCapabilities.error != null,
+                        updateStatus = updateStatus,
+                        onSearch = { openPage(SettingsDestination.SEARCH) },
+                        onOpen = ::openPage,
+                        onCheckUpdate = onCheckUpdate,
+                    )
 
                     SettingsDestination.APPEARANCE -> {
                         // Keep common appearance compact; advanced appearance expands in place.
@@ -778,6 +787,7 @@ fun SettingsScreen(
                     SettingsDestination.USAGE_LOG -> {
                         UsageLogPage(
                             selectedModel = selectedUsageModel,
+                            viewport = usageLogViewport,
                             loadPage = viewModel::usageHistoryPage,
                             onOpenRequest = { requestId ->
                                 usageDetailSelection = UsageDetailSelection.Request(requestId)
@@ -788,36 +798,30 @@ fun SettingsScreen(
                     }
 
                     SettingsDestination.USAGE_DETAIL -> {
-                        SettingsGroupTitle(stringResource(if (usageDetailSelection is UsageDetailSelection.Request)
-                            R.string.usage_request_detail else R.string.usage_group_detail))
+                        var retry by remember(usageDetailSelection) { mutableStateOf(0) }
                         when (val selection = usageDetailSelection) {
                             is UsageDetailSelection.Group -> {
-                                val detail by produceState<TokenUsageGroupDetail?>(
-                                    initialValue = null,
-                                    selection,
-                                    usageAnalytics,
-                                    selectedUsageModel,
-                                ) {
-                                    value = viewModel.usageGroupDetail(selection.kind, selection.key, selectedUsageModel)
+                                val detail by rememberUsageDetailRead(selection, usageAnalytics, selectedUsageModel, retry) {
+                                    viewModel.usageGroupDetail(selection.kind, selection.key, selectedUsageModel)
                                 }
-                                UsageGroupDetailPage(
-                                    detail = detail,
-                                    selectedModel = selectedUsageModel,
-                                    onOpenRequest = { requestId ->
-                                        usageDetailBackSelection = selection
-                                        usageDetailSelection = UsageDetailSelection.Request(requestId)
-                                    },
-                                )
+                                UsageDetailReading(detail, onRetry = { retry++ }) { loaded ->
+                                    UsageGroupDetailPage(
+                                        detail = loaded,
+                                        selectedModel = selectedUsageModel,
+                                        onOpenRequest = { requestId ->
+                                            usageDetailBackSelection = selection
+                                            usageDetailSelection = UsageDetailSelection.Request(requestId)
+                                        },
+                                    )
+                                }
                             }
                             is UsageDetailSelection.Request -> {
-                                val record by produceState<TokenUsageRecord?>(
-                                    initialValue = null,
-                                    selection,
-                                    usageAnalytics,
-                                ) {
-                                    value = viewModel.usageRecord(selection.requestId)
+                                val record by rememberUsageDetailRead(selection, usageAnalytics, null, retry) {
+                                    viewModel.usageRecord(selection.requestId)
                                 }
-                                UsageRequestDetailPage(record)
+                                UsageDetailReading(record, onRetry = { retry++ }) {
+                                    UsageRequestDetailPage(it)
+                                }
                             }
                             null -> UsageRequestDetailPage(null)
                         }
@@ -831,7 +835,11 @@ fun SettingsScreen(
                                 onClick = { openPage(SettingsDestination.MEMORY_SETTINGS) })
                             AppSettingsDivider()
                             AppSettingsRow(SyEntryIcons.Memory, stringResource(R.string.advanced_manage_memory),
-                                value = stringResource(R.string.advanced_memory_active_count, memoryManagement.totalMatching),
+                                value = when {
+                                    memoryManagement.hasResult -> stringResource(R.string.advanced_memory_active_count, memoryManagement.totalMatching)
+                                    memoryManagement.error != null -> stringResource(R.string.settings_permissions_check_failed)
+                                    else -> stringResource(R.string.common_loading)
+                                },
                                 onClick = { openPage(SettingsDestination.MEMORY_MANAGEMENT) })
                         }
                     }
@@ -923,7 +931,7 @@ fun SettingsScreen(
                             val failure = executionPolicyResult?.exceptionOrNull()
                             when {
                                 failure != null -> Text(
-                                    "策略加载失败：${failure.message ?: "配置无效，请检查管理策略文件"}",
+                                    stringResource(R.string.trail_settings_policy_failed),
                                     style = SyType.caption11.withReadingWeight(),
                                     color = colors.dangerInk,
                                 )
@@ -966,6 +974,7 @@ fun SettingsScreen(
                             SyButton(
                                 text = "重新检查",
                                 onClick = { executionPolicyRefresh++ },
+                                enabled = executionPolicyResult != null,
                                 size = SyButtonSize.Small,
                                 variant = SyButtonVariant.Ghost,
                                 modifier = Modifier.fillMaxWidth(),
@@ -977,18 +986,8 @@ fun SettingsScreen(
                         LocalSessionStorageCard(
                             status = localSessionStorageStatus,
                             busy = localSessionStorageBusy,
-                            onRefresh = {
-                                viewModel.storageOperations.launch {
-                                    try {
-                                        localSessionStorageStatus = viewModel.localSessionStorageStatus()
-                                    } catch (cancelled: CancellationException) { throw cancelled
-                                    } catch (error: Exception) {
-                                        AppLog.failure("Settings", "refresh_storage", error)
-                                        localSessionStorageStatus = null
-                                        viewModel.storageOperations.notice.value = "读取存储信息失败，请重试"
-                                    }
-                                }
-                            },
+                            reading = storageReading,
+                            onRefresh = { viewModel.storageOperations.launch { readStorage() } },
                             onCompact = {
                                 viewModel.storageOperations.launch {
                                     try {
@@ -1071,9 +1070,11 @@ fun SettingsScreen(
 
     if (showEnvironment) {
         EnvironmentInfoDialog(
-            text = environmentInfo ?: stringResource(R.string.common_loading),
+            text = environmentInfo?.getOrNull() ?: stringResource(if (environmentInfo?.isFailure == true)
+                R.string.trail_settings_environment_failed else R.string.common_loading),
             onDismiss = { showEnvironment = false },
             onExport = reviewDiagnostics,
+            onRetry = if (environmentInfo?.isFailure == true) ({ environmentRevision++ }) else null,
         )
     }
     diagnosticDraft?.let { approved ->
@@ -1088,37 +1089,74 @@ fun SettingsScreen(
 
 }
 
+@Composable
+private fun <T> rememberUsageDetailRead(
+    selection: UsageDetailSelection,
+    analyticsRevision: Any?,
+    model: String?,
+    retry: Int,
+    read: suspend () -> T,
+): androidx.compose.runtime.State<Result<T>?> = androidx.compose.runtime.key(selection, model) {
+    produceState<Result<T>?>(initialValue = null, analyticsRevision, retry) {
+        value = null
+        value = try {
+            Result.success(read())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLog.failure("Settings", "read_usage_detail", failure)
+            Result.failure(failure)
+        }
+    }
+}
+
+@Composable
+private fun <T> UsageDetailReading(result: Result<T>?, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
+    val trail = LocalTrailColors.current
+    if (result == null) {
+        Text(stringResource(R.string.common_loading), style = TrailType.support.withTrailReadingWeight(),
+            color = trail.supporting)
+    } else if (result.isFailure) {
+        Text(stringResource(R.string.usage_log_load_failed), style = TrailType.support.withTrailReadingWeight(),
+            color = trail.danger)
+        TrailButton(stringResource(R.string.common_retry), onRetry, kind = TrailButtonKind.QUIET)
+    } else {
+        content(result.getOrThrow())
+    }
+}
+
 /** A tap requests review. Only the observed policy drives the selection. */
 @Composable
 internal fun ApprovalModeEditor(
     approvalMode: LocalApprovalMode,
     onReview: (LocalApprovalMode) -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    SettingsCard(stringResource(R.string.settings_approval_mode_title)) {
+    val colors = LocalTrailColors.current
+    TrailManagementSection(stringResource(R.string.settings_approval_mode_title)) {
         Text(
             stringResource(R.string.settings_approval_mode_subtitle),
-            style = SyType.small13.withReadingWeight(),
-            color = colors.textSecondary,
+            style = TrailType.support.withTrailReadingWeight(),
+            color = colors.supporting,
         )
         Column(Modifier.selectableGroup()) {
             LocalApprovalMode.entries.forEach { mode ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .heightIn(min = SyMetric.touch)
-                        .clip(RoundedCornerShape(SyMetric.radiusControl))
+                        .heightIn(min = TrailSpace.rowMin)
+                        .clip(RoundedCornerShape(TrailSpace.radiusControl))
+                        .background(if (mode == approvalMode) colors.trace else colors.paper)
                         .selectable(selected = mode == approvalMode, role = Role.RadioButton,
                             onClick = { onReview(mode) })
-                        .padding(horizontal = SyMetric.gapSm, vertical = SyMetric.gapSm),
+                        .padding(horizontal = TrailSpace.gap12, vertical = TrailSpace.gap12),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                    horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
                 ) {
                     SyRadioControl(selected = mode == approvalMode, onClick = null)
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(mode.approvalTitleRes),
-                            style = SyType.std14Strong.withReadingWeight(), color = colors.text)
+                            style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
                         Text(stringResource(mode.approvalHintRes),
-                            style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                            style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
                     }
                 }
             }
@@ -1126,10 +1164,7 @@ internal fun ApprovalModeEditor(
     }
 }
 
-/** The + menu's continuous scene is already behind this page.
- * These two visual settings pages use open sections, not nested L3 glass cards.
- * Other settings retain SettingsCard's existing material and behavior.
- */
+/** Open sections are used for preference controls, not repeated glass cards. */
 @Composable
 internal fun SettingsSeamlessGroup(
     title: String,
@@ -1137,13 +1172,12 @@ internal fun SettingsSeamlessGroup(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().testTag("settingsSeamlessGroup"),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
     ) {
         SettingsGroupTitle(title)
         Column(
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapXs),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+            modifier = Modifier.fillMaxWidth().padding(bottom = TrailSpace.gap4),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
         ) {
             content()
         }
@@ -1152,23 +1186,7 @@ internal fun SettingsSeamlessGroup(
 
 @Composable
 internal fun SettingsCard(title: String, content: @Composable () -> Unit) {
-    // Structured settings use one shared L1 material; editorial/seamless sections keep
-    // SettingsSeamlessGroup's open layout so every page does not become a card grid.
-    Column(
-        modifier = Modifier.fillMaxWidth().testTag("settingsSeamlessGroup"),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-    ) {
-        SettingsGroupTitle(title)
-        SyMaterialFrame(
-            modifier = Modifier.fillMaxWidth(),
-            tier = SyMaterialTier.L1_SECTION,
-            horizontalPadding = SyMetric.gapLg,
-            verticalPadding = SyMetric.gapMd,
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-        ) {
-            content()
-        }
-    }
+    SettingsSeamlessGroup(title, content)
 }
 
 /** 更新检查是设置页内的即时操作，不占用独立导航层级。 */

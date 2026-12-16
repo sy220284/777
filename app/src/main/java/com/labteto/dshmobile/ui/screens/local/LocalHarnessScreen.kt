@@ -2,13 +2,13 @@ package com.labteto.dshmobile.ui.screens.local
 
 
 import com.shenyan.designsystem.components.SyActivityIndicator
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -43,6 +45,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import com.shenyan.designsystem.components.SyFlatSurface
+import com.shenyan.designsystem.components.LocalTrailChromeActions
+import com.shenyan.designsystem.components.TrailChromeActions
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -67,12 +71,15 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.labteto.dshmobile.ui.screens.tasks.TasksViewModel
 import com.labteto.dshmobile.ui.screens.tasks.TaskBoardSection
+import com.labteto.dshmobile.ui.screens.tasks.TaskListReturn
 import com.labteto.dshmobile.ui.screens.tasks.TaskReturnLink
 import com.labteto.dshmobile.ui.screens.tasks.TaskSessionVisit
 import com.labteto.dshmobile.ui.screens.tools.CapabilityDestination
@@ -104,7 +111,10 @@ import com.labteto.dshmobile.ui.theme.BackgroundRegion
 import com.labteto.dshmobile.ui.theme.SyAnimations
 import com.shenyan.designsystem.foundation.LocalSyMotionTempo
 import com.shenyan.designsystem.foundation.LocalSyReduceMotion
-import com.shenyan.designsystem.foundation.SyMotion
+import com.shenyan.designsystem.foundation.TrailMotion
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.ui.theme.SyHostTheme
 import com.labteto.dshmobile.ui.shenyan.LocalSyPalette
 import com.labteto.dshmobile.ui.shenyan.SyDimensions
@@ -161,24 +171,30 @@ fun LocalHarnessScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     // Native drags remain finger-tracked; short, explicit animations handle
     // toolbar taps, completed navigation and returning from drawer pages.
-    val drawerMotionSpec = tween<Float>(
-        durationMillis = SyMotion.duration(
-            SyMotion.sidebarMs, LocalSyReduceMotion.current, LocalSyMotionTempo.current,
-        ),
-        easing = SyMotion.ease,
-    )
+    val reducedMotion = LocalSyReduceMotion.current
+    val motionTempo = LocalSyMotionTempo.current
+    val drawerEnter = TrailMotion.spec<Float>(TrailMotion.drawerEnterMs, reducedMotion, motionTempo)
+    val drawerExit = TrailMotion.spec<Float>(TrailMotion.drawerExitMs, reducedMotion, motionTempo)
     @Suppress("DEPRECATION")
     suspend fun openDrawerPromptly() {
-        drawerState.animateTo(DrawerValue.Open, drawerMotionSpec)
+        drawerState.animateTo(DrawerValue.Open, drawerEnter)
     }
     @Suppress("DEPRECATION")
     suspend fun closeDrawerPromptly() {
-        drawerState.animateTo(DrawerValue.Closed, drawerMotionSpec)
+        drawerState.animateTo(DrawerValue.Closed, drawerExit)
     }
+    var historyOpenRequest by rememberSaveable { mutableIntStateOf(0) }
     var openGlobalSearchRequest by rememberSaveable { mutableIntStateOf(0) }
     var globalSearchSeed by remember { mutableStateOf("") }
-    val syWideViewport = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 1024
+    val trailRail = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
+    val trailColors = LocalTrailColors.current
+    val trailImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val plainShell = if (LocalAppBackgroundState.current.hasImage) Modifier else Modifier.background(trailColors.paper)
     val scope = rememberCoroutineScope()
+    fun openHistoryExplicitly() {
+        historyOpenRequest++
+        scope.launch { openDrawerPromptly() }
+    }
     val context = LocalContext.current
     val resources = LocalResources.current
     val onboardingPreferences = remember(context) {
@@ -208,6 +224,9 @@ fun LocalHarnessScreen(
     var newSessionRequest by remember { mutableStateOf<NewSessionRequest?>(null) }
     var archiveSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var featureStack by rememberSaveable { mutableStateOf(localFeatureHome()) }
+    var parkedTrailStacks by rememberSaveable { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var managementOpen by rememberSaveable { mutableStateOf(false) }
+    var managementOrigin by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var settledSessionId by rememberSaveable { mutableStateOf("") }
     // Foreground navigation is visual immediately; the heavy runtime restore may follow.
     // Never render the previously active transcript under the newly chosen session title.
@@ -227,6 +246,8 @@ fun LocalHarnessScreen(
     var drawerFeatureOriginStack by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var conversationOpenedFromDrawer by rememberSaveable { mutableStateOf(false) }
     var filesMode by rememberSaveable { mutableStateOf(LocalFilesMode.WORKSPACE) }
+    var projectFilesMode by rememberSaveable { mutableStateOf(LocalFilesMode.WORKSPACE) }
+    var linkedFilesMode by rememberSaveable { mutableStateOf(LocalFilesMode.WORKSPACE) }
     var filesEntryRequest by rememberSaveable { mutableIntStateOf(0) }
     var requestedFilePath by rememberSaveable(shell.sessionId) { mutableStateOf<String?>(null) }
     var requestedFileOrigin by rememberSaveable(shell.sessionId, stateSaver = workspaceFileOriginSaver) {
@@ -243,6 +264,7 @@ fun LocalHarnessScreen(
     var restoredTaskSection by rememberSaveable { mutableStateOf<TaskBoardSection?>(null) }
     // A process restart or external notification must never invent a return destination.
     var taskReturn by remember { mutableStateOf<TaskReturnLink?>(null) }
+    var restoredTaskList by remember { mutableStateOf<TaskListReturn?>(null) }
     var taskFromDrawer by remember { mutableStateOf(false) }
     var composerHandoff by remember(shell.sessionId) { mutableStateOf<List<String>>(emptyList()) }
     var evidenceOwner by remember(shell.sessionId) { mutableStateOf<SessionOverlaySource?>(null) }
@@ -250,6 +272,12 @@ fun LocalHarnessScreen(
     var installedSkillDisplayNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var capabilityDestination by rememberSaveable { mutableStateOf(CapabilityDestination.OVERVIEW) }
     val featurePage = localFeatureCurrent(featureStack)
+    val trailAnchor = localTrailAnchor(featureStack)
+    val trailAtRoot = featureStack.size == 1 && featurePage == trailAnchor.page
+    val reviewWork by searchTaskViewModel.activeWork.collectAsStateWithLifecycle(initialValue = emptyList())
+    val trailHasApproval = reviewWork.any { it.needsUserAction } ||
+        (!searchTaskState.loading && !searchTaskState.listLoadFailed &&
+            searchTaskState.tasks.any { it.pendingApproval != null })
     LaunchedEffect(featurePage, shell.sessionId) {
         if (featurePage == LocalFeaturePage.HOME) {
             installedSkillDisplayNames = runCatching { viewModel.installedSkillDisplayNames() }
@@ -330,15 +358,44 @@ fun LocalHarnessScreen(
         featureStack = navigation.stack
     }
 
+    fun selectTrailAnchor(anchor: TrailAnchor) {
+        val previousAnchor = localTrailAnchor(featureStack)
+        val next = localTrailSwitchAnchor(featureStack, parkedTrailStacks, anchor) ?: return
+        if (previousAnchor == TrailAnchor.PROJECTS) projectFilesMode = filesMode
+        if (previousAnchor == TrailAnchor.CONVERSATION) linkedFilesMode = filesMode
+        if (anchor == TrailAnchor.PROJECTS) filesMode = projectFilesMode
+        if (anchor == TrailAnchor.CONVERSATION) filesMode = linkedFilesMode
+        // Keep page reads and scroll state, not stale write or approval surfaces.
+        retireOverlays()
+        pendingDrawer = null
+        taskReturn = null
+        restoredTaskList = null
+        managementOrigin = null
+        managementOpen = false
+        drawerFeatureOriginStack = null
+        conversationOpenedFromDrawer = false
+        parkedTrailStacks = next.parked
+        featureStack = next.stack
+    }
+
     fun popFeature() {
+        val primary = localTrailBackAnchor(featureStack)
+        if (primary != null && drawerFeatureOriginStack == null) {
+            selectTrailAnchor(primary)
+            return
+        }
         val back = localFeatureBack(featureStack, drawerFeatureOriginStack)
         featureStack = back.stack
         drawerFeatureOriginStack = back.drawerOriginStack
-        if (back.reopenDrawer && !syWideViewport) scope.launch { openDrawerPromptly() }
+        if (back.reopenDrawer) scope.launch { openDrawerPromptly() }
+        if (featureStack == managementOrigin) {
+            managementOrigin = null
+            managementOpen = true
+        }
     }
 
     fun reopenDrawerWhenModalReturns(fromDrawer: Boolean) {
-        if (fromDrawer && !syWideViewport) scope.launch { openDrawerPromptly() }
+        if (fromDrawer) scope.launch { openDrawerPromptly() }
     }
 
     fun resetFeatureNavigation(source: TaskSessionVisit? = null, sessionId: String = "") {
@@ -347,7 +404,13 @@ fun LocalHarnessScreen(
         else null
         taskFromDrawer = taskReturn != null && drawerFeatureOriginStack != null
         restoredTaskSection = null
+        restoredTaskList = null
         drawerFeatureOriginStack = null
+        managementOrigin = null
+        managementOpen = false
+        parkedTrailStacks = emptyMap()
+        projectFilesMode = LocalFilesMode.WORKSPACE
+        linkedFilesMode = LocalFilesMode.WORKSPACE
         LocalFeatureCatalog.routes
             .filterNot { it == LocalFeaturePage.HOME }
             .forEach { featureStateHolder.removeState(it.name) }
@@ -605,7 +668,7 @@ fun LocalHarnessScreen(
             },
             onConfigureModel = { openLocalModelSettings(::prepareSettingsEntry, ::pushFeature) },
             onNewSession = { requestNewSession(fromDrawer = false) },
-            onOpenDrawer = { scope.launch { openDrawerPromptly() } },
+            onOpenDrawer = ::openHistoryExplicitly,
             onOpenGlobalSearch = { query ->
                 globalSearchSeed = query
                 openGlobalSearchRequest++
@@ -649,6 +712,8 @@ fun LocalHarnessScreen(
         localAutomationFeatureUiContribution(
             taskMode = taskMode,
             initialSection = restoredTaskSection,
+            listReturn = restoredTaskList?.takeIf { it.entry == taskEntryRequest },
+            onListReturnConsumed = { if (restoredTaskList === it) restoredTaskList = null },
             searchedTaskId = searchedTaskId,
             initialReviewReference = notificationReview,
             entryRequest = taskEntryRequest,
@@ -720,7 +785,7 @@ fun LocalHarnessScreen(
 
     // During either direction of the slide, the modal drawer still covers the feature.
     val drawerVisible = drawerState.targetValue == DrawerValue.Open || drawerState.isOpen
-    val coveredByDrawer = !syWideViewport && drawerVisible
+    val coveredByDrawer = drawerVisible
 
     LaunchedEffect(notificationNonce, requestedSessionId, requestedReviewReference, shell.loading, shell.sessionId) {
         val target = requestedSessionId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
@@ -772,7 +837,7 @@ fun LocalHarnessScreen(
 
     // Child dialogs and the IME close first. Returning creates a fresh read-only navigation
     // selection, never an editor, old confirmation or an approval from a notification.
-    val taskReturnEnabled = featurePage == LocalFeaturePage.HOME && !shell.loading && !coveredByDrawer &&
+    val taskReturnEnabled = featurePage == LocalFeaturePage.HOME && !shell.loading && !coveredByDrawer && !managementOpen &&
         newSessionRequest == null && archiveSessionId == null && !showNativeDocuments && evidenceOwner == null &&
         taskReturn?.matches(shell.sessionId, taskEntryRequest) == true &&
         WindowInsets.ime.getBottom(LocalDensity.current) == 0
@@ -787,6 +852,7 @@ fun LocalHarnessScreen(
             searchedTaskId = destination.taskId
             restoredTaskSection = destination.section
             taskEntryRequest++
+            restoredTaskList = destination.listOrigin?.let { TaskListReturn(taskEntryRequest, it) }
             drawerFeatureOriginStack = localFeatureHome().takeIf { taskFromDrawer }
             pushFeature(LocalFeaturePage.TASKS)
         }
@@ -796,7 +862,7 @@ fun LocalHarnessScreen(
     }
     BackHandler(
         enabled = localConversationShouldReturnToDrawer(
-            featurePage, drawerVisible, syWideViewport, conversationOpenedFromDrawer,
+            featurePage, drawerVisible || managementOpen, false, conversationOpenedFromDrawer,
         ),
     ) {
         conversationOpenedFromDrawer = false
@@ -805,15 +871,22 @@ fun LocalHarnessScreen(
 
     val reduceMotionForBackGesture = com.shenyan.designsystem.foundation.LocalSyReduceMotion.current
     PredictiveBackHandler(
-        enabled = !coveredByDrawer && featurePage != LocalFeaturePage.HOME,
+        enabled = !coveredByDrawer && !managementOpen && featurePage != LocalFeaturePage.HOME,
     ) { progress ->
         var swipeEdge: Int? = null
         try {
             progress.collect { event ->
-                if (swipeEdge == null) swipeEdge = event.swipeEdge
-                when (localFeatureOwnedBackAction(featurePage, event.swipeEdge, featureContributions)) {
-                    LocalFeatureBackAction.POP_FEATURE ->
-                        predictiveBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                val edge = swipeEdge ?: event.swipeEdge.also { swipeEdge = it }
+                when (localFeatureOwnedBackAction(featurePage, edge, featureContributions)) {
+                    LocalFeatureBackAction.POP_FEATURE -> {
+                        // The system owns commit/cancel. Keep the physical edge fixed for this gesture only.
+                        val direction = when (edge) {
+                            BackEventCompat.EDGE_LEFT -> 1f
+                            BackEventCompat.EDGE_RIGHT -> -1f
+                            else -> 0f
+                        }
+                        predictiveBackProgress.snapTo(event.progress.coerceIn(0f, 1f) * direction)
+                    }
 
                     null ->
                         if (predictiveBackProgress.value != 0f) predictiveBackProgress.snapTo(0f)
@@ -843,16 +916,17 @@ fun LocalHarnessScreen(
         }
     }
 
-    // V5: only the mobile/tablet presentation is modal. At >=1024dp, real
-    // sessions and business routes remain reachable through a persistent 258dp rail.
+    // History is modal at every width; the wide primary rail is not a second history list.
     val syDrawerContent: @Composable () -> Unit = {
         CompositionLocalProvider(LocalSessionOverlayEpoch provides overlays.epoch) {
             LocalSessionDrawer(
                 currentSessionId = shell.sessionId,
                 sessions = shell.sessions,
-                drawerOpen = syWideViewport || drawerVisible,
+                drawerOpen = drawerVisible,
                 globalSearchOpenRequest = openGlobalSearchRequest,
                 globalSearchSeed = globalSearchSeed,
+                onDismissHistory = { scope.launch { closeDrawerPromptly() } },
+                historyOpenRequest = historyOpenRequest,
                 pinnedSessionIds = pinnedSessionIds,
                 sessionTitleOverrides = sessionTitleOverrides,
                 sectionCatalog = sectionCatalog,
@@ -915,13 +989,14 @@ fun LocalHarnessScreen(
         if (waitingForSession != null) {
             // Cheap, read-only rendering of the selected session's SQLite tail.
             // This page is never connected to the outgoing Chat/Work send handlers.
-            SyFlatSurface(modifier = Modifier.fillMaxSize()) {
+            SyFlatSurface(modifier = Modifier.fillMaxSize(), color = trailColors.paper) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Text(
                         text = shell.sessions.firstOrNull { it.id == waitingForSession }?.title
                             ?.ifBlank { "会话" } ?: "会话",
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        style = SyType.headline17,
+                        style = TrailType.topBar.withTrailReadingWeight(),
+                        color = trailColors.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -942,7 +1017,8 @@ fun LocalHarnessScreen(
                     ) {
                         if (previewItems.isEmpty()) {
                             item(key = "loading-conversation") {
-                                Text("正在读取最近消息…", style = SyType.std14)
+                                Text("正在读取最近消息…", color = trailColors.supporting,
+                                    style = TrailType.support.withTrailReadingWeight())
                             }
                         }
                         items(previewItems, key = { it.id }) { message ->
@@ -960,7 +1036,8 @@ fun LocalHarnessScreen(
                                     Text(
                                         text = message.content.take(1_500),
                                         modifier = Modifier.padding(12.dp),
-                                        style = SyType.std14,
+                                        style = TrailType.body.withTrailReadingWeight(),
+                                        color = trailColors.text,
                                     )
                                 }
                             }
@@ -977,11 +1054,24 @@ fun LocalHarnessScreen(
             LocalFeatureAnimatedHost(
                 stack = featureStack,
                 predictiveBackProgress = predictiveBackProgress.value,
-                coveredByDrawer = coveredByDrawer,
+                coveredByDrawer = coveredByDrawer || managementOpen,
                 modifier = Modifier.fillMaxSize(),
             ) { renderedPage ->
                 featureStateHolder.SaveableStateProvider(renderedPage.name) {
+                    val interactiveRoot = renderedPage == featurePage && trailAtRoot
+                    val backLabel = stringResource(R.string.common_back)
                     CompositionLocalProvider(
+                        LocalTrailChromeActions provides TrailChromeActions(
+                            onHistory = if (interactiveRoot) ::openHistoryExplicitly else null,
+                            onSearch = if (interactiveRoot) ({
+                                globalSearchSeed = ""
+                                openGlobalSearchRequest++
+                                scope.launch { openDrawerPromptly() }
+                            }) else null,
+                            onManage = if (interactiveRoot) ({ managementOpen = true }) else null,
+                            backLabel = backLabel,
+                            isAnchorRoot = interactiveRoot,
+                        ),
                         LocalSessionOverlayEpoch provides overlays.epoch,
                         LocalAttachmentInspection provides viewModel::inspectAttachment,
                         LocalResourceOwner provides viewModel::documentIdentity,
@@ -998,7 +1088,7 @@ fun LocalHarnessScreen(
     if (!onboardingDecided) {
         SyFlatSurface(
             modifier = Modifier.fillMaxSize(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.rootSurface(),
+            color = trailColors.paper,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 SyActivityIndicator()
@@ -1013,45 +1103,42 @@ fun LocalHarnessScreen(
                 openLocalModelSettings(::prepareSettingsEntry, ::pushFeature)
             },
         )
-    } else if (syWideViewport) {
-        Row(Modifier.fillMaxSize()) {
-            syDrawerContent()
-            Box(Modifier.weight(1f)) { sySceneContent() }
-            // V5: native 318dp inspector reflects ACTUAL selected session and model.
-            // Hidden on narrow widths and non-home routes to protect work/editor space.
-            if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 1440 &&
-                featurePage == LocalFeaturePage.HOME) {
-                val syInk = LocalSyPalette.current
-                Column(
-                    modifier = Modifier.width(SyDimensions.inspector).fillMaxHeight()
-                        .padding(12.dp),
-                ) {
-                    Text(stringResource(R.string.sy_v5_session_current), color = syInk.text, style = SyType.headline17)
-                    Text(
-                        text = sessionTitleOverrides[shell.sessionId]
-                            ?: shell.sessions.firstOrNull { it.id == shell.sessionId }?.title.orEmpty(),
-                        color = syInk.secondaryText,
-                        style = SyType.std14,
-                    )
-                    Text(
-                        text = activeModelProfile?.displayName
-                            ?: activeModelProfile?.model
-                            ?: stringResource(R.string.sy_v5_model_unconfigured),
-                        color = syInk.tertiaryText,
-                        style = SyType.small13,
-                    )
-                }
-            }
-        }
     } else {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            drawerContent = { syDrawerContent() },
-            scrimColor = LocalSyPalette.current.scrim,
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+            drawerContent = syDrawerContent,
+            scrimColor = trailColors.scrim,
         ) {
-            Box(Modifier.fillMaxSize()) {
-                sySceneContent()
+            val showAnchors = trailAtRoot && !trailImeVisible
+            if (trailRail && showAnchors) {
+                Row(Modifier.fillMaxSize().then(plainShell)) {
+                    TrailAnchors(trailAnchor, trailHasApproval, ::selectTrailAnchor, rail = true)
+                    Box(Modifier.weight(1f)) { sySceneContent() }
+                }
+            } else {
+                Column(Modifier.fillMaxSize().then(plainShell)) {
+                    val insetOwner = if (showAnchors) Modifier.consumeWindowInsets(WindowInsets.navigationBars)
+                        else Modifier
+                    Box(Modifier.weight(1f).then(insetOwner)) { sySceneContent() }
+                    if (showAnchors) TrailAnchors(trailAnchor, trailHasApproval, ::selectTrailAnchor, rail = false)
+                }
             }
+        }
+        if (managementOpen) {
+            fun openManagementPage(page: LocalFeaturePage) {
+                if (!managementOpen) return
+                managementOrigin = featureStack.toList()
+                managementOpen = false
+                if (page == LocalFeaturePage.TOOLS) capabilityDestination = CapabilityDestination.OVERVIEW
+                if (page == LocalFeaturePage.SETTINGS) prepareSettingsEntry(SettingsDestination.ROOT)
+                pushFeature(page)
+            }
+            TrailManagement(
+                close = { managementOpen = false },
+                showCapabilities = { openManagementPage(LocalFeaturePage.TOOLS) },
+                showSettings = { openManagementPage(LocalFeaturePage.SETTINGS) },
+            )
         }
     }
 

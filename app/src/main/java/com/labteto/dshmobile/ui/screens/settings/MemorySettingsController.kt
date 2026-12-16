@@ -30,6 +30,7 @@ internal data class MemoryManagementUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val busyIds: Set<String> = emptySet(),
+    val hasResult: Boolean = false,
 )
 
 /** Query ownership stays in Memory. This controller owns only UI requests and stale-result rejection. */
@@ -73,14 +74,15 @@ internal class MemorySettingsController(
             selectedMessageSource?.first, selectedMessageSource?.second, previous.query, previous.kinds,
             if (append) previous.next else null)
         mutable.update { if (append) it.copy(loading = true, error = null) else it.copy(
-            records = emptyList(), next = null, totalMatching = 0, kindCounts = emptyMap(), loading = true, error = null) }
+            records = emptyList(), next = null, totalMatching = 0, kindCounts = emptyMap(),
+            loading = true, error = null, hasResult = false) }
         reading = scope.launch {
             try {
                 val page = withContext(Dispatchers.IO) { read(query) }
                 if (request != revision) return@launch
                 mutable.update { it.copy(records = ((if (append) previous.records else emptyList()) + page.records)
                     .distinctBy(MemoryRecord::id), next = page.next, totalMatching = page.totalMatching,
-                    kindCounts = page.kindCounts, loading = false) }
+                    kindCounts = page.kindCounts, loading = false, hasResult = true) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (request == revision) mutable.update { it.copy(loading = false, error = error.message ?: "记忆读取失败，请重试") }
@@ -94,13 +96,24 @@ internal class MemorySettingsController(
     fun forget(id: String, onDone: (String?) -> Unit = {}) =
         mutate(id, onDone) { MemoryUiCommand.Forget(it) }
 
+    fun forgetReviewed(expected: MemoryRecord, onDone: (String?) -> Unit) =
+        mutate(expected.id, onDone, expected) { MemoryUiCommand.Forget(it) }
+
     fun restore(id: String, onDone: (String?) -> Unit = {}) =
         mutate(id, onDone) { MemoryUiCommand.Restore(it) }
 
-    private fun mutate(id: String, onDone: (String?) -> Unit, command: (MemoryRecord) -> MemoryUiCommand) {
+    private fun mutate(
+        id: String,
+        onDone: (String?) -> Unit,
+        expected: MemoryRecord? = null,
+        command: (MemoryRecord) -> MemoryUiCommand,
+    ) {
         if (id in state.value.busyIds) return
         val current = state.value.records.firstOrNull { it.id == id }
-        if (current == null) { onDone("记忆已经变化，请刷新后重试"); return }
+        if (current == null || (expected != null && expected != current)) {
+            onDone("记忆已经变化，请刷新后重试")
+            return
+        }
         mutable.update { it.copy(busyIds = it.busyIds + id) }
         scope.launch {
             val error = try {

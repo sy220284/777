@@ -40,39 +40,16 @@ internal fun UsageSearchSection(
     val today = LocalDate.now().toEpochDay()
     val todayUsage = usage.days.firstOrNull { it.epochDay == today }
     SectionHeading(stringResource(R.string.usage_mode_detail))
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        CompactMetric(
-            stringResource(R.string.usage_search_request_count),
-            formatNumber(usage.requests),
-            Modifier.weight(1f),
-            testTag = "usage-search-total",
-        )
-        CompactMetric(
-            stringResource(R.string.usage_search_today_count),
-            formatNumber(todayUsage?.requests ?: 0L),
-            Modifier.weight(1f),
-            testTag = "usage-search-today",
-        )
-    }
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        CompactMetric(
-            stringResource(R.string.usage_search_fee),
-            "¥" + String.format(Locale.US, "%.4f", usage.estimatedCostCny),
-            Modifier.weight(1f),
-            testTag = "usage-search-fee",
-        )
-        CompactMetric(
-            stringResource(R.string.usage_search_deepseek_search),
-            formatNumber(usage.deepSeekSearch),
-            Modifier.weight(1f),
-        )
-    }
+    UsageMetricPair(
+        stringResource(R.string.usage_search_request_count), formatNumber(usage.requests),
+        stringResource(R.string.usage_search_today_count), formatNumber(todayUsage?.requests ?: 0L),
+        testTag = "usage-search-total", secondTestTag = "usage-search-today",
+    )
+    UsageMetricPair(
+        stringResource(R.string.usage_search_fee), "¥" + String.format(Locale.US, "%.4f", usage.estimatedCostCny),
+        stringResource(R.string.usage_search_deepseek_search), formatNumber(usage.deepSeekSearch),
+        testTag = "usage-search-fee", secondTestTag = "usageCompactMetric",
+    )
     Column(
         Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSm),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
