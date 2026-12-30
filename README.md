@@ -174,4 +174,4 @@ bash tools/dev/ai-toolchain.sh gradle :app:assembleDebug
 
 本仓库起源于 [`sorsama/deepseek-harness-mobile` 的 `e5f8c2f` 提交](https://github.com/sorsama/deepseek-harness-mobile/commit/e5f8c2f)，后续独立演进为 Android 应用 **`com.sy220284.dshmobile`**。官方 Harness 语义参考由 [`upstream/deepseek-harness.lock.json`](upstream/deepseek-harness.lock.json) 锁定，供差分验证使用；它不代表本应用是上游官方发行版。
 
-项目采用 [MIT 许可证](LICENSE)；第三方许可及声明参见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。安全问题请按 [SECURITY.md](SECURITY.md) 中的方式私下反馈。
+项目中 sy220284 有权授权的部分采用 [MIT-NC（MIT No Claude）](LICENSE)，即在 MIT 基础条款之外禁止 Claude 及 Anthropic 运营的模型、代理与服务使用。上游与其他独立贡献维持原许可，见 [原 MIT 授权](LICENSE-UPSTREAM-MIT)；第三方许可及声明参见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。历史已授予的权利不因本次调整撤销。安全问题请按 [SECURITY.md](SECURITY.md) 中的方式私下反馈。
