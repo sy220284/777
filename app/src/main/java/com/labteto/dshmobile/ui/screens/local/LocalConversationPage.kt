@@ -1,6 +1,16 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -46,16 +55,10 @@ import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
-import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
-import com.shenyan.designsystem.components.SyFlatSurface
-import com.shenyan.designsystem.foundation.LocalSyColors
-import com.shenyan.designsystem.foundation.SyColors
 import com.shenyan.designsystem.foundation.SyMetric
-import com.shenyan.designsystem.foundation.syReadableInk
 
 @Composable
 internal fun rememberConversationActionOwner(
@@ -131,13 +134,17 @@ internal fun ConversationPage(
     }
 }
 
-internal val SyColors.approvalNoticeTint: Color get() = warning.copy(alpha = .16f)
+internal data class DeviceApprovalPlanes(
+    val actionSurface: Color,
+    val actionInk: Color,
+    val scopeSurface: Color,
+    val scopeInk: Color,
+)
 
-internal fun SyColors.approvalNoticeInk(): Color {
-    // The warm wash sits above the reading band, so its final colour matters for small text.
-    val backing = readingBackdrop ?: return warningInk
-    return syReadableInk(warningInk, approvalNoticeTint.compositeOver(backing), minimumRatio = 4.6f)
-}
+internal fun TrailColors.deviceApprovalPlanes() = DeviceApprovalPlanes(
+    actionSurface = attention, actionInk = attentionInk,
+    scopeSurface = paper, scopeInk = text,
+)
 
 @Composable
 private fun DeviceApprovalNotice(
@@ -147,54 +154,59 @@ private fun DeviceApprovalNotice(
     onToggle: () -> Unit,
     onRevoke: () -> Unit,
 ) {
-    val colors = LocalSyColors.current
-    val noticeInk = remember(colors) { colors.approvalNoticeInk() }
+    val planes = LocalTrailColors.current.deviceApprovalPlanes()
     val title = stringResource(R.string.local_device_approval_on)
     val scope = stringResource(R.string.local_device_approval_scope)
     val disclosure = stringResource(if (expanded) R.string.local_approval_scope_hide else R.string.local_approval_scope_show)
-    SyFlatSurface(
-        color = colors.approvalNoticeTint, shape = SyShapes.block,
-        modifier = modifier.padding(horizontal = SyMetric.gapLg).clip(SyShapes.block).wallpaperReadingBand(),
+    Column(
+        modifier.padding(horizontal = TrailSpace.gap16)
+            .clip(RoundedCornerShape(TrailSpace.radiusControl)).background(planes.scopeSurface),
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().height(SyMetric.touch), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).height(SyMetric.touch).testTag("conversation-approval-toggle")
-                        .clickable(role = Role.Button, onClickLabel = disclosure, onClick = onToggle)
-                        .semantics { contentDescription = title; stateDescription = disclosure }
-                        .padding(start = SyMetric.gapMd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
-                ) {
-                    Text(
-                        if (LocalDensity.current.fontScale > 1.3f) "已授权" else title,
-                        style = SyType.small13Strong.withReadingWeight(), color = noticeInk,
-                    )
-                    Icon(FeatherIcons.ChevronDown, null, tint = noticeInk,
-                        modifier = Modifier.size(16.dp).rotate(if (expanded) 180f else 0f))
-                }
-                SyButton(
-                    "撤销授权", onClick = onRevoke,
-                    modifier = Modifier.testTag("conversation-revoke"),
-                    variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
-                )
-            }
-            if (expanded && !compact) {
+        Row(
+            Modifier.fillMaxWidth().height(TrailSpace.hit).background(planes.actionSurface),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.weight(1f).height(TrailSpace.hit).testTag("conversation-approval-toggle")
+                    .clickable(role = Role.Button, onClickLabel = disclosure, onClick = onToggle)
+                    .semantics { contentDescription = title; stateDescription = disclosure }
+                    .padding(start = TrailSpace.gap8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
+            ) {
+                Icon(FeatherIcons.Shield, null, tint = planes.actionInk, modifier = Modifier.size(17.dp))
                 Text(
-                    scope, style = SyType.small13.withReadingWeight(), color = colors.text,
-                    modifier = Modifier.fillMaxWidth().testTag("conversation-approval-scope")
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = SyMetric.gapMd, end = SyMetric.gapMd, bottom = SyMetric.gapSm),
+                    if (LocalDensity.current.fontScale > 1.3f) "已授权" else title,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    style = TrailType.metadata.withTrailReadingWeight(), color = planes.actionInk,
                 )
+                Icon(FeatherIcons.ChevronDown, null, tint = planes.actionInk,
+                    modifier = Modifier.size(16.dp).rotate(if (expanded) 180f else 0f))
+            }
+            Box(
+                Modifier.widthIn(min = TrailSpace.hit).height(TrailSpace.hit).testTag("conversation-revoke")
+                    .clickable(role = Role.Button, onClick = onRevoke)
+                    .padding(horizontal = TrailSpace.gap8),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("撤销授权", style = TrailType.metadata.withTrailReadingWeight(), color = planes.actionInk)
             }
         }
+        if (expanded && !compact) {
+            Text(
+                scope, style = TrailType.metadata.withTrailReadingWeight(), color = planes.scopeInk,
+                modifier = Modifier.fillMaxWidth().testTag("conversation-approval-scope")
+                    .verticalScroll(rememberScrollState()).padding(TrailSpace.gap8),
+            )
+        }
     }
-    // If not even one line fits beneath the actions, move the explanation into a scrollable dialog.
+    // The shortest viewport still keeps the undo entry visible; scroll the scope in its own window.
     if (expanded && compact) {
         SyDialog(title = title, onDismiss = onToggle) {
-            Text(scope, style = SyType.small13.withReadingWeight(), color = colors.text)
-            SyButton("撤销授权", onClick = onRevoke, modifier = Modifier.fillMaxWidth())
-            SyButton("收起说明", onClick = onToggle, variant = SyButtonVariant.Ghost)
+            Text(scope, style = TrailType.support.withTrailReadingWeight(), color = planes.scopeInk)
+            TrailButton("撤销授权", onClick = onRevoke, modifier = Modifier.fillMaxWidth())
+            TrailButton("收起说明", onClick = onToggle, kind = TrailButtonKind.QUIET)
         }
     }
 }

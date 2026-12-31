@@ -1,31 +1,47 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.local.work.LocalWorkProjectSnapshot
 import com.labteto.dshmobile.local.work.LocalWorkProject
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
-import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.shenyan.designsystem.components.SyTextField
-import com.shenyan.designsystem.foundation.SyMetric
+import com.labteto.dshmobile.R
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import kotlinx.coroutines.flow.StateFlow
+
+private data class ProjectMoveReview(
+    val projectId: String,
+    val source: String,
+    val destination: String,
+)
 
 /** Project actions are Work-owned and session-bound; Files remains the owner of actual documents. */
 internal data class LocalWorkProjectsUiActions(
@@ -54,19 +70,19 @@ internal fun LocalWorkProjectsSheet(
     onDismiss: () -> Unit,
 ) {
     val snapshot by actions.snapshots.collectAsStateWithLifecycle()
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
     var editorId by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var folder by remember { mutableStateOf(".") }
     var error by remember { mutableStateOf<String?>(null) }
-    var confirmDeleteId by remember { mutableStateOf<String?>(null) }
     var moveDestination by remember { mutableStateOf("") }
-    var confirmingMove by remember { mutableStateOf(false) }
     val owner = rememberConversationActionOwner(sessionId)
     val original = snapshot.projects.firstOrNull { it.id == snapshot.sessionProjects[sessionId] }
     val revision = snapshot.revision
+    var pendingRemove by remember(owner, revision) { mutableStateOf<LocalWorkProject?>(null) }
+    var pendingMove by remember(owner, revision, editorId) { mutableStateOf<ProjectMoveReview?>(null) }
     var pendingChange by remember(owner, revision) {
         mutableStateOf<Pair<LocalWorkProject, LocalWorkProject>?>(null)
     }
@@ -106,9 +122,13 @@ internal fun LocalWorkProjectsSheet(
             } else onDismiss()
         },
         scrollable = true,
+        seamlessBackground = false,
     ) {
-        val projectNote = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = SyMetric.gapXs)
-        error?.let { Text(it, modifier = projectNote, color = colors.dangerInk, style = SyType.caption11) }
+        val projectNote = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = TrailSpace.gap4)
+        error?.let {
+            Text(it, modifier = projectNote.semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.danger, style = TrailType.support.withTrailReadingWeight())
+        }
         if (creating || editing != null) {
             SyTextField(
                 value = name,
@@ -127,11 +147,11 @@ internal fun LocalWorkProjectsSheet(
                 )
                 Text(if (importing) "保留原有文件和 Git 历史。保存后可在项目列表另行关联会话。"
                     else "重新关联只修改项目指向；下面的“移动实际文件夹”会迁移文件及 Git 历史。", modifier = projectNote,
-                    style = SyType.caption11, color = colors.textSecondary)
-                SyButton(
-                    text = "使用当前目录",
+                    style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting)
+                TrailButton(
+                    label = "使用当前目录",
                     onClick = { folder = currentFolder },
-                    variant = SyButtonVariant.Ghost,
+                    kind = TrailButtonKind.QUIET,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (editing != null && editing.root != ".") {
@@ -142,25 +162,25 @@ internal fun LocalWorkProjectsSheet(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("work_project_move_destination"),
                     )
-                    SyButton(
-                        text = "移动实际文件夹",
+                    TrailButton(
+                        label = "移动实际文件夹",
                         enabled = moveDestination.isNotBlank() &&
                             moveDestination.trim() != editing.root,
-                        onClick = { confirmingMove = true },
-                        variant = SyButtonVariant.Outline,
+                        onClick = { pendingMove = ProjectMoveReview(editing.id, editing.root, moveDestination.trim()) },
+                        kind = TrailButtonKind.SECONDARY,
                         modifier = Modifier.fillMaxWidth().testTag("work_project_move"),
                     )
                     Text(
                         "目标目录需尚不存在，上级文件夹已创建；文件、子目录和 Git 历史将一起移动。", modifier = projectNote,
-                        style = SyType.caption11, color = colors.textSecondary,
+                        style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting,
                     )
                 }
             } else {
                 Text("将自动创建独立的本地项目文件夹，直接保存即可。", modifier = projectNote,
-                    style = SyType.caption11, color = colors.textSecondary)
+                    style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting)
             }
-            SyButton(
-                text = if (creating) "保存项目" else "保存修改",
+            TrailButton(
+                label = if (creating) "保存项目" else "保存修改",
                 enabled = name.trim().isNotEmpty() && ((!creating || importing) && folder.trim().isNotEmpty() || creating && !importing),
                 onClick = {
                     try {
@@ -179,40 +199,44 @@ internal fun LocalWorkProjectsSheet(
                 },
                 modifier = Modifier.fillMaxWidth().testTag("work_project_save"),
             )
-            SyButton(
-                text = "返回项目列表",
+            TrailButton(
+                label = "返回项目列表",
                 onClick = { editorId = null; creating = false; error = null },
-                variant = SyButtonVariant.Ghost,
+                kind = TrailButtonKind.QUIET,
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
-            SyButton(text = "新建项目", onClick = { openCreate(false) },
+            TrailButton(label = "新建项目", onClick = { openCreate(false) },
                 modifier = Modifier.fillMaxWidth().testTag("work_project_create"))
-            if (currentFolder != ".") SyButton(
-                text = "将当前文件夹登记为项目",
+            if (currentFolder != ".") TrailButton(
+                label = "将当前文件夹登记为项目",
                 onClick = { openCreate(true) },
-                variant = SyButtonVariant.Outline,
+                kind = TrailButtonKind.SECONDARY,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (snapshot.projects.isEmpty()) {
                 Text("尚无项目。新建一个项目后即可关联工作会话与文件夹。", modifier = projectNote,
-                    style = SyType.small13, color = colors.textSecondary)
+                    style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
             }
-            snapshot.projects.forEachIndexed { index, project ->
+            snapshot.projects.forEachIndexed { index, project -> key(project.id) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapSm),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = TrailSpace.gap8),
+                    verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
                 ) {
                     val associated = snapshot.sessionProjects[sessionId] == project.id
-                    Text(project.name, style = SyType.base16Strong, color = colors.text)
-                    Text("文件夹：" + project.root +
-                        if (associated) " · 当前会话已关联" else "",
-                        style = SyType.caption11, color = colors.textSecondary)
-                    SyButton(
-                        text = "打开项目文件",
+                    Text(project.name, style = TrailType.title.withTrailReadingWeight(), color = colors.text)
+                    Text("文件夹：" + project.root,
+                        style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting)
+                    if (associated) Text(
+                        stringResource(R.string.trail_workspace_linked),
+                        color = colors.accentStrong, style = TrailType.metadata.withTrailReadingWeight(),
+                        modifier = Modifier.background(colors.trace, RoundedCornerShape(TrailSpace.radiusControl))
+                            .padding(horizontal = TrailSpace.gap8, vertical = TrailSpace.gap4),
+                    )
+                    TrailButton(
+                        label = "打开项目文件",
                         onClick = { onOpenProject(project.root) },
-                        size = SyButtonSize.Small,
-                        variant = SyButtonVariant.Outline,
+                        kind = TrailButtonKind.SECONDARY,
                         modifier = Modifier.fillMaxWidth().testTag("work_project_open"),
                     )
                     WorkspaceProjectActions(
@@ -239,10 +263,11 @@ internal fun LocalWorkProjectsSheet(
                                 error = failure.message ?: "排序失败"
                             }
                         }),
-                        onRemove = { confirmDeleteId = project.id },
+                        onRemove = { pendingRemove = project },
                     )
+                    TrailRule(Modifier.padding(top = TrailSpace.gap8))
                 }
-            }
+            } }
         }
     }
     pendingChange?.let { change ->
@@ -260,46 +285,50 @@ internal fun LocalWorkProjectsSheet(
             },
         )
     }
-    if (confirmingMove && editing != null) {
-        val destination = moveDestination.trim()
+    pendingMove?.let { move ->
         ConfirmDialog(
             title = "移动实际项目文件夹",
-            body = "将“" + editing.root + "”的全部文件移动到“" + destination +
+            body = "将“" + move.source + "”的全部文件移动到“" + move.destination +
                 "”。项目关联会同步更新，原路径将不再存在；历史消息里保存的旧文件路径需要重新选择。",
             confirmLabel = "确认移动",
-            onDismiss = { confirmingMove = false },
+            onDismiss = { if (pendingMove === move) pendingMove = null },
             onConfirm = {
-                try {
-                    actions.moveDirectory(editing.id, editing.root, destination)
-                    folder = destination
-                    moveDestination = ""
-                    error = null
-                } catch (failure: Exception) {
-                    error = failure.message ?: "项目文件夹移动失败"
+                if (pendingMove === move && actions.snapshots.value.revision == revision) owner.ifCurrent {
+                    pendingMove = null
+                    try {
+                        if (actions.moveDirectory(move.projectId, move.source, move.destination)) {
+                            folder = actions.snapshots.value.projects.firstOrNull { it.id == move.projectId }
+                                ?.root ?: move.destination
+                            moveDestination = ""
+                            error = null
+                        } else {
+                            error = "目录未移动，请检查源目录和目标路径。"
+                        }
+                    } catch (failure: Exception) {
+                        error = failure.message ?: "项目文件夹移动失败"
+                    }
                 }
-                confirmingMove = false
             },
         )
     }
-    if (confirmDeleteId != null) {
+    pendingRemove?.let { project ->
         ConfirmDialog(
             title = "移除项目登记",
             body = "仅删除项目登记和会话关联，工作文件、Git 仓库与会话历史都会保留。",
             confirmLabel = "确认移除",
-            onDismiss = { confirmDeleteId = null },
+            onDismiss = { if (pendingRemove === project) pendingRemove = null },
             onConfirm = {
-                val id = confirmDeleteId
-                if (id != null) {
+                if (pendingRemove === project && actions.snapshots.value.revision == revision) owner.ifCurrent {
+                    pendingRemove = null
                     try {
-                        if (actions.delete(id)) {
-                            if (editorId == id) editorId = null
+                        if (actions.delete(project.id)) {
+                            if (editorId == project.id) editorId = null
                             error = null
                         } else error = "项目登记未移除"
                     } catch (failure: Exception) {
                         error = failure.message ?: "项目移除失败"
                     }
                 }
-                confirmDeleteId = null
             },
         )
     }
@@ -318,18 +347,18 @@ internal fun WorkspaceProjectActions(
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
     ) {
-        SyButton(
-            text = if (associated) "取消关联" else "关联会话",
+        TrailButton(
+            label = if (associated) "取消关联" else "关联会话",
             onClick = onAssign, enabled = canAssign,
-            variant = SyButtonVariant.Outline, size = SyButtonSize.Small,
+            kind = TrailButtonKind.SECONDARY,
         )
-        SyButton(text = "编辑", onClick = onEdit, variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-        if (onMoveUp != null) SyButton(
-            text = "上移", onClick = onMoveUp, variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
+        TrailButton(label = "编辑", onClick = onEdit, kind = TrailButtonKind.QUIET)
+        if (onMoveUp != null) TrailButton(
+            label = "上移", onClick = onMoveUp, kind = TrailButtonKind.QUIET,
         )
-        SyButton(text = "移除登记", onClick = onRemove, variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
+        TrailButton(label = "移除登记", onClick = onRemove, kind = TrailButtonKind.DANGER)
     }
 }

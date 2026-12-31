@@ -438,6 +438,45 @@ class UsageCalculationPageTest {
     }
 
     @Test
+    fun usageLogRetryKeepsTheOlderCursorAndReturningDoesNotDiscardLoadedRecords() {
+        val latest = TokenUsageRecord("latest", 2, "model-A")
+        val older = TokenUsageRecord("older", 1, "model-A")
+        val requests = mutableListOf<String?>()
+        var fail = true
+        var showLog by mutableStateOf(true)
+        compose.setContent {
+            DshTheme {
+                val viewport = remember { UsageLogViewport() }
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    if (showLog) UsageLogPage(
+                        selectedModel = "model-A",
+                        viewport = viewport,
+                        loadPage = { _, cursor ->
+                            requests += cursor
+                            if (cursor == null) UiUsageHistoryPage(listOf(latest), "older-page", 2)
+                            else if (fail) error("Read failed")
+                            else UiUsageHistoryPage(listOf(older), null, 2)
+                        },
+                        onOpenRequest = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.usage_log_older)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.usage_log_load_failed)).assertExists()
+        compose.runOnIdle { fail = false }
+        compose.onNodeWithText(context.getString(R.string.common_retry)).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(null, "older-page", "older-page"), requests)
+            showLog = false
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { showLog = true }
+        compose.onAllNodesWithText("未上报").assertCountEquals(2)
+        compose.runOnIdle { assertEquals(listOf(null, "older-page", "older-page"), requests) }
+    }
+
+    @Test
     fun conversationUsageAndSamplesRetainMissingAndTinyMeasurements() {
         var aggregate by mutableStateOf(TokenUsageAggregate(unreportedRequestCount = 1))
         var sample by mutableStateOf(

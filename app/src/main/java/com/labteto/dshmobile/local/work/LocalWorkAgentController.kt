@@ -86,7 +86,12 @@ internal class LocalWorkAgentController(
                 val message = when (command) {
                     is com.labteto.dshmobile.uicontract.WorkTeamUiCommand.SendMessage -> agentControl.teamSendMessage(sessionId, command.memberId, command.text, command.expectedJobId)
                     is com.labteto.dshmobile.uicontract.WorkTeamUiCommand.StopMember -> agentControl.teamInterruptMember(sessionId, command.memberId, command.expectedJobId)
-                    is com.labteto.dshmobile.uicontract.WorkTeamUiCommand.StopTeam -> agentControl.teamInterruptAll(sessionId, command.expectedJobIds)
+                    is com.labteto.dshmobile.uicontract.WorkTeamUiCommand.StopTeam -> {
+                        if (current.work.team.rebuilding) return@synchronized UiWorkTeamResult(
+                            UiCommandReceipt.Rejected(UiCommandRejection.SESSION_TRANSITION), "团队状态恢复中，请重新确认",
+                        )
+                        agentControl.teamInterruptAll(sessionId, command.expectedJobIds, command.expectedRunningActivations)
+                    }
                     is com.labteto.dshmobile.uicontract.WorkTeamUiCommand.ReassignTask ->
                         agentControl.teamReassignTask(sessionId, command.taskId, command.expectedRevision, command.newMemberId)
                     is com.labteto.dshmobile.uicontract.WorkTeamUiCommand.InspectAgent -> {

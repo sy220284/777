@@ -56,9 +56,20 @@ class ConversationComposerLayoutTest {
     }
 
     @Test fun keepOneActionRowOnlyWhenTheModelLabelWillFit() {
-        assertEquals(ComposerArrangement.INLINE, composerArrangement(80, 52, 80))
-        assertEquals(ComposerArrangement.MENU_WITH_EDITOR, composerArrangement(28, 52, 80))
-        assertEquals(ComposerArrangement.STACKED, composerArrangement(27, 52, 80))
-        assertEquals(ComposerArrangement.STACKED, composerArrangement(-25, 0, 80))
+        assertEquals(ComposerArrangement.INLINE, composerArrangement(80, 80))
+        assertEquals(ComposerArrangement.STACKED, composerArrangement(79, 80))
+        assertEquals(ComposerArrangement.STACKED, composerArrangement(27, 80))
+        assertEquals(ComposerArrangement.STACKED, composerArrangement(-25, 80))
+    }
+
+    @Test fun wideModelLabelMovesConfigurationToItsOwnRowRatherThanBorrowingTheEditorSlot() {
+        assertEquals(ComposerArrangement.STACKED, composerArrangement(30, 84))
+    }
+
+    @Test fun anUnconfiguredModelCannotSubmitANonEmptyDraft() {
+        assertFalse(composerCanSubmit(configured = false, ready = true, hasContent = true))
+        assertFalse(composerCanSubmit(configured = true, ready = false, hasContent = true))
+        assertFalse(composerCanSubmit(configured = true, ready = true, hasContent = false))
+        assertTrue(composerCanSubmit(configured = true, ready = true, hasContent = true))
     }
 }

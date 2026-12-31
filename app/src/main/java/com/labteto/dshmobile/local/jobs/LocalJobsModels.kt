@@ -15,6 +15,7 @@ data class LocalJobInfo(
     val continuable: Boolean = false,
     val pendingMessageCount: Int = 0,
     val updatedAt: Long = 0L,
+    val runtimeActivation: Long? = null,
 )
 
 /** Read-only pair from one native Job manager lock; never persisted separately. */

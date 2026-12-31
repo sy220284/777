@@ -59,6 +59,72 @@ if args[0]=='rm':(store/Path(args[-1]).name).unlink(missing_ok=True);sys.exit(0)
 raise Exception(args)
 '''
 
+class MotionSettingsTest(unittest.TestCase):
+    keys = ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale')
+
+    def fake_device(self):
+        values = dict(zip(self.keys, ('0', '0.0', 'null'), strict=True))
+        calls = []
+
+        def checked(argv):
+            self.assertEqual(argv[:5], ['adb', 'shell', '-n', 'settings', argv[4]])
+            action, namespace, key = argv[4:7]
+            self.assertIn(action, ('get', 'put', 'delete'))
+            self.assertEqual(namespace, 'global')
+            self.assertIn(key, values)
+            calls.append(action)
+            if action == 'get':
+                return values[key] + '\r\n'
+            values[key] = argv[7] if action == 'put' else 'null'
+            return ''
+
+        return values, calls, checked
+
+    def test_normal_motion_restores_numeric_and_absent_settings(self):
+        from device_video import normal_animation_scales
+        values, _, checked = self.fake_device()
+        original = values.copy()
+        with normal_animation_scales(checked) as active:
+            self.assertEqual(active, {key: '1.0' for key in self.keys})
+            self.assertEqual(active, values)
+        self.assertEqual(values, original)
+
+    def test_failed_instrumentation_still_restores_device(self):
+        from device_video import normal_animation_scales
+        values, _, checked = self.fake_device()
+        original = values.copy()
+        with self.assertRaisesRegex(RuntimeError, 'real test red'):
+            with normal_animation_scales(checked):
+                raise RuntimeError('real test red')
+        self.assertEqual(values, original)
+
+    def test_a_setting_write_that_reports_failure_is_reverted(self):
+        from device_video import normal_animation_scales
+        values, _, real_checked = self.fake_device()
+        original = values.copy()
+
+        def checked(argv):
+            result = real_checked(argv)
+            if argv[4:] == ['put', 'global', self.keys[1], '1.0']:
+                raise RuntimeError('settings command interrupted after write')
+            return result
+
+        with self.assertRaisesRegex(RuntimeError, 'interrupted after write'):
+            with normal_animation_scales(checked):
+                self.fail('must not run instrumented test after an ambiguous write')
+        self.assertEqual(values, original)
+
+    def test_bad_settings_response_stops_before_any_mutation(self):
+        from device_video import normal_animation_scales
+        values, calls, checked = self.fake_device()
+        values[self.keys[1]] = 'unexpected'
+        with self.assertRaisesRegex(RuntimeError, 'animation scale'):
+            with normal_animation_scales(checked):
+                self.fail('must not run when the original setting is unknown')
+        self.assertTrue(calls)
+        self.assertTrue(all(x == 'get' for x in calls))
+
+
 class VideoTest(unittest.TestCase):
     def setup_recorder(self, root, **kwargs):
         adb=root/'adb'
@@ -211,11 +277,17 @@ class PageEvidenceTest(unittest.TestCase):
         'settings-root': ['返回', '设置', '搜索设置', 'API 模型配置'],
     }
 
-    candidate = {route: labels[:] for route, labels in workbench_427.items()}
-    candidate['workspace'] = ['返回', '项目与文件', '刷新', '整个工作区 · 文件名或路径', '任务文件', '交付成果']
+    workbench_428 = {
+        **workbench_427,
+        'workspace': ['返回', '项目与文件', '刷新', '整个工作区 · 文件名或路径', '任务文件', '交付成果'],
+    }
+    candidate = {route: labels[:] for route, labels in workbench_428.items()}
     workbench_tag = 'v0.12.0-777.427'
     workbench_commit = '17626c171e8440e42b97f44f1de3f61425a08dff'
     workbench_digest = 'e9621ce2fea6aae577c309fa29423a15401006b7d464dfb9bdcd4beac4ad2e44'
+    warm_tag = 'v0.12.0-777.428'
+    warm_commit = 'f2b89a3fb3eb960304ed00f111ff7977b1728fc3'
+    warm_digest = '62571d73c11add64bfe19026c0c7383e2271f061cb8ea8119d8877dd42761ff0'
 
     @classmethod
     def setUpClass(cls):
@@ -248,6 +320,129 @@ class PageEvidenceTest(unittest.TestCase):
             return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
         return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', 320, 640, 8, 2, 0, 0, 0)) +
                 chunk(b'IDAT', zlib.compress(bytes(640*961))) + chunk(b'IEND', b''))
+
+    def trail_frame(self, screen):
+        import xml.etree.ElementTree as ET
+        package = self.package
+        root = ET.Element('hierarchy')
+        app = ET.SubElement(root,'node', package=package, bounds='[0,0][320,640]')
+
+        def node(label='', tag='', clickable=False, selected=False, desc=False, **attrs):
+            index = len(app)
+            y = 5 + 32*index
+            props = {'package': package, 'resource-id': tag,
+                     'content-desc' if desc else 'text': label,
+                     'clickable': str(clickable).lower(), 'selected': str(selected).lower(),
+                     'enabled': 'true', 'bounds': f'[4,{y}][310,{y+31}]', **attrs}
+            return ET.SubElement(app,'node',props)
+
+        if screen in self.audit.TRAIL_ANCHORS:
+            for route, tag in self.audit.TRAIL_ANCHORS.items():
+                node(tag=tag, clickable=True, selected=screen==route)
+        if screen == 'home':
+            for key in ('app_open_navigation', 'trail_manage', 'local_session_actions'):
+                node(self.audit.STRINGS[key], clickable=True, desc=True)
+            for key in ('chat_composer_send', 'local_execution_options'):
+                node(self.audit.STRINGS[key], clickable=True, desc=True, enabled='false')
+            node(**{'class':'android.widget.EditText'})
+        elif screen == 'history':
+            node(tag='sy-global-glass-drawer')
+            node(tag='trail-history-new', clickable=True)
+            node(tag='trail-history-close', clickable=True)
+        elif screen == 'management':
+            node(tag='trail-management')
+            node('返回', desc=True, clickable=True)
+            node(tag='trail-management-tools', clickable=True)
+            node(tag='trail-management-settings', clickable=True)
+        else:
+            for text in self.candidate[screen][1:]:
+                node(text, desc=text in ('返回','刷新','新建自动化','刷新能力状态','搜索设置'))
+            if screen not in self.audit.TRAIL_ANCHORS:
+                node('返回', desc=True, clickable=True)
+        return root
+
+    def test_trail_identifies_real_selected_roots_and_rejects_wrong_windows_and_legacy_controls(self):
+        import xml.etree.ElementTree as ET
+        with tempfile.TemporaryDirectory() as raw:
+            tour = self.audit.TrailTour(self.package, Path(raw))
+            for route in ('home','workspace','tasks-work','history','management','tools','settings-root'):
+                with self.subTest(route=route):
+                    self.assertEqual(tour.route(self.trail_frame(route)), route)
+            tree = self.trail_frame('home')
+            project = tree.find(".//*[@resource-id='trail-anchor-projects']")
+            project.set('selected','true')
+            self.assertIsNone(tour.route(tree))
+            project.set('selected','false')
+            project.set('bounds','[1,1][1,1]')
+            self.assertIsNone(tour.route(tree))
+            historical = self.trail_frame('history')
+            root = historical.find('node')
+            legacy = ET.SubElement(root,'node', package=self.package, bounds='[25,60][250,110]',
+                                   text='人物日记', enabled='false')
+            with self.assertRaisesRegex(RuntimeError,'Retired entry'):
+                tour.route(historical)
+            legacy.attrib.update({'text':'前代入口组', 'resource-id':'drawer-feature-actions'})
+            with self.assertRaisesRegex(RuntimeError,'Legacy primary destinations'):
+                tour.route(historical)
+            self.assertIsNone(tour.route(self.frame('home')))
+            bad = self.trail_frame('home')
+            bad.find('node').set('package',self.audit.PACKAGES[0])
+            with self.assertRaisesRegex(RuntimeError,'Foreground window'):
+                tour.route(bad)
+
+    def test_trail_returns_from_each_management_destination_to_management_before_the_original_root(self):
+        from unittest.mock import patch
+        class Device:
+            screens = {'home': [], 'history':['关闭'], 'management':['返回']}
+            def __init__(self, testcase):
+                self.testcase = testcase
+                self.current = 'home'
+                self.history = []
+            def frame(self):
+                return self.testcase.trail_frame(self.current)
+            def move(self, target):
+                self.history.append(self.current)
+                self.current = target
+            def adb(self, *args, **_):
+                if args[:4] == ('shell','-n','input','keyevent'):
+                    if not self.history:
+                        raise AssertionError('Unexpected Back')
+                    self.current = self.history.pop()
+                elif args[:4] == ('shell','-n','input','tap'):
+                    x, y = map(int,args[-2:])
+                    for node in self.frame().find('node'):
+                        l,t,r,b = self.testcase.audit.bounds(node)
+                        if not (l <= x < r and t <= y < b):
+                            continue
+                        tag = node.get('resource-id')
+                        choice = {v:k for k,v in self.testcase.audit.TRAIL_ANCHORS.items()}.get(tag)
+                        if choice is None:
+                            choice = {'trail-management-tools':'tools',
+                                      'trail-management-settings':'settings-root'}.get(tag)
+                        if choice is None:
+                            label = node.get('content-desc')
+                            choice = {self.testcase.audit.STRINGS['app_open_navigation']:'history',
+                                      self.testcase.audit.STRINGS['trail_manage']:'management'}.get(label)
+                        if choice is None:
+                            raise AssertionError(node.attrib)
+                        self.move(choice)
+                        return b''
+                    raise AssertionError((x,y))
+                elif args == ('exec-out','screencap','-p'):
+                    return self.testcase.png()
+                return b''
+        with tempfile.TemporaryDirectory() as raw:
+            device = Device(self)
+            tour = self.audit.TrailTour(self.package, Path(raw))
+            with patch.object(tour,'tree',side_effect=device.frame), patch.object(tour,'adb',side_effect=device.adb),                  patch.object(tour,'launch'), patch.object(self.audit.time,'sleep'):
+                tour.walk()
+            self.assertEqual(device.current,'home')
+            self.assertEqual(device.history,[])
+            self.assertEqual(tour.visited['sidebar-work']['observed'],'history')
+            self.assertEqual(tour.visited['workspace']['entered_via'],'primary-anchor')
+            self.assertEqual(tour.visited['management']['returned_to'],'home')
+            self.assertEqual(tour.visited['tools']['returned_via'],'management')
+            self.assertEqual(tour.visited['settings-root']['returned_via'],'management')
 
     def test_workspace_scope_does_not_alias_the_signed_427_placeholder(self):
         from unittest.mock import patch
@@ -392,7 +587,7 @@ class PageEvidenceTest(unittest.TestCase):
         from zipfile import ZipFile
 
         release = package == self.audit.PACKAGES[0]
-        signed_workbench = release and self.unified_tag == self.workbench_tag
+        signed_workbench = release and self.unified_tag in (self.workbench_tag, self.warm_tag)
         current = 'intro' if release else 'home'
         routes = ('workspace', 'tasks-work', 'settings-root', 'tools', 'personas', 'diary')
         def adb(*args):
@@ -447,8 +642,9 @@ class PageEvidenceTest(unittest.TestCase):
                 # remain usable if candidate navigation and copy change independently.
                 registry = self.audit.UNIFIED_RELEASES
                 if signed_workbench:
-                    registry = self.audit.WORKBENCH_RELEASES
-                    stack.enter_context(patch.dict(self.screens, self.workbench_427))
+                    warm = self.unified_tag == self.warm_tag
+                    registry = self.audit.WARM_WORKBENCH_RELEASES if warm else self.audit.WORKBENCH_RELEASES
+                    stack.enter_context(patch.dict(self.screens, self.workbench_428 if warm else self.workbench_427))
                 stack.enter_context(patch.dict(registry, {self.unified_tag: (self.unified_commit, digest)}))
                 stack.enter_context(patch.dict(self.audit.STRINGS, {'tools_title': '新版工具'}))
                 stack.enter_context(patch.dict(self.audit.PAGES, {'future': ('future', 'future')}))
@@ -476,6 +672,31 @@ class PageEvidenceTest(unittest.TestCase):
                 with self.subTest(label=label, sha=sha, pkg=pkg, abi=abi), self.assertRaisesRegex(
                         RuntimeError, 'Unreviewed release|candidate cannot'):
                     self.audit.run(apk, pkg, out, sha, baseline_tag=label, baseline_commit=commit,
+                                   optimized_abi=abi)
+            install.assert_not_called()
+            self.assertFalse((out/'coverage.json').exists())
+
+    def test_published_428_requires_its_exact_identity_and_packaged_bytes(self):
+        from unittest.mock import patch
+        package, debug = self.audit.PACKAGES
+        tag, source, digest = self.warm_tag, self.warm_commit, self.warm_digest
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.audit.Tour, 'install') as install:
+            out = Path(tmp)
+            apk = out/'not-the-published.apk'
+            apk.write_bytes(b'fixture')
+            with self.assertRaisesRegex(RuntimeError, 'APK SHA256'):
+                self.audit.run(apk, package, out, digest, baseline_tag=tag, baseline_commit=source)
+            for version, commit, sha, pkg, abi in (
+                (tag, self.workbench_commit, digest, package, None),
+                (tag, source, self.workbench_digest, package, None),
+                (self.workbench_tag, source, digest, package, None),
+                ('v0.12.0-777.429', source, digest, package, None),
+                (tag, source, digest, package, 'arm64-v8a'),
+                (tag, source, digest, debug, None),
+            ):
+                with self.subTest(version=version, commit=commit, pkg=pkg, abi=abi), \
+                        self.assertRaisesRegex(RuntimeError, 'Unreviewed release|candidate cannot'):
+                    self.audit.run(apk, pkg, out, sha, baseline_tag=version, baseline_commit=commit,
                                    optimized_abi=abi)
             install.assert_not_called()
             self.assertFalse((out/'coverage.json').exists())
@@ -518,6 +739,83 @@ class PageEvidenceTest(unittest.TestCase):
                         self.assertEqual(failure['target_route'], 'tools')
                     self.assertFalse((out/'coverage.json').exists())
                     self.assertFalse(list(out.glob('*.png')))
+
+    def test_published_428_walk_keeps_all_stable_pages_and_two_step_management_return(self):
+        from unittest.mock import patch
+        package = self.audit.PACKAGES[0]
+        for fault, outcome in (
+            ({}, None),
+            ({'version': self.workbench_tag[1:]}, 'versionName'),
+            ({'lose_tools': True}, 'Foreground window'),
+            ({'fault': 'direct-home'}, 'No stable application route'),
+            ({'fault': 'stuck-management'}, 'No stable application route'),
+            ({'fault': 'wrong-menu-target'}, 'No stable application route'),
+        ):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp, patch.multiple(
+                self, unified_tag=self.warm_tag, unified_commit=self.warm_commit,
+            ):
+                out = Path(tmp)
+                args = {'version': self.warm_tag[1:], **fault}
+                if outcome:
+                    with self.assertRaisesRegex(RuntimeError, outcome):
+                        self.unified_walk(out, package, **args)
+                    failed = json.loads((out/'failure.json').read_text())
+                    self.assertEqual(failed['contract'], 'published-workbench-v2')
+                    if 'lose_tools' in fault:
+                        self.assertEqual(failed['target_route'], 'tools')
+                    self.assertFalse((out/'coverage.json').exists())
+                    self.assertFalse(list(out.glob('*.png')))
+                    continue
+                result = self.unified_walk(out, package, **args)
+                self.assertEqual(result, json.loads((out/'coverage.json').read_text()))
+                self.assertEqual(result['contract'], 'published-workbench-v2')
+                self.assertEqual((result['baseline_tag'], result['baseline_commit']),
+                                 (self.warm_tag, self.warm_commit))
+                self.assertEqual(set(result['captured']), {
+                    'first-launch-0', 'home-initial', 'management', 'sidebar-work', 'home-work',
+                    'workspace', 'tasks-work', 'tools', 'settings-root'})
+                self.assertEqual(result['routes']['management']['returned_to'], 'sidebar')
+                self.assertEqual(result['routes']['management']['home_entry'], 'home')
+                for name in ('workspace', 'tasks-work', 'tools', 'settings-root'):
+                    visit = result['routes'][name]
+                    via = 'management' if name in ('tools', 'settings-root') else 'sidebar'
+                    self.assertEqual((visit['observed'], visit['entered_via'], visit['returned_via'],
+                                      visit['returned_to']), (name, via, 'sidebar', 'home'))
+                    self.assertEqual(hashlib.sha256((out/(name+'.png')).read_bytes()).hexdigest(),
+                                     visit['png_sha256'])
+
+    def test_428_has_frozen_scope_and_rejects_retired_or_partial_navigation(self):
+        from unittest.mock import patch
+        signed = self.audit.PACKAGES[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            warm = self.audit.PublishedWarmWorkbenchTour(signed, Path(tmp))
+            colder = self.audit.PublishedWorkbenchTour(signed, Path(tmp))
+            with patch.dict(self.screens, self.workbench_427):
+                obsolete = self.frame('workspace', signed)
+                self.assertEqual(colder.route(obsolete), 'workspace')
+                self.assertNotEqual(warm.route(obsolete), 'workspace')
+            with patch.dict(self.screens, self.workbench_428):
+                workspace = self.frame('workspace', signed)
+                self.assertEqual(warm.route(workspace), 'workspace')
+                self.assertNotEqual(colder.route(workspace), 'workspace')
+                for screen, required in (
+                    ('workspace', ('整个工作区 · 文件名或路径', '任务文件', '交付成果')),
+                    ('tasks-work', ('待处理', '运行中', '定时', '历史')),
+                    ('sidebar', ('会话首页', '项目与文件', '任务与自动化', '管理')),
+                    ('management', ('能力与连接', '设置')),
+                ):
+                    for label in required:
+                        with self.subTest(screen=screen, label=label):
+                            tree = self.frame(screen, signed)
+                            self.assertEqual(warm.route(tree), screen)
+                            next(n for n in tree[0] if n.get('text') == label).set('enabled', 'false')
+                            self.assertNotEqual(warm.route(tree), screen)
+                for screen in ('sidebar', 'management'):
+                    tree = self.frame(screen, signed, extra=[''])
+                    tree[0][-1].set('content-desc', '旧入口\n人物手记')
+                    tree[0][-1].set('enabled', 'false')
+                    with self.assertRaisesRegex(RuntimeError, 'Retired library entry'):
+                        warm.route(tree)
 
     def test_signed_workbench_rejects_missing_controls_and_disabled_retired_entries(self):
         from unittest.mock import patch
@@ -836,7 +1134,7 @@ class PageEvidenceTest(unittest.TestCase):
             self.assertFalse((out/'coverage.json').exists())
 
     def optimized_fixture(self, out, *, badging='', serial='emulator-5554', abi='x86_64',
-                          wrong_session=False, active_after_stop=False, changed=False, digest=None, build_tree='a'*40):
+                          wrong_session=False, active_after_stop=False, changed=False, trail=False, digest=None, build_tree='a'*40):
         from unittest.mock import patch
         from types import SimpleNamespace
         from itertools import count
@@ -884,12 +1182,19 @@ class PageEvidenceTest(unittest.TestCase):
                         state.title = 'QA777A'
                     body = 'Status: ok'
                 elif 'cat' in cmd:
-                    root = self.frame(state.screen)
+                    root = self.trail_frame(state.screen) if trail else self.frame(state.screen)
                     if state.screen == 'home':
-                        ET.SubElement(root[0], 'node', package=self.package, text=state.title, bounds='[120,8][220,46]')
+                        if trail:
+                            menu = next(node for node in root[0] if node.get('content-desc') ==
+                                        self.audit.STRINGS['app_open_navigation'])
+                            _, top, _, bottom = self.audit.bounds(menu)
+                            header_bounds = f'[120,{top}][220,{bottom}]'
+                        else:
+                            header_bounds = '[120,8][220,46]'
+                        ET.SubElement(root[0], 'node', package=self.package, text=state.title, bounds=header_bounds)
                         # The other title in transcript text is not a valid header match.
                         ET.SubElement(root[0], 'node', package=self.package, text='QA777B', bounds='[20,350][215,380]')
-                    elif state.screen == 'sidebar':
+                    elif state.screen in ('sidebar', 'history'):
                         for title, top in [('QA777A', 330), ('QA777B', 410)]:
                             ET.SubElement(root[0], 'node', package=self.package, text=title,
                                           clickable='true', bounds=f'[10,{top}][200,{top+60}]')
@@ -899,7 +1204,7 @@ class PageEvidenceTest(unittest.TestCase):
                 elif 'tap' in cmd:
                     y = int(cmd[-1])
                     if state.screen == 'home':
-                        state.screen = 'sidebar'
+                        state.screen = ('workspace' if y == 52 else 'history') if trail else 'sidebar'
                     elif y == 80:
                         state.screen = 'workspace'
                     else:
@@ -917,8 +1222,25 @@ class PageEvidenceTest(unittest.TestCase):
                 patch.object(self.audit.time, 'monotonic', side_effect=count()), \
                 patch.object(self.audit.time, 'sleep'):
             result = self.audit.run(apk, self.package, out, digest or sha, optimized_abi=abi,
-                                    serial=serial, build_tree=build_tree)
+                                    serial=serial, build_tree=build_tree, trail_candidate=trail)
         return result, state, commands
+
+    def test_optimized_trail_uses_history_and_project_anchor_without_looser_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            result, state, commands = self.optimized_fixture(out, trail=True)
+            self.assertEqual(result['contract'], 'optimized-trail-restart-v1')
+            self.assertEqual(result['routes']['workspace']['returned_to'], 'home')
+            self.assertEqual(result['routes']['optimized-reopened']['session'], 'QA777B')
+            self.assertEqual(state.stops, 2)
+            self.assertEqual(state.starts, 2)
+            self.assertTrue(any(argv[-3:] == ['tap','157','52'] for argv in commands))
+        for invalid in (dict(changed=True), dict(wrong_session=True), dict(badging='application-debuggable')):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(RuntimeError):
+                    self.optimized_fixture(out, trail=True, **invalid)
+                self.assertFalse((out/'coverage.json').exists())
 
     def test_optimized_artifact_preflight_rejects_wrong_build_before_install(self):
         for invalid in (dict(digest='0'*64), dict(serial=''), dict(build_tree='b'*40), dict(abi='arm64-v8a'),

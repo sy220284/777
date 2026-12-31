@@ -12,6 +12,9 @@ import com.shenyan.designsystem.components.SySwitchControl
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -69,6 +72,7 @@ import com.labteto.dshmobile.local.model.LocalModelProtocol
 import com.labteto.dshmobile.uicontract.UiSettingsSnapshot
 import com.labteto.dshmobile.ui.components.DisclosureRow
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
+import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
@@ -79,6 +83,13 @@ import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
 import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import java.text.DateFormat
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Date
@@ -258,6 +269,7 @@ internal fun PersonalizationRulesSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MemoryManagementCard(
     page: MemoryManagementUiState,
@@ -269,6 +281,7 @@ internal fun MemoryManagementCard(
     val memoryUpdatedMessage = stringResource(R.string.advanced_memory_updated)
     val memoryDeactivatedMessage = stringResource(R.string.advanced_memory_deactivated)
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val trail = LocalTrailColors.current
     val records = page.records
     val query = page.query
     val filter = MemoryFilter.entries.firstOrNull { candidate ->
@@ -276,7 +289,7 @@ internal fun MemoryManagementCard(
     } ?: MemoryFilter.ALL
     var vaultMode by remember { mutableStateOf(false) }
     var editingId by remember { mutableStateOf<String?>(null) }
-    val filteredRecords = records
+    var deactivateReview by remember { mutableStateOf<MemoryRecord?>(null) }
     val folders = remember(records) { memoryVaultFolders(records) }
     val visibleRecords = remember(records, folders, vaultMode) {
         if (vaultMode) folders.flatMap { it.records } else records
@@ -298,7 +311,7 @@ internal fun MemoryManagementCard(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (records.isEmpty() && query.isBlank() && filter == MemoryFilter.ALL && !page.loading && page.error == null) {
+        if (records.isEmpty() && query.isBlank() && filter == MemoryFilter.ALL && page.hasResult && !page.loading && page.error == null) {
             Text(
                 stringResource(
                     if (focusedSource) R.string.advanced_memory_no_message_source
@@ -339,37 +352,38 @@ internal fun MemoryManagementCard(
             MemoryFilter.PREFERENCE to R.string.advanced_kind_preference,
             MemoryFilter.FACT to R.string.advanced_kind_fact,
         )
-        // Screen 24: persistent four-category track. All counts are derived from
-        // MemoryRecord; the reference's six demo counters are not production data.
-        SySegmented(
-            segments = filterOptions.map { (candidate, label) ->
-                SySegment(
-                    candidate.name,
-                    stringResource(
-                        R.string.advanced_memory_filter_count,
-                        stringResource(label),
-                        page.kindCounts.filterKeys { it.matchesFilter(candidate) }.values.sum(),
-                    ),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            maxItemsInEachRow = 2,
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+        ) {
+            filterOptions.forEach { (candidate, label) ->
+                val name = stringResource(label)
+                val selected = candidate == filter
+                Text(
+                    if (page.hasResult) stringResource(R.string.advanced_memory_filter_count, name,
+                        page.kindCounts.filterKeys { it.matchesFilter(candidate) }.values.sum()) else name,
+                    modifier = Modifier.weight(1f).heightIn(min = TrailSpace.hit)
+                        .clip(SyShapes.row).background(if (selected) trail.trace else trail.paper)
+                        .selectable(selected, role = Role.Tab, onClick = {
+                            viewModel.searchMemories(query, MemoryKind.entries.filter { it.matchesFilter(candidate) }.toSet())
+                        })
+                        .padding(horizontal = TrailSpace.gap8, vertical = TrailSpace.gap12),
+                    color = if (selected) trail.accentStrong else trail.supporting,
+                    style = TrailType.support.withTrailReadingWeight(),
+                    textAlign = TextAlign.Center,
                 )
-            },
-            selectedKey = filter.name,
-            onSelect = { value ->
-                val nextFilter = MemoryFilter.entries.firstOrNull { it.name == value } ?: MemoryFilter.ALL
-                viewModel.searchMemories(query, MemoryKind.entries.filter { it.matchesFilter(nextFilter) }.toSet())
-            },
-            role = Role.Tab,
-            hapticOnChange = true,
-            stretch = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+            }
+        }
 
-        Text(
+        if (page.hasResult) Text(
             stringResource(R.string.advanced_memory_visible_count, records.size, page.totalMatching),
             style = SyType.caption11.withReadingWeight(),
             color = colors.textTertiary,
         )
 
-        if (visibleRecords.isEmpty()) {
+        if (visibleRecords.isEmpty() && page.hasResult && !page.loading && page.error == null) {
             Text(
                 stringResource(R.string.advanced_memory_filter_empty),
                 style = SyType.small13.withReadingWeight(),
@@ -377,7 +391,8 @@ internal fun MemoryManagementCard(
             )
         }
 
-        visibleRecords.forEach { record ->
+        visibleRecords.forEachIndexed { index, record ->
+            if (index > 0) TrailRule()
             if (vaultMode) {
                 firstFolderRecords[record.id]?.let { folder ->
                     Text(
@@ -393,7 +408,7 @@ internal fun MemoryManagementCard(
             }
             Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(SyMetric.gapLg),
+                    modifier = Modifier.padding(vertical = TrailSpace.gap8),
                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
                 ) {
                     Text(
@@ -408,16 +423,16 @@ internal fun MemoryManagementCard(
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
                     ) {
                         Text(
                             DateFormat.getDateInstance(DateFormat.SHORT).format(Date(record.updatedAt)),
                             style = SyType.caption11.withReadingWeight(),
                             color = colors.textTertiary,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         SyButton(
                             text = stringResource(R.string.advanced_edit_memory),
@@ -428,11 +443,7 @@ internal fun MemoryManagementCard(
                         SyButton(
                             text = stringResource(R.string.advanced_deactivate),
                             enabled = record.id !in page.busyIds,
-                            onClick = {
-                                viewModel.forgetMemory(record.id) { error ->
-                                    report(error ?: memoryDeactivatedMessage)
-                                }
-                            },
+                            onClick = { deactivateReview = record },
                             size = SyButtonSize.Small,
                             variant = SyButtonVariant.Ghost,
                         )
@@ -453,7 +464,9 @@ internal fun MemoryManagementCard(
                 }
             }
         }
-        if (page.loading) Text(stringResource(R.string.common_loading), color = colors.textSecondary)
+        if (page.loading || (!page.hasResult && page.error == null)) {
+            Text(stringResource(R.string.common_loading), color = colors.textSecondary)
+        }
         page.error?.let { error ->
             Text(error, color = colors.dangerInk)
             SyButton(stringResource(R.string.common_retry), onClick = viewModel::refreshMemories)
@@ -467,6 +480,32 @@ internal fun MemoryManagementCard(
                 variant = SyButtonVariant.Ghost,
                 size = SyButtonSize.Small,
             )
+        }
+    }
+
+    deactivateReview?.let { reviewed ->
+        val current = records.firstOrNull { it.id == reviewed.id }
+        val stillCurrent = current == reviewed && reviewed.id !in page.busyIds
+        SyDialog(
+            title = stringResource(R.string.trail_memory_deactivate_title),
+            onDismiss = { deactivateReview = null },
+        ) {
+            Text(stringResource(if (stillCurrent) R.string.trail_memory_deactivate_explain
+                else R.string.trail_memory_review_stale),
+                style = TrailType.support.withTrailReadingWeight(), color = trail.supporting)
+            if (stillCurrent) {
+                Text(reviewed.content, style = TrailType.body.withTrailReadingWeight(),
+                    color = trail.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                TrailButton(stringResource(R.string.advanced_deactivate), onClick = {
+                    // The review only applies to the visible record/version.
+                    if (deactivateReview == reviewed) {
+                        deactivateReview = null
+                        viewModel.forgetReviewedMemory(reviewed) { error -> report(error ?: memoryDeactivatedMessage) }
+                    }
+                }, modifier = Modifier.fillMaxWidth(), kind = TrailButtonKind.DANGER)
+            }
+            TrailButton(stringResource(R.string.common_cancel), onClick = { deactivateReview = null },
+                modifier = Modifier.fillMaxWidth(), kind = TrailButtonKind.QUIET)
         }
     }
 

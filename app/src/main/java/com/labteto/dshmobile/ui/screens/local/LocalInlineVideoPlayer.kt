@@ -7,6 +7,16 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.view.Window
 import android.widget.VideoView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Text
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -163,8 +173,10 @@ internal fun InlineVideoPlayer(
             }
         }
 
-        Column {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+        val palette = LocalTrailColors.current
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(TrailSpace.radiusMedia)).background(palette.surface)) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
@@ -241,7 +253,17 @@ internal fun InlineVideoPlayer(
                         modifier = Modifier.align(Alignment.TopCenter).padding(SyMetric.gapSm))
                 }
             }
+            TrailRule()
             if (failed) SyInlineBanner(errorMessage, SyBannerKind.ERROR)
+            else Text(
+                when {
+                    engine == null -> "正在准备播放…"
+                    playing -> "正在播放"
+                    duration > 0 && position >= duration -> "播放结束"
+                    else -> "已暂停"
+                }, color = palette.supporting, style = TrailType.metadata.withTrailReadingWeight(),
+                modifier = Modifier.testTag("trail-video-phase"),
+            )
             SyMediaTransport(
                 title = "视频播放", playing = playing,
                 progress = if (duration > 0) position.toFloat() / duration else 0f,

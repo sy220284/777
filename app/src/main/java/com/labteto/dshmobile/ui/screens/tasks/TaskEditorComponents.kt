@@ -5,9 +5,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import com.shenyan.designsystem.components.SyNumericStepper
 import com.shenyan.designsystem.components.SyDateCalendar
 import com.shenyan.designsystem.components.SyDatePickerField
-import com.shenyan.designsystem.foundation.SyMetric
-
-
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -31,18 +29,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
 import com.shenyan.designsystem.components.SySwitchControl
 import com.labteto.dshmobile.automation.AutomationMode
 import com.labteto.dshmobile.automation.AutomationScheduleType
 import com.labteto.dshmobile.automation.validAutomationCommandSchedule
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.shenyan.designsystem.components.SyGroupCard
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -75,164 +79,99 @@ internal fun ColumnScope.TaskEditorPane(
     var customMinutes by state.customMinutes
     var notify by state.notify
     var createError by state.createError
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
 
     Column(
-        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+            .padding(bottom = TrailSpace.gap24),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap16),
     ) {
-        SyGroupCard {
-            Text(
-                stringResource(
-                    if (editingTaskId != null) R.string.tasks_edit else R.string.tasks_new,
-                ),
-                style = SyType.base16Strong.withReadingWeight(),
-                color = colors.text,
-            )
-            SyTextField(
-                value = prompt,
-                enabled = !saving,
-                onValueChange = { text ->
-                    visit.edit { prompt = text; createError = null }
-                },
-                label = { Text(stringResource(R.string.tasks_prompt_label)) },
-                placeholder = { Text(stringResource(R.string.tasks_prompt_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 5,
-            )
+        TaskFormHeading(R.string.trail_tasks_form_goal)
+        SyTextField(
+            value = prompt,
+            enabled = !saving,
+            onValueChange = { text -> visit.edit { prompt = text; createError = null } },
+            label = { Text(stringResource(R.string.tasks_prompt_label)) },
+            placeholder = { Text(stringResource(R.string.tasks_prompt_hint)) },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 2,
+            maxLines = 5,
+        )
+        TrailRule()
+        TaskFormHeading(R.string.tasks_schedule_label)
+        TaskCadenceOptions(cadence, enabled = !saving) { value ->
+            visit.edit { cadence = value; createError = null }
         }
-        // Screen 13: goal, schedule and execution notifications are separate
-        // panels. Keep the actual task's prompt and schedule as the only data owners.
-        SyGroupCard {
-            Text(
-                stringResource(R.string.tasks_schedule_label),
-                style = SyType.small13Strong.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            CadenceRow(
-                first = AutomationCadence.ONCE,
-                firstLabel = stringResource(R.string.tasks_schedule_once),
-                second = AutomationCadence.DAILY,
-                secondLabel = stringResource(R.string.tasks_schedule_daily),
-                selected = cadence,
-                enabled = !saving,
-                onSelect = { value ->
-                    visit.edit { cadence = value; createError = null }
+        SyDatePickerField(
+            label = stringResource(
+                if (editingTaskId == null) R.string.tasks_first_run_label else R.string.tasks_next_run_label,
+            ),
+            displayValue = taskDateTime(firstRunAt),
+            onDateSelected = { time -> visit.edit { firstRunAt = time; createError = null } },
+            pickerContent = { onSelect, onDismiss -> TaskSchedulePicker(firstRunAt, onSelect, onDismiss) },
+            enabled = !saving,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (cadence == AutomationCadence.CUSTOM) {
+            SyNumericStepper(
+                value = customMinutes.toIntOrNull() ?: 14,
+                onValueChange = { minutes ->
+                    visit.edit { customMinutes = minutes.toString(); createError = null }
                 },
-            )
-            CadenceRow(
-                first = AutomationCadence.WEEKLY,
-                firstLabel = stringResource(R.string.tasks_schedule_weekly),
-                second = AutomationCadence.MONTHLY,
-                secondLabel = stringResource(R.string.tasks_schedule_monthly),
-                selected = cadence,
-                enabled = !saving,
-                onSelect = { value ->
-                    visit.edit { cadence = value; createError = null }
-                },
-            )
-            SyDatePickerField(
-                label = stringResource(
-                    if (editingTaskId == null) R.string.tasks_first_run_label else R.string.tasks_next_run_label,
-                ),
-                displayValue = taskDateTime(firstRunAt),
-                onDateSelected = { time ->
-                    visit.edit { firstRunAt = time; createError = null }
-                },
-                pickerContent = { onSelect, onDismiss ->
-                    TaskSchedulePicker(firstRunAt, onSelect, onDismiss)
-                },
-                enabled = !saving,
+                minimum = 15,
+                enabled = !saving && (customMinutes.isEmpty() || customMinutes.toIntOrNull() != null),
                 modifier = Modifier.fillMaxWidth(),
-            )
-            SyButton(
-                text = stringResource(R.string.tasks_schedule_custom),
-                enabled = !saving,
-                onClick = { visit.edit { cadence = AutomationCadence.CUSTOM; createError = null } },
-                variant = if (cadence == AutomationCadence.CUSTOM) SyButtonVariant.Outline else SyButtonVariant.Ghost,
-            )
-            if (cadence == AutomationCadence.CUSTOM) {
-                SyNumericStepper(
-                    value = customMinutes.toIntOrNull() ?: 14,
-                    onValueChange = { minutes ->
-                        visit.edit { customMinutes = minutes.toString(); createError = null }
-                    },
-                    minimum = 15,
-                    enabled = !saving && (customMinutes.isEmpty() || customMinutes.toIntOrNull() != null),
-                    modifier = Modifier.fillMaxWidth(),
-                    valueContent = {
-                        SyTextField(
-                            value = customMinutes,
-                            onValueChange = { text ->
-                                visit.edit {
-                                    customMinutes = text.filter(Char::isDigit).take(19)
-                                    createError = null
-                                }
-                            },
-                            label = { Text(stringResource(R.string.tasks_custom_minutes)) },
-                            supportingText = { Text(stringResource(R.string.tasks_custom_minutes_hint)) },
-                            modifier = Modifier.weight(1f),
-                            enabled = !saving,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                        )
-                    },
-                )
-            }
-        }
-        SyGroupCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.tasks_notify_title),
-                        style = SyType.small13Strong.withReadingWeight(),
-                        color = colors.text,
+                valueContent = {
+                    SyTextField(
+                        value = customMinutes,
+                        onValueChange = { text ->
+                            visit.edit {
+                                customMinutes = text.filter(Char::isDigit).take(19)
+                                createError = null
+                            }
+                        },
+                        label = { Text(stringResource(R.string.tasks_custom_minutes)) },
+                        supportingText = { Text(stringResource(R.string.tasks_custom_minutes_hint)) },
+                        modifier = Modifier.weight(1f),
+                        enabled = !saving,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
                     )
-                    Text(
-                        stringResource(R.string.tasks_notify_hint),
-                        style = SyType.caption11.withReadingWeight(),
-                        color = colors.textTertiary,
-                    )
-                }
-                SySwitchControl(
-                    checked = notify,
-                    enabled = !saving,
-                    onCheckedChange = { checked -> visit.edit { notify = checked } },
-                )
-            }
-            createError?.let {
-                Text(
-                    it,
-                    style = SyType.small13.withReadingWeight(),
-                    color = colors.dangerInk,
-                )
-            }
+                },
+            )
         }
-    }
-    if (saveInProgress) {
-        Text(
+        TrailRule()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+                TaskFormHeading(R.string.tasks_notify_title)
+                Text(stringResource(R.string.tasks_notify_hint),
+                    style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
+            }
+            SySwitchControl(checked = notify, enabled = !saving,
+                onCheckedChange = { checked -> visit.edit { notify = checked } })
+        }
+        createError?.let {
+            Text(
+                it, style = TrailType.support.withTrailReadingWeight(), color = colors.danger,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        if (saveInProgress) Text(
             stringResource(if (saving) R.string.tasks_editor_saving_hint else R.string.tasks_editor_previous_saving),
-            style = SyType.small13.withReadingWeight(), color = colors.textSecondary,
+            style = TrailType.support.withTrailReadingWeight(), color = colors.supporting,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        SyButton(
-            text = stringResource(if (saving) R.string.common_close else R.string.common_cancel),
-            onClick = onReset,
-            variant = SyButtonVariant.Outline,
-            modifier = Modifier.weight(1f),
-            size = SyButtonSize.Large,
-        )
-        SyButton(
-            text = stringResource(
-                if (editingTaskId != null) R.string.tasks_save else R.string.tasks_create,
+        TrailButton(
+            label = stringResource(
+                when {
+                    saving -> R.string.trail_tasks_form_saving
+                    editingTaskId != null -> R.string.tasks_save
+                    else -> R.string.tasks_create
+                },
             ),
             onClick = {
                 visit.edit {
@@ -267,44 +206,52 @@ internal fun ColumnScope.TaskEditorPane(
                     }
                 }
             },
-            modifier = Modifier.weight(1f),
-            size = SyButtonSize.Large,
+            modifier = Modifier.fillMaxWidth(),
             enabled = !saveInProgress,
-            loading = saving,
+        )
+        TrailButton(
+            label = stringResource(if (saving) R.string.common_close else R.string.common_cancel),
+            onClick = onReset, kind = TrailButtonKind.QUIET, modifier = Modifier.fillMaxWidth(),
         )
     }
 }
 
 @Composable
-private fun CadenceRow(
-    first: AutomationCadence,
-    firstLabel: String,
-    second: AutomationCadence,
-    secondLabel: String,
-    selected: AutomationCadence,
+private fun TaskFormHeading(label: Int) {
+    Text(
+        stringResource(label),
+        color = LocalTrailColors.current.text, style = TrailType.title.withTrailReadingWeight(),
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+internal fun TaskCadenceOptions(
+    selectedCadence: AutomationCadence,
     enabled: Boolean,
     onSelect: (AutomationCadence) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        SyButton(
-            text = firstLabel,
-            enabled = enabled,
-            onClick = { onSelect(first) },
-            modifier = Modifier.weight(1f),
-            variant = if (selected == first) SyButtonVariant.Info else SyButtonVariant.Ghost,
-            size = SyButtonSize.Small,
-        )
-        SyButton(
-            text = secondLabel,
-            enabled = enabled,
-            onClick = { onSelect(second) },
-            modifier = Modifier.weight(1f),
-            variant = if (selected == second) SyButtonVariant.Info else SyButtonVariant.Ghost,
-            size = SyButtonSize.Small,
-        )
+    val options = listOf(
+        AutomationCadence.ONCE to R.string.tasks_schedule_once,
+        AutomationCadence.DAILY to R.string.tasks_schedule_daily,
+        AutomationCadence.WEEKLY to R.string.tasks_schedule_weekly,
+        AutomationCadence.MONTHLY to R.string.tasks_schedule_monthly,
+        AutomationCadence.CUSTOM to R.string.tasks_schedule_custom,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+        for (group in options.chunked(2)) Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+        ) {
+            for ((option, label) in group) {
+                val checked = option == selectedCadence
+                TrailButton(
+                    label = stringResource(label), enabled = enabled, onClick = { onSelect(option) },
+                    modifier = Modifier.weight(1f).semantics { selected = checked },
+                    kind = if (checked) TrailButtonKind.SECONDARY else TrailButtonKind.QUIET,
+                )
+            }
+        }
     }
 }
 
@@ -360,13 +307,16 @@ private fun TaskSchedulePicker(
         title = stringResource(
             if (choosingTime) R.string.app_schedule_choose_time else R.string.app_schedule_choose_date,
         ),
+        // A native swipe/back may already have hidden the sheet. Only the visible date action
+        // changes steps; dismissing returns to the still-intact parent draft.
         onDismiss = onDismiss,
         scrollable = true,
+        seamlessBackground = false,
     ) {
         if (!choosingTime) {
             SyDateCalendar(dateState)
-            SyButton(
-                text = stringResource(R.string.app_schedule_next),
+            TrailButton(
+                label = stringResource(R.string.app_schedule_next),
                 onClick = { choosingTime = true },
                 enabled = dateState.selectedDateMillis != null,
                 modifier = Modifier.fillMaxWidth(),
@@ -381,22 +331,22 @@ private fun TaskSchedulePicker(
             if (!validTime) {
                 Text(
                     stringResource(R.string.app_schedule_future_hint),
-                    style = SyType.caption11.withReadingWeight(),
-                    color = com.shenyan.designsystem.foundation.LocalSyColors.current.warningInk,
+                    style = TrailType.metadata.withTrailReadingWeight(),
+                    color = LocalTrailColors.current.danger,
                 )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
             ) {
-                SyButton(
-                    text = stringResource(R.string.common_back),
+                TrailButton(
+                    label = stringResource(R.string.trail_tasks_form_back_date),
                     onClick = { choosingTime = false },
-                    variant = SyButtonVariant.Ghost,
+                    kind = TrailButtonKind.QUIET,
                     modifier = Modifier.weight(1f),
                 )
-                SyButton(
-                    text = stringResource(R.string.common_ok),
+                TrailButton(
+                    label = stringResource(R.string.common_ok),
                     onClick = { selectedMillis?.let(onPicked) },
                     enabled = validTime,
                     modifier = Modifier.weight(1f),
@@ -427,8 +377,8 @@ internal fun AutomationTimePickerSheet(
         onDismiss = onDismiss,
         scrollable = true,
         footer = {
-            SyButton(
-                text = stringResource(R.string.common_ok),
+            TrailButton(
+                label = stringResource(R.string.common_ok),
                 onClick = { onPicked(time.hour * 60 + time.minute) },
                 modifier = Modifier.fillMaxWidth(),
             )

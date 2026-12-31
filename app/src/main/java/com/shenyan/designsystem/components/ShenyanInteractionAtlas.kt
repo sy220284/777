@@ -329,6 +329,7 @@ fun SyOnboardingCarousel(
     selectedPage: Int? = null,
     onPageChanged: ((Int) -> Unit)? = null,
     extraPageContent: (@Composable (Int) -> Unit)? = null,
+    pageLayout: (@Composable (Int, SyOnboardingPage, () -> Unit, () -> Unit) -> Unit)? = null,
     actions: (@Composable (Int, () -> Unit, () -> Unit) -> Unit)? = null,
 ) {
     if (pages.isEmpty()) return
@@ -357,6 +358,18 @@ fun SyOnboardingCarousel(
             if (reduced) state.scrollToPage(state.currentPage - 1)
             else state.animateScrollToPage(state.currentPage - 1)
         }
+    }
+    // An entire page can own its vertical scroll and actions. Keep horizontal gestures,
+    // restoration and reduced-motion navigation here, including when text is scaled up.
+    if (pageLayout != null) {
+        HorizontalPager(state = state, modifier = modifier.testTag("sy-onboarding-pages")) { index ->
+            pageLayout(
+                index, pages[index],
+                { if (index == state.currentPage && !state.isScrollInProgress) goNext() },
+                { if (index == state.currentPage && !state.isScrollInProgress) goBack() },
+            )
+        }
+        return
     }
     Column(
         modifier.fillMaxWidth(),

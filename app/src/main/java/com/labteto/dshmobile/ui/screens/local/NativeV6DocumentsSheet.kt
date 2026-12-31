@@ -25,6 +25,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.uicontract.DeleteUiDocumentCommand
@@ -77,7 +86,7 @@ internal fun NativeV6DocumentsSheet(
 ) {
     val snapshot by port.snapshots.collectAsStateWithLifecycle(initialValue = port.snapshot())
     val scope = rememberCoroutineScope()
-    val colors = LocalSyColors.current
+    val trail = LocalTrailColors.current
     val current = identity()
     val sourceMessageId = if (current != null) currentMessageId() else null
     val items = snapshot.documents.filter { it.document.source.sessionId == current?.sessionId &&
@@ -117,41 +126,25 @@ internal fun NativeV6DocumentsSheet(
         }
     }
 
-    SyResponsiveSheet("交互文档", onDismiss = onDismiss,
-        subtitle = "只显示本次会话的文档和表单") {
-        Column(Modifier.fillMaxWidth().heightIn(max = 580.dp)
-            .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (snapshot.generating || busy) Text("正在处理…", color = colors.textSecondary)
-            snapshot.error?.let { Text("文档读取失败：$it", color = colors.dangerInk) }
-            notice?.let { Text(it, color = colors.textSecondary) }
-
-            val canCreate = current != null && sourceMessageId != null
-            if (items.isEmpty() && !snapshot.generating && snapshot.error == null) {
-                Text(documentEmptyHint(canCreate), color = colors.textSecondary)
-            }
-            if (current != null && sourceMessageId != null) {
-                val msg = sourceMessageId
-                if (items.isNotEmpty()) Text("整理最近一条助手回复 · 本地模板不调用模型", color = colors.textSecondary)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SyButton("本地状态卡", onClick = {
-                        doCommand { port.generateLocal(GenerateLocalUiDocumentCommand(
-                            current, workMode, msg, UiLocalDocumentTemplate.STATUS)) }
-                    }, enabled = !busy, size = SyButtonSize.Small, variant = SyButtonVariant.Outline)
-                    SyButton("回复表单", onClick = {
-                        doCommand { port.generateLocal(GenerateLocalUiDocumentCommand(
-                            current, workMode, msg, UiLocalDocumentTemplate.REPLY_FORM)) }
-                    }, enabled = !busy, size = SyButtonSize.Small, variant = SyButtonVariant.Outline)
-                }
-                SyTextField(
-                    value = prompt, onValueChange = { prompt = it },
-                    label = { Text("需要生成的交互文档") },
-                    modifier = Modifier.fillMaxWidth(), maxLines = 3,
-                )
-                SyButton("请求模型生成文档", onClick = { modelConsent = msg to prompt.trim() },
-                    enabled = !busy && !snapshot.generating && prompt.isNotBlank(), modifier = Modifier.fillMaxWidth(),
-                    variant = SyButtonVariant.Ghost)
-            }
+    SyResponsiveSheet(
+        "交互文档", onDismiss = onDismiss,
+        subtitle = "此会话中产生的文档、表单和预览", scrollable = true, scrollBodyHeightFraction = .78f,
+    ) {
+        if (snapshot.generating || busy) Text(
+            if (snapshot.generating) "正在生成文档…" else "正在处理文档…",
+            style = TrailType.support.withTrailReadingWeight(), color = trail.accentStrong,
+            modifier = Modifier.composerPoliteFeedback(),
+        )
+        snapshot.error?.let { Text("文档读取失败：$it", color = trail.danger,
+            style = TrailType.support.withTrailReadingWeight(), modifier = Modifier.composerPoliteFeedback()) }
+        notice?.let { Text(it, color = trail.supporting, style = TrailType.support.withTrailReadingWeight(),
+            modifier = Modifier.composerPoliteFeedback()) }
+        val canCreate = current != null && sourceMessageId != null
+        if (items.isEmpty() && !snapshot.generating && snapshot.error == null) {
+            Text(documentEmptyHint(canCreate), color = trail.supporting, style = TrailType.body.withTrailReadingWeight())
+        }
+        if (items.isNotEmpty()) Text("已保存文档", modifier = Modifier.semantics { heading() },
+            color = trail.text, style = TrailType.title.withTrailReadingWeight())
             items.forEach { item ->
                 key(item.document.source.sessionId, item.document.documentId) {
                 NativeV6DocumentCard(
@@ -203,13 +196,39 @@ internal fun NativeV6DocumentsSheet(
                 )
                 }
             }
-        }
+            if (current != null && sourceMessageId != null) {
+                val msg = sourceMessageId
+                if (items.isNotEmpty()) TrailRule()
+                Text("从回复创建", modifier = Modifier.semantics { heading() },
+                    style = TrailType.title.withTrailReadingWeight(), color = trail.text)
+                Text("来源：最近一条助手回复。下方两个本地模板均不调用模型。",
+                    style = TrailType.support.withTrailReadingWeight(), color = trail.supporting)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrailButton("本地状态卡", onClick = {
+                        doCommand { port.generateLocal(GenerateLocalUiDocumentCommand(
+                            current, workMode, msg, UiLocalDocumentTemplate.STATUS)) }
+                    }, enabled = !busy, kind = TrailButtonKind.SECONDARY)
+                    TrailButton("回复表单", onClick = {
+                        doCommand { port.generateLocal(GenerateLocalUiDocumentCommand(
+                            current, workMode, msg, UiLocalDocumentTemplate.REPLY_FORM)) }
+                    }, enabled = !busy, kind = TrailButtonKind.SECONDARY)
+                }
+                SyTextField(
+                    value = prompt, onValueChange = { prompt = it },
+                    label = { Text("需要生成的交互文档") },
+                    modifier = Modifier.fillMaxWidth(), maxLines = 3,
+                )
+                TrailButton("请求模型生成文档", onClick = { modelConsent = msg to prompt.trim() },
+                    enabled = !busy && !snapshot.generating && prompt.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+                    kind = TrailButtonKind.QUIET)
+            }
     }
     val review = modelConsent
     if (review != null && current != null) {
         SyDialog(title = "确认额外模型调用", onDismiss = { modelConsent = null }) {
-            Text("将根据最近一条助手回复和以下要求额外请求一次模型，可能产生费用。")
-            Text(review.second)
+            Text("将根据最近一条助手回复和以下要求额外请求一次模型，可能产生费用。",
+                style = TrailType.support.withTrailReadingWeight(), color = trail.supporting)
+            Text(review.second, style = TrailType.body.withTrailReadingWeight(), color = trail.text)
             SyButton("确认生成", enabled = !busy && !snapshot.generating, onClick = {
                 if (modelConsent !== review || busy) return@SyButton
                 modelConsent = null
@@ -236,7 +255,7 @@ private fun NativeV6DocumentCard(
     onEdit: suspend (NativeDocumentEdit, String) -> UiDocumentReceipt,
 ) {
     val doc = item.document
-    val colors = LocalSyColors.current
+    val trail = LocalTrailColors.current
     val formKey = remember(doc.documentId, doc.revision, doc.source.sessionId) {
         UiDocumentFormKey(doc.source.sessionId, doc.documentId, doc.revision)
     }
@@ -253,8 +272,11 @@ private fun NativeV6DocumentCard(
     var editRevision by remember(doc.documentId) { mutableStateOf(doc.revision) }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(doc.title, color = colors.text)
-        item.recoveryNotice?.let { Text(it, color = colors.warningInk) }
+        TrailRule()
+        Text(doc.title, modifier = Modifier.semantics { heading() },
+            color = trail.text, style = TrailType.title.withTrailReadingWeight())
+        item.recoveryNotice?.let { Text(it, color = trail.supporting,
+            style = TrailType.support.withTrailReadingWeight()) }
         doc.nodes.forEach { node ->
             NativeV6DocumentNode(
                 node = node,

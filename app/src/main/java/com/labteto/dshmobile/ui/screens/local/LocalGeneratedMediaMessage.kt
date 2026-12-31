@@ -8,6 +8,15 @@ import com.shenyan.designsystem.components.SyActionEntry
 import com.labteto.dshmobile.local.model.belongsTo
 
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import kotlin.math.roundToInt
 
 import com.shenyan.designsystem.components.SyMaterialTier
 
@@ -53,6 +62,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -526,7 +540,7 @@ internal fun MediaMessageCard(
     onLongPress: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     val gesture = if (onLongPress == null) Modifier else Modifier.combinedClickable(
         onClick = {}, onLongClick = onLongPress,
     )
@@ -536,10 +550,14 @@ internal fun MediaMessageCard(
             .padding(vertical = if (inline) SyMetric.gapSm else SyMetric.gapMd),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
     ) {
-        if (title.isNotBlank()) Text(title, style = SyType.small13Strong.withReadingWeight(),
-            color = colors.textSecondary)
-        if (subtitle.isNotBlank()) Text(subtitle, style = SyType.caption11.withReadingWeight(),
-            color = colors.textTertiary)
+        if (title.isNotBlank() || subtitle.isNotBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+                if (title.isNotBlank()) Text(title, modifier = Modifier.semantics { heading() },
+                    style = TrailType.rowTitle.withTrailReadingWeight(), color = palette.text)
+                if (subtitle.isNotBlank()) Text(subtitle, style = TrailType.metadata.withTrailReadingWeight(),
+                    color = palette.supporting)
+            }
+        }
         content()
     }
 }
@@ -725,7 +743,7 @@ private fun decodeMediaPreview(file: File?, remoteUrl: String?, maxEdge: Int = 1
         BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
 }.getOrNull()
 
-/** Fullscreen, wallpaper-matched image viewer. No black slab or permanent action strip. */
+/** The image and pan area stay separate from an exit and contextual actions. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 internal fun MediaImageDetailDialog(
@@ -736,7 +754,7 @@ internal fun MediaImageDetailDialog(
 ) {
     val resources = LocalResources.current
     val context = LocalContext.current
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     var detail by remember(file?.absolutePath, remoteUrl) { mutableStateOf<ImageBitmap?>(null) }
     var loading by remember(file?.absolutePath, remoteUrl) { mutableStateOf(true) }
     var actionsOpen by remember(file?.absolutePath, remoteUrl) { mutableStateOf(false) }
@@ -818,77 +836,107 @@ internal fun MediaImageDetailDialog(
         onDismiss = onDismiss,
         dismissOnBackgroundTap = zoom <= 1f,
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding()
-                .padding(horizontal = 12.dp, vertical = 16.dp)
-                .clipToBounds()
-                .onSizeChanged { viewport = it }
-                .transformable(state = gesture),
-            contentAlignment = Alignment.Center,
+        Column(
+            Modifier.fillMaxSize().background(palette.paper).safeDrawingPadding()
+                .padding(horizontal = TrailSpace.gap12),
         ) {
-            val bitmap = detail
-            if (bitmap != null) {
-                // Real image bounds, rather than the entire viewport, own the tap target.
-                // Taps on the image are non-destructive; surrounding space dismisses.
-                val ratio = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
-                val displayWidth = minOf(maxWidth, maxHeight * ratio)
-                val displayHeight = displayWidth / ratio
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = resources.getString(R.string.media_chat_generated_image),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.width(displayWidth).height(displayHeight)
-                        .onSizeChanged { rendered = it }
-                        .graphicsLayer {
-                            scaleX = zoom
-                            scaleY = zoom
-                            translationX = offsetX
-                            translationY = offsetY
-                        }
-                        .testTag("mediaImageContent")
-                        .then(if (onDeleteRequest == null) Modifier.clickable(onClick = {})
-                            else Modifier.combinedClickable(onClick = {}, onLongClick = onDeleteRequest)),
-                )
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(failure ?: resources.getString(if (loading) R.string.warm_image_loading
-                        else R.string.warm_image_unavailable), color = colors.textSecondary,
-                        style = SyType.small13.withReadingWeight())
-                    if (!loading && (localFile != null || remoteUrl != null || retryOriginal != null)) {
-                        val download = localFile == null && retryOriginal != null
-                        if (download) Text(resources.getString(R.string.warm_image_no_generation),
-                            color = colors.textSecondary, style = SyType.small13.withReadingWeight())
-                        SyButton(resources.getString(if (download) R.string.warm_image_recover else R.string.warm_image_retry),
-                            onClick = { if (!loading) { loading = true; attempt++ } },
-                            modifier = Modifier.testTag("originalImageRetry"))
-                        if (allowExport && remoteUrl?.startsWith("https://") == true) {
-                            SyButton(resources.getString(R.string.warm_open_link), variant = SyButtonVariant.Ghost,
-                                onClick = { openMediaUrl(context, remoteUrl) { failure = it } })
+            Row(
+                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            ) {
+                TrailIconAction(FeatherIcons.X, "关闭图片预览", onDismiss,
+                    modifier = Modifier.testTag("trail-image-close"))
+                Column(Modifier.weight(1f).padding(vertical = TrailSpace.gap8)) {
+                    Text("图片预览", modifier = Modifier.semantics { heading() },
+                        style = TrailType.topBar.withTrailReadingWeight(), color = palette.text)
+                    Text(
+                        when {
+                            !allowExport -> "只读查看"
+                            localFile != null -> "本机文件"
+                            else -> "图片预览，不会保存到手机"
+                        },
+                        style = TrailType.metadata.withTrailReadingWeight(), color = palette.supporting,
+                    )
+                }
+                if (actions.isNotEmpty()) Box {
+                    TrailIconAction(
+                        FeatherIcons.MoreVertical, resources.getString(R.string.fluid_message_actions),
+                        onClick = { actionsOpen = true }, modifier = Modifier.testTag("mediaImageActions"),
+                    )
+                    SyPopupMenu(expanded = actionsOpen, onDismiss = { actionsOpen = false }, items = actions)
+                }
+            }
+            TrailRule()
+            BoxWithConstraints(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .padding(horizontal = TrailSpace.gap8, vertical = TrailSpace.gap8)
+                    .clipToBounds()
+                    .onSizeChanged { viewport = it }
+                    .transformable(state = gesture),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bitmap = detail
+                if (bitmap != null) {
+                    // Real image bounds, rather than the entire viewport, own the tap target.
+                    // Taps on the image are non-destructive; surrounding space dismisses.
+                    val ratio = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
+                    val displayWidth = minOf(maxWidth, maxHeight * ratio)
+                    val displayHeight = displayWidth / ratio
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = resources.getString(R.string.media_chat_generated_image),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.width(displayWidth).height(displayHeight)
+                            .onSizeChanged { rendered = it }
+                            .graphicsLayer {
+                                scaleX = zoom
+                                scaleY = zoom
+                                translationX = offsetX
+                                translationY = offsetY
+                            }
+                            .testTag("mediaImageContent")
+                            .then(if (onDeleteRequest == null) Modifier.clickable(onClick = {})
+                                else Modifier.combinedClickable(onClick = {}, onLongClick = onDeleteRequest)),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(failure ?: resources.getString(if (loading) R.string.warm_image_loading
+                            else R.string.warm_image_unavailable), color = palette.supporting,
+                            style = TrailType.support.withTrailReadingWeight())
+                        if (!loading && (localFile != null || remoteUrl != null || retryOriginal != null)) {
+                            val download = localFile == null && retryOriginal != null
+                            if (download) Text(resources.getString(R.string.warm_image_no_generation),
+                                color = palette.supporting, style = TrailType.support.withTrailReadingWeight())
+                            TrailButton(resources.getString(if (download) R.string.warm_image_recover else R.string.warm_image_retry),
+                                onClick = { if (!loading) { loading = true; attempt++ } },
+                                modifier = Modifier.testTag("originalImageRetry"))
+                            if (allowExport && remoteUrl?.startsWith("https://") == true) {
+                                TrailButton(resources.getString(R.string.warm_open_link), kind = TrailButtonKind.QUIET,
+                                    onClick = { openMediaUrl(context, remoteUrl) { failure = it } })
+                            }
                         }
                     }
                 }
             }
-        }
-        if (actions.isNotEmpty()) {
-            Box(
-                modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp),
-            ) {
-                SyIconButton(
-                    icon = FeatherIcons.MoreVertical,
-                    contentDescription = resources.getString(R.string.fluid_message_actions),
-                    onClick = { actionsOpen = true },
-                    modifier = Modifier.testTag("mediaImageActions"),
-                    tint = colors.text,
-                )
-                SyPopupMenu(
-                    expanded = actionsOpen,
-                    onDismiss = { actionsOpen = false },
-                    items = actions,
-                )
+            if (detail != null) {
+                TrailRule()
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = TrailSpace.hit),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+                ) {
+                    Text("双指缩放", color = palette.supporting,
+                        style = TrailType.metadata.withTrailReadingWeight(),
+                        modifier = Modifier.weight(1f).padding(start = TrailSpace.gap8))
+                    Text(((zoom * 100f).roundToInt()).toString() + "%",
+                        color = palette.text, style = TrailType.support.withTrailReadingWeight())
+                    TrailIconAction(FeatherIcons.Retry, "重置缩放", enabled = zoom > 1f,
+                        onClick = { zoom = 1f; offsetX = 0f; offsetY = 0f })
+                }
             }
         }
     }
@@ -900,7 +948,7 @@ internal fun MediaImageDetailDialog(
 internal fun MediaVideoPoster(file: File?, onPlay: () -> Unit,
     onLongPress: (() -> Unit)? = null) {
     val resources = LocalResources.current
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     var poster by remember(file?.absolutePath) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(file?.absolutePath) {
         poster = withContext(Dispatchers.IO) {
@@ -918,7 +966,7 @@ internal fun MediaVideoPoster(file: File?, onPlay: () -> Unit,
         else Modifier.combinedClickable(onClick = onPlay, onLongClick = onLongPress)
     Box(
         modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-            .clip(SyShapes.block).background(colors.materialL3)
+            .clip(RoundedCornerShape(TrailSpace.radiusMedia)).background(palette.surface)
             .then(gesture),
         contentAlignment = androidx.compose.ui.Alignment.Center,
     ) {
@@ -926,7 +974,17 @@ internal fun MediaVideoPoster(file: File?, onPlay: () -> Unit,
             Image(bitmap = it, contentDescription = null,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
-        SyButton(text = resources.getString(R.string.media_chat_play_video), onClick = onPlay)
+        Row(
+            Modifier.heightIn(min = TrailSpace.hit)
+                .clip(RoundedCornerShape(TrailSpace.radiusControl)).background(palette.paper)
+                .padding(horizontal = TrailSpace.gap12),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.PlayArrow, null, tint = palette.accentStrong)
+            Text(resources.getString(R.string.media_chat_play_video), color = palette.text,
+                style = TrailType.rowTitle.withTrailReadingWeight())
+        }
     }
 }
 

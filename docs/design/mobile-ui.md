@@ -6,5 +6,5 @@
 - [会话与侧栏](../UI-UX.zh-CN.md#会话与侧栏)
 - [旧资料兼容与只读归档](../UI-UX.zh-CN.md#旧资料兼容与只读归档)
 - [空态与恢复](../UI-UX.zh-CN.md#子页面空状态)
-- [原生组件、键盘与返回](v6/V6-IMPLEMENTED-INTERACTION-CONTRACT.zh-CN.md)
-- [动效令牌与验收](v6/V6-MOTION-EXPERIENCE.zh-CN.md)
+- [行迹现役组件、键盘、返回与验收](trail/README.zh-CN.md)
+- [V6 历史对照](v6/README.zh-CN.md)

@@ -3,7 +3,7 @@
 from html import escape
 from pathlib import Path
 import json,os,re,shutil,subprocess,sys,tempfile,urllib.request
-from device_video import DeviceVideoRecorder
+from device_video import DeviceVideoRecorder, normal_animation_scales
 from component_evidence import check_frames, expected_frames
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -31,6 +31,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest',
  'com.labteto.dshmobile.ui.screens.local.LocalTranscriptPagingAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.WorkReplyTimelineVisualTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalReplyCompositionVisualTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceProjectActionsUiTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceDirectoryLocationUiTest',
  'com.labteto.dshmobile.ui.screens.local.WorkspaceReadingBandUiTest',
@@ -51,6 +52,10 @@ CLASSES=[
  'com.labteto.dshmobile.local.model.chatgpt.ChatGptAuthRecoveryAndroidTest',
  'com.labteto.dshmobile.local.runtime.LocalRuntimeKernelAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalColdStartupRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest',
  'com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest',
  'com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest',
@@ -67,6 +72,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionDraftPersistenceAndroidTest',
  'com.labteto.dshmobile.ui.screens.local.LocalAttachmentSelectionRegressionTest',
+ 'com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerDialogTest',
  'com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest',
  'com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest',
@@ -78,6 +84,7 @@ CLASSES=[
  'com.labteto.dshmobile.ui.screens.tools.McpServiceStateTest',
  'com.labteto.dshmobile.ui.screens.settings.SettingsSearchJourneyTest',
  'com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest',
+ 'com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest',
  'com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest',
  'com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest',
  'com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest',
@@ -152,7 +159,16 @@ for name in CLASSES:
   if "INSTRUMENTATION_STATUS: ui_frame=" in text:frame_outputs[name]=text
   if name in PERFORMANCE:performance_outputs[name]=text
   return {'class':name,'tests':len(cases),'methods':[method for _,method,_,_ in cases]}
- phase(name.rsplit('.',1)[1],run_class,record=True)
+ def run_at_selected_scale(run=run_class,name=name):
+  motion_scope = {
+   "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest": "compose-controls-and-injected-back-progress",
+   "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest": "native-task-row-detail-focus-return",
+  }.get(name)
+  if not motion_scope:
+   return run()
+  with normal_animation_scales(checked) as scales:
+   return {**run(), 'android_animation_scales': scales, 'motion_scope': motion_scope}
+ phase(name.rsplit('.',1)[1],run_at_selected_scale,record=True)
  # Bundled CLI startup is a prerequisite for every subsequent Work/Agent UI
  # journey. If its real Android smoke fails, preserve its video and manifest,
  # then stop before repeating half an hour of unrelated UI steps. A green run
@@ -246,6 +262,6 @@ def baseline():
   release.unlink(missing_ok=True)
 phase('installed-release-page-tour',baseline,record=True)
 phase('candidate-page-tour',lambda:checked(['python3','tools/ui/native-page-audit.py','--apk',str(debug),'--package','com.sy220284.dshmobile.debug',
- '--expected-sha256',tested_apks[str(debug.relative_to(ROOT))],'--output',str(OUT/'candidate')],timeout=420),record=True)
+ '--expected-sha256',tested_apks[str(debug.relative_to(ROOT))],'--trail-candidate','--output',str(OUT/'candidate')],timeout=420),record=True)
 print(json.dumps(summary,ensure_ascii=False,indent=2),flush=True)
 sys.exit(0 if all(item['passed'] for item in summary) else 1)

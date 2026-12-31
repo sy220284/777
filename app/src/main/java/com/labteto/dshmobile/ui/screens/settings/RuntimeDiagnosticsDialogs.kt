@@ -29,6 +29,10 @@ import com.labteto.dshmobile.ui.shenyan.SySegment
 import com.labteto.dshmobile.ui.shenyan.SySegmented
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,6 +109,7 @@ internal fun EnvironmentInfoDialog(
     text: String,
     onDismiss: () -> Unit,
     onExport: () -> Unit,
+    onRetry: (() -> Unit)? = null,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     var events by remember { mutableStateOf(AppLog.snapshot()) }
@@ -121,6 +126,9 @@ internal fun EnvironmentInfoDialog(
             style = SyType.small13.withReadingWeight(),
             color = colors.textSecondary,
         )
+        onRetry?.let {
+            TrailButton(stringResource(R.string.common_retry), it, kind = TrailButtonKind.QUIET)
+        }
         SelectionContainer {
             Text(
                 text,
@@ -183,7 +191,7 @@ internal fun DiagnosticReviewDialog(
     ) {
         Text(
             "请先核对以下完整报告。分享将调用 Android 应用选择器，由你指定接收方；保存只写入所选位置。",
-            style = SyType.small13.withReadingWeight(),
+            style = TrailType.support.withTrailReadingWeight(),
             color = colors.textSecondary,
         )
         SelectionContainer {
@@ -198,11 +206,11 @@ internal fun DiagnosticReviewDialog(
         }
         Text("共 ${report.toByteArray(Charsets.UTF_8).size} 字节，以下操作使用当前预览的同一版本。",
             style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-        SyButton(text = "保存此报告", onClick = onExport,
+        TrailButton(label = "保存此报告", onClick = onExport,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("diagnostic-reviewed-export"))
-        SyButton(text = "选择应用分享", onClick = onShare,
+        TrailButton(label = "选择应用分享", onClick = onShare, kind = TrailButtonKind.SECONDARY,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("diagnostic-reviewed-share"))
-        SyButton(text = "取消", onClick = onDismiss,
+        TrailButton(label = "取消", onClick = onDismiss, kind = TrailButtonKind.QUIET,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("diagnostic-reviewed-cancel"))
     }
 }

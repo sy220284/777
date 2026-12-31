@@ -8,6 +8,41 @@ import kotlinx.coroutines.CompletableDeferred
 
 internal typealias LocalFeaturePage = LocalFeatureRoute
 
+
+internal enum class TrailAnchor(val page: LocalFeaturePage) {
+    CONVERSATION(LocalFeaturePage.HOME),
+    PROJECTS(LocalFeaturePage.WORKSPACE),
+    TASKS(LocalFeaturePage.TASKS),
+}
+
+/** A detail keeps the anchor that opened it, even when another feature renders it. */
+internal fun localTrailAnchor(stack: List<String>): TrailAnchor =
+    TrailAnchor.entries.firstOrNull { it.page.name == stack.firstOrNull() } ?: TrailAnchor.CONVERSATION
+
+internal data class TrailAnchorSwitch(val stack: List<String>, val parked: Map<String, List<String>>)
+
+internal fun localTrailSwitchAnchor(
+    stack: List<String>,
+    parked: Map<String, List<String>>,
+    requested: TrailAnchor,
+): TrailAnchorSwitch? {
+    val current = localTrailAnchor(stack)
+    if (current == requested) return null
+    val previous = parked[requested.name]
+        ?.takeIf { it.firstOrNull() == requested.page.name }
+        ?.mapNotNull { LocalFeatureCatalog.resolve(it)?.name }
+        ?.fold(emptyList<String>()) { path, page -> if (path.lastOrNull() == page) path else path + page }
+        ?.takeIf(List<String>::isNotEmpty)
+    return TrailAnchorSwitch(
+        stack = previous ?: listOf(requested.page.name),
+        parked = parked - requested.name + (current.name to stack.toList()),
+    )
+}
+
+/** Primary roots go back to Conversation once; nested routes pop their actual stack. */
+internal fun localTrailBackAnchor(stack: List<String>): TrailAnchor? =
+    TrailAnchor.CONVERSATION.takeIf { stack.size == 1 && localTrailAnchor(stack) != it }
+
 internal fun localFeatureCurrent(stack: List<String>): LocalFeaturePage =
     stack.asReversed().firstNotNullOfOrNull(LocalFeatureCatalog::resolve) ?: LocalFeaturePage.HOME
 

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
@@ -168,6 +169,8 @@ class WorkspacePreviewTargetUiTest {
             compose.runOnIdle { assertEquals(0, reads.get()) }
             compose.onNodeWithText(item.name).performClick()
             waitFor("已核对附件正文")
+            compose.onNodeWithTag("trail-attachment-original").assertIsDisplayed()
+            compose.onNodeWithText("原件已核验").assertIsDisplayed()
             compose.onNodeWithText("正在核对附件…").assertDoesNotExist()
             compose.onNodeWithText("已核对附件正文").assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, reads.get()) }
@@ -178,6 +181,7 @@ class WorkspacePreviewTargetUiTest {
             compose.onNodeWithText("用其他应用打开").performClick()
             compose.onNodeWithText("选择应用").performClick()
             waitFor("原附件已变化，未交给其他应用。")
+            compose.onNodeWithTag("trail-attachment-original").assertDoesNotExist()
             compose.onNodeWithText("已核对附件正文").assertDoesNotExist()
             compose.runOnIdle { assertEquals(2, reads.get()) }
         } finally { root.deleteRecursively() }

@@ -24,7 +24,11 @@ sealed interface WorkTeamUiCommand {
         val expectedJobId: String, val text: String) : WorkTeamUiCommand
     data class StopMember(override val identity: UiSessionIdentity, val memberId: String,
         val expectedJobId: String) : WorkTeamUiCommand
-    data class StopTeam(override val identity: UiSessionIdentity, val expectedJobIds: Set<String>) : WorkTeamUiCommand
+    data class StopTeam(
+        override val identity: UiSessionIdentity,
+        val expectedJobIds: Set<String>,
+        val expectedRunningActivations: Map<String, Long> = emptyMap(),
+    ) : WorkTeamUiCommand
     /** The same typed command port handles standalone children; Team ownership remains explicit. */
     data class InspectAgent(override val identity: UiSessionIdentity, val agentId: String) : WorkTeamUiCommand
     data class SendAgentMessage(override val identity: UiSessionIdentity, val agentId: String,

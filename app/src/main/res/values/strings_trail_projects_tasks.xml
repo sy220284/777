@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_tasks_new_plan">新建计划</string>
+    <string name="trail_tasks_no_pending">没有待处理的任务</string>
+    <string name="trail_tasks_no_pending_help">需要你核对操作或答复问题时，会在这里显示。</string>
+    <string name="trail_tasks_no_running">当前没有任务在运行</string>
+    <string name="trail_tasks_no_running_help">发起任务后，可以在这里查看排队或执行进度。</string>
+    <string name="trail_tasks_no_history">还没有任务记录</string>
+    <string name="trail_tasks_no_history_help">完成或停止的任务会保留在这里，方便你查回执。</string>
+    <string name="trail_tasks_attention">等你处理</string>
+    <string name="trail_tasks_manage">管理</string>
+    <string name="trail_tasks_anchor_title">待办</string>
+    <string name="trail_tasks_form_goal">任务目标</string>
+    <string name="trail_tasks_form_saving">保存中…</string>
+    <string name="trail_tasks_form_back_date">返回选日期</string>
+    <string name="trail_workspace_local">本机工作区</string>
+    <string name="trail_workspace_files_group">项目文件</string>
+    <string name="trail_workspace_choose_project">切换或登记项目</string>
+    <string name="trail_workspace_conversation_scope">本次会话的附件、成果和引用文件</string>
+    <string name="trail_workspace_located">当前文件</string>
+    <string name="trail_workspace_import">导入手机文件</string>
+    <string name="trail_workspace_importing">导入中…</string>
+    <string name="trail_workspace_select">选择文件</string>
+    <string name="trail_workspace_more">更多文件操作</string>
+    <string name="trail_workspace_linked">当前会话已关联</string>
+</resources>

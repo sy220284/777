@@ -64,6 +64,34 @@ class LocalWorkProjectsSheetUiTest {
         }
     }
 
+    @Test fun aMoveConfirmationCannotApplyAfterTheProjectRevisionChanges() {
+        val project = LocalWorkProject("p", "第一版", "novel", 1L, 1L, "p")
+        val snapshots = MutableStateFlow(LocalWorkProjectSnapshot(projects = listOf(project)))
+        var moves = 0
+        val actions = LocalWorkProjectsUiActions(
+            snapshots = snapshots, create = { _, _ -> }, importExisting = { _, _ -> },
+            rename = { _, _ -> false }, update = { _, _, _ -> false },
+            changeRoot = { _, _ -> false }, moveDirectory = { _, _, _ -> moves++; true },
+            move = { _, _ -> false }, delete = { false }, assignCurrentSession = { _, _, _ -> false },
+        )
+        compose.setContent { DshTheme { LocalWorkProjectsSheet(actions, "work-1", ".", {}, {}) } }
+        compose.onNodeWithText("编辑").performClick()
+        compose.onNodeWithTag("work_project_move_destination").performTextInput("archive/novel")
+        compose.onNodeWithTag("work_project_move").performClick()
+        val old = compose.captureAttachedClick(compose.onNodeWithText("确认移动"))
+        compose.runOnIdle {
+            snapshots.value = LocalWorkProjectSnapshot(
+                projects = listOf(project.copy(root = "new-novel")), revision = 1,
+            )
+        }
+        compose.onNodeWithText("确认移动").assertDoesNotExist()
+        compose.runOnIdle {
+            old()
+            assertEquals(0, moves)
+            assertEquals("new-novel", snapshots.value.projects.single().root)
+        }
+    }
+
     @Test fun newProjectNeedsOnlyNameAndUsesAutomaticWorkspaceDirectory() {
         var created: Pair<String, String>? = null
         var opened: String? = null

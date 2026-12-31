@@ -3,6 +3,8 @@ package com.labteto.dshmobile.ui.screens.tools
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -28,9 +30,15 @@ import com.labteto.dshmobile.ui.theme.withReadingWeight
 import com.labteto.dshmobile.uicontract.UiMcpServerSnapshot
 import com.shenyan.designsystem.foundation.LocalSyColors
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import kotlinx.coroutines.isActive
 
 /** The manager shows the exact registration a user chose. Opening it never pings the service. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun McpServiceInventory(
     servers: List<UiMcpServerSnapshot>,
@@ -52,7 +60,8 @@ internal fun McpServiceInventory(
     val epoch = remember(servers, original, busy) { Any() }
     val current by rememberUpdatedState(epoch)
     val scope = rememberCoroutineScope()
-    visible.forEach { server ->
+    visible.forEachIndexed { index, server ->
+        if (index > 0) TrailRule()
         val info = connectorMarketState(server.registration, server.connection)
         val status = when (info.status) {
             ExtensionMarketStatus.FAILED -> StateDotState.Error
@@ -68,7 +77,7 @@ internal fun McpServiceInventory(
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (original != null) stringResource(R.string.mcp_focused_server, server.id) else server.id,
-                        style = SyType.std14Strong.withReadingWeight(),
+                        style = TrailType.rowTitle.withTrailReadingWeight(),
                         color = colors.text,
                         modifier = Modifier.testTag("mcp-service-name"),
                     )
@@ -81,22 +90,19 @@ internal fun McpServiceInventory(
             }
             val open = expanded?.resolveIn(servers) == server
             val canDisconnect = !busy && server.resolveIn(servers) != null
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                SyButton(
-                    text = stringResource(R.string.cap_center_view_tools),
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+                verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
+                TrailButton(
+                    label = stringResource(R.string.cap_center_view_tools),
                     onClick = { expanded = if (open) null else server },
                     enabled = server.tools.isNotEmpty() || server.unavailableTools.isNotEmpty(),
-                    size = SyButtonSize.Small,
-                    variant = SyButtonVariant.Ghost,
-                    modifier = Modifier.weight(1f),
+                    kind = TrailButtonKind.QUIET,
                 )
-                SyButton(
-                    text = stringResource(R.string.tools_disconnect),
+                TrailButton(
+                    label = stringResource(R.string.tools_disconnect),
                     onClick = { if (canDisconnect && current === epoch && scope.isActive) onDisconnect(server.id) },
                     enabled = canDisconnect,
-                    size = SyButtonSize.Small,
-                    variant = SyButtonVariant.Ghost,
-                    modifier = Modifier.weight(1f),
+                    kind = TrailButtonKind.SECONDARY,
                 )
             }
             if (open) {

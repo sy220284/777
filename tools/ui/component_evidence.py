@@ -13,6 +13,7 @@ def expected_frames(journeys):
         "task-editor-keyboard-dismissed", "task-editor-closed", "tools", "skills", "tools-discover",
         "connectors", "settings", "model-connection-form",
     )}
+    frames["trail-main-management.png"] = main
     # JUnit formats 1.0 as '1' and 2.0 as '2', unlike Kotlin's PNG filenames.
     for suite, prefix in (("SettingsPageAuditTest", "settings"), ("ContentPagesAuditTest", "sample")):
         for method in journeys[root + suite]:
@@ -74,7 +75,7 @@ def expected_frames(journeys):
         "com.shenyan.designsystem.components.MobileActionReadabilityTest",
         "descriptiveActionWrapsCompletelyAtLargeFontAndStillSubmitsOnce",
     )
-    frames["management-inline-MATTE_BLACK-2.0-248.png"] = (
+    frames["trail-management-MATTE_BLACK-2.0-248.png"] = (
         "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest",
         "inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows",
     )
@@ -118,6 +119,46 @@ def expected_frames(journeys):
     frames["warm-media-history.png"] = (
         "com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest",
         "archiveSeparatesVisitsAndLocatesOnlyCurrentConversationReceipts",
+    )
+    frames["trail-capabilities-empty-MATTE_BLACK-1.3-320.png"] = (
+        "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest",
+        "inventoryDistinguishesFirstFailureLastEmptySnapshotAndUnmatchedQuery",
+    )
+    frames["trail-capabilities-stale-MATTE_BLACK-1.3-320.png"] = (
+        "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest",
+        "failedRefreshKeepsRealRowsAndRetryPublishesTheRecoveredInventory",
+    )
+    frames["trail-work-record-version.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest",
+        "linkedRequirementOpensTheLinkVersionEvenWhenTheFileHasChanged",
+    )
+    frames["trail-archive-retry.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest",
+        "retryReadsTheSameArchiveWithoutCreatingAConversation",
+    )
+    frames["trail-document-reading.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.NativeV6DocumentModalHostTest",
+        "multipleDocumentsShareOneLauncherAndSwitchInsideSheet",
+    )
+    frames["trail-task-detail-arrival.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
+        "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",
+    )
+    frames["trail-task-row-return.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
+        "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",
+    )
+    frames["trail-session-sample.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest",
+        "sessionSampleMenuOpensTheRealFeatureAction",
+    )
+    frames["trail-team-summary-dark-large.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest",
+        "doubleTextSeparatesActualTaskCompletionFromAnUnverifiedMemberResult",
+    )
+    frames["trail-team-member-detail-dark-large.png"] = (
+        "com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest",
+        "doubleTextSeparatesActualTaskCompletionFromAnUnverifiedMemberResult",
     )
     return frames
 

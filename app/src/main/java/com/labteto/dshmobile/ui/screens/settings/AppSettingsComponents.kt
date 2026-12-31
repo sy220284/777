@@ -3,7 +3,6 @@ package com.labteto.dshmobile.ui.screens.settings
 import com.shenyan.designsystem.foundation.SyMetric
 
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,8 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 /** Keep search and menu affordances tied to the destination, not to the search keyword. */
 internal val SettingsDestination.settingsIcon: ImageVector
@@ -79,20 +80,14 @@ internal fun AppSettingsMenuGroup(title: String, content: @Composable ColumnScop
 
 @Composable
 internal fun SettingsGroupTitle(text: String) {
-    com.shenyan.designsystem.components.SySectionHeader(text,
-        modifier = Modifier.settingsSearchAnchor(text).padding(start = SyMetric.gapMd, top = SyMetric.gapLg, bottom = SyMetric.gapSm))
+    TrailManagementHeading(text,
+        modifier = Modifier.settingsSearchAnchor(text)
+            .padding(top = TrailSpace.gap12, bottom = TrailSpace.gap8))
 }
 
 @Composable
 internal fun AppSettingsDivider() {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = SyMetric.gapSection + 32.dp + SyMetric.gapLg, end = SyMetric.gapSection)
-            .height(1.dp)
-            .background(colors.border),
-    )
+    TrailRule()
 }
 
 @Composable
@@ -107,30 +102,30 @@ internal fun AppSettingsRow(
     reservedEntryHeight: Dp? = null,
     showChevron: Boolean = true,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val titleStyle = (if (compact) SyType.settingsItem else SyType.navigationItem).withReadingWeight()
-    val supportingStyle = SyType.navigationSupporting.withReadingWeight()
+    val colors = LocalTrailColors.current
+    val titleStyle = TrailType.rowTitle.withTrailReadingWeight()
+    val supportingStyle = TrailType.support.withTrailReadingWeight()
     val labels: @Composable (Modifier, String?) -> Unit = { modifier, stackedValue ->
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
             Text(title, style = titleStyle, color = colors.text)
             subtitle?.takeIf(String::isNotBlank)?.let {
-                Text(it, style = supportingStyle, color = colors.textSecondary)
+                Text(it, style = supportingStyle, color = colors.supporting)
             }
-            stackedValue?.let { Text(it, style = supportingStyle, color = colors.textSecondary) }
+            stackedValue?.let { Text(it, style = supportingStyle, color = colors.supporting) }
         }
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .settingsSearchAnchor(title)
-            .heightIn(min = reservedEntryHeight ?: if (compact) 56.dp else 64.dp)
+            .heightIn(min = reservedEntryHeight ?: TrailSpace.rowMin)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = SyMetric.gapSection, vertical = if (compact) SyMetric.gapMd else SyMetric.gapLg),
+            .padding(horizontal = TrailSpace.gap4, vertical = if (compact) TrailSpace.gap12 else TrailSpace.gap16),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
+        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
     ) {
         icon?.let { settingsIcon ->
-            // V6 paper-ink glyph with no tinted tile; keep the former 32dp alignment slot.
+            // Keep the alignment column separate from the 21dp visual glyph.
             Box(
                 modifier = Modifier.size(32.dp).testTag("settingsRowIcon"),
                 contentAlignment = Alignment.Center,
@@ -138,8 +133,8 @@ internal fun AppSettingsRow(
                 Icon(
                     imageVector = settingsIcon,
                     contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(23.dp),
+                    tint = colors.supporting,
+                    modifier = Modifier.size(TrailSpace.icon),
                 )
             }
         }
@@ -151,12 +146,12 @@ internal fun AppSettingsRow(
                 val measurer = rememberTextMeasurer()
                 val inlineWidth = measurer.measure(title, style = titleStyle, softWrap = false).size.width +
                     measurer.measure(value, style = supportingStyle, softWrap = false).size.width +
-                    with(LocalDensity.current) { SyMetric.gapLg.roundToPx() }
+                    with(LocalDensity.current) { TrailSpace.gap12.roundToPx() }
                 if (inlineWidth <= constraints.maxWidth) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg)) {
+                        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12)) {
                         labels(Modifier.weight(1f), null)
-                        Text(value, style = supportingStyle, color = colors.textSecondary)
+                        Text(value, style = supportingStyle, color = colors.supporting)
                     }
                 } else {
                     labels(Modifier.fillMaxWidth(), value)
@@ -168,7 +163,7 @@ internal fun AppSettingsRow(
             Icon(
                 FeatherIcons.ChevronRight,
                 contentDescription = null,
-                tint = colors.textTertiary,
+                tint = colors.supporting,
                 modifier = Modifier.size(16.dp),
             )
         }

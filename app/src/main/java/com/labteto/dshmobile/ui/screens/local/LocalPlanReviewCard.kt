@@ -1,14 +1,20 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import com.shenyan.designsystem.foundation.SyMetric
 
-import com.shenyan.designsystem.components.SyMaterialTier
 
-import com.shenyan.designsystem.components.SyMaterialSurface
 
 
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,17 +32,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.interaction.LocalQuestion
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.theme.SyShapes
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
 
 private const val PLAN_REVIEW_PREFIX = "Harness 已完成计划，是否批准并进入执行模式？"
 
@@ -71,66 +69,64 @@ internal fun LocalPlanReviewCard(
     onRegenerate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val palette = LocalTrailColors.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val copiedMessage = stringResource(R.string.chat_copy_success)
 
-    SyMaterialSurface(
-        modifier = modifier.fillMaxWidth(),
-        shape = SyShapes.approvalCard,
-        tier = SyMaterialTier.L3_CARD,
-        border = BorderStroke(1.dp, colors.border),
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(TrailSpace.radiusMedia))
+            .background(palette.surface).padding(TrailSpace.gap12),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
     ) {
-        Column(
-            modifier = Modifier.padding(SyMetric.gapLg),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+                Text(
+                    if (busy) "正在提交决定…" else "等待你确认",
+                    color = palette.attentionInk, style = TrailType.metadata.withTrailReadingWeight(),
+                    modifier = Modifier.clip(RoundedCornerShape(TrailSpace.gap8))
+                        .background(palette.attention)
+                        .padding(horizontal = TrailSpace.gap8, vertical = TrailSpace.gap4)
+                        .composerPoliteFeedback(),
+                )
                 Text(
                     stringResource(R.string.plan_review_title),
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                    style = SyType.std14Strong.withReadingWeight(), color = colors.text,
-                )
-                CompactMessageAction(
-                    icon = FeatherIcons.Copy,
-                    contentDescription = stringResource(R.string.local_plan_review_copy),
-                    onClick = {
-                        clipboard.setText(AnnotatedString(review.plan))
-                        Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
-                    },
-                    enabled = !busy,
+                    modifier = Modifier.semantics { heading() },
+                    style = TrailType.title.withTrailReadingWeight(), color = palette.text,
                 )
             }
-            MarkdownText(review.plan)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-            ) {
-                SyButton(
-                    text = stringResource(R.string.local_plan_review_confirm),
-                    onClick = onApprove,
-                    enabled = !busy,
-                    variant = SyButtonVariant.Info,
-                    size = SyButtonSize.Small,
-                )
-                review.decline?.let {
-                    SyButton(
-                        text = stringResource(R.string.local_plan_review_decline),
-                        onClick = onDecline,
-                        enabled = !busy,
-                        variant = SyButtonVariant.Outline,
-                        size = SyButtonSize.Small,
-                    )
-                }
-                CompactMessageAction(
-                    icon = FeatherIcons.RefreshCw,
-                    contentDescription = stringResource(R.string.local_plan_review_regenerate),
-                    onClick = onRegenerate,
-                    enabled = !busy,
+            CompactMessageAction(
+                icon = FeatherIcons.Copy,
+                contentDescription = stringResource(R.string.local_plan_review_copy),
+                onClick = {
+                    clipboard.setText(AnnotatedString(review.plan))
+                    Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
+                },
+                enabled = !busy,
+            )
+        }
+        TrailConversationMarkdown(review.plan)
+        TrailRule()
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
+        ) {
+            review.decline?.let {
+                TrailButton(
+                    label = stringResource(R.string.local_plan_review_decline), onClick = onDecline,
+                    enabled = !busy, kind = TrailButtonKind.SECONDARY,
                 )
             }
+            CompactMessageAction(
+                icon = FeatherIcons.RefreshCw,
+                contentDescription = stringResource(R.string.local_plan_review_regenerate),
+                onClick = onRegenerate, enabled = !busy,
+            )
+            TrailButton(
+                label = stringResource(R.string.local_plan_review_confirm),
+                onClick = onApprove, enabled = !busy,
+            )
         }
     }
 }

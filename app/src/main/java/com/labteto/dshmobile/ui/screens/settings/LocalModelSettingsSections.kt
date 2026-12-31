@@ -37,6 +37,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shenyan.designsystem.foundation.LocalSyColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import com.shenyan.designsystem.components.TrailRule
 import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyTextField
 import com.labteto.dshmobile.core.wire.dto.LlmConfigurableProvider
@@ -224,94 +228,100 @@ internal fun LocalModelSettingsCard(
 
     SettingsCard(stringResource(R.string.local_api_models_title)) {
         val selectedProfiles = apiProfiles.count { local.modelSelection.isActive(it) }
-        Text(
+        if (!local.loading && (apiProfiles.isNotEmpty() || local.error == null)) Text(
             stringResource(
                 R.string.local_model_inventory_summary,
                 apiProfiles.size,
                 selectedProfiles,
             ),
-            style = SyType.small13Strong.withReadingWeight(),
+            style = TrailType.rowTitle.withTrailReadingWeight(),
             color = colors.text,
         )
         Text(stringResource(R.string.local_model_list_hint), style = SyType.small13.withReadingWeight(),
             color = colors.textSecondary)
-        if (apiProfiles.isEmpty()) {
+        if (local.loading) {
+            Text(stringResource(R.string.common_loading), style = TrailType.support.withTrailReadingWeight(),
+                color = colors.textSecondary)
+        } else if (apiProfiles.isEmpty() && local.error == null) {
             Text(stringResource(R.string.advanced_model_unconfigured), style = SyType.small13.withReadingWeight(),
                 color = colors.textTertiary)
         }
         local.error?.let { Text(it, style = SyType.small13.withReadingWeight(), color = colors.dangerInk) }
-        apiProfiles.forEach { profile ->
+        apiProfiles.forEachIndexed { index, profile ->
+            if (index > 0) TrailRule()
             val isSelectedProfile = local.modelSelection.isActive(profile)
             SyFlatSurface(
                 shape = SyShapes.row,
-                color = if (isSelectedProfile) colors.selected.copy(alpha = .24f)
+                color = if (isSelectedProfile) colors.selected
                     else androidx.compose.ui.graphics.Color.Transparent,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (isSelectedProfile) colors.primary.copy(alpha = 0.45f) else colors.border,
-                ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(Modifier.fillMaxWidth().padding(SyMetric.gapMd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = TrailSpace.rowMin)
+                    .padding(horizontal = TrailSpace.gap8, vertical = TrailSpace.gap12),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
                     val modelContract = LocalEffectiveModelContracts.forProfile(profile)
                     val creatorKinds = modelContract.mediaOffers.map { it.kind }.toSet()
                     val duplicated = apiProfiles.count {
                         it.model == profile.model && it.baseUrl == profile.baseUrl
                     } > 1
-                    Row(
+                    Column(
                         modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+                        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
                     ) {
                         Text(
                             (profile.displayName ?: profile.model) +
                                 if (duplicated) " · ${profile.id.takeLast(4)}" else "",
-                            style = SyType.std14Strong.withReadingWeight(),
+                            style = TrailType.rowTitle.withTrailReadingWeight(),
                             color = colors.text,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         if (isSelectedProfile) {
                             SyStatusPill(SyStatus.Done, stringResource(R.string.local_model_in_use))
                         }
-                        // Small capability glyphs are intentionally AFTER the active-status pill.
-                        // Display only actual client transport/creation abilities, not provider ads.
-                        if (LocalModelCapability.IMAGE in modelContract.clientModalities ||
-                            LocalMediaKind.IMAGE in creatorKinds) {
-                            Icon(
-                                FeatherIcons.Image,
-                                contentDescription = if (LocalMediaKind.IMAGE in creatorKinds)
-                                    stringResource(R.string.local_model_capability_image_or_generate) else stringResource(R.string.local_model_capability_image_understand),
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                        if (LocalModelCapability.VIDEO in modelContract.clientModalities ||
-                            LocalMediaKind.VIDEO in creatorKinds) {
-                            Icon(
-                                FeatherIcons.Video,
-                                contentDescription = if (LocalMediaKind.VIDEO in creatorKinds)
-                                    stringResource(R.string.local_model_capability_video_or_generate) else stringResource(R.string.local_model_capability_video_understand),
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                        if (LocalMediaKind.SPEECH in creatorKinds ||
-                            LocalMediaKind.TRANSCRIBE in creatorKinds) {
-                            Icon(
-                                FeatherIcons.Activity,
-                                contentDescription = stringResource(R.string.local_model_capability_speech_services),
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+                            // Small capability glyphs are intentionally AFTER the active-status pill.
+                            // Display only actual client transport/creation abilities, not provider ads.
+                            if (LocalModelCapability.IMAGE in modelContract.clientModalities ||
+                                LocalMediaKind.IMAGE in creatorKinds) {
+                                Icon(
+                                    FeatherIcons.Image,
+                                    contentDescription = if (LocalMediaKind.IMAGE in creatorKinds)
+                                        stringResource(R.string.local_model_capability_image_or_generate) else stringResource(R.string.local_model_capability_image_understand),
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            if (LocalModelCapability.VIDEO in modelContract.clientModalities ||
+                                LocalMediaKind.VIDEO in creatorKinds) {
+                                Icon(
+                                    FeatherIcons.Video,
+                                    contentDescription = if (LocalMediaKind.VIDEO in creatorKinds)
+                                        stringResource(R.string.local_model_capability_video_or_generate) else stringResource(R.string.local_model_capability_video_understand),
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            if (LocalMediaKind.SPEECH in creatorKinds ||
+                                LocalMediaKind.TRANSCRIBE in creatorKinds) {
+                                Icon(
+                                    FeatherIcons.Activity,
+                                    contentDescription = stringResource(R.string.local_model_capability_speech_services),
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
                         }
                     }
                     SyMenu(
-                        anchor = { Text("⋯", style = SyType.large20.withReadingWeight(), color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = SyMetric.gapMd)) },
+                        anchor = {
+                            androidx.compose.foundation.layout.Box(Modifier.size(TrailSpace.hit),
+                                contentAlignment = Alignment.Center) {
+                                Icon(FeatherIcons.MoreVertical,
+                                    contentDescription = stringResource(R.string.trail_settings_model_actions),
+                                    tint = colors.textSecondary, modifier = Modifier.size(TrailSpace.icon))
+                            }
+                        },
                         items = listOfNotNull(
                             if (!local.modelSelection.isActive(profile))
                                 SyMenuItem(text = stringResource(R.string.local_model_use),
@@ -722,13 +732,14 @@ internal fun DeepSeekPricingCard(
             color = colors.textTertiary,
         )
 
-        state.models.forEach { model ->
+        state.models.forEachIndexed { index, model ->
+            if (index > 0) TrailRule()
             Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(SyMetric.gapLg),
-                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+                    modifier = Modifier.padding(vertical = TrailSpace.gap12),
+                    verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
                 ) {
-                    Text(model.displayName, style = SyType.std14Strong.withReadingWeight(), color = colors.text)
+                    Text(model.displayName, style = TrailType.title.withTrailReadingWeight(), color = colors.text)
                     Text(
                         "${model.modelId} · ${model.version}",
                         style = SyType.caption11.withReadingWeight(),

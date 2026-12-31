@@ -2,6 +2,9 @@ package com.labteto.dshmobile.ui.screens.local
 
 import com.shenyan.designsystem.components.SyActivityIndicator
 import com.shenyan.designsystem.foundation.SyMetric
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,11 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.shenyan.designsystem.foundation.LocalSyColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -24,14 +25,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.ui.components.MarkdownText
 import com.labteto.dshmobile.local.LocalUsageMode
 import com.labteto.dshmobile.local.model.LocalHarnessStreamingState
 import com.labteto.dshmobile.local.model.visibleAssistantText
 import com.labteto.dshmobile.local.model.forSurface
 import com.labteto.dshmobile.local.session.LocalHarnessMessage
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -68,6 +66,7 @@ internal fun LocalStreamingWorkPreview(
     val stream = rawStream.forSurface(sessionId, LocalUsageMode.WORK)
     val text = inlineWorkPreviewText(stream.assistant, lastDurableNarrative)
     val visiblePreview = text.isNotBlank()
+    val palette = LocalTrailColors.current
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = SyMetric.gapMd),
@@ -79,9 +78,9 @@ internal fun LocalStreamingWorkPreview(
         ) {
             if (waitingForUser) {
                 Icon(FeatherIcons.Clock, contentDescription = null, modifier = Modifier.size(16.dp),
-                    tint = LocalSyColors.current.warningInk)
+                    tint = palette.accentStrong)
             } else {
-                SyActivityIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                SyActivityIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.accentStrong)
             }
             Text(
                 stringResource(
@@ -95,14 +94,12 @@ internal fun LocalStreamingWorkPreview(
                     else R.string.local_work_process_preparing,
                     stream.attempt,
                 ),
-                style = SyType.small13.withReadingWeight(),
-                color = if (waitingForUser) LocalSyColors.current.warningInk else LocalSyColors.current.textSecondary,
+                style = TrailType.metadata.withTrailReadingWeight(),
+                color = if (waitingForUser) palette.accentStrong else palette.supporting,
             )
         }
         if (visiblePreview) {
-            SelectionContainer {
-                MarkdownText(text = text, bodyStyle = SyType.workBody, streaming = true)
-            }
+            TrailConversationMarkdown(text, streaming = true)
         }
     }
 }

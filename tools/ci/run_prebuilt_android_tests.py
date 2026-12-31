@@ -33,6 +33,7 @@ VERSION_TESTS = {
 JOURNEY_METHODS = {
     "com.labteto.dshmobile.ui.screens.local.TaskSourceReturnAndroidTest": (
         "taskDetailOpensTheStoredConversationAndSystemBackReturnsOnce",
+        "historyLinkRestoresItsOffscreenRowButNotAReplacementReceipt",
     ),
     "com.labteto.dshmobile.ui.screens.local.MediaStudioCompactLayoutTest": (
         "allMediaModesRemainReachableAndSelected",
@@ -76,11 +77,32 @@ JOURNEY_METHODS = {
         "pdfSelectionChecksRealPageCountAndPreservesInvalidInput",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest": (
+        "aMoveConfirmationCannotApplyAfterTheProjectRevisionChanges",
         "movingDirectoryIsSeparateFromChangingProjectAssociationAndNeedsConfirmation",
         "newProjectNeedsOnlyNameAndUsesAutomaticWorkspaceDirectory",
     ),
     "com.labteto.dshmobile.ui.screens.local.WorkspaceBrowseLayoutTest": (
+        "projectChooserIsReachableWithoutEnumeratingWorkspaceOrWritingAssociation",
         "secondaryOperationsDoNotPushFoldersBelowTheFirstHalfOfThePhone",
+    ),
+    "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest": (
+        "paidPreferenceReviewCancelsWithoutEnablingAndConfirmsOnlyOnce",
+        "directoryReadFailureNeverOffersAStaleToolOrLooksLikeNoMatch",
+        "inventoryDistinguishesFirstFailureLastEmptySnapshotAndUnmatchedQuery",
+        "failedRefreshKeepsRealRowsAndRetryPublishesTheRecoveredInventory",
+        "staleSkillDetailRejectsOldWritesAndSameSkillRetryAllowsOneFreshWrite",
+    ),
+    "com.labteto.dshmobile.ui.screens.settings.SettingsSearchUiTest": (
+        "noMatchOffersRecoveryAndClearsTheActualSearchInput",
+        "aliasSearchOpensTheRealPermissionDestination",
+        "searchTargetScrollsIntoViewAndHighlightsTheActualHeading",
+    ),
+    "com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest": (
+        "initialStorageReadDoesNotPresentUnknownUsageOrAllowImport",
+        "backupScopeWarningAppearsBeforeStorageStatsFinishLoading",
+        "backupScopeWarningStaysVisibleWithActualStorageControls",
+        "emptyLibraryCanOpenTheSeparateLegacyConversion",
+        "pausedRestoreOffersCancellationInsteadOfAnotherImport",
     ),
     "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest": (
         "searchTabShowsOnlyRecordedRequestsAndCostsWithoutInventingTokens",
@@ -90,6 +112,7 @@ JOURNEY_METHODS = {
         "providerStreamPersistsSixCountersAndRendersFromRealLedger",
         "ledgerRoundTripPreservesMissingZeroAndKnownSubtotalAcrossModelFilters",
         "logAndRequestDetailsDoNotInventMeasuredTokensOrZeroCost",
+        "usageLogRetryKeepsTheOlderCursorAndReturningDoesNotDiscardLoadedRecords",
         "conversationUsageAndSamplesRetainMissingAndTinyMeasurements",
         "compactMetricsRemainReadableWithoutNestedMaterialTiles",
         "recordedUsageShowsMeasuredHitRateAndOpensPricing",
@@ -108,6 +131,7 @@ JOURNEY_METHODS = {
         "relocatedCardChecksAndSavesOnlyTheApprovedCurrentFile",
     ),
     "com.labteto.dshmobile.ui.screens.tasks.TaskBoardInteractionTest": (
+        "cadenceControlsStayReachableAndExclusiveAtLargeText",
         "runNowReviewsTheWholePromptAndOnlyAFreshConfirmationCanSubmitOnce",
         "changeOfWaiterDismissesTheOldPromptAndRejectAndDismissAreDistinct",
         "pauseLeavesStopAvailableForTheSameDeliveryAndDoesNotDeleteThePlan",
@@ -117,6 +141,7 @@ JOURNEY_METHODS = {
         "notificationLaunchesManifestActivityAndKeepsExactLocalSessionRoute",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest": (
+        "linkedRequirementOpensTheLinkVersionEvenWhenTheFileHasChanged",
         "firstVerificationFailureKeepsTheSourceAndRetryOnlyReads",
         "acceptedLinkReadRetryDoesNotWriteAgain",
         "aLateFailureCannotFollowTheSameSessionIntoANewOverlayEpoch",
@@ -170,6 +195,16 @@ JOURNEY_METHODS = {
         "restoredHistoricalSelectionKeepsOldDigestWhileOpeningCurrentBytes",
         "similarPathFromAnotherConversationCannotOpenAPreview",
     ),
+    "com.labteto.dshmobile.ui.screens.local.LocalReplyCompositionVisualTest": (
+        "narrowReplyEmbedsMediaAtFullReadingWidthWithoutDuplicateResultHeader",
+        "longTextOnlyReplyAtTwiceTheTextSizeRetainsHeadingsAndTheLastParagraph",
+        "realReplyAttachmentStillUsesTheReadOnlyWorkspaceOwnerAndOriginalPath",
+        "imageGalleryKeepsFourImagesVisibleOnNarrowScreen",
+        "threeImageGalleryHasBalancedLastRowInDarkTheme",
+        "inlineFileHasOneMenuAndOwnerControlsOpening",
+        "inlineAudioUsesOneContextualActionEntrance",
+        "standaloneMediaPreservesTheOriginalNarrowerContentLayoutInDarkMode",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalSessionEntryRegressionTest": (
         "quickStartAppendsToRestoredDraftAndUndoLeavesTheAttachmentInPlace",
         "archivedGroupDisplaysOldSpeakersButCannotSendOrResume",
@@ -210,6 +245,36 @@ JOURNEY_METHODS = {
         "deepWorkspaceDirectoryProvidesExactAncestorNavigation",
         "fullscreenDialogHasOwnSceneBackground",
     ),
+    "com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest": (
+        "nativeAndRetainedControlsUseTheSameActualThemeAndSavedAccent",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest": (
+        "narrowDoubleTextKeepsThreeDistinctReachableAnchorsAndAReadableReviewStatus",
+        "managementBackCancelsTheNativeOverlayWithoutSelectingEitherDestination",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest": (
+        "standaloneChildUsesTheExistingCollaborationSheetAndUnifiedCommand",
+        "dormantStandaloneWithoutPendingInputDoesNotOfferInvalidResume",
+        "rebuildingPreservesExpandedMemberUntilASettledRemoval",
+        "rebuildingStatusDoesNotPretendToRecruitMembers",
+        "dismissedTeamCardIsNotRenderedInChat",
+        "reviewedTeamSheetCanCollapseWithoutStoppingTheTeam",
+        "inactiveMemberDisablesSendingAndOffersLeadHandoff",
+        "stoppingStatusDoesNotPretendToWaitForWork",
+        "memberOutputFailureShowsRetryAndKeepsThePanelAvailable",
+        "completedMemberRetriesTypedFailuresWithoutShowingAnErrorAsOutput",
+        "expandingOutputAndTaskDetailsRevealsHiddenContent",
+        "doubleTextSeparatesActualTaskCompletionFromAnUnverifiedMemberResult",
+        "stopCurrentRunUsesConfirmationAndNeverCallsTheBackendOnDismiss",
+        "teamStopConfirmationCannotMigrateAcrossSessionsOrJobActivations",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest": (
+        "openingAndClosingAPlanRestoresTheExactRowWithoutChangingEitherPlan",
+    ),
+    "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest": (
+        "physicalTapsDuringAnInterruptedEntranceBelongToTheLatestPageOnly",
+        "predictivePreviewReversesAndIsStationaryWithReducedMotionOrDrawer",
+    ),
     "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest": (
         "drawerShowsOnlyFeatureEntriesWithoutInventoryBadges",
         "flatSettingsEntryRemainsClickable",
@@ -222,7 +287,12 @@ JOURNEY_METHODS = {
         "separateDraftRowsOpenTheirOwnIdAndDiscardDoesNotAlsoOpen",
         "repeatedHomeWorkspaceAndTaskTapsRemainLiveTogether",
     ),
+    "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerDialogTest": (
+        "renameRejectsBlankAndCommitsOnlyTrimmedText",
+        "confirmationShowsItsTargetAndRequiresAnExplicitTap",
+    ),
     "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest": (
+        "historyHeaderAtDoubleTextSeparatesFilteringFromNavigation",
         "inlineManagementPushesTheSectionDownAndBackCollapsesOnlyItsOwnRows",
         "drawerDisplaysEntriesDirectlyWithoutExtraExpandButton",
         "oneDrawerKeepsAllWorkTargetsAtLargeTextWithoutAModeSwitch",
@@ -241,6 +311,7 @@ JOURNEY_METHODS = {
         "sidebarSearchAndSelectionConsumeOneBackEach",
     ),
     "com.labteto.dshmobile.ui.screens.local.ArchivedSessionReaderAndroidTest": (
+        "retryReadsTheSameArchiveWithoutCreatingAConversation",
         "archiveReadFailureIsNotEmptyAndRecoveryStaysReadOnly",
         "pagingHistoryDoesNotStartOrActivateASession",
     ),
@@ -286,8 +357,10 @@ JOURNEY_METHODS = {
         "conversationPreviewIsInvalidatedWhenItsFileChanges",
     ),
     "com.labteto.dshmobile.ui.screens.tasks.TaskEmptyStateLayoutTest": (
-        "narrowPhoneKeepsBothActionsBelowTheDescription",
-        "standardPhoneKeepsBothActionsBelowTheDescription",
+        "narrowPhoneKeepsOneCreateControlAndBothWaysToCreate",
+        "standardPhoneKeepsOneCreateControlAndBothWaysToCreate",
+        "narrowLargeTextKeepsOneCreateControlAndBothWaysToCreate",
+        "narrowLargeTextShowsFourSectionsInTwoRowsAndRemainsSelectable",
     ),
     "com.labteto.dshmobile.local.BundledCliAndroidTest": (
         "warmStartRepairsIncompleteToolsAndCertificateWithoutAVersionChange",
@@ -308,6 +381,8 @@ JOURNEY_METHODS = {
         "sidebarSearchWaitsForOpenAndRetriesTheFailedPageWithoutDroppingEarlierFiles",
     ),
     "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest": (
+        "unconfiguredConversationKeepsDraftButCannotSubmitOrExecuteIt",
+        "recoveryRefillsOnlyThroughExplicitRestoreAndHidesAfterANewRejection",
         "bindingSyncBlocksSendAndBothStopControlsWithoutLosingDraft",
         "sendExceptionKeepsDraftAndReportsUnknownDelivery",
         "sendReceiptDoesNotClearDraftEditedWhileWaiting",

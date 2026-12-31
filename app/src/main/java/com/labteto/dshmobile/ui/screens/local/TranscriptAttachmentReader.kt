@@ -1,7 +1,19 @@
 package com.labteto.dshmobile.ui.screens.local
 
 import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,13 +27,11 @@ import com.labteto.dshmobile.local.attachment.LocalImportedAttachment
 import com.labteto.dshmobile.local.session.LocalMessageBlock
 import com.labteto.dshmobile.local.session.LocalMessageMediaSource
 import com.labteto.dshmobile.local.tools.LocalWorkspaceFile
-import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.uicontract.InspectUiAttachmentCommand
 import com.labteto.dshmobile.uicontract.UiAttachmentInspection
 import com.labteto.dshmobile.uicontract.UiAttachmentInspectionReceipt
 import com.labteto.dshmobile.uicontract.UiSessionIdentity
-import com.shenyan.designsystem.foundation.LocalSyColors
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +78,11 @@ internal fun TranscriptAttachmentReader(
     val activeOwner = LocalResourceOwner.current
     // The sheet opens in a separate window. Start inspection only once its body is composed;
     // the same window observes the result and cancels both reads when it leaves.
-    SyResponsiveSheet(item.name, onDismiss = onDismiss, scrollable = true, scrollBodyHeightFraction = .82f) {
+    SyResponsiveSheet(
+        title = item.name, subtitle = "本次会话 · 已发附件",
+        onDismiss = onDismiss, scrollable = true, scrollBodyHeightFraction = .80f,
+    ) {
+        val palette = LocalTrailColors.current
         val scope = rememberCoroutineScope()
         var content by remember(owner, item, workspacePath) { mutableStateOf<InspectedAttachment?>(null) }
         var warning by remember { mutableStateOf<String?>(null) }
@@ -85,13 +99,32 @@ internal fun TranscriptAttachmentReader(
             if (content == null) warning = "原附件无法核验，请重新读取或重新选择附件。"
         }
         val view = content
-        warning?.let { Text(it, color = LocalSyColors.current.dangerInk) }
+        warning?.let {
+            Text(it, color = palette.danger, style = TrailType.support.withTrailReadingWeight(),
+                modifier = Modifier.composerPoliteFeedback())
+        }
         if (view == null) {
-            if (warning == null) Text("正在核对附件…")
-            else SyButton("重新读取", onClick = { retry++ })
+            if (warning == null) {
+                Text("正在核对附件…", color = palette.supporting,
+                    style = TrailType.body.withTrailReadingWeight(), modifier = Modifier.composerPoliteFeedback())
+            } else TrailButton("重新读取", onClick = { retry++ }, kind = TrailButtonKind.SECONDARY)
         } else {
-            Text("只读 · " + localAttachmentDisplaySize(view.info.bytes))
-            if (item.pdfPages.isNotEmpty()) Text("发送时选择：第 " + item.pdfPages.joinToString("、") + " 页")
+            Column(
+                Modifier.fillMaxWidth().testTag("trail-attachment-original"),
+                verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
+            ) {
+                Text("原件已核验", color = palette.accentStrong,
+                    style = TrailType.rowTitle.withTrailReadingWeight())
+                Text("只读 · " + localAttachmentDisplaySize(view.info.bytes),
+                    color = palette.supporting, style = TrailType.metadata.withTrailReadingWeight())
+                if (item.pdfPages.isNotEmpty()) Text(
+                    "发送时选择：第 " + item.pdfPages.joinToString("、") + " 页",
+                    color = palette.supporting, style = TrailType.support.withTrailReadingWeight(),
+                )
+            }
+            TrailRule()
+            if (opening) Text("正在重新核对原件，尚未交给其他应用。", color = palette.supporting,
+                style = TrailType.metadata.withTrailReadingWeight(), modifier = Modifier.composerPoliteFeedback())
             val open: () -> Unit = {
                 if (!opening) {
                     opening = true

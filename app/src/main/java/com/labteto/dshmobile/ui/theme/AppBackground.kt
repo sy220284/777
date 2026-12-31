@@ -244,6 +244,7 @@ fun AppBackgroundHost(
     fluidGlass: Boolean = true,
     ambientGlow: Float = .5f,
     ambientPalette: com.shenyan.designsystem.foundation.SyColors = com.shenyan.designsystem.foundation.ShenyanPalettes.light,
+    trailAmbient: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val loaded = rememberBackground(path)
@@ -272,9 +273,9 @@ fun AppBackgroundHost(
         surfaceTransparency = surfaceTransparency.coerceIn(0f, 1f),
         fluidGlass = fluidGlass,
     )
-    val sceneBackdrop = if (viewportSize.width > 0 && viewportSize.height > 0 &&
-        (loaded != null || fluidGlass)
-    ) SySceneBackdrop(
+    val ambientIsVisible = trailAmbient && ambientGlow > 0f
+    val showScene = loaded != null || fluidGlass || ambientIsVisible
+    val sceneBackdrop = if (viewportSize.width > 0 && viewportSize.height > 0 && showScene) SySceneBackdrop(
         viewportOrigin = viewportOrigin,
         viewportSize = viewportSize,
         canvas = surfaceBase,
@@ -285,6 +286,10 @@ fun AppBackgroundHost(
             if (darkTheme) ambientPalette.primary else ambientPalette.primary.copy(alpha = .16f),
             if (darkTheme) ambientPalette.mint else ambientPalette.mint.copy(alpha = .10f),
             ambientPalette.lilac.copy(alpha = if (darkTheme) .18f else .08f),
+        ) else if (loaded == null && ambientIsVisible) listOf(
+            ambientPalette.primary.copy(alpha = .10f),
+            Color.Transparent,
+            Color.Transparent,
         ) else emptyList(),
         dark = darkTheme,
         regionColors = visibleAnalysis?.let { listOf(it.top.averageColor, it.middle.averageColor, it.bottom.averageColor) } ?: emptyList(),
@@ -308,7 +313,7 @@ fun AppBackgroundHost(
         ) {
             // Main canvas and every overlay use the same position-aligned scene painter.
             // This avoids a second gradient/image implementation drifting in colour or crop.
-            if (loaded != null || fluidGlass) {
+            if (showScene) {
                 com.shenyan.designsystem.components.SySceneBackgroundSurface(
                     modifier = Modifier.fillMaxSize(),
                     shape = androidx.compose.ui.graphics.RectangleShape,
@@ -316,7 +321,10 @@ fun AppBackgroundHost(
                     tag = "appRootSceneBackground",
                 ) {}
             }
-            content()
+            // Ambient paint has no image and does not turn opaque reading panels back into lenses.
+            if (trailAmbient && !fluidGlass && loaded == null) {
+                CompositionLocalProvider(LocalSySceneBackdrop provides null, content = content)
+            } else content()
         }
     }
 }

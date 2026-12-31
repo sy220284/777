@@ -1,22 +1,20 @@
 package com.labteto.dshmobile.ui.sidebar
 
-import com.shenyan.designsystem.foundation.SyMetric
-
-
 import android.content.Context
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.widget.ImageView
-import androidx.appcompat.widget.AppCompatImageView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.widget.AppCompatImageView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,15 +23,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import com.shenyan.designsystem.components.SyFlatSurface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -43,26 +43,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.chat.PersonaPreset
 import com.labteto.dshmobile.local.presentation.PersonaPresetCatalog
-import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.rememberSidebarAvatarStore
-import com.labteto.dshmobile.ui.theme.SyShapes
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
+import com.shenyan.designsystem.components.SyFlatSurface
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,6 +80,7 @@ import kotlinx.coroutines.withContext
 /** Shared app-identity avatar used by every navigation drawer. */
 @Composable
 internal fun SidebarAvatarPicker(modifier: Modifier = Modifier, drawerOpen: Boolean = true) {
+    val colors = LocalTrailColors.current
     val store = rememberSidebarAvatarStore()
     val rawSource by store.source.collectAsStateWithLifecycle(initialValue = null)
     val source = remember(rawSource) { parseSidebarAvatarSource(rawSource) }
@@ -107,7 +117,8 @@ internal fun SidebarAvatarPicker(modifier: Modifier = Modifier, drawerOpen: Bool
 
     Box(
         modifier = modifier
-            .size(48.dp)
+            .size(TrailSpace.hit)
+            .testTag("trail-history-avatar")
             .clip(CircleShape)
             .clickable(enabled = !busy) {
                 error = null
@@ -116,23 +127,23 @@ internal fun SidebarAvatarPicker(modifier: Modifier = Modifier, drawerOpen: Bool
         contentAlignment = Alignment.Center,
     ) {
         SyFlatSurface(
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(40.dp),
             shape = CircleShape,
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.lilac.copy(alpha = .18f),
-            border = BorderStroke(1.dp, com.shenyan.designsystem.foundation.LocalSyColors.current.lilac.copy(alpha = 0.55f)),
+            color = colors.trace,
+            border = BorderStroke(1.dp, colors.outline),
         ) {
             SidebarAvatarImage(source = source, contentDescription = stringResource(R.string.sidebar_avatar_open))
         }
         SyFlatSurface(
             modifier = Modifier.align(Alignment.BottomEnd).size(17.dp),
             shape = CircleShape,
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.primary,
-            border = BorderStroke(1.5.dp, com.shenyan.designsystem.foundation.LocalSyColors.current.materialL2),
+            color = colors.accent,
+            border = BorderStroke(1.5.dp, colors.paper),
         ) {
             Icon(
                 FeatherIcons.Image,
                 contentDescription = null,
-                tint = com.shenyan.designsystem.foundation.LocalSyColors.current.onPrimary,
+                tint = colors.onAccent,
                 modifier = Modifier.padding(3.5.dp),
             )
         }
@@ -213,94 +224,136 @@ private fun SidebarAvatarSheet(
     onCustom: () -> Unit,
     onReset: () -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val presets = remember {
-        PersonaPresetCatalog.presets.filter { it.artwork != null }
+    val colors = LocalTrailColors.current
+    val presets = remember { PersonaPresetCatalog.presets.filter { it.artwork != null } }
+    val state = rememberLazyGridState()
+    val minCell = with(LocalDensity.current) { TrailType.metadata.fontSize.toDp() * 4 + TrailSpace.gap16 }
+    val gridHeight = LocalConfiguration.current.screenHeightDp.dp * .68f
+    LaunchedEffect(error) {
+        if (!error.isNullOrBlank()) state.scrollToItem(0)
     }
     SyResponsiveSheet(
         title = stringResource(R.string.sidebar_avatar_title),
-        subtitle = stringResource(R.string.sidebar_avatar_subtitle),
         onDismiss = onDismiss,
+        seamlessBackground = false,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            SyButton(
-                text = stringResource(R.string.sidebar_avatar_custom),
-                onClick = onCustom,
-                modifier = Modifier.weight(1f),
-                enabled = !busy,
-                icon = FeatherIcons.Image,
-                variant = SyButtonVariant.Info,
-            )
-            SyButton(
-                text = stringResource(R.string.sidebar_avatar_reset),
-                onClick = onReset,
-                enabled = !busy && !selected.isNullOrBlank(),
-                size = SyButtonSize.Normal,
-                variant = SyButtonVariant.Ghost,
-            )
-        }
-        error?.let {
-            Text(
-                text = it,
-                style = SyType.small13.withReadingWeight(),
-                color = colors.dangerInk,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapXs),
-            )
-        }
-        Text(
-            text = stringResource(R.string.sidebar_avatar_presets),
-            style = SyType.small13Strong.withReadingWeight(),
-            color = colors.textSecondary,
-            modifier = Modifier.padding(top = SyMetric.gapSm),
-        )
+        // Explanations, actions and presets share one scroll owner. At large font scales
+        // the action row must not consume all the height and strand the last preset.
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(68.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp),
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
+            columns = GridCells.Adaptive(minCell.coerceAtLeast(84.dp)),
+            state = state,
+            modifier = Modifier.fillMaxWidth().heightIn(max = gridHeight).testTag("trail-avatar-choices"),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
         ) {
+            item(key = "avatar-actions", span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap12)) {
+                    Text(
+                        stringResource(R.string.sidebar_avatar_subtitle),
+                        style = TrailType.support.withTrailReadingWeight(),
+                        color = colors.supporting,
+                    )
+                    SidebarAvatarActions(
+                        primary = stringResource(R.string.sidebar_avatar_custom),
+                        secondary = stringResource(R.string.sidebar_avatar_reset),
+                        onPrimary = onCustom,
+                        onSecondary = onReset,
+                        enabled = !busy,
+                        secondaryEnabled = !busy && !selected.isNullOrBlank(),
+                    )
+                    error?.let {
+                        Text(
+                            text = it,
+                            style = TrailType.support.withTrailReadingWeight(),
+                            color = colors.danger,
+                            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.sidebar_avatar_presets),
+                        style = TrailType.rowTitle.withTrailReadingWeight(),
+                        color = colors.text,
+                        modifier = Modifier.padding(top = TrailSpace.gap8).semantics { heading() },
+                    )
+                }
+            }
             items(presets, key = PersonaPreset::id) { preset ->
                 val assetPath = checkNotNull(preset.artwork).assetPath
                 val isSelected = selected == bundledSidebarAvatarSource(assetPath)
                 SyFlatSurface(
                     onClick = { onPreset(preset) },
                     enabled = !busy,
-                    shape = SyShapes.block,
-                    color = if (isSelected) colors.lilac.copy(alpha = .18f) else colors.materialL1,
-                    border = BorderStroke(
-                        if (isSelected) 2.dp else 1.dp,
-                        if (isSelected) colors.lilac else colors.border,
-                    ),
+                    modifier = Modifier.semantics { this.selected = isSelected },
+                    shape = RoundedCornerShape(TrailSpace.radiusMedia),
+                    color = if (isSelected) colors.trace else colors.surface,
+                    border = when {
+                        isSelected -> BorderStroke(2.dp, colors.accent)
+                        colors.highContrast -> BorderStroke(1.dp, colors.outline)
+                        else -> null
+                    },
                 ) {
                     Column(
-                        modifier = Modifier.padding(SyMetric.gapSm),
+                        modifier = Modifier.fillMaxWidth().padding(TrailSpace.gap8),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs),
+                        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
                     ) {
-                        SyFlatSurface(
-                            modifier = Modifier.size(52.dp),
-                            shape = CircleShape,
-                            color = colors.lilac.copy(alpha = .18f),
-                        ) {
-                            SidebarAvatarImage(
-                                source = SidebarAvatarSource.Bundled(assetPath),
-                                contentDescription = preset.persona.name,
-                            )
+                        Box {
+                            SyFlatSurface(
+                                modifier = Modifier.size(60.dp),
+                                shape = CircleShape,
+                                color = colors.input,
+                            ) {
+                                SidebarAvatarImage(
+                                    source = SidebarAvatarSource.Bundled(assetPath),
+                                    contentDescription = preset.persona.name,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    FeatherIcons.Check, contentDescription = null,
+                                    tint = colors.onAccent,
+                                    modifier = Modifier.align(Alignment.BottomEnd)
+                                        .size(TrailSpace.icon).background(colors.accent, CircleShape)
+                                        .padding(TrailSpace.gap4),
+                                )
+                            }
                         }
                         Text(
                             text = preset.persona.name,
-                            style = SyType.caption11.withReadingWeight(),
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            style = TrailType.metadata.withTrailReadingWeight(),
+                            color = if (isSelected) colors.accentStrong else colors.text,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+// Keep both actions whole, including the longer confirmation in the crop sheet.
+@Composable
+internal fun SidebarAvatarActions(
+    primary: String,
+    secondary: String,
+    onPrimary: () -> Unit,
+    onSecondary: () -> Unit,
+    enabled: Boolean,
+    secondaryEnabled: Boolean = enabled,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val glyph = with(LocalDensity.current) { TrailType.rowTitle.fontSize.toDp() }
+        val buttonWidth = glyph * maxOf(primary.length, secondary.length) + TrailSpace.gap32
+        if (maxWidth < buttonWidth * 2 + TrailSpace.gap12) {
+            Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+                TrailButton(primary, onPrimary, Modifier.fillMaxWidth(), enabled)
+                TrailButton(secondary, onSecondary, Modifier.fillMaxWidth(), secondaryEnabled, TrailButtonKind.QUIET)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12)) {
+                TrailButton(secondary, onSecondary, Modifier.weight(1f), secondaryEnabled, TrailButtonKind.QUIET)
+                TrailButton(primary, onPrimary, Modifier.weight(1f), enabled)
             }
         }
     }
@@ -357,20 +410,17 @@ internal fun SidebarAvatarImage(
     }
 
     if (drawable == null) {
+        val colors = LocalTrailColors.current
+        val imageLabel = contentDescription
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        listOf(com.shenyan.designsystem.foundation.LocalSyColors.current.lilac.copy(alpha = .18f), com.shenyan.designsystem.foundation.LocalSyColors.current.selected),
-                    ),
-                ),
+            modifier = Modifier.fillMaxSize().background(colors.trace)
+                .clearAndSetSemantics { this.contentDescription = imageLabel },
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = stringResource(R.string.sidebar_avatar_default_mark),
-                style = SyType.base16Strong.withReadingWeight(),
-                color = com.shenyan.designsystem.foundation.LocalSyColors.current.lilac,
+                style = TrailType.support.withTrailReadingWeight(),
+                color = colors.accentStrong,
             )
         }
     } else {

@@ -16,20 +16,44 @@ internal class TaskSessionVisit(
     private val entry: Int,
     private val section: TaskBoardSection,
     private val task: AutomationTask?,
+    private val listOrigin: TaskListOrigin? = null,
 ) {
     private var active = true
     fun retire() { active = false }
     fun canOpen(sessionId: String, currentEntry: Int) =
-        active && entry == currentEntry && sessionId.isNotBlank() && task?.linksTo(sessionId) != false
+        active && entry == currentEntry && sessionId.isNotBlank() &&
+            task?.linksTo(sessionId) != false && (listOrigin == null || listOrigin.source.sessionId == sessionId)
 
     fun arrived(sessionId: String, currentEntry: Int): TaskReturnLink? {
         if (!canOpen(sessionId, currentEntry)) return null
         retire()
-        return TaskReturnLink(sessionId, entry, section, task)
+        return TaskReturnLink(sessionId, entry, section, task, listOrigin)
     }
 }
 
-internal data class TaskReturnDestination(val section: TaskBoardSection, val taskId: String?)
+internal data class TaskReturnDestination(
+    val section: TaskBoardSection,
+    val taskId: String?,
+    val listOrigin: TaskListOrigin? = null,
+)
+
+/** Layout position plus the identity of a read-only link, not a plan, receipt body or approval. */
+internal data class TaskListOrigin(val source: TaskListSource, val rowOffsetPx: Int)
+internal class TaskListReturn(val entry: Int, val origin: TaskListOrigin)
+
+internal sealed interface TaskListSource {
+    val sessionId: String
+
+    data class Live(
+        override val sessionId: String, val activationId: String, val projectId: String?,
+    ) : TaskListSource
+
+    data class Receipt(
+        override val sessionId: String, val planId: String, val planCreatedAt: Long, val planGeneration: Long,
+        val startedAt: Long, val finishedAt: Long, val executionId: String?, val status: AutomationStatus,
+        val projectId: String?,
+    ) : TaskListSource
+}
 
 /** One in-memory navigation link. Never retain a prompt, approval, editor or executable callback. */
 internal class TaskReturnLink(
@@ -37,6 +61,7 @@ internal class TaskReturnLink(
     private val entry: Int,
     private val section: TaskBoardSection,
     task: AutomationTask?,
+    private val listOrigin: TaskListOrigin? = null,
 ) {
     private val id = task?.id
     private val createdAt = task?.createdAt
@@ -54,7 +79,7 @@ internal class TaskReturnLink(
             it.id == id && it.createdAt == createdAt && it.scheduleGeneration == generation &&
                 it.reviewKey?.reference == review && it.linksTo(sessionId)
         }
-        return TaskReturnDestination(section, current?.id)
+        return TaskReturnDestination(section, current?.id, listOrigin)
     }
 }
 
@@ -112,7 +137,9 @@ internal sealed interface TaskBoardRow {
         override val section = task.boardSection
     }
 
-    data class Result(val taskId: String, val receipt: AutomationRunReceipt) : TaskBoardRow {
+    data class Result(
+        val taskId: String, val receipt: AutomationRunReceipt, val taskCreatedAt: Long, val taskGeneration: Long,
+    ) : TaskBoardRow {
         override val key = "result:" + taskId
         override val section = TaskBoardSection.HISTORY
     }
@@ -124,16 +151,33 @@ internal fun taskBoardRows(tasks: List<AutomationTask>, active: List<UiActiveWor
         for (task in tasks) {
             val plan = TaskBoardRow.Plan(task)
             add(plan)
-            if (plan.section == TaskBoardSection.HISTORY) continue
-            // Most recent settled occurrence per continuing plan. The existing detail still owns all receipts.
-            val receipt = task.runReceipts.lastOrNull { receipt ->
-                !receipt.sessionId.isNullOrBlank() && receipt.status in terminalStatuses &&
-                    (receipt.executionId == null || receipt.executionId != task.activeExecutionId &&
-                        receipt.executionId != task.pendingApproval?.executionId)
-            }
-            if (receipt != null) add(TaskBoardRow.Result(task.id, receipt))
+            val receipt = task.boardReceipt()
+            if (receipt != null) add(TaskBoardRow.Result(task.id, receipt, task.createdAt, task.scheduleGeneration))
         }
     }
+
+
+/** Only the latest settled occurrence owns this continuing plan's history-list row. */
+internal fun AutomationTask.boardReceipt(): AutomationRunReceipt? =
+    if (boardSection == TaskBoardSection.HISTORY) null
+    else runReceipts.lastOrNull { receipt ->
+        !receipt.sessionId.isNullOrBlank() && receipt.status in terminalStatuses &&
+            (receipt.executionId == null || receipt.executionId != activeExecutionId &&
+                receipt.executionId != pendingApproval?.executionId)
+    }
+
+/** An approval/question or a newer live activation is not the original running row. */
+internal fun TaskBoardRow.listSource(): TaskListSource? = when (this) {
+    is TaskBoardRow.Live -> if (section != TaskBoardSection.RUNNING) null
+        else TaskListSource.Live(work.sessionId, work.activationId, work.projectId)
+    is TaskBoardRow.Result -> receipt.sessionId?.takeIf(String::isNotBlank)?.let { session ->
+        TaskListSource.Receipt(
+            session, taskId, taskCreatedAt, taskGeneration, receipt.startedAt, receipt.finishedAt,
+            receipt.executionId, receipt.status, receipt.projectId,
+        )
+    }
+    is TaskBoardRow.Plan -> null
+}
 
 private val terminalStatuses = setOf(
     AutomationStatus.COMPLETED, AutomationStatus.FAILED, AutomationStatus.SKIPPED, AutomationStatus.CANCELLED,

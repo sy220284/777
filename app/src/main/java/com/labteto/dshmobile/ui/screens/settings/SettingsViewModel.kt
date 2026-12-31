@@ -383,6 +383,9 @@ class SettingsViewModel @Inject constructor(
         onDone: (String?) -> Unit = {},
     ) = memorySettingsController.update(id, content, pinned, onDone)
 
+    internal fun forgetReviewedMemory(expected: com.labteto.dshmobile.local.memory.MemoryRecord, onDone: (String?) -> Unit) =
+        memorySettingsController.forgetReviewed(expected, onDone)
+
     fun forgetMemory(id: String, onDone: (String?) -> Unit = {}) =
         memorySettingsController.forget(id, onDone)
 

@@ -2,8 +2,7 @@ package com.labteto.dshmobile.ui.screens.tasks
 
 import com.shenyan.designsystem.foundation.SyMetric
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -22,6 +22,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,42 +33,39 @@ import com.labteto.dshmobile.automation.AutomationRunReceipt
 import com.labteto.dshmobile.automation.AutomationScheduleType
 import com.labteto.dshmobile.automation.AutomationStatus
 import com.labteto.dshmobile.automation.AutomationTask
-import com.shenyan.designsystem.components.SyIconButton
 import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 import com.labteto.dshmobile.ui.shenyan.SyMenuItem
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
-import com.shenyan.designsystem.components.SyPill
-import com.shenyan.designsystem.components.SyMaterialFrame
-import com.shenyan.designsystem.components.SyMaterialTier
 import com.shenyan.designsystem.components.SySwipeActionRow
-import com.labteto.dshmobile.ui.shenyan.SyStatus
-import com.labteto.dshmobile.ui.shenyan.SyStatusPill
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 
 @Composable
-private fun TaskCardSurface(
-    status: AutomationStatus,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    val borderColor = when (status) {
-        AutomationStatus.RUNNING, AutomationStatus.QUEUED -> colors.primary.copy(alpha = 0.28f)
-        AutomationStatus.WAITING_USER -> colors.warning.copy(alpha = 0.34f)
-        AutomationStatus.FAILED, AutomationStatus.BLOCKED -> colors.dangerInk.copy(alpha = 0.28f)
-        else -> colors.border
+private fun TaskStatusMark(label: String, waiting: Boolean = false, active: Boolean = false) {
+    val colors = LocalTrailColors.current
+    val background = when {
+        waiting -> colors.attention
+        active -> colors.trace
+        else -> colors.surface
     }
-    SyMaterialFrame(
-        modifier = Modifier.fillMaxWidth(),
-        tier = SyMaterialTier.L3_CARD,
-        border = BorderStroke(1.dp, borderColor),
-        horizontalPadding = SyMetric.gapSection,
-        verticalPadding = SyMetric.gapSection,
-        content = content,
+    val ink = when {
+        waiting -> colors.attentionInk
+        active -> colors.accentStrong
+        else -> colors.supporting
+    }
+    Text(
+        label,
+        modifier = Modifier.background(background, RoundedCornerShape(TrailSpace.radiusControl))
+            .padding(horizontal = TrailSpace.gap12, vertical = TrailSpace.gap4),
+        style = TrailType.metadata.withTrailReadingWeight(), color = ink,
     )
 }
 
@@ -92,11 +90,14 @@ internal fun TaskCard(
     approval: com.labteto.dshmobile.uicontract.UiTaskApproval? = null,
     checkingApproval: Boolean = false,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
     if (task.isReadOnlyArchive) return // The read-only detail has no actions or session links.
     val occupied = task.occurrenceOwnsPlan
     val sensitive = task.pendingApproval != null || task.status == AutomationStatus.BLOCKED
-    var confirmDelete by remember(task.id, task.scheduleGeneration, occupied) { mutableStateOf(false) }
+    var deleteReview by remember(task.id, task.createdAt, task.scheduleGeneration, occupied, enabled) { mutableStateOf<Any?>(null) }
+    DisposableEffect(task.id, task.createdAt, task.scheduleGeneration, occupied, enabled) {
+        onDispose { deleteReview = null }
+    }
     var actionsOpen by remember(task, enabled) { mutableStateOf(false) }
     var expandedPrompt by remember(task.id, task.prompt, sensitive) { mutableStateOf(false) }
     // Each opening owns one decision. A detached button must not approve a later visit.
@@ -109,156 +110,146 @@ internal fun TaskCard(
     val timing = taskTiming(task)
 
     val cardContent: @Composable () -> Unit = {
-        TaskCardSurface(status = task.boardStatus) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            verticalAlignment = Alignment.Top,
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = TrailSpace.gap12),
+            verticalArrangement = Arrangement.spacedBy(TrailSpace.gap16),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    maxLines = if (expandable && !expandedPrompt) 2 else Int.MAX_VALUE,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    style = if (expandedPrompt) SyType.std14.withReadingWeight() else SyType.std14Strong.withReadingWeight(),
-                    color = colors.text,
-                )
-                if (expandable) SyButton(
-                    text = stringResource(if (expandedPrompt) R.string.journey_collapse_prompt else R.string.journey_full_prompt),
-                    onClick = { expandedPrompt = !expandedPrompt },
-                    variant = SyButtonVariant.Ghost, size = SyButtonSize.Small,
-                )
-                Text(
-                    timing,
-                    style = SyType.caption11.withReadingWeight(),
-                    color = colors.textTertiary,
-                )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+                verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            ) {
+                TaskStatusMark(taskStatusLabel(task.boardStatus),
+                    waiting = task.reviewKey != null, active = task.delivery != null)
+                TaskStatusMark(scheduleLabel)
             }
-            if (!occupied) Box {
-                SyIconButton(
-                    icon = FeatherIcons.MoreVertical,
-                    contentDescription = stringResource(R.string.tasks_actions),
-                    onClick = { actionsOpen = true },
-                    enabled = enabled,
-                )
-                SyPopupMenu(
-                    expanded = actionsOpen,
-                    onDismiss = { actionsOpen = false },
-                    items = listOfNotNull(
-                        SyMenuItem(stringResource(R.string.tasks_edit), FeatherIcons.Edit3, onClick = onEdit),
-                        if (!task.canRequestManualRun) null else
-                            SyMenuItem(stringResource(R.string.tasks_try_now), FeatherIcons.Activity, onClick = { confirmRun = Any() }),
-                        if (task.status == AutomationStatus.SCHEDULED || task.status == AutomationStatus.PAUSED)
-                            SyMenuItem(
-                                stringResource(if (task.status == AutomationStatus.PAUSED) R.string.tasks_resume else R.string.tasks_pause),
-                                FeatherIcons.Clock,
-                                onClick = if (task.status == AutomationStatus.PAUSED) onResume else onPause,
-                            ) else null,
-                        SyMenuItem(stringResource(R.string.tasks_delete_confirm), FeatherIcons.Trash2, danger = true, onClick = { confirmDelete = true }),
-                    ),
-                )
-            }
-        }
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            SyStatusPill(
-                state = taskStatus(task.boardStatus),
-                label = taskStatusLabel(task.boardStatus),
-            )
-            SyPill(text = scheduleLabel)
-        }
-
-        source?.let {
-            Text(stringResource(R.string.tasks_source_session, it),
-                style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-        }
-        TaskOccurrenceControls(
-            task, source, approval, checkingApproval, enabled,
-            onApproveBlocked, onRejectBlocked, onStopDelivery, onPauseAfter,
-        )
-        if (task.failureStreak > 0 && task.recurringMinutes != null) {
-            Text(
-                stringResource(
-                    when {
-                        task.status == AutomationStatus.PAUSED -> R.string.tasks_failure_streak_paused
-                        task.status == AutomationStatus.SCHEDULED || task.status == AutomationStatus.RUNNING ||
-                            task.status == AutomationStatus.QUEUED -> R.string.tasks_failure_streak_active
-                        else -> R.string.tasks_failure_streak_inactive
-                    },
-                    task.failureStreak,
-                ),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.dangerInk,
-            )
-        }
-        if (!sensitive) task.lastError?.takeIf(String::isNotBlank)?.let {
-            Text(
-                stringResource(R.string.tasks_last_status, it.take(160)),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.dangerInk,
-            )
-        }
-        if (!sensitive) task.lastResult?.takeIf(String::isNotBlank)?.let {
-            Text(
-                stringResource(R.string.tasks_last_result, it.replace("\n", " ").take(180)),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.textSecondary,
-                maxLines = 2,
-            )
-        }
-
-        if (!sensitive && task.runReceipts.isNotEmpty()) {
-            Text(
-                stringResource(R.string.tasks_run_history, task.runReceipts.size),
-                style = SyType.caption11.withReadingWeight(),
-                color = colors.textTertiary,
-            )
-            var historyExpanded by remember(task.id) { mutableStateOf(false) }
-            SyButton(
-                text = stringResource(if (historyExpanded) R.string.tasks_history_collapse else R.string.tasks_history_expand),
-                onClick = { historyExpanded = !historyExpanded },
-                size = SyButtonSize.Small,
-                variant = SyButtonVariant.Ghost,
-            )
-            if (historyExpanded) {
-                for (receipt in task.runReceipts.asReversed()) {
-                    receiptSource(receipt)?.let { original ->
-                        Text(original, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
                     Text(
-                        stringResource(R.string.tasks_run_history_item, taskDateTime(receipt.finishedAt), receiptStatusLabel(receipt)),
-                        style = SyType.caption11.withReadingWeight(),
-                        color = colors.textSecondary,
+                        title,
+                        maxLines = if (expandable && !expandedPrompt) 2 else Int.MAX_VALUE,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = (if (expandedPrompt) TrailType.body else TrailType.title).withTrailReadingWeight(),
+                        color = colors.text,
                     )
-                    receipt.sessionId?.takeIf(String::isNotBlank)?.let { sessionId ->
-                        SyButton(
-                            text = stringResource(R.string.tasks_open_result),
-                            onClick = { onOpenSession(sessionId) },
-                            size = SyButtonSize.Small,
-                            variant = SyButtonVariant.Ghost,
-                        )
-                    }
+                    if (expandable) TrailButton(
+                        label = stringResource(if (expandedPrompt) R.string.journey_collapse_prompt else R.string.journey_full_prompt),
+                        onClick = { expandedPrompt = !expandedPrompt },
+                        kind = TrailButtonKind.QUIET,
+                    )
+                    Text(timing, style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting)
+                }
+                if (!occupied) Box {
+                    TrailIconAction(
+                        icon = FeatherIcons.MoreVertical, label = stringResource(R.string.tasks_actions),
+                        onClick = { actionsOpen = true }, enabled = enabled,
+                    )
+                    SyPopupMenu(
+                        expanded = actionsOpen,
+                        onDismiss = { actionsOpen = false },
+                        items = listOf(
+                            SyMenuItem(stringResource(R.string.tasks_edit), FeatherIcons.Edit3, onClick = onEdit),
+                            SyMenuItem(stringResource(R.string.tasks_delete_confirm), FeatherIcons.Trash2, danger = true,
+                                onClick = { deleteReview = Any() }),
+                        ),
+                    )
                 }
             }
-        }
 
-        task.boardSourceSession?.takeIf(String::isNotBlank)?.let { sessionId ->
-            SyButton(
-                text = stringResource(if (occupied || sensitive) R.string.tasks_open_source_session else R.string.tasks_open_result),
-                onClick = { onOpenSession(sessionId) },
-                variant = SyButtonVariant.Outline,
+            val sourceSession = task.boardSourceSession?.takeIf(String::isNotBlank)
+            if (sourceSession != null) {
+                TrailListRow(
+                    title = stringResource(if (occupied || sensitive) R.string.tasks_open_source_session else R.string.tasks_open_result),
+                    supporting = source?.let { stringResource(R.string.tasks_source_session, it) },
+                    leading = {
+                        androidx.compose.material3.Icon(FeatherIcons.MessageCircle, contentDescription = null,
+                            tint = colors.accent, modifier = Modifier.size(TrailSpace.icon))
+                    },
+                    onClick = { onOpenSession(sourceSession) },
+                )
+                TrailRule()
+            } else source?.let {
+                Text(stringResource(R.string.tasks_source_session, it),
+                    style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
+            }
+            if (!occupied && !sensitive) {
+                if (task.canRequestManualRun) TrailButton(
+                    label = stringResource(R.string.tasks_try_now), onClick = { confirmRun = Any() },
+                    enabled = enabled, modifier = Modifier.fillMaxWidth(),
+                )
+                if (task.status == AutomationStatus.SCHEDULED || task.status == AutomationStatus.PAUSED) {
+                    val paused = task.status == AutomationStatus.PAUSED
+                    TrailButton(
+                        label = stringResource(if (paused) R.string.tasks_resume else R.string.tasks_pause),
+                        onClick = if (paused) onResume else onPause,
+                        enabled = enabled, modifier = Modifier.fillMaxWidth(), kind = TrailButtonKind.SECONDARY,
+                    )
+                }
+            }
+            TaskOccurrenceControls(
+                task, source, approval, checkingApproval, enabled,
+                onApproveBlocked, onRejectBlocked, onStopDelivery, onPauseAfter,
             )
-        }
+            if (task.failureStreak > 0 && task.recurringMinutes != null) {
+                Text(
+                    stringResource(
+                        when {
+                            task.status == AutomationStatus.PAUSED -> R.string.tasks_failure_streak_paused
+                            task.status == AutomationStatus.SCHEDULED || task.status == AutomationStatus.RUNNING ||
+                                task.status == AutomationStatus.QUEUED -> R.string.tasks_failure_streak_active
+                            else -> R.string.tasks_failure_streak_inactive
+                        },
+                        task.failureStreak,
+                    ),
+                    style = TrailType.metadata.withTrailReadingWeight(), color = colors.danger,
+                )
+            }
+            if (!sensitive) {
+                task.lastError?.takeIf(String::isNotBlank)?.let {
+                    Text(stringResource(R.string.tasks_last_status, it.take(160)),
+                        style = TrailType.metadata.withTrailReadingWeight(), color = colors.danger)
+                }
+                task.lastResult?.takeIf(String::isNotBlank)?.let {
+                    Text(stringResource(R.string.tasks_last_result, it.replace("\n", " ").take(180)),
+                        style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting)
+                }
+            }
+
+            if (!sensitive && task.runReceipts.isNotEmpty()) {
+                TrailRule()
+                Text(stringResource(R.string.tasks_run_history, task.runReceipts.size),
+                    style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
+                var historyExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
+                TrailButton(
+                    label = stringResource(if (historyExpanded) R.string.tasks_history_collapse else R.string.tasks_history_expand),
+                    onClick = { historyExpanded = !historyExpanded }, kind = TrailButtonKind.QUIET,
+                )
+                if (historyExpanded) for (receipt in task.runReceipts.asReversed()) {
+                    val sessionId = receipt.sessionId?.takeIf(String::isNotBlank)
+                    TrailListRow(
+                        title = stringResource(R.string.tasks_run_history_item, taskDateTime(receipt.finishedAt),
+                            receiptStatusLabel(receipt)),
+                        supporting = listOfNotNull(
+                            receiptSource(receipt), if (sessionId != null) stringResource(R.string.tasks_open_result) else null,
+                        ).takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                        leading = {
+                            androidx.compose.material3.Icon(FeatherIcons.Clock, contentDescription = null,
+                                tint = colors.accent, modifier = Modifier.size(TrailSpace.icon))
+                        },
+                        onClick = sessionId?.let { { onOpenSession(it) } },
+                    )
+                    TrailRule()
+                }
+            }
         }
     }
     if (enabled && !occupied) {
         SySwipeActionRow(
             actionLabel = stringResource(R.string.tasks_delete_confirm),
-            onAction = { confirmDelete = true },
+            onAction = { deleteReview = Any() },
         ) { cardContent() }
     } else cardContent()
 
@@ -269,15 +260,15 @@ internal fun TaskCard(
                 onDismiss = { if (confirmRun === request) confirmRun = null },
             ) {
                 Text(stringResource(R.string.journey_run_effects),
-                    style = SyType.std14Strong.withReadingWeight(), color = colors.text)
+                    style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
                 Text(runSource?.let { stringResource(R.string.journey_run_target, it) }
                     ?: stringResource(R.string.journey_dedicated_session),
-                    style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                    style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
                 Text(scheduleLabel + " · " + timing,
-                    style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-                Text(task.prompt, style = SyType.std14.withReadingWeight(), color = colors.text)
-                SyButton(
-                    text = stringResource(R.string.journey_run_confirm),
+                    style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
+                Text(task.prompt, style = TrailType.body.withTrailReadingWeight(), color = colors.text)
+                TrailButton(
+                    label = stringResource(R.string.journey_run_confirm),
                     onClick = {
                         if (confirmRun === request) {
                             confirmRun = null
@@ -286,41 +277,41 @@ internal fun TaskCard(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                SyButton(
-                    text = stringResource(R.string.common_cancel),
+                TrailButton(
+                    label = stringResource(R.string.common_cancel),
                     onClick = { if (confirmRun === request) confirmRun = null },
-                    variant = SyButtonVariant.Ghost, modifier = Modifier.fillMaxWidth(),
+                    kind = TrailButtonKind.QUIET, modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
     }
 
-    if (confirmDelete) {
-        SyDialog(
+    deleteReview?.let { request ->
+        if (enabled && !occupied) SyDialog(
             title = stringResource(R.string.tasks_delete_confirm_title),
-            onDismiss = { confirmDelete = false },
+            onDismiss = { if (deleteReview === request) deleteReview = null },
         ) {
-            Text(
-                stringResource(R.string.tasks_delete_confirm_body),
-                style = SyType.std14.withReadingWeight(),
-                color = colors.textSecondary,
-            )
-            Row(
+            Text(stringResource(R.string.tasks_delete_confirm_body),
+                style = TrailType.body.withTrailReadingWeight(), color = colors.supporting)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
             ) {
-                SyButton(
-                    text = stringResource(R.string.common_cancel),
-                    onClick = { confirmDelete = false },
-                    variant = SyButtonVariant.Ghost,
+                TrailButton(
+                    label = stringResource(R.string.common_cancel),
+                    onClick = { if (deleteReview === request) deleteReview = null },
+                    kind = TrailButtonKind.QUIET,
                 )
-                SyButton(
-                    text = stringResource(R.string.tasks_delete_confirm),
+                TrailButton(
+                    label = stringResource(R.string.tasks_delete_confirm),
                     onClick = {
-                        confirmDelete = false
-                        onCancel()
+                        if (deleteReview === request) {
+                            deleteReview = null
+                            onCancel()
+                        }
                     },
-                    variant = SyButtonVariant.Danger,
+                    kind = TrailButtonKind.DANGER,
                 )
             }
         }
@@ -343,14 +334,6 @@ private fun receiptStatusLabel(receipt: AutomationRunReceipt): String {
     if (receipt.status == AutomationStatus.BLOCKED) return state
     val detail = receipt.errorPreview ?: receipt.resultPreview
     return if (detail.isNullOrBlank()) state else "$state · $detail"
-}
-
-private fun taskStatus(status: AutomationStatus): SyStatus = when (status) {
-    AutomationStatus.RUNNING, AutomationStatus.QUEUED -> SyStatus.Running
-    AutomationStatus.COMPLETED -> SyStatus.Done
-    AutomationStatus.BLOCKED, AutomationStatus.WAITING_USER -> SyStatus.Warning
-    AutomationStatus.FAILED -> SyStatus.Failed
-    else -> SyStatus.Neutral
 }
 
 @Composable
@@ -381,39 +364,45 @@ private fun taskTiming(task: AutomationTask): String {
 }
 
 @Composable
-internal fun TaskSummaryRow(task: AutomationTask, source: String? = null, onClick: () -> Unit) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    Column(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(SyMetric.gapSection),
-        verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-            androidx.compose.material3.Icon(
-                FeatherIcons.Clock,
-                contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-            if (task.isReadOnlyArchive) SyPill(text = stringResource(R.string.tasks_archive_read_only))
-            else SyStatusPill(state = taskStatus(task.boardStatus), label = taskStatusLabel(task.boardStatus))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd)) {
-                val title = when {
-                    task.reviewKey != null -> stringResource(R.string.tasks_review_request)
-                    task.pendingApproval != null || task.status == AutomationStatus.BLOCKED ->
-                        stringResource(R.string.tasks_background_task)
-                    else -> task.prompt.lineSequence().firstOrNull().orEmpty()
-                }
-                Text(title, style = SyType.std14Strong.withReadingWeight(), color = colors.text, maxLines = 2)
-                if (source != null) Text(source, style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
-                Text(if (task.isReadOnlyArchive) taskDateTime(task.createdAt) else taskTiming(task),
-                    style = SyType.caption11.withReadingWeight(), color = colors.textSecondary)
-            }
-            androidx.compose.material3.Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
-        }
+internal fun TaskSummaryRow(
+    task: AutomationTask,
+    source: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTrailColors.current
+    val fallback = stringResource(R.string.tasks_background_task)
+    val heading = when {
+        task.reviewKey != null -> stringResource(R.string.tasks_review_request)
+        task.pendingApproval != null || task.status == AutomationStatus.BLOCKED -> fallback
+        else -> task.prompt.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { fallback }
+    }
+    val summary = if (heading.codePointCount(0, heading.length) > 96) {
+        heading.substring(0, heading.offsetByCodePoints(0, 96)) + "…"
+    } else heading
+    val timing = if (task.isReadOnlyArchive) taskDateTime(task.createdAt) else taskTiming(task)
+    val status = if (task.isReadOnlyArchive) stringResource(R.string.tasks_archive_read_only)
+        else taskStatusLabel(task.boardStatus)
+    Column {
+        if (task.reviewKey != null) Text(
+            status,
+            modifier = Modifier.padding(top = 12.dp)
+                .background(colors.attention, RoundedCornerShape(TrailSpace.radiusControl))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            color = colors.attentionInk,
+            style = TrailType.metadata.withTrailReadingWeight(),
+        )
+        TrailListRow(
+            title = summary,
+            modifier = modifier,
+            supporting = listOfNotNull(source, timing, status.takeIf { it != timing && task.reviewKey == null })
+                .joinToString("\n"),
+            trailing = {
+                androidx.compose.material3.Icon(FeatherIcons.ChevronRight, contentDescription = null,
+                    tint = colors.supporting, modifier = Modifier.size(TrailSpace.icon))
+            },
+            onClick = onClick,
+        )
     }
 }
 
@@ -463,38 +452,38 @@ private fun taskScheduleLabel(task: AutomationTask): String =
 internal fun ColumnScope.ArchivedTaskDetails(
     task: AutomationTask, enabled: Boolean, onExport: () -> Unit,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val colors = LocalTrailColors.current
     LazyColumn(
         modifier = Modifier.fillMaxWidth().weight(1f),
         verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
     ) {
         item {
-            SyPill(text = stringResource(R.string.tasks_archive_read_only))
+            TaskStatusMark(stringResource(R.string.tasks_archive_read_only))
             Text(listOfNotNull(task.actorName, taskScheduleLabel(task), taskDateTime(task.createdAt)).joinToString(" · "),
-                style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
         }
         item {
             androidx.compose.foundation.text.selection.SelectionContainer {
-                Text(task.prompt, style = SyType.std14.withReadingWeight(), color = colors.text)
+                Text(task.prompt, style = TrailType.body.withTrailReadingWeight(), color = colors.text)
             }
         }
         item {
-            SyButton(text = stringResource(R.string.tasks_archive_export), enabled = enabled, onClick = onExport,
-                variant = SyButtonVariant.Outline)
+            TrailButton(label = stringResource(R.string.tasks_archive_export), enabled = enabled, onClick = onExport,
+                kind = TrailButtonKind.SECONDARY)
         }
         task.lastResult?.takeIf(String::isNotBlank)?.let { result ->
-            item { Text(stringResource(R.string.tasks_last_result, result), color = colors.textSecondary) }
+            item { Text(stringResource(R.string.tasks_last_result, result), color = colors.supporting) }
         }
         task.lastError?.takeIf(String::isNotBlank)?.let { error ->
-            item { Text(stringResource(R.string.tasks_last_status, error), color = colors.textSecondary) }
+            item { Text(stringResource(R.string.tasks_last_status, error), color = colors.supporting) }
         }
         if (task.runReceipts.isNotEmpty()) {
             item { Text(stringResource(R.string.tasks_run_history, task.runReceipts.size),
-                style = SyType.std14Strong.withReadingWeight(), color = colors.text) }
+                style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text) }
             items(task.runReceipts.asReversed()) { receipt ->
                 Text(stringResource(R.string.tasks_run_history_item,
                     taskDateTime(receipt.finishedAt), receiptStatusLabel(receipt)),
-                    style = SyType.small13.withReadingWeight(), color = colors.textSecondary)
+                    style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
             }
         }
     }

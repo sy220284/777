@@ -9,7 +9,8 @@ import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
 import com.shenyan.designsystem.components.SyActionEntry
 import com.shenyan.designsystem.components.SyActionSheet
-import com.shenyan.designsystem.components.SyIconButton
+import com.shenyan.designsystem.components.TrailIconAction
+import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.ConversationMenuIcons
 
@@ -26,16 +27,15 @@ internal fun ConversationActionsMenu(
     sessionId: String = "",
     sessionBinding: com.labteto.dshmobile.uicontract.UiSessionIdentity? = null,
     onOpenWorkspaceFiles: (() -> Unit)? = null,
+    onOpenTeam: (() -> Unit)? = null,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val source = rememberConversationActionOwner(sessionId, sessionBinding)
     var expanded by remember(source) { mutableStateOf(false) }
     var deleting by remember(source) { mutableStateOf(false) }
-    SyIconButton(
+    TrailIconAction(
         icon = FeatherIcons.MoreVertical,
-        contentDescription = stringResource(R.string.local_session_actions),
+        label = stringResource(R.string.local_session_actions),
         onClick = { source.ifCurrent { expanded = true } },
-        tint = colors.textSecondary,
     )
     if (expanded) {
         val browse = stringResource(R.string.journey_browse_group)
@@ -49,6 +49,8 @@ internal fun ConversationActionsMenu(
             if (onOpenDocuments != null) add(SyActionEntry("documents",
                 stringResource(R.string.local_session_documents), icon = ConversationMenuIcons.InteractiveDocument,
                 section = browse))
+            if (onOpenTeam != null) add(SyActionEntry("team",
+                stringResource(R.string.local_team_reopen), icon = SyEntryIcons.GroupChat, section = browse))
             val sessionGroup = manage.takeIf { isNotEmpty() }
             if (onOpenSample != null) add(SyActionEntry("sample",
                 stringResource(R.string.local_session_sample_title), icon = FeatherIcons.Sparkles,
@@ -70,6 +72,7 @@ internal fun ConversationActionsMenu(
                 "search" -> onSearchMessages?.invoke()
                 "files" -> onOpenWorkspaceFiles?.invoke()
                 "documents" -> onOpenDocuments?.invoke()
+                "team" -> onOpenTeam?.invoke()
                 "sample" -> onOpenSample?.invoke()
                 "rename" -> onRename()
                 "pin" -> onTogglePin()

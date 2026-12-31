@@ -66,6 +66,8 @@ class ShenyanAtlasClosureTest {
         compose.waitUntil(10_000) {
             compose.onAllNodes(androidx.compose.ui.test.hasTestTag("queue-drag-two")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("待发 2 项").assertExists()
+        compose.onNodeWithText("第 1 项").assertExists()
         val first = compose.onNodeWithTag("queue-drag-one")
         val second = compose.onNodeWithTag("queue-drag-two")
         val distance = second.getUnclippedBoundsInRoot().top.value - first.getUnclippedBoundsInRoot().top.value

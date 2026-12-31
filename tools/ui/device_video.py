@@ -1,12 +1,51 @@
 """Capture complete Android UI journeys, automatically rolling over screenrecord clips."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
 import json
+import re
 import subprocess
 import threading
 import time
 import uuid
+
+
+MOTION_SCALE_KEYS = ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale')
+
+
+@contextmanager
+def normal_animation_scales(checked):
+    """Use Android's normal animation scale for a single scripted emulator journey."""
+    def read(key):
+        value = checked(['adb', 'shell', '-n', 'settings', 'get', 'global', key]).strip()
+        if value != 'null' and not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', value):
+            raise RuntimeError('Unexpected Android animation scale for ' + key)
+        return value
+
+    original = {key: read(key) for key in MOTION_SCALE_KEYS}
+    touched = []
+    try:
+        for key in MOTION_SCALE_KEYS:
+            # A failed adb result can still arrive after Android has made the write.
+            touched.append(key)
+            checked(['adb', 'shell', '-n', 'settings', 'put', 'global', key, '1.0'])
+        active = {key: read(key) for key in MOTION_SCALE_KEYS}
+        if not all(value != 'null' and float(value) == 1.0 for value in active.values()):
+            raise RuntimeError('Android did not enter standard 1x motion')
+        yield active
+    finally:
+        failed = []
+        for key in reversed(touched):
+            restore = ['delete', 'global', key] if original[key] == 'null' else ['put', 'global', key, original[key]]
+            try:
+                checked(['adb', 'shell', '-n', 'settings', *restore])
+                if read(key) != original[key]:
+                    failed.append(key)
+            except Exception:
+                failed.append(key)
+        if failed:
+            raise RuntimeError('Failed to restore Android animation scales: ' + ', '.join(failed))
 
 
 def _utc_now():

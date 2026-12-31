@@ -7,6 +7,7 @@ import com.shenyan.designsystem.foundation.SyMetric
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,23 +43,30 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.uicontract.UiMcpServerSnapshot as McpServerSnapshot
+import com.labteto.dshmobile.uicontract.UiSkillSnapshot
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
 import com.labteto.dshmobile.ui.shenyan.SyButton
 import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyButtonSize
 import com.shenyan.designsystem.components.SyTextField
-import com.shenyan.designsystem.components.SyEmptyState
 import com.shenyan.designsystem.components.SyInlineBanner
 import com.shenyan.designsystem.components.SyBannerKind
 import com.shenyan.designsystem.components.SyMaterialSurface
 import com.shenyan.designsystem.components.SyMaterialTier
-import com.labteto.dshmobile.ui.shenyan.SyTopBar
 import com.shenyan.designsystem.components.SySwitchControl
 import com.labteto.dshmobile.ui.components.SyEntryIcons
-import com.shenyan.designsystem.components.SyIconButton
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
+import com.labteto.dshmobile.ui.screens.settings.TrailManagementHeading
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.rootSurface
 import com.labteto.dshmobile.ui.theme.withReadingWeight
 
 private data class InventorySection(
@@ -66,6 +74,8 @@ private data class InventorySection(
     val title: String,
     val entries: List<InventoryRow>,
 )
+
+private class SkillMutationReview(val skill: UiSkillSnapshot)
 
 private data class InventoryRow(
     val id: String,
@@ -86,6 +96,7 @@ private data class InventoryRow(
     val marketState: ExtensionMarketState = ExtensionMarketState(ExtensionMarketStatus.BUILTIN, "内置能力 · 按需授权"),
     val requirements: List<SkillDependency> = emptyList(),
     val service: McpServerSnapshot? = null,
+    val installedSnapshot: UiSkillSnapshot? = null,
 )
 
 /** Browses real installed/connected plugin inventory; does not advertise unsupported storefront apps. */
@@ -104,6 +115,9 @@ internal fun PluginInventoryBrowser(
     embedded: Boolean = false,
     loading: Boolean = false,
     error: String? = null,
+    inventoryRefreshing: Boolean = loading,
+    hasInventorySnapshot: Boolean = localIds.isNotEmpty() || connectedServices.isNotEmpty() ||
+        skills.isNotEmpty() || presets.isNotEmpty() || (!inventoryRefreshing && error == null),
     onRetry: (() -> Unit)? = null,
     onBack: () -> Unit,
     onManageConnections: (McpServerSnapshot?) -> Unit,
@@ -127,6 +141,7 @@ internal fun PluginInventoryBrowser(
     onCloseSkillEditor: (() -> Unit)? = null,
     onSaveSkillDocument: ((String, String) -> Unit)? = null,
     onSetSkillModelInvocable: ((String, Boolean) -> Unit)? = null,
+    verifyInstalledSkill: ((UiSkillSnapshot) -> Boolean)? = null,
 ) {
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
     val context = LocalContext.current
@@ -145,10 +160,11 @@ internal fun PluginInventoryBrowser(
     var showOwnedInDiscover by rememberSaveable { mutableStateOf(false) }
     var selectedRow by remember { mutableStateOf<InventoryRow?>(null) }
     var showCreateSkill by remember { mutableStateOf(false) }
-    var removeSkillName by remember { mutableStateOf<String?>(null) }
+    var removeSkillChoice by remember { mutableStateOf<SkillMutationReview?>(null) }
     var sharePackageSkillName by remember { mutableStateOf<String?>(null) }
-    var upgradeSkillChoice by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var rollbackSkillChoice by remember { mutableStateOf<String?>(null) }
+    var upgradeSkillChoice by remember { mutableStateOf<Pair<UiSkillSnapshot, String>?>(null) }
+    var rollbackSkillChoice by remember { mutableStateOf<SkillMutationReview?>(null) }
+    var editorSkill by remember { mutableStateOf<SkillMutationReview?>(null) }
     var newSkillId by remember { mutableStateOf("") }
     var showGitHubImport by remember { mutableStateOf(false) }
     var githubImportUrl by remember { mutableStateOf("") }
@@ -157,6 +173,30 @@ internal fun PluginInventoryBrowser(
     var newSkillBody by remember { mutableStateOf("") }
     var editedSkillBody by remember { mutableStateOf("") }
     var editedSkillDisplayName by remember { mutableStateOf("") }
+    val inventoryActionable = hasInventorySnapshot && !inventoryRefreshing && !loading && error == null
+    val writeEpoch = remember(inventoryActionable, skills) { Any() }
+    val currentWriteEpoch by rememberUpdatedState(writeEpoch)
+    val currentPendingUpdates by rememberUpdatedState(pendingSkillUpdates)
+    val writesScope = rememberCoroutineScope()
+    fun skillAvailable(skill: UiSkillSnapshot) =
+        canWriteInstalledSkill(skill, inventoryActionable, skills)
+    fun writeSkill(skill: UiSkillSnapshot, action: () -> Unit) {
+        if (writesScope.isActive && currentWriteEpoch === writeEpoch && skillAvailable(skill) &&
+            verifyInstalledSkill?.invoke(skill) != false
+        ) action()
+    }
+    @Composable fun InventoryReviewStatus(skill: UiSkillSnapshot? = null) {
+        when {
+            inventoryRefreshing || !hasInventorySnapshot && error == null ->
+                TrailCapabilityReadStatus("detail-refreshing", stringResource(R.string.trail_capability_refreshing))
+            error != null -> TrailCapabilityReadStatus(
+                "detail-stale", error, stringResource(R.string.trail_skill_inventory_read_only),
+                onRetry?.let { stringResource(R.string.common_retry) to it }, error = true,
+            )
+            skill != null && !canWriteInstalledSkill(skill, true, skills) ->
+                TrailCapabilityReadStatus("detail-target-changed", stringResource(R.string.mcp_inventory_changed), error = true)
+        }
+    }
     LaunchedEffect(createdSkillId) {
         if (showCreateSkill && createdSkillId != null && createdSkillId == newSkillId) {
             showCreateSkill = false
@@ -227,6 +267,7 @@ internal fun PluginInventoryBrowser(
             documentIcon = copy.documentIcon,
             available = true, modelInvocable = skill.modelInvocable, installedSkill = true,
             sourceUrl = skill.sourceUrl,
+            installedSnapshot = skill,
             sourceWarning = skill.sourceWarning,
             rollbackAvailable = skill.rollbackAvailable,
             requirements = dependencies,
@@ -302,136 +343,147 @@ internal fun PluginInventoryBrowser(
     val isConnector: (InventoryRow) -> Boolean = {
         it.id.startsWith("service:") || it.id.startsWith("connector:")
     }
+    val needsAttention = visible.filter { it.marketState.status in listOf(
+        ExtensionMarketStatus.NEEDS_SETUP, ExtensionMarketStatus.FAILED, ExtensionMarketStatus.UNSUPPORTED,
+    ) }
     val sections = if (addedOnly) {
         listOf(
-            InventorySection("owned-extensions", "已安装的技能与插件", visible.filterNot(isConnector)),
-            InventorySection("owned-connectors", "连接器", visible.filter(isConnector)),
+            InventorySection("owned-attention", stringResource(R.string.trail_capability_needs_attention), needsAttention),
+            InventorySection("owned-extensions", stringResource(R.string.trail_capability_extensions),
+                visible.minus(needsAttention.toSet()).filterNot(isConnector)),
+            InventorySection("owned-connectors", stringResource(R.string.trail_capability_connectors),
+                visible.minus(needsAttention.toSet()).filter(isConnector)),
         )
     } else {
         listOf(
-            InventorySection("discover-extensions", "可添加的技能", visible.filterNot(isConnector)),
-            InventorySection("discover-connectors", "可连接的服务", visible.filter(isConnector)),
+            InventorySection("discover-extensions", stringResource(R.string.trail_capability_available_extensions), visible.filterNot(isConnector)),
+            InventorySection("discover-connectors", stringResource(R.string.trail_capability_available_connectors), visible.filter(isConnector)),
         ) + if (showOwnedInDiscover) listOf(
             InventorySection("discover-owned-extensions", "已添加的技能与插件", owned.filterNot(isConnector)),
             InventorySection("discover-owned-connectors", "已登记或内置的服务", owned.filter(isConnector)),
         ) else emptyList()
     }
 
-    SyFlatSurface(Modifier.fillMaxSize(), color = colors.rootSurface()) {
+    val trail = LocalTrailColors.current
+    SyFlatSurface(Modifier.fillMaxSize(), color = trail.paper) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val inset = TrailSpace.pageInset(maxWidth)
         Column(if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
-            if (!embedded) SyTopBar(
+            if (!embedded) TrailTopBar(
                 title = stringResource(R.string.tools_catalog_title),
                 onBack = onBack,
-                backContentDescription = stringResource(R.string.common_back),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSection),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-            ) {
-                SySegmented(
-                    segments = listOf(
-                        SySegment("added", stringResource(R.string.extension_added)),
-                        SySegment("discover", stringResource(R.string.extension_discover)),
-                    ),
-                    selectedKey = if (addedOnly) "added" else "discover",
-                    onSelect = { addedOnly = it == "added" },
-                    modifier = Modifier.weight(1f).testTag("plugin-ownership-tabs"),
-                    stretch = true,
-                )
-                SyIconButton(
-                    icon = SyEntryIcons.Settings,
-                    contentDescription = stringResource(R.string.capability_settings_action),
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("capability-settings-entry"),
-                )
-            }
-            SyTextField(
-                value = catalogueQuery,
-                onValueChange = { catalogueQuery = it.take(128) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSection)
-                    .testTag("plugin-inventory-search"),
-                placeholder = { Text(stringResource(R.string.tools_catalog_search)) },
-                singleLine = true,
-            )
-            val filterLabel = when (kindFilter) {
-                ExtensionKind.SKILL -> R.string.capability_filter_skills
-                ExtensionKind.PLUGIN -> R.string.capability_filter_plugins
-                ExtensionKind.CONNECTOR -> R.string.capability_filter_connectors
-                null -> R.string.capability_filter_skill_action
-            }
-            SyButton(
-                text = stringResource(filterLabel),
-                icon = if (kindFilter == null) FeatherIcons.List else FeatherIcons.X,
-                onClick = { kindFilter = if (kindFilter == null) ExtensionKind.SKILL else null },
-                variant = SyButtonVariant.Ghost,
-                size = SyButtonSize.Small,
-                modifier = Modifier.padding(horizontal = SyMetric.gapSection)
-                    .testTag(if (kindFilter == null) "capability-filter-skills" else "capability-clear-kind-filter"),
-            )
-            if (!addedOnly) {
-                SyButton(
-                    text = stringResource(R.string.capability_add_action),
-                    icon = FeatherIcons.Plus,
-                    onClick = { showMarketActions = true },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = SyMetric.gapSection)
-                        .testTag("plugin-inventory-more"),
-                )
-            }
-            if (loading && visible.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.common_loading),
-                    style = SyType.small13.withReadingWeight(),
-                    color = colors.textTertiary,
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = SyMetric.gapSection, vertical = SyMetric.gapSm),
-                )
-            }
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .testTag("capability-inventory-list"),
                 contentPadding = PaddingValues(
-                    horizontal = SyMetric.gapSection,
-                    vertical = SyMetric.gapMd,
+                    horizontal = inset,
+                    vertical = TrailSpace.gap8,
                 ),
-                verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
+                verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4),
             ) {
-                if (error != null) {
+                item(key = "inventory-navigation") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+                    ) {
+                        TrailOwnershipTabs(addedOnly, { addedOnly = it },
+                            Modifier.weight(1f).testTag("plugin-ownership-tabs"))
+                        TrailIconAction(
+                            icon = SyEntryIcons.Settings,
+                            label = stringResource(R.string.capability_settings_action),
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("capability-settings-entry"),
+                        )
+                    }
+                }
+                item(key = "inventory-search") {
+                    SyTextField(
+                        value = catalogueQuery,
+                        onValueChange = { catalogueQuery = it.take(128) },
+                        modifier = Modifier.fillMaxWidth().testTag("plugin-inventory-search"),
+                        placeholder = {
+                            Text(stringResource(R.string.tools_catalog_search),
+                                style = TrailType.support.withTrailReadingWeight(), color = trail.supporting)
+                        },
+                        singleLine = true,
+                    )
+                }
+                item(key = "inventory-filter") {
+                    val label = when (kindFilter) {
+                        ExtensionKind.SKILL -> R.string.capability_filter_skills
+                        ExtensionKind.PLUGIN -> R.string.capability_filter_plugins
+                        ExtensionKind.CONNECTOR -> R.string.capability_filter_connectors
+                        null -> R.string.capability_filter_skill_action
+                    }
+                    TrailButton(
+                        stringResource(label),
+                        { kindFilter = if (kindFilter == null) ExtensionKind.SKILL else null },
+                        modifier = Modifier.testTag(if (kindFilter == null) "capability-filter-skills" else "capability-clear-kind-filter"),
+                        kind = TrailButtonKind.QUIET,
+                    )
+                }
+                if (!addedOnly) {
+                    item(key = "inventory-add") {
+                        TrailButton(
+                            stringResource(R.string.capability_add_action), { showMarketActions = true },
+                            modifier = Modifier.fillMaxWidth().testTag("plugin-inventory-more"),
+                        )
+                    }
+                }
+                if (inventoryRefreshing) {
+                    item(key = "inventory-refreshing") {
+                        TrailCapabilityReadStatus(
+                            state = if (hasInventorySnapshot) "refreshing" else "loading",
+                            title = stringResource(if (hasInventorySnapshot) R.string.trail_capability_refreshing
+                                else R.string.trail_capability_loading),
+                        )
+                    }
+                } else if (error != null) {
                     item(key = "inventory-error") {
-                        SyInlineBanner(
-                            message = error,
-                            kind = SyBannerKind.ERROR,
-                            actionLabel = if (onRetry != null) stringResource(R.string.common_retry) else null,
-                            onAction = onRetry,
-                            modifier = Modifier.fillMaxWidth(),
+                        TrailCapabilityReadStatus(
+                            state = if (hasInventorySnapshot) "stale" else "unavailable",
+                            title = error,
+                            detail = stringResource(if (hasInventorySnapshot) R.string.trail_capability_stale
+                                else R.string.trail_capability_unavailable),
+                            recovery = onRetry?.let { stringResource(R.string.common_retry) to it },
+                            error = true,
                         )
                     }
                 }
-                if (sections.none { it.entries.isNotEmpty() } && error == null && !loading) {
+                if (!inventoryRefreshing && error == null && sections.none { it.entries.isNotEmpty() }) {
                     item(key = "inventory-empty") {
-                        SyEmptyState(
-                            icon = FeatherIcons.Search,
-                            title = when {
-                                query.isNotEmpty() && !addedOnly && owned.isNotEmpty() &&
-                                    !showOwnedInDiscover -> "可添加项目中没有匹配项；可展开下方已添加项目"
-                                query.isNotEmpty() -> stringResource(R.string.tools_catalog_no_match)
-                                kindFilter != null -> stringResource(R.string.capability_filter_empty)
-                                addedOnly -> "尚未添加技能、插件或连接器"
-                                else -> "暂无可添加的能力；可查看已添加的项目"
-                            },
-                            body = "可以调整查找条件、切换已添加／发现，或检查连接与授权状态。",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        when {
+                            query.isNotEmpty() -> TrailCapabilityReadStatus(
+                                "no-match", stringResource(R.string.tools_catalog_no_match),
+                                stringResource(R.string.trail_capability_no_match_next),
+                                stringResource(R.string.trail_capability_search_clear) to { catalogueQuery = "" },
+                            )
+                            kindFilter != null -> TrailCapabilityReadStatus(
+                                "filtered-empty", stringResource(R.string.capability_filter_empty),
+                                stringResource(R.string.trail_capability_filter_empty_next),
+                                stringResource(R.string.trail_capability_search_clear) to { kindFilter = null },
+                            )
+                            addedOnly -> TrailCapabilityReadStatus(
+                                "empty", stringResource(R.string.trail_capability_empty),
+                                stringResource(R.string.trail_capability_empty_next),
+                                stringResource(R.string.trail_capability_discover_next) to { addedOnly = false },
+                            )
+                            else -> TrailCapabilityReadStatus(
+                                "discover-empty", stringResource(R.string.trail_capability_discover_empty),
+                                stringResource(R.string.trail_capability_discover_empty_next),
+                            )
+                        }
                     }
                 }
-                sections.filter { it.entries.isNotEmpty() }.forEach { section ->
+                sections.filter { hasInventorySnapshot && it.entries.isNotEmpty() }.forEach { section ->
                     item(key = "heading:" + section.id) {
-                        Text(section.title, style = SyType.small13Strong.withReadingWeight(),
-                            color = colors.textSecondary,
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(start = 6.dp, top = SyMetric.gapSm, bottom = SyMetric.gapXs))
+                        TrailManagementHeading(section.title,
+                            Modifier.fillMaxWidth().padding(top = TrailSpace.gap16, bottom = TrailSpace.gap4))
                     }
                     items(section.entries, key = { it.id }) { item ->
+                        TrailRule()
                         ExtensionCatalogCard(
                             id = item.id,
                             title = item.name,
@@ -463,11 +515,14 @@ internal fun PluginInventoryBrowser(
                 }
             }
         }
+        }
     }
     selectedRow?.let { selected ->
         // Reproject from the authoritative inventory after installs or connection changes.
-        val item = catalogue.firstOrNull { it.id == selected.id }
-        if (item == null || (selected.service != null && selected.service.resolveIn(connectedServices) == null)) {
+        val live = catalogue.firstOrNull { it.id == selected.id }
+        val selectedSkill = selected.installedSnapshot
+        if ((live == null && selectedSkill == null) ||
+            (selected.service != null && selected.service.resolveIn(connectedServices) == null)) {
             ExtensionDetailPage(
                 title = selected.name,
                 onDismiss = { selectedRow = null },
@@ -481,13 +536,18 @@ internal fun PluginInventoryBrowser(
             ) { Text(stringResource(R.string.mcp_inventory_changed)) }
             return@let
         }
+        // Keep the reviewed skill readable on failure or replacement, never render the
+        // replacement's controls under a detail opened for the old skill.
+        val item = if (selectedSkill != null && live?.installedSnapshot != selectedSkill) selected
+            else checkNotNull(live)
+        val installed = item.installedSnapshot
         var requirementsExpanded by remember(item.id) { mutableStateOf(false) }
         val primary = item.requirements.firstNotNullOfOrNull { it.action }
         // An old click must not authorize a different service, even after A → B → A.
-        val revision = remember(item.id, item.requirements, connectedServices, loading, error) { Any() }
+        val revision = remember(item.id, item.requirements, connectedServices, inventoryActionable, installed) { Any() }
         val current by rememberUpdatedState(revision)
         val scope = rememberCoroutineScope()
-        val actionable = !loading && error == null
+        val actionable = inventoryActionable && (installed == null || skillAvailable(installed))
         fun perform(action: DependencyAction) {
             if (!actionable || !scope.isActive || current !== revision || selectedRow !== selected) return
             action.perform(
@@ -521,11 +581,16 @@ internal fun PluginInventoryBrowser(
                         else -> "返回对话"
                     },
                     modifier = Modifier.fillMaxWidth().testTag("plugin-detail-primary-action"),
-                    enabled = !loading && ((primary == null && item.service == null) || actionable),
+                    enabled = !loading && if (canInstallPreset || primary != null || item.service != null)
+                        actionable else true,
                     size = SyButtonSize.Large,
                     onClick = {
                         when {
-                            canInstallPreset -> onInstallPreset?.invoke(item.id.substringAfter(":"))
+                            canInstallPreset -> {
+                                if (actionable && scope.isActive && current === revision && selectedRow === selected) {
+                                    onInstallPreset(item.id.substringAfter(":"))
+                                }
+                            }
                             primary != null -> perform(primary)
                             item.service != null -> perform(DependencyAction.Inspect(item.service))
                             onUseCapability != null && item.available -> {
@@ -538,32 +603,21 @@ internal fun PluginInventoryBrowser(
                 )
             },
         ) {
+            InventoryReviewStatus(installed)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap12),
             ) {
-                SyFlatSurface(
-                    modifier = Modifier.size(84.dp),
-                    color = androidx.compose.ui.graphics.lerp(colors.materialL4, item.group.accent(colors), .10f),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        when {
-                            item.documentIcon != null -> androidx.compose.foundation.Image(
-                                painter = painterResource(item.documentIcon),
-                                contentDescription = null, modifier = Modifier.size(64.dp),
-                            )
-                            else -> Icon(item.icon, contentDescription = null, tint = item.group.accent(colors),
-                                modifier = Modifier.size(44.dp))
-                        }
-                    }
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    if (item.documentIcon != null) androidx.compose.foundation.Image(
+                        painter = painterResource(item.documentIcon), contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                    ) else Icon(item.icon, contentDescription = null,
+                        tint = trail.accentStrong, modifier = Modifier.size(TrailSpace.icon))
                 }
-                Column(Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(item.detail, style = SyType.std14.withReadingWeight(),
-                        color = colors.textSecondary)
-                }
+                Text(item.detail, modifier = Modifier.weight(1f),
+                    style = TrailType.body.withTrailReadingWeight(), color = trail.text)
             }
             if (item.sourceLabel.isNotBlank()) {
                 Text(item.sourceLabel, style = SyType.caption11.withReadingWeight(), color = colors.textTertiary)
@@ -635,7 +689,7 @@ internal fun PluginInventoryBrowser(
                     modifier = Modifier.testTag("skill-source-warning"),
                 )
             }
-            if (item.installedSkill && item.sourceUrl != null) {
+            if (installed != null && item.sourceUrl != null) {
                 Text(
                     "已固定 GitHub 来源版本：${item.sourceUrl.substringAfter("/tree/").substringBefore('/').take(12)}",
                     style = SyType.small13.withReadingWeight(),
@@ -645,9 +699,9 @@ internal fun PluginInventoryBrowser(
                     SyButton(
                         text = "检查更新",
                         variant = SyButtonVariant.Info,
-                        enabled = !loading,
+                        enabled = actionable,
                         modifier = Modifier.testTag("skill-check-update"),
-                        onClick = { onCheckSkillUpdate(item.id.substringAfter(":")) },
+                        onClick = { if (selectedRow === selected) writeSkill(installed) { onCheckSkillUpdate(installed.name) } },
                     )
                     val skillId = item.id.substringAfter(":")
                     val revision = pendingSkillUpdates[skillId]
@@ -661,11 +715,13 @@ internal fun PluginInventoryBrowser(
                         SyButton(
                             text = "升级到此版本",
                             variant = SyButtonVariant.Info,
-                            enabled = !loading,
+                            enabled = actionable,
                             modifier = Modifier.testTag("skill-upgrade"),
                             onClick = {
-                                upgradeSkillChoice = skillId to revision
-                                selectedRow = null
+                                if (selectedRow === selected) writeSkill(installed) {
+                                    upgradeSkillChoice = installed to revision
+                                    selectedRow = null
+                                }
                             },
                         )
                     } else if (skillId in upToDateSkills) {
@@ -692,15 +748,17 @@ internal fun PluginInventoryBrowser(
                 )
             }
 
-            if (item.installedSkill && item.rollbackAvailable && onRollbackSkill != null) {
+            if (installed != null && item.rollbackAvailable && onRollbackSkill != null) {
                 SyButton(
                     text = "恢复上一版本",
                     variant = SyButtonVariant.Ghost,
-                    enabled = !loading,
+                    enabled = actionable,
                     modifier = Modifier.testTag("skill-rollback"),
                     onClick = {
-                        rollbackSkillChoice = item.id.substringAfter(":")
-                        selectedRow = null
+                        if (selectedRow === selected) writeSkill(installed) {
+                            rollbackSkillChoice = SkillMutationReview(installed)
+                            selectedRow = null
+                        }
                     },
                 )
             }
@@ -717,18 +775,21 @@ internal fun PluginInventoryBrowser(
                 )
             }
 
-            if (item.installedSkill && onOpenSkillEditor != null) {
+            if (installed != null && onOpenSkillEditor != null) {
                 SyButton(
                     text = stringResource(R.string.skills_edit),
                     variant = SyButtonVariant.Info,
-                    enabled = !loading,
+                    enabled = actionable,
                     onClick = {
-                        onOpenSkillEditor(item.id.substringAfter(":"))
-                        selectedRow = null
+                        if (selectedRow === selected) writeSkill(installed) {
+                            editorSkill = SkillMutationReview(installed)
+                            onOpenSkillEditor(installed.name)
+                            selectedRow = null
+                        }
                     },
                 )
             }
-            if (item.installedSkill && onSetSkillModelInvocable != null) {
+            if (installed != null && onSetSkillModelInvocable != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -740,23 +801,29 @@ internal fun PluginInventoryBrowser(
                         color = colors.textSecondary,
                     )
                     SySwitchControl(
-                        enabled = !loading,
+                        modifier = Modifier.testTag("skill-model-invocable"),
+                        enabled = actionable,
                         checked = item.modelInvocable,
                         onCheckedChange = {
-                            onSetSkillModelInvocable(item.id.substringAfter(":"), it)
-                            selectedRow = null
+                            if (selectedRow === selected) writeSkill(installed) {
+                                onSetSkillModelInvocable(installed.name, it)
+                                selectedRow = null
+                            }
                         },
                     )
                 }
             }
-            if (item.installedSkill && onRemoveSkill != null) {
+            if (installed != null && onRemoveSkill != null) {
                 SyButton(
                     text = stringResource(R.string.common_remove),
                     variant = SyButtonVariant.Info,
-                    enabled = !loading,
+                    enabled = actionable,
+                    modifier = Modifier.testTag("skill-remove"),
                     onClick = {
-                        removeSkillName = item.id.substringAfter(":")
-                        selectedRow = null
+                        if (selectedRow === selected) writeSkill(installed) {
+                            removeSkillChoice = SkillMutationReview(installed)
+                            selectedRow = null
+                        }
                     },
                 )
             }
@@ -873,46 +940,56 @@ internal fun PluginInventoryBrowser(
             )
         }
     }
-    upgradeSkillChoice?.let { (id, revision) ->
+    upgradeSkillChoice?.let { reviewed ->
+        val (skill, revision) = reviewed
         SyResponsiveSheet(
             title = "确认升级技能",
             onDismiss = { upgradeSkillChoice = null },
+            scrollable = true,
             footer = {
                 SyButton(
                     text = "确认升级",
-                    enabled = !loading && pendingSkillUpdates[id] == revision,
+                    enabled = skillAvailable(skill) && pendingSkillUpdates[skill.name] == revision,
                     modifier = Modifier.fillMaxWidth().testTag("skill-upgrade-confirm"),
                     onClick = {
-                        onUpgradeSkill?.invoke(id, revision)
-                        upgradeSkillChoice = null
+                        if (upgradeSkillChoice === reviewed && currentPendingUpdates[skill.name] == revision) writeSkill(skill) {
+                            upgradeSkillChoice = null
+                            onUpgradeSkill?.invoke(skill.name, revision)
+                        }
                     },
                 )
             },
         ) {
+            InventoryReviewStatus(skill)
             Text(
-                "将升级 $id 到版本 ${revision.take(12)}。安装前会验证新包，并保存当前完整技能作为上一版本；如果修改过本地规则，可通过“恢复上一版本”找回。",
+                "将升级 ${skill.name} 到版本 ${revision.take(12)}。安装前会验证新包，并保存当前完整技能作为上一版本；如果修改过本地规则，可通过“恢复上一版本”找回。",
                 style = SyType.std14.withReadingWeight(), color = colors.textSecondary,
             )
         }
     }
-    rollbackSkillChoice?.let { id ->
+    rollbackSkillChoice?.let { review ->
+        val skill = review.skill
         SyResponsiveSheet(
             title = "恢复上一版本",
             onDismiss = { rollbackSkillChoice = null },
+            scrollable = true,
             footer = {
                 SyButton(
                     text = "确认恢复",
-                    enabled = !loading,
+                    enabled = skillAvailable(skill),
                     modifier = Modifier.fillMaxWidth().testTag("skill-rollback-confirm"),
                     onClick = {
-                        onRollbackSkill?.invoke(id)
-                        rollbackSkillChoice = null
+                        if (rollbackSkillChoice === review) writeSkill(skill) {
+                            rollbackSkillChoice = null
+                            onRollbackSkill?.invoke(skill.name)
+                        }
                     },
                 )
             },
         ) {
+            InventoryReviewStatus(skill)
             Text(
-                "将 $id 恢复为上次升级前的完整技能内容。当前版本会保留，可再次恢复回来。",
+                "将 ${skill.name} 恢复为上次升级前的完整技能内容。当前版本会保留，可再次恢复回来。",
                 style = SyType.std14.withReadingWeight(), color = colors.textSecondary,
             )
         }
@@ -940,46 +1017,56 @@ internal fun PluginInventoryBrowser(
             )
         }
     }
-    removeSkillName?.let { id ->
+    removeSkillChoice?.let { review ->
+        val skill = review.skill
         SyResponsiveSheet(
             title = stringResource(R.string.skills_remove_title),
-            onDismiss = { removeSkillName = null },
+            onDismiss = { removeSkillChoice = null },
             seamlessBackground = false,
+            scrollable = true,
             footer = {
                 SyButton(
                     text = stringResource(R.string.common_remove),
                     onClick = {
-                        onRemoveSkill?.invoke(id)
-                        removeSkillName = null
+                        if (removeSkillChoice === review) writeSkill(skill) {
+                            removeSkillChoice = null
+                            onRemoveSkill?.invoke(skill.name)
+                        }
                     },
-                    enabled = !loading,
+                    enabled = skillAvailable(skill),
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
         ) {
-            Text(stringResource(R.string.skills_remove_message, id),
+            InventoryReviewStatus(skill)
+            Text(stringResource(R.string.skills_remove_message, skill.name),
                 style = SyType.std14.withReadingWeight(), color = colors.textSecondary)
         }
     }
 
     if (skillEditor != null && onSaveSkillDocument != null) {
+        val review = editorSkill?.takeIf { it.skill.name == skillEditor.id }
+        val reviewedSkill = review?.skill
         SyResponsiveSheet(
             title = stringResource(R.string.skills_edit),
-            onDismiss = { onCloseSkillEditor?.invoke() },
+            onDismiss = { editorSkill = null; onCloseSkillEditor?.invoke() },
             scrollable = true,
             footer = {
                 SyButton(
                     text = stringResource(R.string.common_save),
                     onClick = {
-                        onSaveSkillDocument(skillEditor.id, withLocalSkillDisplayName(editedSkillBody, editedSkillDisplayName))
+                        if (reviewedSkill != null && editorSkill === review) writeSkill(reviewedSkill) {
+                            onSaveSkillDocument(reviewedSkill.name, withLocalSkillDisplayName(editedSkillBody, editedSkillDisplayName))
+                        }
                     },
-                    enabled = !loading && editedSkillBody.isNotBlank() &&
+                    enabled = reviewedSkill?.let(::skillAvailable) == true && editedSkillBody.isNotBlank() &&
                         editedSkillDisplayName.trim().length in 1..40 &&
                         editedSkillDisplayName.any { it in '\u4e00'..'\u9fff' },
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
         ) {
+            InventoryReviewStatus(reviewedSkill)
             Text(
                 stringResource(R.string.skills_edit_hint),
                 style = SyType.small13.withReadingWeight(),

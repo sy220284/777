@@ -107,7 +107,7 @@ internal fun ChatGptAccountPanel(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(SyMetric.gapLg),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
         ) {
             Column(
@@ -115,11 +115,7 @@ internal fun ChatGptAccountPanel(
                 verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        stringResource(R.string.chatgpt_account_title),
-                        style = SyType.std14Strong.withReadingWeight(),
-                        color = colors.text,
-                    )
+                    TrailManagementHeading(stringResource(R.string.chatgpt_account_title))
                     if (selected == null) {
                         Text(
                             stringResource(R.string.chatgpt_account_hint),

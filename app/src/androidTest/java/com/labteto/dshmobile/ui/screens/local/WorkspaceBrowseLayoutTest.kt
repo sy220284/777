@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -57,5 +60,36 @@ class WorkspaceBrowseLayoutTest {
         val folderTop = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.top
         val limit = with(compose.density) { 260.dp.toPx() }
         assertTrue("Folders must lead the page, rather than a stack of secondary actions: y=$folderTop", folderTop < limit)
+    }
+
+    @Test fun projectChooserIsReachableWithoutEnumeratingWorkspaceOrWritingAssociation() {
+        var browserReads = 0
+        var associations = 0
+        val actions = LocalWorkProjectsUiActions(
+            snapshots = MutableStateFlow(LocalWorkProjectSnapshot()),
+            create = { _, _ -> }, importExisting = { _, _ -> },
+            rename = { _, _ -> false }, update = { _, _, _ -> false },
+            changeRoot = { _, _ -> false }, moveDirectory = { _, _, _ -> false },
+            move = { _, _ -> false }, delete = { false },
+            assignCurrentSession = { _, _, _ -> associations++; false },
+        )
+        compose.setContent {
+            DshTheme {
+                LocalWorkspaceFilesDialog(
+                    mode = LocalFilesMode.WORKSPACE, sessionId = "active", workspacePath = "/fixture",
+                    loadWorkspace = { browserReads++; emptyList() }, projectActions = actions,
+                    loadDirectory = { browserReads++; emptyList() },
+                    loadConversation = { browserReads++; LocalConversationFiles() },
+                    loadPreview = { browserReads++; error("Not a file action") },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("trail_workspace_choose_project").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("work_project_create").assertIsDisplayed()
+        compose.runOnIdle {
+            org.junit.Assert.assertEquals(0, browserReads)
+            org.junit.Assert.assertEquals(0, associations)
+        }
     }
 }

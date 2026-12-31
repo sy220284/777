@@ -1,5 +1,6 @@
 package com.labteto.dshmobile.ui.screens.local
 
+import com.labteto.dshmobile.uicontract.WorkTeamUiCommand
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -395,13 +396,8 @@ class LocalHarnessViewModel @Inject constructor(
         return teamActionResult(teamUi.submit(command))
     }
 
-    internal suspend fun stopTeam(): LocalWorkUiActionResult {
-        val snapshot = teamUi.snapshot()
-        val identity = snapshot.identity ?: return LocalWorkUiActionResult(false, "会话已变化")
-        return teamActionResult(teamUi.submit(
-            com.labteto.dshmobile.uicontract.WorkTeamUiCommand.StopTeam(identity, snapshot.members.map { it.jobId }.toSet())
-        ))
-    }
+    internal suspend fun stopTeam(command: WorkTeamUiCommand.StopTeam): LocalWorkUiActionResult =
+        teamActionResult(teamUi.submit(command))
     internal val approvalPolicy get() = settingsUi.approvalPolicy
     internal fun answerApproval(command: WorkConversationUiCommand.AnswerApproval) = appServer.work.submit(command)
     fun disableDeviceApprovalLease() = runtime.work.disableDeviceApprovalLease()

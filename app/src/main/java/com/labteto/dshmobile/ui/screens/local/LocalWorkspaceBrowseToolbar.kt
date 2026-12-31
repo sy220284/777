@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,13 +13,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.labteto.dshmobile.R
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.foundation.TrailSpace
 import com.labteto.dshmobile.ui.components.FeatherIcons
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyPopupMenu
 
 /** Browsing retains its space; secondary operations share one discoverable menu. */
@@ -38,33 +37,27 @@ internal fun LocalWorkspaceBrowseToolbar(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     FlowRow(modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8, androidx.compose.ui.Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
         if (onImport != null) {
-            SyButton(
-                text = if (importing) "导入中…" else "导入手机文件",
-                onClick = onImport, enabled = enabled && !importing,
-                size = SyButtonSize.Small, variant = SyButtonVariant.Outline,
-                icon = FeatherIcons.Plus, modifier = Modifier.testTag("work_import_phone_file"),
+            TrailButton(
+                label = stringResource(if (importing) R.string.trail_workspace_importing else R.string.trail_workspace_import),
+                onClick = onImport, enabled = enabled && !importing, kind = TrailButtonKind.SECONDARY,
+                modifier = Modifier.testTag("work_import_phone_file"),
             )
         }
         if (onSelect != null) {
-            SyButton(
-                text = "选择文件", onClick = onSelect, enabled = enabled,
-                size = SyButtonSize.Small, variant = SyButtonVariant.Ghost,
-                modifier = Modifier.testTag("work_files_select"),
+            TrailButton(
+                label = stringResource(R.string.trail_workspace_select), onClick = onSelect, enabled = enabled,
+                kind = TrailButtonKind.QUIET, modifier = Modifier.testTag("work_files_select"),
             )
         }
         if (onProjects != null || onReview != null || onDownloads != null) {
             Box {
-                SyButton(
-                    text = "更多操作", onClick = { expanded = true }, enabled = enabled,
-                    size = SyButtonSize.Small, variant = SyButtonVariant.Outline,
+                TrailIconAction(
                     icon = FeatherIcons.MoreVertical,
-                    // The visible label is concise; the spoken label retains the full
-                    // action name used by screen readers and the existing navigation tests.
-                    modifier = Modifier.testTag("work_files_more")
-                        .semantics { contentDescription = "更多文件操作" },
+                    label = stringResource(R.string.trail_workspace_more),
+                    onClick = { expanded = true }, enabled = enabled, modifier = Modifier.testTag("work_files_more"),
                 )
                 SyPopupMenu(expanded = expanded, onDismiss = { expanded = false }) {
                     @Composable fun Entry(label: String, tag: String, action: (() -> Unit)?, available: Boolean = true, hint: String? = null) {

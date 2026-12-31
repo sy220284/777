@@ -33,6 +33,41 @@ class JobActivationEvidenceTest {
         jobs.kill(id, "session")
     }
 
+    @Test fun reviewedBatchCannotStopANewerActivationOrAJustStartedPeer() = runTest {
+        val jobs = HarnessJobManager(scope = backgroundScope, onChanged = {})
+        val owner = "team"
+        fun start(who: String) = requireNotNull(jobs.startPersistentResult(
+            label = "子代理：" + who, resumeKind = "subagent_readonly", resumePayload = "{}",
+            ownerId = owner, continuable = true,
+        ) { _, _ -> awaitCancellation() }.id)
+        val first = start("a")
+        runCurrent()
+        fun active(id: String) = jobs.infos().single { it.id == id }
+        val old = requireNotNull(active(first).runtimeActivation)
+        val peer = start("b")
+        runCurrent()
+        val all = setOf(first, peer)
+        val oneOnly = ReviewedAgentInterrupt(all, mapOf(first to old))
+        assertTrue(runCatching { jobs.interruptContinuableAgents(setOf(first), owner, oneOnly) }.isFailure)
+        assertEquals(listOf("running", "running"), jobs.infos().map { it.status })
+
+        jobs.interruptContinuableAgent(first, owner)
+        jobs.interruptContinuableAgent(peer, owner)
+        runCurrent()
+        jobs.resumePersistent(first, owner) { _, _ -> awaitCancellation() }
+        runCurrent()
+        val generation = requireNotNull(active(first).runtimeActivation)
+        assertTrue(generation > old)
+        assertTrue(runCatching { jobs.interruptContinuableAgents(setOf(first), owner, oneOnly) }.isFailure)
+        assertEquals("running", active(first).status)
+
+        val current = ReviewedAgentInterrupt(all, mapOf(first to generation))
+        jobs.interruptContinuableAgents(setOf(first), owner, current)
+        assertEquals("interrupted", active(first).status)
+        assertEquals("interrupted", active(peer).status)
+        assertTrue(runCatching { jobs.interruptContinuableAgents(setOf(first), owner, current) }.isFailure)
+    }
+
     @Test fun restoredRunningSnapshotNeverInventsRuntimeEvidence() = runTest {
         val jobs = HarnessJobManager(scope = backgroundScope, onChanged = {}, initialSnapshots = listOf(
             JobSnapshot(id = "old", label = "子代理：old", status = "running", ownerId = "session",

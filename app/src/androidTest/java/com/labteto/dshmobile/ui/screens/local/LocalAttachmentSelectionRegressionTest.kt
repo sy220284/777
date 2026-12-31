@@ -202,8 +202,7 @@ class LocalAttachmentSelectionRegressionTest {
                     }
                 }
             }
-            // SyDialog's clickable scrim merges descendants. Verify the actual rendered Image,
-            // not the scrim or page counter, both before and after page navigation.
+            // Verify the actual rendered Image, not a page counter, before and after navigation.
             fun checkRenderedPage(number: Int) {
                 compose.waitUntil(8_000) {
                     compose.onAllNodesWithTag("pdf-displayed-page", useUnmergedTree = true)
@@ -213,10 +212,14 @@ class LocalAttachmentSelectionRegressionTest {
                     .assertContentDescriptionEquals("第 $number 页，共 3 页").assertIsDisplayed()
             }
             checkRenderedPage(1)
+            compose.onNodeWithTag("trail-pdf-page-actions").assertIsDisplayed()
+            compose.onNodeWithText("发送范围").assertExists()
+            compose.onNodeWithText("原页预览").assertExists()
             compose.onNodeWithText("下一页").apply { if (!isDisplayed()) performScrollTo() }
                 .assertIsDisplayed().performClick()
             compose.onNodeWithText("2 / 3", useUnmergedTree = true).assertIsDisplayed()
             checkRenderedPage(2)
+            compose.onNodeWithTag("trail-pdf-page-actions").assertIsDisplayed()
             compose.onNodeWithTag("pdf-pages-input").apply { if (!isDisplayed()) performScrollTo() }
                 .assertIsDisplayed().performTextReplacement("2,4")
             compose.onNodeWithText("应用").performClick()

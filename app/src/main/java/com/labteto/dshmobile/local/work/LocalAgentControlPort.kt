@@ -88,7 +88,7 @@ internal interface LocalAgentControlPort {
     fun teamReadOutput(sessionId: String, memberId: String, jobId: String): String
     fun teamSendMessage(sessionId: String, memberId: String, text: String, jobId: String): String
     fun teamInterruptMember(sessionId: String, memberId: String, jobId: String): String
-    fun teamInterruptAll(sessionId: String, jobIds: Set<String>): String
+    fun teamInterruptAll(sessionId: String, jobIds: Set<String>, runningActivations: Map<String, Long>): String
     fun teamReassignTask(sessionId: String, taskId: String, revision: Int, memberId: String?): String
     fun list(sessionId: String): String
     fun tree(binding: LocalWorkRunBinding, maxNodes: Int): String
@@ -167,8 +167,8 @@ internal class LocalWorkAgentControlRuntime(
         teams.sendUiMessage(sessionId, memberId, text, jobId)
     override fun teamInterruptMember(sessionId: String, memberId: String, jobId: String): String =
         teams.interruptUiMember(sessionId, memberId, jobId)
-    override fun teamInterruptAll(sessionId: String, jobIds: Set<String>): String =
-        teams.interruptAllUi(sessionId, jobIds)
+    override fun teamInterruptAll(sessionId: String, jobIds: Set<String>, runningActivations: Map<String, Long>): String =
+        teams.interruptAllUi(sessionId, jobIds, runningActivations)
     override fun teamReassignTask(sessionId: String, taskId: String, revision: Int, memberId: String?): String =
         teams.reassignUiTask(sessionId, taskId, revision, memberId)
 

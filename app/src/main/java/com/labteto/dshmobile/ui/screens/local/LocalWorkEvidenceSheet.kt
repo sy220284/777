@@ -1,8 +1,15 @@
 package com.labteto.dshmobile.ui.screens.local
 
 // FEATURE_TREE: {"id":"work.history-evidence-ui","path":"第一层｜产品功能与界面 / 工作与智能体功能 / 会话内工作过程与成果 / 工具调用活动时间线","owner":"WORK","entry":"LocalWorkEvidenceSheet","test":"app/src/androidTest/java/com/labteto/dshmobile/ui/screens/local/LocalWorkEvidenceSheetTest.kt#olderPageIsReachableAndUnknownOutcomeKeepsItsMeaning"}
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -10,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -19,28 +27,40 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.labteto.dshmobile.R
 import com.labteto.dshmobile.local.presentation.LocalRequirementUiTarget
 import com.labteto.dshmobile.local.presentation.LocalToolActivityUiItem
 import com.labteto.dshmobile.local.presentation.LocalToolUiPhase
 import com.labteto.dshmobile.ui.agentOperationKind
+import com.labteto.dshmobile.ui.components.FeatherIcons
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailRecordRow
+import com.shenyan.designsystem.components.TrailRule
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.ui.agentOperationLabelRes
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyResponsiveSheet
-import com.labteto.dshmobile.ui.shenyan.SySegment
-import com.labteto.dshmobile.ui.shenyan.SySegmented
-import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.wallpaperReadingBand
-import com.shenyan.designsystem.foundation.LocalSyColors
-import com.shenyan.designsystem.foundation.SyMetric
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,138 +92,191 @@ internal fun LocalWorkEvidenceSheet(
     val controller = remember(sessionId, workspacePath, actions, LocalSessionOverlayEpoch.current,
         currentWork?.evidenceOwner()) { LocalWorkEvidenceController(scope, sessionId, actions) }
     DisposableEffect(controller) { onDispose { controller.close() } }
-    LaunchedEffect(controller) { if (currentWork != null) controller.refresh() }
-    val state = androidx.compose.runtime.key(controller) { controller.state.collectAsStateWithLifecycle().value }
-    var tab by remember(sessionId) { mutableStateOf("history") }
-    var evidenceRequest by remember(sessionId) { mutableStateOf<Pair<String, Long>?>(null) }
-    val colors = LocalSyColors.current
-    val evidenceNote = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = SyMetric.gapXs)
-    val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .60f }
-    SyResponsiveSheet(stringResource(R.string.work_evidence_title), onDismiss = onDismiss) {
-        SySegmented(
-            segments = listOf(SySegment("history", stringResource(R.string.work_evidence_history)),
-                SySegment("requirements", stringResource(R.string.work_evidence_requirements))),
-            selectedKey = tab, onSelect = { tab = it }, stretch = true, modifier = Modifier.fillMaxWidth(),
-        )
-        SyButton(stringResource(R.string.work_evidence_refresh), onClick = controller::refresh,
-            enabled = !state.loading && !state.linking, variant = SyButtonVariant.Ghost)
-        if (state.linksFailed && state.inspectionSource == null) {
-            Text(stringResource(R.string.work_evidence_link_error), modifier = evidenceNote, color = colors.dangerInk)
+    var started by remember(controller) { mutableStateOf(false) }
+    LaunchedEffect(controller) {
+        if (currentWork != null) {
+            controller.refresh()
+            started = true
         }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight).testTag("work_evidence_records"),
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg)) {
-            if (state.loading) item { Text(stringResource(R.string.common_loading), color = colors.textSecondary) }
-            if (state.failed) item {
-                Text(stringResource(R.string.work_evidence_failed), modifier = evidenceNote, color = colors.dangerInk)
-                SyButton(stringResource(R.string.common_retry), onClick = controller::retry)
+    }
+    val state = androidx.compose.runtime.key(controller) { controller.state.collectAsStateWithLifecycle().value }
+    val reading = currentWork != null && (!started || state.loading)
+    var tab by rememberSaveable(sessionId) { mutableStateOf("history") }
+    val lanes = androidx.compose.runtime.key(sessionId) { rememberSaveableStateHolder() }
+    var evidenceRequest by remember(controller) { mutableStateOf<Pair<String, Long>?>(null) }
+    val colors = LocalTrailColors.current
+    val evidenceNote = Modifier.fillMaxWidth().wallpaperReadingBand().padding(vertical = TrailSpace.gap4)
+    val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .60f }
+    val active = remember(state.activities) {
+        state.activities.filter { it.phase == LocalToolUiPhase.DECLARED || it.phase == LocalToolUiPhase.RUNNING }
+    }
+    val requirementLinks = remember(state.links) { state.links.groupBy { it.requirementIndex to it.requirement } }
+
+    SyResponsiveSheet(
+        stringResource(R.string.work_evidence_title),
+        onDismiss = onDismiss,
+        seamlessBackground = false,
+        trailing = {
+            TrailIconAction(
+                FeatherIcons.RefreshCw, stringResource(R.string.work_evidence_refresh),
+                onClick = controller::refresh,
+                enabled = currentWork != null && !reading && !state.linking,
+            )
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+        ) {
+            for ((key, label) in listOf("history" to R.string.work_evidence_history,
+                "requirements" to R.string.work_evidence_requirements)) {
+                val chosen = tab == key
+                TrailButton(
+                    label = stringResource(label),
+                    onClick = { tab = key },
+                    modifier = Modifier.weight(1f).semantics { selected = chosen }.testTag("trail_evidence_$key"),
+                    kind = if (chosen) TrailButtonKind.SECONDARY else TrailButtonKind.QUIET,
+                )
             }
-            if (state.invalidated || currentWork == null) item {
-                Text(stringResource(R.string.work_evidence_invalidated), modifier = evidenceNote, color = colors.dangerInk)
-            }
-            if (tab == "requirements") {
-                currentWork?.goal?.let { goal -> item {
-                    Text(goal.description, style = SyType.std14Strong, color = colors.text)
-                    Text(localGoalStatusLabel(goal.status), style = SyType.small13, color = colors.textSecondary)
-                    goal.note?.let { Text(it, color = colors.textSecondary) }
-                } }
-                if (currentWork?.todos.isNullOrEmpty()) item {
-                    Text(stringResource(R.string.work_evidence_no_requirements), modifier = evidenceNote, color = colors.textSecondary)
+        }
+        TrailRule()
+        lanes.SaveableStateProvider(tab) {
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = maxHeight).testTag("work_evidence_records"),
+                verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+            ) {
+                if (reading) item("loading") {
+                    Text(stringResource(R.string.common_loading), color = colors.supporting,
+                        style = TrailType.support.withTrailReadingWeight(),
+                        modifier = evidenceNote.semantics { liveRegion = LiveRegionMode.Polite })
                 }
-                itemsIndexed(currentWork?.todos.orEmpty()) { index, todo ->
-                    Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                        Text("${index + 1}. ${todo.content}", style = SyType.std14Strong, color = colors.text)
-                        state.links.filter { it.requirementIndex == index && it.requirement == todo.content }.forEach { link ->
-                            Text(link.artifactPath, style = SyType.small13, color = colors.text)
-                            Text(if (link.versionNow == link.versionAtLink) link.versionAtLink
-                                else stringResource(R.string.work_evidence_changed), style = SyType.caption11,
-                                color = colors.textSecondary)
-                            SyButton(stringResource(R.string.media_chat_view_entire_file), onClick = { onOpenOrigin(workspaceEvidenceOrigin(sessionId, link)) },
-                                size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
+                if (state.failed) item("failure") {
+                    Text(stringResource(R.string.work_evidence_failed), modifier = evidenceNote,
+                        color = colors.danger, style = TrailType.support.withTrailReadingWeight())
+                    TrailButton(stringResource(R.string.common_retry), onClick = controller::retry, kind = TrailButtonKind.SECONDARY)
+                }
+                if (state.linksFailed && state.inspectionSource == null) item("links-error") {
+                    Text(stringResource(R.string.work_evidence_link_error), modifier = evidenceNote,
+                        color = colors.danger, style = TrailType.support.withTrailReadingWeight())
+                }
+                if (state.invalidated || currentWork == null) item("invalidated") {
+                    Text(stringResource(R.string.work_evidence_invalidated), modifier = evidenceNote,
+                        color = colors.danger, style = TrailType.support.withTrailReadingWeight())
+                }
+                if (tab == "requirements") {
+                    currentWork?.goal?.let { goal -> item("goal") {
+                        TrailListRow(
+                            title = goal.description,
+                            supporting = listOfNotNull(localGoalStatusLabel(goal.status), goal.note).joinToString("\n"),
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        TrailRule()
+                    } }
+                    if (currentWork != null && currentWork.todos.isEmpty() && !reading && !state.invalidated && !state.failed) item("no-requirements") {
+                        Text(stringResource(R.string.work_evidence_no_requirements), modifier = evidenceNote,
+                            color = colors.supporting, style = TrailType.body.withTrailReadingWeight())
+                    }
+                    itemsIndexed(currentWork?.todos.orEmpty()) { index, todo ->
+                        Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+                            TrailListRow(title = "${index + 1}. ${todo.content}")
+                            requirementLinks[index to todo.content].orEmpty().forEach { link ->
+                                Column(Modifier.padding(start = TrailSpace.gap12)) {
+                                    EvidenceFileSource(
+                                        path = link.artifactPath,
+                                        observation = if (link.versionNow == link.versionAtLink) link.versionAtLink
+                                            else stringResource(R.string.work_evidence_changed),
+                                        onOpen = { onOpenOrigin(workspaceEvidenceOrigin(sessionId, link)) },
+                                    )
+                                }
+                            }
+                            TrailRule()
                         }
                     }
-                }
-                item {
-                    Text(stringResource(R.string.work_evidence_reference_only), modifier = evidenceNote,
-                        style = SyType.small13, color = colors.textSecondary)
-                }
-            } else {
-                item {
-                    Text(
-                        "模型审查、人工确认、实际工具执行分别留有独立回执；完成状态以当前目标和真实执行记录为准。",
-                        modifier = evidenceNote,
-                        style = SyType.caption11,
-                        color = colors.textSecondary,
-                    )
-                }
-                if ((currentWork?.activeVirtualDisplays ?: 0) > 0) {
-                    item {
+                    item("reference-note") {
+                        Text(stringResource(R.string.work_evidence_reference_only), modifier = evidenceNote,
+                            style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
+                    }
+                } else {
+                    item("receipt-note") {
+                        Text(
+                            "模型审查、人工确认、实际工具执行分别留有独立回执；完成状态以当前目标和真实执行记录为准。",
+                            modifier = evidenceNote, style = TrailType.metadata.withTrailReadingWeight(),
+                            color = colors.supporting,
+                        )
+                    }
+                    if ((currentWork?.activeVirtualDisplays ?: 0) > 0) item("displays") {
                         Text(
                             "设备操作状态：当前设备共有 ${currentWork!!.activeVirtualDisplays} 个虚拟屏资源正在使用；下方工具记录显示每次操作的实际结果。",
-                            style = SyType.small13,
-                            color = colors.textSecondary,
+                            style = TrailType.support.withTrailReadingWeight(), color = colors.supporting,
                             modifier = evidenceNote.testTag("work_device_active_displays"),
                         )
                     }
-                }
-                // Running/declared calls have no completed transcript row. Preserve their real phases.
-                items(state.activities.filter { it.phase in setOf(LocalToolUiPhase.DECLARED, LocalToolUiPhase.RUNNING) },
-                    key = ::workEvidenceActivityKey) { activity ->
-                    Text(stringResource(agentOperationLabelRes(agentOperationKind(activity.name))),
-                        modifier = Modifier.testTag("work_evidence_active_${activity.callId}"), color = colors.text)
-                    Text(stringResource(workToolPhaseLabel(activity.phase)), color = colors.textSecondary)
-                }
-                if (state.records.isEmpty() && !state.loading && !state.failed && !state.invalidated) item {
-                    Text(stringResource(R.string.work_evidence_empty), modifier = evidenceNote, color = colors.textSecondary)
-                }
-                items(state.records, key = { "event:${it.sequence}" }) { record ->
-                    Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
+                    // Declared/running calls do not yet have completed transcript rows.
+                    items(active, key = ::workEvidenceActivityKey) { activity ->
+                        EvidenceEventTitle(
+                            title = stringResource(agentOperationLabelRes(agentOperationKind(activity.name))),
+                            phase = activity.phase,
+                            modifier = Modifier.testTag("work_evidence_active_${activity.callId}"),
+                        )
+                        TrailRule()
+                    }
+                    if (state.records.isEmpty() && active.isEmpty() && !reading && !state.failed &&
+                        !state.invalidated && currentWork != null) item("empty") {
+                        Text(stringResource(R.string.work_evidence_empty), modifier = evidenceNote,
+                            color = colors.supporting, style = TrailType.body.withTrailReadingWeight())
+                    }
+                    items(state.records, key = { "event:${it.sequence}" }) { record ->
                         val reviewRecord = record.type.startsWith("work/code-review-") ||
                             record.type.startsWith("work/security-review-")
-                        if (reviewRecord) {
-                            Text(
-                                if (record.type.startsWith("work/code-review-")) "独立代码审查" else "独立安全审查",
-                                style = SyType.std14Strong, color = colors.text,
+                        Column(verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+                            EvidenceEventTitle(
+                                title = when {
+                                    !reviewRecord -> stringResource(agentOperationLabelRes(agentOperationKind(record.name)))
+                                    record.type.startsWith("work/code-review-") -> "独立代码审查"
+                                    else -> "独立安全审查"
+                                },
+                                phase = record.phase.takeUnless { reviewRecord },
+                                recordRef = "#${record.sequence} · ${record.name}",
+                                text = record.content.takeIf { reviewRecord },
+                                onDetails = record.callId?.takeUnless { reviewRecord }?.let { callId ->
+                                    { evidenceRequest = callId to record.sequence }
+                                },
                             )
-                            Text(record.content, style = SyType.small13,
-                                color = if (record.content.contains("阻止")) colors.dangerInk else colors.textSecondary)
-                        } else {
-                            Text(stringResource(agentOperationLabelRes(agentOperationKind(record.name))), style = SyType.std14Strong, color = colors.text)
-                            record.phase?.let { Text(stringResource(workToolPhaseLabel(it)), color = colors.textSecondary) }
-                        }
-                        Text("#${record.sequence} · ${record.name}", style = SyType.caption11, color = colors.textSecondary)
-                        if (!reviewRecord) record.callId?.let { callId ->
-                            SyButton(stringResource(R.string.work_tool_details), onClick = { evidenceRequest = callId to record.sequence },
-                                variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-                        }
-                        record.artifacts.forEach { artifact ->
-                            if (artifact.category == "file") {
-                                // History is a ledger, not the live transcript: rendering every
-                                // full media card starts file previews/image decoding as soon as
-                                // the sheet opens. Show the existing reference and explicit actions.
-                                Text(artifact.reference, style = SyType.small13, color = colors.text)
-                                Text(stringResource(
-                                    if (artifact.currentlyAvailable == false) R.string.media_chat_work_file_missing
-                                    else R.string.media_chat_work_output_here,
-                                ), style = SyType.caption11, color = colors.textSecondary)
-                                SyButton(stringResource(R.string.media_chat_view_entire_file),
-                                    onClick = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) },
-                                    size = SyButtonSize.Small, variant = SyButtonVariant.Ghost)
-                            } else {
-                                LocalWorkArtifactMessageRow(artifact, workspacePath, actions,
-                                    onOpen = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) })
+                            record.artifacts.forEach { artifact ->
+                                if (artifact.category == "file") {
+                                    // Keep historical file metadata cheap; open only on explicit request.
+                                    Column(Modifier.padding(start = TrailSpace.gap12)) {
+                                        EvidenceFileSource(
+                                            path = artifact.reference,
+                                            observation = stringResource(
+                                                if (artifact.currentlyAvailable == false) R.string.media_chat_work_file_missing
+                                                else R.string.media_chat_work_output_here,
+                                            ),
+                                            onOpen = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) },
+                                        )
+                                        if (artifact.currentlyAvailable == true) TrailButton(
+                                            stringResource(R.string.work_evidence_current_version),
+                                            onClick = { controller.inspect(artifact) },
+                                            enabled = currentWork != null && !state.loading && !state.linking && !state.invalidated,
+                                            kind = TrailButtonKind.QUIET,
+                                        )
+                                    }
+                                } else {
+                                    LocalWorkArtifactMessageRow(artifact, workspacePath, actions,
+                                        onOpen = { onOpenOrigin(workspaceArtifactOrigin(sessionId, artifact)) })
+                                }
                             }
-                            if (artifact.category == "file" && artifact.currentlyAvailable == true) {
-                                SyButton(stringResource(R.string.work_evidence_current_version),
-                                    onClick = { controller.inspect(artifact) },
-                                    enabled = currentWork != null && !state.loading && !state.linking && !state.invalidated,
-                                    variant = SyButtonVariant.Ghost, size = SyButtonSize.Small)
-                            }
+                            TrailRule()
                         }
                     }
-                }
-                if (state.older != null) item {
-                    SyButton(stringResource(R.string.work_evidence_older), onClick = controller::older,
-                        enabled = !state.loading && !state.linking, modifier = Modifier.testTag("work_evidence_older"))
+                    if (state.older != null) item("older") {
+                        TrailButton(
+                            stringResource(R.string.work_evidence_older), onClick = controller::older,
+                            enabled = !state.loading && !state.linking,
+                            kind = TrailButtonKind.SECONDARY,
+                            modifier = Modifier.fillMaxWidth().testTag("work_evidence_older"),
+                        )
+                    }
                 }
             }
         }
@@ -217,32 +290,32 @@ internal fun LocalWorkEvidenceSheet(
             else -> R.string.work_evidence_choose_requirement
         }
         SyResponsiveSheet(stringResource(title), onDismiss = controller::dismissInspection,
-            dismissEnabled = !state.linking, scrollable = true) {
-            Column(modifier = evidenceNote, verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
-                Text("#${source.asOfSequence} · ${source.reference}", style = SyType.std14Strong, color = colors.text)
+            dismissEnabled = !state.linking, scrollable = true, seamlessBackground = false) {
+            Column(modifier = evidenceNote, verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8)) {
+                Text("#${source.asOfSequence} · ${source.reference}", style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
                 if (artifact != null) {
-                    Text(artifact.versionNow.orEmpty(), style = SyType.small13, color = colors.textSecondary)
-                    Text(stringResource(R.string.work_evidence_reference_only), style = SyType.small13, color = colors.textSecondary)
+                    Text(artifact.versionNow.orEmpty(), style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
+                    Text(stringResource(R.string.work_evidence_reference_only), style = TrailType.support.withTrailReadingWeight(), color = colors.supporting)
                 }
             }
             when {
-                state.linking -> Text(stringResource(R.string.common_loading), color = colors.textSecondary)
+                state.linking -> Text(stringResource(R.string.common_loading), color = colors.supporting)
                 artifact == null -> {
-                    Text("未能核验文件版本，尚未发起关联。", modifier = evidenceNote, color = colors.dangerInk)
-                    SyButton("重新核验文件版本", onClick = { controller.retryInspection(source) },
+                    Text("未能核验文件版本，尚未发起关联。", modifier = evidenceNote, color = colors.danger)
+                    TrailButton("重新核验文件版本", onClick = { controller.retryInspection(source) },
                         modifier = Modifier.testTag("work_evidence_retry_inspection"))
                 }
                 target == null -> {
                     currentWork?.todos?.forEachIndexed { index, todo ->
-                        SyButton(todo.content, onClick = {
+                        TrailButton(todo.content, onClick = {
                             controller.link(LocalRequirementUiTarget(index, todo.content, currentWork.goal?.id), artifact)
-                        }, variant = SyButtonVariant.Ghost, modifier = Modifier.testTag("work_evidence_link_$index"))
+                        }, kind = TrailButtonKind.QUIET, modifier = Modifier.testTag("work_evidence_link_$index"))
                     }
                     if (currentWork?.todos.isNullOrEmpty()) Text(stringResource(R.string.work_evidence_no_requirements),
-                        modifier = evidenceNote, color = colors.textSecondary)
+                        modifier = evidenceNote, color = colors.supporting)
                 }
                 else -> {
-                    Text(target.content, style = SyType.std14Strong, color = colors.text)
+                    Text(target.content, style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
                     val message = when {
                         state.linkAccepted == true && state.receiptFound == false -> "已提交关联，当前未读到这份文件版本的关联记录。"
                         state.linkAccepted == true -> stringResource(R.string.work_evidence_linked)
@@ -252,11 +325,11 @@ internal fun LocalWorkEvidenceSheet(
                         else -> "尚未确认关联结果，请重新读取关联记录。"
                     }
                     Text(message, modifier = evidenceNote,
-                        color = if (state.linkAccepted == true || state.receiptFound == true) colors.textSecondary else colors.dangerInk)
+                        color = if (state.linkAccepted == true || state.receiptFound == true) colors.supporting else colors.danger)
                     if (state.linksFailed) Text(stringResource(R.string.work_evidence_link_error),
-                        modifier = evidenceNote, color = colors.dangerInk)
+                        modifier = evidenceNote, color = colors.danger)
                     if (state.linksFailed || state.linkAccepted != true || state.receiptFound == false) {
-                        SyButton("重新读取关联记录", onClick = { controller.retryReceipt(target) },
+                        TrailButton("重新读取关联记录", onClick = { controller.retryReceipt(target) },
                             modifier = Modifier.testTag("work_evidence_retry_receipt"))
                     }
                 }
@@ -272,10 +345,60 @@ internal fun LocalWorkEvidenceSheet(
             catch (_: Exception) { detail = null }
             finally { finished = true }
         }
-        SyResponsiveSheet(stringResource(R.string.work_tool_details), onDismiss = { evidenceRequest = null }, scrollable = true) {
+        SyResponsiveSheet(stringResource(R.string.work_tool_details), onDismiss = { evidenceRequest = null }, scrollable = true, seamlessBackground = false) {
             SelectionContainer { Text(detail?.take(32_000) ?: stringResource(if (finished) R.string.work_tool_detail_missing else R.string.common_loading),
-                modifier = evidenceNote, style = SyType.small13, color = colors.text) }
-            if ((detail?.length ?: 0) > 32_000) Text(stringResource(R.string.work_evidence_preview_limited), modifier = evidenceNote, color = colors.textSecondary)
+                modifier = evidenceNote, style = TrailType.support.withTrailReadingWeight(), color = colors.text) }
+            if ((detail?.length ?: 0) > 32_000) Text(stringResource(R.string.work_evidence_preview_limited), modifier = evidenceNote, color = colors.supporting)
+        }
+    }
+}
+
+/** The source action preserves the original event/call/version regardless of a later file change. */
+@Composable
+private fun EvidenceFileSource(path: String, observation: String, onOpen: () -> Unit) {
+    val colors = LocalTrailColors.current
+    TrailRecordRow(onClick = onOpen, verticalAlignment = Alignment.Top) {
+        Icon(FeatherIcons.FileText, contentDescription = null, tint = colors.accent,
+            modifier = Modifier.size(TrailSpace.icon))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+            Text(path, style = TrailType.rowTitle.withTrailReadingWeight(), color = colors.text)
+            Text(observation, style = TrailType.metadata.withTrailReadingWeight(), color = colors.supporting)
+            Text(stringResource(R.string.media_chat_view_entire_file), style = TrailType.support.withTrailReadingWeight(),
+                color = colors.accentStrong)
+        }
+        Icon(FeatherIcons.ChevronRight, contentDescription = null, tint = colors.supporting,
+            modifier = Modifier.size(TrailSpace.icon))
+    }
+}
+
+@Composable
+private fun EvidenceEventTitle(
+    title: String,
+    phase: LocalToolUiPhase?,
+    modifier: Modifier = Modifier,
+    recordRef: String? = null,
+    text: String? = null,
+    onDetails: (() -> Unit)? = null,
+) {
+    val colors = LocalTrailColors.current
+    val phaseInk = when (phase) {
+        LocalToolUiPhase.RUNNING, LocalToolUiPhase.DECLARED -> colors.accentStrong
+        LocalToolUiPhase.FAILED -> colors.danger
+        else -> colors.supporting
+    }
+    TrailRecordRow(onClick = onDetails, verticalAlignment = Alignment.Top) {
+        Box(Modifier.width(2.dp).height(TrailSpace.gap24).background(
+            if (phase == LocalToolUiPhase.RUNNING || phase == LocalToolUiPhase.DECLARED) colors.accent else colors.divider,
+        ))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TrailSpace.gap4)) {
+            Text(title, modifier = modifier, color = colors.text, style = TrailType.rowTitle.withTrailReadingWeight())
+            if (phase != null) Text(stringResource(workToolPhaseLabel(phase)), color = phaseInk,
+                style = TrailType.support.withTrailReadingWeight())
+            if (text != null) Text(text, color = colors.supporting, style = TrailType.body.withTrailReadingWeight())
+            if (recordRef != null) Text(recordRef, color = colors.supporting,
+                style = TrailType.metadata.withTrailReadingWeight())
+            if (onDetails != null) Text(stringResource(R.string.work_tool_details), color = colors.accentStrong,
+                style = TrailType.support.withTrailReadingWeight())
         }
     }
 }

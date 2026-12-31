@@ -39,6 +39,14 @@ data class JobInfo(
     val continuable: Boolean = false,
     val pendingMessageCount: Int = 0,
     val updatedAt: Long = 0L,
+    /** Present only after the current coroutine enters its runtime activation. */
+    val runtimeActivation: Long? = null,
+)
+
+/** The only running activations admitted by one UI confirmation. */
+data class ReviewedAgentInterrupt(
+    val eligibleJobIds: Set<String>,
+    val runningActivations: Map<String, Long>,
 )
 
 data class JobStartResult(
@@ -812,8 +820,10 @@ class HarnessJobManager(
     fun interruptContinuableAgents(
         ids: Set<String>,
         ownerId: String? = null,
+        reviewed: ReviewedAgentInterrupt? = null,
     ): String = synchronized(publicationLock) {
         val requested = ids.map(String::trim).filter(String::isNotBlank).toSet()
+        require(reviewed == null || requested.isNotEmpty()) { "TEAM_STOP_EXPIRED：没有已确认的运行目标" }
         if (requested.isEmpty()) return@synchronized "没有需要中断的后台代理"
 
         data class Previous(
@@ -834,6 +844,17 @@ class HarnessJobManager(
                     "目标不是可继续后台代理：" + id
                 }
                 found
+            }
+            if (reviewed != null) {
+                val running = reviewed.eligibleJobIds.mapNotNullTo(linkedSetOf()) { id ->
+                    records[id]?.takeIf { (ownerId == null || it.ownerId == ownerId) && it.status == "running" }?.id
+                }
+                require(running == requested && reviewed.runningActivations.keys == requested &&
+                    selected.all { record ->
+                        record.enteredJob === record.job && record.job?.isActive == true &&
+                            record.runtimeActivation == reviewed.runningActivations[record.id]
+                    }
+                ) { "TEAM_STOP_EXPIRED：运行目标已变化，请重新确认" }
             }
             selected.forEach { found ->
                 if (found.status == "running") {
@@ -1271,6 +1292,9 @@ class HarnessJobManager(
             continuable = continuable,
             pendingMessageCount = inbox.size,
             updatedAt = updatedAt,
+            runtimeActivation = runtimeActivation.takeIf {
+                status == "running" && enteredJob === job && job?.isActive == true
+            },
         )
     }
 

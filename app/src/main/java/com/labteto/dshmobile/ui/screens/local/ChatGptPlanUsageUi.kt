@@ -1,24 +1,30 @@
 package com.labteto.dshmobile.ui.screens.local
 
-import com.shenyan.designsystem.foundation.SyMetric
 
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.shenyan.designsystem.components.TrailButton
+import com.shenyan.designsystem.components.TrailButtonKind
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import com.shenyan.designsystem.components.SyFlatSurface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.labteto.dshmobile.R
-import com.labteto.dshmobile.ui.shenyan.SyButton
-import com.labteto.dshmobile.ui.shenyan.SyButtonSize
-import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
-import com.labteto.dshmobile.ui.theme.SyShapes
-import com.labteto.dshmobile.ui.theme.SyType
-import com.labteto.dshmobile.ui.theme.withReadingWeight
 
 internal fun isChatGptPlanUsageError(message: String?): Boolean {
     val value = message.orEmpty()
@@ -52,62 +58,32 @@ internal fun LocalConversationErrorCard(
     val message = sendRejectMessage ?: stateError ?: return
     val usageError = sendRejectMessage == null && isChatGptPlanUsageError(stateError)
     val modelRecovery = sendRejectMessage == null && isChatGptModelRecoveryError(stateError)
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-
-    SyFlatSurface(
-        color = colors.warning.copy(alpha = .18f),
-        shape = SyShapes.block,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SyMetric.gapLg),
+    val palette = LocalTrailColors.current
+    val inset = TrailSpace.pageInset(LocalConfiguration.current.screenWidthDp)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(TrailSpace.gap8),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = inset)
+            .clip(RoundedCornerShape(TrailSpace.radiusControl)).background(palette.surface)
+            .drawBehind {
+                val x = if (layoutDirection == LayoutDirection.Ltr) 1.dp.toPx() else size.width - 1.dp.toPx()
+                drawLine(palette.danger, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+            }.padding(TrailSpace.gap12),
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = SyMetric.gapLg, vertical = SyMetric.gapMd),
-        ) {
-            Text(
-                message,
-                style = SyType.small13.withReadingWeight(),
-                color = colors.dangerInk,
+        Text(message, style = TrailType.support.withTrailReadingWeight(), color = palette.danger,
+            modifier = Modifier.composerPoliteFeedback())
+        when {
+            showConnectAction -> TrailButton(
+                label = stringResource(R.string.local_welcome_connect_action),
+                onClick = onSwitchModelSource,
             )
-            when {
-                showConnectAction -> {
-                    SyButton(
-                        text = stringResource(R.string.local_welcome_connect_action),
-                        onClick = onSwitchModelSource,
-                        modifier = Modifier.fillMaxWidth(),
-                        size = SyButtonSize.Small,
-                    )
-                }
-                usageError -> {
-                    SyButton(
-                        text = stringResource(R.string.chatgpt_switch_model_source),
-                        onClick = onSwitchModelSource,
-                        modifier = Modifier.fillMaxWidth(),
-                        size = SyButtonSize.Small,
-                        variant = SyButtonVariant.Ghost,
-                    )
-                }
-                modelRecovery -> {
-                    SyButton(
-                        text = stringResource(R.string.chatgpt_switch_model_source),
-                        onClick = onSwitchModelSource,
-                        modifier = Modifier.fillMaxWidth(),
-                        size = SyButtonSize.Small,
-                    )
-                }
-                sendRejectMessage == null && !restoreRequest.isNullOrBlank() -> {
-                    SyButton(
-                        text = stringResource(R.string.local_restore_request),
-                        onClick = { onRestoreRequest(restoreRequest) },
-                        modifier = Modifier.fillMaxWidth(),
-                        size = SyButtonSize.Small,
-                        variant = SyButtonVariant.Ghost,
-                    )
-                }
-            }
+            usageError || modelRecovery -> TrailButton(
+                label = stringResource(R.string.chatgpt_switch_model_source),
+                onClick = onSwitchModelSource, kind = TrailButtonKind.SECONDARY,
+            )
+            sendRejectMessage == null && !restoreRequest.isNullOrBlank() -> TrailButton(
+                label = stringResource(R.string.local_restore_request),
+                onClick = { onRestoreRequest(restoreRequest) }, kind = TrailButtonKind.SECONDARY,
+            )
         }
     }
 }

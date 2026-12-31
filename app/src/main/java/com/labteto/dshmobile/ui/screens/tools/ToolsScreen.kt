@@ -1,6 +1,8 @@
 package com.labteto.dshmobile.ui.screens.tools
 
 import com.shenyan.designsystem.foundation.SyMetric
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 
 import com.labteto.dshmobile.ui.components.FeatureBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,7 +81,16 @@ import com.labteto.dshmobile.ui.shenyan.SyButtonVariant
 import com.labteto.dshmobile.ui.shenyan.SyDialog
 import com.shenyan.designsystem.components.SySwitchControl
 import com.labteto.dshmobile.ui.shenyan.SyToastHost
-import com.labteto.dshmobile.ui.shenyan.SyTopBar
+import com.shenyan.designsystem.components.TrailIconAction
+import com.shenyan.designsystem.components.TrailListRow
+import com.shenyan.designsystem.components.TrailTopBar
+import com.shenyan.designsystem.components.TrailRule
+import com.labteto.dshmobile.ui.screens.settings.TrailManagementHeading
+import com.labteto.dshmobile.ui.screens.settings.TrailManagementReadingPlane
+import com.shenyan.designsystem.foundation.LocalTrailColors
+import com.shenyan.designsystem.foundation.TrailSpace
+import com.shenyan.designsystem.foundation.TrailType
+import com.shenyan.designsystem.foundation.withTrailReadingWeight
 import com.labteto.dshmobile.ui.components.FeatherIcons
 import com.labteto.dshmobile.ui.components.SyEntryIcons
 import com.labteto.dshmobile.ui.components.rememberHapticPulse
@@ -93,7 +104,6 @@ import com.labteto.dshmobile.ui.screens.settings.LocalAgentSettingsCard
 import com.labteto.dshmobile.ui.theme.SyShapes
 import com.labteto.dshmobile.ui.theme.SyType
 import com.labteto.dshmobile.ui.theme.withReadingWeight
-import com.labteto.dshmobile.ui.theme.rootSurface
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -135,6 +145,8 @@ data class ToolsUiState(
     val notice: ToolsNotice? = null,
     val feedback: String? = null,
     val feedbackRes: Int? = null,
+    val hasInventorySnapshot: Boolean = false,
+    val inventoryRefreshing: Boolean = false,
 )
 
 /** Safe user-facing classification; never surface raw URLs, tokens or command-line contents. */
@@ -173,7 +185,7 @@ class ToolsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     private val localTools: ToolsManagementUiPort get() = appServer.tools
-    private val _state = MutableStateFlow(ToolsUiState())
+    private val _state = MutableStateFlow(ToolsUiState(inventoryRefreshing = true))
     val state: StateFlow<ToolsUiState> = _state.asStateFlow()
     private val _capabilityRevision = MutableStateFlow(0L)
     val capabilityRevision: StateFlow<Long> = _capabilityRevision.asStateFlow()
@@ -237,15 +249,24 @@ class ToolsViewModel @Inject constructor(
     private val _githubBrowse = MutableStateFlow(GitHubBrowseState())
     internal val githubBrowse: StateFlow<GitHubBrowseState> = _githubBrowse.asStateFlow()
 
-    fun loadGitHubRepositories() {
+    fun loadGitHubRepositories() = readGitHubRepositories(keepLast = false)
+
+    private fun readGitHubRepositories(keepLast: Boolean) {
         launchOperation {
-            _githubBrowse.value = GitHubBrowseState(loading = true)
+            val current = _githubBrowse.value
+            val previous = if (keepLast && current.selectedRepository == null) current else GitHubBrowseState()
+            _githubBrowse.value = previous.copy(loading = true, error = null, errorRes = null, failedTarget = null)
             try {
-                _githubBrowse.value = GitHubBrowseState(repositories = localTools.githubRepositories())
+                val repos = localTools.githubRepositories()
+                currentCoroutineContext().ensureActive()
+                _githubBrowse.value = GitHubBrowseState(repositories = repos, rootRead = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: Exception) {
-                _githubBrowse.value = GitHubBrowseState(error = error.message ?: "仓库读取失败")
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                _githubBrowse.value = previous.copy(
+                    loading = false, error = null, errorRes = R.string.trail_github_read_failed, failedTarget = null,
+                )
             }
         }
     }
@@ -266,7 +287,9 @@ class ToolsViewModel @Inject constructor(
         val browse = _githubBrowse.value
         val repo = browse.selectedRepository ?: return
         if (browse.currentDirectory.isEmpty()) {
-            _githubBrowse.value = browse.copy(selectedRepository = null, entries = emptyList(), error = null)
+            _githubBrowse.value = browse.copy(
+                selectedRepository = null, entries = emptyList(), error = null, errorRes = null, failedTarget = null,
+            )
         } else {
             loadGitHubDirectory(repo, browse.currentDirectory.substringBeforeLast('/', ""))
         }
@@ -274,25 +297,33 @@ class ToolsViewModel @Inject constructor(
 
     fun refreshGitHubBrowse() {
         val browse = _githubBrowse.value
+        val failed = browse.failedTarget
         val repository = browse.selectedRepository
-        if (repository == null) loadGitHubRepositories()
-        else loadGitHubDirectory(repository, browse.currentDirectory)
+        when {
+            failed != null -> loadGitHubDirectory(failed.repository, failed.directory)
+            repository == null -> readGitHubRepositories(keepLast = true)
+            else -> loadGitHubDirectory(repository, browse.currentDirectory)
+        }
     }
 
     private fun loadGitHubDirectory(repo: String, directory: String) {
         launchOperation {
-            _githubBrowse.value = _githubBrowse.value.copy(loading = true, error = null)
+            val previous = _githubBrowse.value
+            _githubBrowse.value = previous.copy(loading = true, error = null, errorRes = null, failedTarget = null)
             try {
                 val entries = localTools.githubEntries(repo, directory)
-                _githubBrowse.value = _githubBrowse.value.copy(
+                currentCoroutineContext().ensureActive()
+                _githubBrowse.value = previous.copy(
                     loading = false, selectedRepository = repo, currentDirectory = directory,
-                    entries = entries, error = null,
+                    entries = entries, error = null, errorRes = null, failedTarget = null,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: Exception) {
-                _githubBrowse.value = _githubBrowse.value.copy(
-                    loading = false, error = error.message ?: "目录读取失败",
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                _githubBrowse.value = previous.copy(
+                    loading = false, error = null, errorRes = R.string.trail_github_directory_failed,
+                    failedTarget = GitHubBrowseTarget(repo, directory),
                 )
             }
         }
@@ -321,16 +352,29 @@ class ToolsViewModel @Inject constructor(
         }
     }
 
+    private data class Inventory(
+        val skills: List<com.labteto.dshmobile.local.presentation.LocalSkillUiEntry>,
+        val presets: List<com.labteto.dshmobile.local.presentation.LocalPresetSkillUiEntry>,
+        val servers: List<McpServerSnapshot>,
+        val plugins: List<String>,
+        val githubConfigured: Boolean,
+    )
+
+    // Publish all five reads together. A partially successful read is not a valid inventory.
+    private suspend fun readInventory(): Inventory = Inventory(
+        skills = localTools.installedSkills(),
+        presets = localTools.presetSkills(),
+        servers = localTools.servers(),
+        plugins = localTools.installedPluginIds(),
+        githubConfigured = localTools.githubConfigured(),
+    )
+
     // Fail one refresh, not the collector. Only publish a complete, still-current snapshot.
     private suspend fun refreshObservedInventory() {
-        val inventory = try {
-            ToolsUiState(
-                servers = localTools.servers(),
-                skills = localTools.installedSkills(),
-                presets = localTools.presetSkills(),
-                localPlugins = localTools.installedPluginIds(),
-                githubConfigured = localTools.githubConfigured(),
-            )
+        try {
+            val inventory = readInventory()
+            currentCoroutineContext().ensureActive()
+            publishInventory(inventory)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -339,18 +383,21 @@ class ToolsViewModel @Inject constructor(
             if (!current.loadFailed) {
                 _state.value = current.copy(loadFailed = true, notice = current.notice ?: ToolsNotice.LOAD_FAILED)
             }
-            return
         }
-        currentCoroutineContext().ensureActive()
+    }
+
+    private fun publishInventory(inventory: Inventory) {
         val current = _state.value
         val activeIds = inventory.skills.map { it.name }.toSet()
         _state.value = current.copy(
             loadFailed = false,
+            inventoryRefreshing = false,
+            hasInventorySnapshot = true,
             notice = current.notice?.takeUnless { it == ToolsNotice.LOAD_FAILED },
             servers = inventory.servers,
             skills = inventory.skills,
             presets = inventory.presets,
-            localPlugins = inventory.localPlugins,
+            localPlugins = inventory.plugins,
             githubConfigured = inventory.githubConfigured,
             pendingSkillUpdates = current.pendingSkillUpdates.filterKeys { it in activeIds },
             upToDateSkills = current.upToDateSkills.filterTo(mutableSetOf()) { it in activeIds },
@@ -369,28 +416,21 @@ class ToolsViewModel @Inject constructor(
 
     fun refresh() {
         launchOperation {
-            _state.value = _state.value.copy(loading = true, loadFailed = false, notice = null)
+            _state.value = _state.value.copy(loading = true, inventoryRefreshing = true)
             try {
-                val skills = localTools.installedSkills()
-                val presets = localTools.presetSkills()
-                _state.value = _state.value.copy(skills = skills, presets = presets)
-                val (servers, plugins) = localTools.servers() to localTools.installedPluginIds()
-                _state.value = ToolsUiState(
-                    loading = false,
-                    servers = servers,
-                    githubConfigured = localTools.githubConfigured(),
-                    localPlugins = plugins,
-                    skills = skills,
-                    presets = presets,
-                )
+                val inventory = readInventory()
+                currentCoroutineContext().ensureActive()
+                publishInventory(inventory)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 _state.value = _state.value.copy(
-                    loading = false,
                     loadFailed = true,
                     notice = ToolsNotice.LOAD_FAILED,
                 )
+            } finally {
+                _state.value = _state.value.copy(loading = false, inventoryRefreshing = false)
             }
         }
     }
@@ -856,6 +896,7 @@ class ToolsViewModel @Inject constructor(
             _state.value = _state.value.copy(loading = true, notice = ToolsNotice.CONNECTING)
             try {
                 localTools.configureGitHub(token)
+                _githubBrowse.value = GitHubBrowseState()
                 _state.value = _state.value.copy(
                     loading = false,
                     githubConfigured = true,
@@ -879,6 +920,7 @@ class ToolsViewModel @Inject constructor(
             _state.value = _state.value.copy(loading = true, notice = null)
             try {
                 localTools.clearGitHub()
+                _githubBrowse.value = GitHubBrowseState()
                 _state.value = _state.value.copy(
                     loading = false,
                     githubConfigured = false,
@@ -929,19 +971,23 @@ internal fun CapabilityApprovalLink(
     mode: LocalApprovalMode,
     onOpenSettings: (SettingsDestination) -> Unit,
 ) {
-    ToolCapabilityRow(
-        icon = SyEntryIcons.Permissions,
+    val trail = LocalTrailColors.current
+    TrailListRow(
         title = stringResource(R.string.settings_approval_mode_title),
-        status = stringResource(mode.approvalTitleRes),
-        state = if (mode == LocalApprovalMode.AUTO) StateDotState.Warning else StateDotState.Idle,
+        supporting = stringResource(mode.approvalTitleRes),
+        leading = { Icon(SyEntryIcons.Permissions, contentDescription = null,
+            tint = trail.accentStrong, modifier = Modifier.size(TrailSpace.icon)) },
+        trailing = { Icon(FeatherIcons.ChevronRight, contentDescription = null,
+            tint = trail.supporting, modifier = Modifier.size(TrailSpace.icon)) },
         onClick = { onOpenSettings(SettingsDestination.PERMISSIONS) },
     )
     if (mode == LocalApprovalMode.AUTO) {
         Text(
             "自动审批已开启：文件修改、命令执行和设备操作等高风险请求可能无需逐次确认。",
-            style = SyType.small13.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.warningInk,
-            modifier = Modifier.padding(horizontal = SyMetric.gapMd).testTag("auto-approval-warning"),
+            style = TrailType.support.withTrailReadingWeight(),
+            color = trail.attentionInk,
+            modifier = Modifier.fillMaxWidth().background(trail.attention)
+                .padding(TrailSpace.gap12).testTag("auto-approval-warning"),
         )
     }
 }
@@ -954,6 +1000,18 @@ internal fun ToolsScreen(
     onOpenSettings: (SettingsDestination) -> Unit,
     handleRootSystemBack: Boolean = true,
     viewModel: ToolsViewModel = hiltViewModel(),
+) = TrailManagementReadingPlane {
+    ToolsRouteContent(onClose, destination, onUseCapability, onOpenSettings, handleRootSystemBack, viewModel)
+}
+
+@Composable
+private fun ToolsRouteContent(
+    onClose: () -> Unit,
+    destination: CapabilityDestination,
+    onUseCapability: ((String) -> Unit)?,
+    onOpenSettings: (SettingsDestination) -> Unit,
+    handleRootSystemBack: Boolean,
+    viewModel: ToolsViewModel,
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -999,6 +1057,7 @@ internal fun ToolsScreen(
     val approvalMode by settingsViewModel.approvalMode.collectAsStateWithLifecycle()
     val pulse = rememberHapticPulse()
     val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
+    val trail = LocalTrailColors.current
     val toast = rememberSyToast()
     var serverId by remember { mutableStateOf("") }
     var endpoint by remember { mutableStateOf("") }
@@ -1031,10 +1090,14 @@ internal fun ToolsScreen(
     var showAgentSettings by remember { mutableStateOf(false) }
     val catalogueStateHolder = rememberSaveableStateHolder()
     var showCapabilitySettings by rememberSaveable(destination) { mutableStateOf(destination == CapabilityDestination.SETTINGS) }
+    var showPaidSearchReview by remember { mutableStateOf(false) }
     var showAdvancedConfiguration by rememberSaveable { mutableStateOf(false) }
     var showToolDirectory by rememberSaveable { mutableStateOf(false) }
     var toolDirectoryQuery by rememberSaveable { mutableStateOf("") }
     var confirmClearGitHub by remember { mutableStateOf(false) }
+    LaunchedEffect(showGitHubConfig, state.githubConfigured, state.loading) {
+        if (!showGitHubConfig || !state.githubConfigured || state.loading) confirmClearGitHub = false
+    }
     val closeCapabilitySettings = {
         if (destination == CapabilityDestination.SETTINGS) onClose()
         else showCapabilitySettings = false
@@ -1099,12 +1162,11 @@ internal fun ToolsScreen(
 
     if (showAgentSettings) {
         val agentSettings by settingsViewModel.localHarnessState.collectAsStateWithLifecycle()
-        SyFlatSurface(Modifier.fillMaxSize(), color = colors.rootSurface()) {
+        SyFlatSurface(Modifier.fillMaxSize(), color = trail.paper) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                SyTopBar(
+                TrailTopBar(
                     title = stringResource(R.string.advanced_agent_settings),
                     onBack = { showAgentSettings = false },
-                    backContentDescription = stringResource(R.string.common_back),
                 )
                 Column(
                     modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
@@ -1117,9 +1179,9 @@ internal fun ToolsScreen(
         }
     } else {
         Box(Modifier.fillMaxSize()) {
-            SyFlatSurface(Modifier.fillMaxSize(), color = colors.rootSurface()) {
+            SyFlatSurface(Modifier.fillMaxSize(), color = trail.paper) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    SyTopBar(
+                    TrailTopBar(
                         title = stringResource(
                             if (showCapabilitySettings) R.string.cap_center_settings_group
                             else R.string.tools_title,
@@ -1127,11 +1189,14 @@ internal fun ToolsScreen(
                         onBack = {
                             if (showCapabilitySettings) closeCapabilitySettings() else onClose()
                         },
-                        backContentDescription = stringResource(R.string.common_back),
-                        actionIcon = if (showCapabilitySettings) null else FeatherIcons.RefreshCw,
-                        actionContentDescription = stringResource(R.string.tools_refresh),
-                        actionEnabled = !state.loading && !showCapabilitySettings,
-                        onAction = if (showCapabilitySettings) null else viewModel::refresh,
+                        actions = {
+                            if (!showCapabilitySettings) TrailIconAction(
+                                icon = FeatherIcons.RefreshCw,
+                                label = stringResource(R.string.tools_refresh),
+                                onClick = viewModel::refresh,
+                                enabled = !state.loading,
+                            )
+                        },
                     )
                     Box(Modifier.weight(1f)) {
                         if (!showCapabilitySettings) {
@@ -1152,6 +1217,8 @@ internal fun ToolsScreen(
                                 savedSkillId = state.savedSkillId,
                                 embedded = true,
                                 loading = state.loading,
+                                inventoryRefreshing = state.inventoryRefreshing,
+                                hasInventorySnapshot = state.hasInventorySnapshot,
                                 error = if (state.loadFailed)
                                     stringResource(R.string.tools_load_failed) else null,
                                 onRetry = viewModel::refresh,
@@ -1176,6 +1243,11 @@ internal fun ToolsScreen(
                                 onCloseSkillEditor = viewModel::closeSkillEditor,
                                 onSaveSkillDocument = viewModel::saveSkillDocument,
                                 onSetSkillModelInvocable = viewModel::setSkillModelInvocable,
+                                verifyInstalledSkill = { skill ->
+                                    val latest = viewModel.state.value
+                                    canWriteInstalledSkill(skill, latest.hasInventorySnapshot &&
+                                        !latest.loading && !latest.inventoryRefreshing && !latest.loadFailed, latest.skills)
+                                },
                             )
                             }
                         } else Column(Modifier.fillMaxSize()) {
@@ -1187,11 +1259,7 @@ internal fun ToolsScreen(
                                     verticalArrangement = Arrangement.spacedBy(SyMetric.gapLg),
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
-                                        Text(
-                                            "常用能力",
-                                            style = SyType.std14Strong.withReadingWeight(),
-                                            color = colors.textSecondary,
-                                        )
+                                        TrailManagementHeading("常用能力")
                                         Text(
                                             stringResource(R.string.cap_center_settings_group_hint),
                                             style = SyType.small13.withReadingWeight(),
@@ -1206,13 +1274,8 @@ internal fun ToolsScreen(
                                                 if (networkSearchEnabled) R.string.common_enabled else R.string.common_disabled,
                                             ),
                                             state = if (networkSearchEnabled) StateDotState.Done else StateDotState.Idle,
-                                            onClick = { pulse(); viewModel.setNetworkSearchEnabled(!networkSearchEnabled) },
-                                            trailing = {
-                                                SySwitchControl(
-                                                    checked = networkSearchEnabled,
-                                                    onCheckedChange = { pulse(); viewModel.setNetworkSearchEnabled(it) },
-                                                )
-                                            },
+                                            checked = networkSearchEnabled,
+                                            onToggle = { pulse(); viewModel.setNetworkSearchEnabled(it) },
                                         )
                                         ToolCapabilityRow(
                                             icon = SyEntryIcons.Search,
@@ -1221,12 +1284,11 @@ internal fun ToolsScreen(
                                                 if (deepSeekSearchPreferred) R.string.common_enabled else R.string.common_disabled,
                                             ),
                                             state = if (deepSeekSearchPreferred) StateDotState.Done else StateDotState.Idle,
-                                            onClick = { pulse(); viewModel.setDeepSeekSearchPreferred(!deepSeekSearchPreferred) },
-                                            trailing = {
-                                                SySwitchControl(
-                                                    checked = deepSeekSearchPreferred,
-                                                    onCheckedChange = { pulse(); viewModel.setDeepSeekSearchPreferred(it) },
-                                                )
+                                            checked = deepSeekSearchPreferred,
+                                            onToggle = { next ->
+                                                pulse()
+                                                if (next) showPaidSearchReview = true
+                                                else viewModel.setDeepSeekSearchPreferred(false)
                                             },
                                         )
                                         Text(
@@ -1246,11 +1308,7 @@ internal fun ToolsScreen(
 
                                     }
 
-                                    Text(
-                                        "高级配置",
-                                        style = SyType.std14Strong.withReadingWeight(),
-                                        color = colors.textSecondary,
-                                    )
+                                    TrailManagementHeading("高级配置")
                                     ToolCapabilityRow(
                                         icon = SyEntryIcons.Advanced,
                                         title = "高级运行配置",
@@ -1270,64 +1328,14 @@ internal fun ToolsScreen(
                                                 onClick = { showToolDirectory = !showToolDirectory },
                                             )
                                             if (showToolDirectory) {
-                                                SySearchField(
-                                                    value = toolDirectoryQuery,
-                                                    onValueChange = { toolDirectoryQuery = it },
-                                                    placeholder = "按工具名称或能力搜索",
-                                                    modifier = Modifier.fillMaxWidth().testTag("tool-directory-search"),
+                                                TrailToolDirectory(
+                                                    query = toolDirectoryQuery,
+                                                    onQueryChange = { toolDirectoryQuery = it.take(128) },
+                                                    inventoryRevision = capabilityRevision,
+                                                    inventory = listOf(state.localPlugins, state.servers, state.skills),
+                                                    discover = viewModel::discoverCapabilities,
+                                                    onUseCapability = onUseCapability,
                                                 )
-                                                val queryResult by produceState<
-                                                    Result<List<com.labteto.dshmobile.uicontract.UiToolCapabilitySnapshot>>?
-                                                >(
-                                                    initialValue = null,
-                                                    showToolDirectory, toolDirectoryQuery, capabilityRevision,
-                                                    state.localPlugins, state.servers, state.skills,
-                                                ) {
-                                                    if (showToolDirectory) {
-                                                        delay(120)
-                                                        try {
-                                                            val matches = withContext(Dispatchers.Default) {
-                                                                viewModel.discoverCapabilities(toolDirectoryQuery)
-                                                            }
-                                                            value = Result.success(matches)
-                                                        } catch (cancelled: CancellationException) {
-                                                            throw cancelled
-                                                        } catch (failure: Exception) {
-                                                            value = Result.failure(failure)
-                                                        }
-                                                    }
-                                                }
-                                                val discovered = queryResult?.getOrNull().orEmpty()
-                                                queryResult?.exceptionOrNull()?.let { failure ->
-                                                    Text(
-                                                        "工具目录读取失败：" + (failure.message ?: "请重试"),
-                                                        style = SyType.caption11.withReadingWeight(),
-                                                        color = colors.dangerInk,
-                                                    )
-                                                }
-                                                Text(
-                                                    if (queryResult == null) "正在匹配已注册工具…"
-                                                    else "当前匹配 " + discovered.size + " 项注册工具；执行仍按运行时授权",
-                                                    style = SyType.caption11.withReadingWeight(),
-                                                    color = colors.textSecondary,
-                                                )
-                                                LazyColumn(
-                                                    modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 360.dp)
-                                                        .testTag("tool-directory-results"),
-                                                    verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-                                                ) {
-                                                    items(discovered, key = { it.name }) { capability ->
-                                                        ToolCapabilityRow(
-                                                            title = capability.name,
-                                                            status = capability.family + " · " + capability.access,
-                                                            state = StateDotState.Idle,
-                                                            icon = SyEntryIcons.Tools,
-                                                            onClick = onUseCapability?.let { handoff -> {
-                                                                handoff("请使用 " + capability.name + " 工具完成当前工作，核验调用与执行回执。")
-                                                            } },
-                                                        )
-                                                    }
-                                                }
                                             }
 
                                         }
@@ -1339,6 +1347,22 @@ internal fun ToolsScreen(
             }
             SyToastHost(toast, Modifier.safeDrawingPadding())
         }
+    }
+
+    if (showCapabilitySettings && showPaidSearchReview && !deepSeekSearchPreferred) {
+        TrailCapabilityReviewDialog(
+            title = stringResource(R.string.trail_deepseek_preference_review),
+            detail = stringResource(R.string.tools_deepseek_search_hint),
+            confirmLabel = stringResource(R.string.trail_deepseek_preference_confirm),
+            danger = false,
+            onConfirm = {
+                if (showPaidSearchReview) {
+                    showPaidSearchReview = false
+                    viewModel.setDeepSeekSearchPreferred(true)
+                }
+            },
+            onDismiss = { showPaidSearchReview = false },
+        )
     }
 
     if (showGitHubBrowser) {
@@ -1363,6 +1387,7 @@ internal fun ToolsScreen(
         SyResponsiveSheet(
             title = stringResource(R.string.tools_github_connector),
             subtitle = stringResource(R.string.tools_github_connector_hint),
+            scrollable = true,
             onDismiss = {
                 showGitHubConfig = false
                 editGitHubCredentials = false
@@ -1395,7 +1420,7 @@ internal fun ToolsScreen(
             }
             if (state.githubConfigured && !editGitHubCredentials) {
                 Text(
-                    "GitHub 已连接。需要更新或撤销凭据时再展开操作。",
+                    stringResource(R.string.trail_github_credentials_stored),
                     style = SyType.small13.withReadingWeight(),
                     color = colors.textSecondary,
                 )
@@ -1478,16 +1503,34 @@ internal fun ToolsScreen(
             },
         ) {
             val original = focusedServer
+            TrailManagementHeading(stringResource(R.string.trail_mcp_registered_title))
+            if (!state.hasInventorySnapshot) {
+                if (state.loadFailed) TrailCapabilityReadStatus(
+                    "mcp-unavailable", stringResource(R.string.tools_load_failed),
+                    detail = stringResource(R.string.trail_capability_unavailable),
+                    recovery = stringResource(R.string.common_retry) to viewModel::refresh, error = true,
+                ) else TrailCapabilityReadStatus(
+                    "mcp-loading", stringResource(R.string.trail_capability_loading),
+                )
+                return@SyResponsiveSheet
+            }
             McpServiceInventory(
                 servers = state.servers,
                 original = original,
                 busy = state.loading || state.loadFailed || pendingLocalNetworkAction != null,
                 onDisconnect = viewModel::disconnect,
             )
-            if (original != null && (state.loadFailed || original.resolveIn(state.servers) == null)) {
-                if (state.loadFailed) Text(stringResource(R.string.tools_load_failed))
+            if (state.loadFailed) {
+                TrailCapabilityReadStatus(
+                    "mcp-stale", stringResource(R.string.tools_load_failed),
+                    detail = stringResource(R.string.trail_capability_stale),
+                    recovery = stringResource(R.string.common_retry) to viewModel::refresh, error = true,
+                )
                 return@SyResponsiveSheet
             }
+            if (original != null && original.resolveIn(state.servers) == null) return@SyResponsiveSheet
+            TrailRule()
+            TrailManagementHeading(stringResource(R.string.trail_mcp_http_title))
             SyTextField(
                 value = serverId,
                 onValueChange = { serverId = it.take(24) },
@@ -1556,15 +1599,15 @@ internal fun ToolsScreen(
                     variant = SyButtonVariant.Ghost, modifier = Modifier.fillMaxWidth())
             }
             if (showMcpAdvanced) {
-            Row(horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
+            Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapSm)) {
                 SyButton(text = "刷新登录", onClick = {
                     val id = serverId.trim()
                     val url = endpoint.trim()
                     connectWithLocalNetworkPermission(url) { viewModel.refreshMcpLogin(id, url) }
                 },
                     enabled = !state.loading && serverId.isNotBlank() && endpoint.isNotBlank(),
-                    variant = SyButtonVariant.Ghost, modifier = Modifier.weight(1f))
-                credentialButton(McpCredentialAction.REVOKE, Modifier.weight(1f))
+                    variant = SyButtonVariant.Ghost, modifier = Modifier.fillMaxWidth())
+                credentialButton(McpCredentialAction.REVOKE, Modifier.fillMaxWidth())
             }
             }
             if (showMcpAdvanced) {
@@ -1605,11 +1648,8 @@ internal fun ToolsScreen(
                 modifier = Modifier.fillMaxWidth().testTag("mcp_stdio_toggle"),
             )
             if (showMcpStdio) {
-            Text(
-                stringResource(R.string.tools_stdio_title),
-                style = SyType.std14Strong.withReadingWeight(),
-                color = colors.text,
-            )
+            TrailRule()
+            TrailManagementHeading(stringResource(R.string.tools_stdio_title))
             SyTextField(
                 value = stdioCommand,
                 onValueChange = { stdioCommand = it.take(4000) },
@@ -1655,118 +1695,71 @@ internal fun ToolsScreen(
         }
     }
 
-    if (confirmClearGitHub) {
+    if (confirmClearGitHub && state.githubConfigured && showGitHubConfig && !state.loading) {
         SyDialog(
             title = stringResource(R.string.tools_github_clear_confirm_title),
             onDismiss = { confirmClearGitHub = false },
         ) {
             Text(
-                stringResource(R.string.tools_github_clear_confirm_body),
-                style = SyType.std14.withReadingWeight(),
-                color = colors.textSecondary,
+                stringResource(R.string.trail_github_local_clear_explain),
+                style = TrailType.support.withTrailReadingWeight(),
+                color = trail.supporting,
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                SyButton(
-                    text = stringResource(R.string.common_cancel),
-                    onClick = { confirmClearGitHub = false },
-                    enabled = !state.loading,
-                    variant = SyButtonVariant.Ghost,
-                )
-                SyButton(
-                    text = stringResource(R.string.tools_github_clear),
-                    onClick = {
+            com.shenyan.designsystem.components.TrailButton(
+                label = stringResource(R.string.tools_github_clear),
+                onClick = {
+                    if (confirmClearGitHub) {
                         confirmClearGitHub = false
                         viewModel.clearGitHub()
-                    },
-                    enabled = !state.loading,
-                    variant = SyButtonVariant.Danger,
-                )
-            }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                kind = com.shenyan.designsystem.components.TrailButtonKind.DANGER,
+            )
+            com.shenyan.designsystem.components.TrailButton(
+                label = stringResource(R.string.common_cancel),
+                onClick = { confirmClearGitHub = false },
+                modifier = Modifier.fillMaxWidth(),
+                kind = com.shenyan.designsystem.components.TrailButtonKind.QUIET,
+            )
         }
     }
 }
 
 @Composable
-private fun ToolCapabilityRow(
+internal fun ToolCapabilityRow(
     title: String,
     status: String,
     state: StateDotState,
     icon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    checked: Boolean? = null,
+    onToggle: ((Boolean) -> Unit)? = null,
 ) {
-    val colors = com.shenyan.designsystem.foundation.LocalSyColors.current
-    SyMaterialSurface(
-        modifier = modifier.fillMaxWidth(),
-        onClick = onClick,
-        tier = SyMaterialTier.L3_CARD,
-        shape = SyShapes.row,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = SyMetric.gapMd, vertical = SyMetric.gapSm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-        ) {
-            Box(
-                modifier = Modifier.size(40.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                icon?.let { com.shenyan.designsystem.components.SyIconBox(icon = it) }
-            }
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val stackedStatus = maxWidth < 200.dp || LocalDensity.current.fontScale > 1.15f
-                Column(verticalArrangement = Arrangement.spacedBy(SyMetric.gapXs)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapMd),
-                    ) {
-                        Text(
-                            title,
-                            modifier = Modifier.weight(1f),
-                            style = SyType.std14Strong.withReadingWeight(),
-                            color = colors.text,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!stackedStatus) ToolCapabilityStatus(status, state)
-                    }
-                    if (stackedStatus) ToolCapabilityStatus(status, state)
+    val colors = LocalTrailColors.current
+    val toggles = checked != null && onToggle != null
+    Column(Modifier.fillMaxWidth()) {
+        TrailRule()
+        TrailListRow(
+            title = title,
+            supporting = status,
+            modifier = modifier.then(if (toggles) Modifier.toggleable(
+                value = requireNotNull(checked), role = Role.Switch, onValueChange = requireNotNull(onToggle),
+            ) else Modifier),
+            leading = {
+                if (icon != null) Icon(icon, contentDescription = null,
+                    tint = if (state == StateDotState.Error) colors.danger else colors.supporting,
+                    modifier = Modifier.size(TrailSpace.icon))
+            },
+            trailing = {
+                when {
+                    toggles -> SySwitchControl(checked = requireNotNull(checked), onCheckedChange = null)
+                    onClick != null -> Icon(FeatherIcons.ChevronRight, contentDescription = null,
+                        tint = colors.supporting, modifier = Modifier.size(TrailSpace.icon))
                 }
-            }
-            if (trailing != null) {
-                trailing()
-            } else if (onClick != null) {
-                Icon(
-                    FeatherIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.textTertiary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolCapabilityStatus(status: String, state: StateDotState) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SyMetric.gapSm),
-    ) {
-        StateDot(state, size = 7.dp)
-        Text(
-            status,
-            style = SyType.xsmall12.withReadingWeight(),
-            color = com.shenyan.designsystem.foundation.LocalSyColors.current.textSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            },
+            onClick = if (toggles) null else onClick,
         )
     }
 }

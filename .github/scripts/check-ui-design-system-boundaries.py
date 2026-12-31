@@ -229,7 +229,8 @@ REQUIRED_ATLAS_FEATURES = {
     "screens/local/LocalConversationActionsMenu.kt": ("SyActionSheet",),
     "screens/local/ArchivedSessionSheet.kt": ("SyResponsiveSheet", "SyTextField", "SyButton"),
     "screens/local/FirstLaunchOnboarding.kt": ("SyOnboardingCarousel",),
-    "screens/local/LocalConversationComposer.kt": ("SyConversationComposer", "SyComposerField", "SyComposerAction"),
+    "screens/local/TrailShellChrome.kt": ("TrailFullPageOverlay", "TrailTopBar", "TrailListRow"),
+    "screens/local/LocalConversationComposer.kt": ("TrailComposerDock", "TrailDraftField", "SyComposerAction"),
     "screens/local/LocalGeneratedMediaMessage.kt": ("SyMediaTransport", "SyMiniPlayer", "SyRadialActionMenu", "InlineVideoPlayer"),
     "screens/local/LocalInlineVideoPlayer.kt": ("SyMediaTransport",),
     "screens/local/LocalQueuedUserQueueSheet.kt": ("detectVerticalDragGestures", "SyResponsiveSheet"),
@@ -243,12 +244,12 @@ REQUIRED_ATLAS_FEATURES = {
     "screens/settings/UsageCalculationPage.kt": ("SyDateRangePickerDialog",),
 }
 REQUIRED_MATERIAL_FEATURES = {
-    "screens/tools/ToolsScreen.kt": ("SyMaterialSurface",),
-    "screens/tools/ExtensionCatalogCard.kt": ("SyMaterialSurface",),
+    "screens/tools/ToolsScreen.kt": ("TrailTopBar", "TrailListRow", "TrailRule"),
+    "screens/tools/ExtensionCatalogCard.kt": ("TrailRecordRow",),
     "screens/local/LocalWorkspaceFilesDialog.kt": ("SyMaterialSurface",),
     "screens/local/FluidDesignNavigation.kt": ("SyMaterialFrame",),
     "screens/local/LocalAgentTeamUi.kt": ("SyMaterialSurface",),
-    "screens/settings/SettingsScreen.kt": ("SyMaterialFrame",),
+    "screens/settings/SettingsScreen.kt": ("TrailTopBar", "TrailButton", "TrailManagementSection"),
 }
 for relative, components in {**REQUIRED_ATLAS_FEATURES, **REQUIRED_MATERIAL_FEATURES}.items():
     source_path = UI / relative
@@ -259,6 +260,54 @@ for relative, components in {**REQUIRED_ATLAS_FEATURES, **REQUIRED_MATERIAL_FEAT
     for component in components:
         if not re.search(r"\b" + re.escape(component) + r"\s*\(", actual_code):
             violations.append(f"{relative}: shared component {component} is no longer in production")
+
+# The now-active composer must keep both drawing APIs in the shared library,
+# not silently replace the old atlas requirement with a page-local alias.
+trail_composer = ROOT / "app/src/main/java/com/shenyan/designsystem/components/TrailComposerChrome.kt"
+composer_page = UI / "screens/local/LocalConversationComposer.kt"
+shared_composer = mask_non_code(trail_composer.read_text(encoding="utf-8"))
+page_composer = mask_non_code(composer_page.read_text(encoding="utf-8"))
+for name in ("TrailComposerDock", "TrailDraftField"):
+    if not re.search(r"\bfun\s+" + name + r"\s*\(", shared_composer):
+        violations.append(f"{trail_composer.name}: missing shared {name} declaration")
+    if not re.search(r"\bimport com\.shenyan\.designsystem\.components\." + name + r"\b", page_composer):
+        violations.append(f"{composer_page.name}: must call the shared {name}")
+if re.search(r"\b(?:SyConversationComposer|SyComposerField)\s*\(", page_composer):
+    violations.append(f"{composer_page.name}: retired composer drawing API still active")
+
+# Settings and capability roots share active Trail chrome, not feature-local styling aliases.
+for source, shared in (
+    ("screens/tools/ToolsScreen.kt", ("TrailTopBar", "TrailListRow", "TrailRule")),
+    ("screens/settings/SettingsScreen.kt", ("TrailTopBar", "TrailButton")),
+):
+    body = mask_non_code((UI / source).read_text(encoding="utf-8"))
+    for component in shared:
+        if not re.search(r"\bimport com\.shenyan\.designsystem\.components\." +
+                         re.escape(component) + r"\b", body):
+            violations.append(f"{source}: {component} must come from the shared library")
+
+# A style migration still has to consume the real shared row, not a page-local alias.
+atlas = ROOT / "app/src/main/java/com/shenyan/designsystem/components/TrailChrome.kt"
+catalog = UI / "screens/tools/ExtensionCatalogCard.kt"
+if not re.search(r"\bfun\s+TrailRecordRow\s*\(", mask_non_code(atlas.read_text(encoding="utf-8"))):
+    violations.append("TrailChrome.kt: missing shared TrailRecordRow declaration")
+if not re.search(r"\bimport com\.shenyan\.designsystem\.components\.TrailRecordRow\b",
+                 mask_non_code(catalog.read_text(encoding="utf-8"))):
+    violations.append("ExtensionCatalogCard.kt: catalogue cards must use the shared reading row")
+
+# The Android host, shared controls and current spec must refer to the same running palette.
+theme_source = mask_non_code((UI / "theme/Theme.kt").read_text(encoding="utf-8"))
+active_theme = theme_source.split("fun DshTheme(", 1)[-1]
+if ("resolveActiveTrailTheme(" not in active_theme or "LocalTrailColors provides trail" not in active_theme
+        or "LocalSyColors provides reading.palette" not in active_theme):
+    violations.append("Theme.kt: Android must provide the same active Trail theme to native and retained controls")
+trail_spec = ROOT / "docs/design/trail/README.zh-CN.md"
+if not trail_spec.is_file():
+    violations.append("Missing current Trail Android contract")
+else:
+    for link in re.findall(r"][(]([^)]+)[)]", trail_spec.read_text(encoding="utf-8")):
+        if not (trail_spec.parent / link).resolve().is_file():
+            violations.append(f"Trail contract: broken local link -> {link}")
 
 # Debug previews must follow the same spacing tokens as production Compose UI.
 for path in (ROOT / "app/src/debug/java").rglob("*.kt"):

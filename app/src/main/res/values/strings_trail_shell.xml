@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_anchor_conversation">会话</string>
+    <string name="trail_anchor_projects">项目</string>
+    <string name="trail_anchor_tasks">待办</string>
+    <string name="trail_navigation_pending">有待你确认的事项</string>
+    <string name="trail_manage">管理</string>
+    <string name="trail_search_everywhere">查找会话、文件和任务</string>
+    <string name="trail_management_group">能力和偏好</string>
+</resources>

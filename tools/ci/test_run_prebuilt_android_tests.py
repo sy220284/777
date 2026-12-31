@@ -320,6 +320,9 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.LocalAttachmentSelectionRegressionTest",
             "com.labteto.dshmobile.ui.screens.local.LocalWorkProjectsSheetUiTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceBrowseLayoutTest",
+            "com.labteto.dshmobile.ui.screens.tools.TrailCapabilitiesPresentationTest",
+            "com.labteto.dshmobile.ui.screens.settings.SettingsSearchUiTest",
+            "com.labteto.dshmobile.ui.screens.settings.LocalSessionBackupScopeAndroidTest",
             "com.labteto.dshmobile.ui.screens.settings.UsageCalculationPageTest",
             "com.labteto.dshmobile.local.BundledCliAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.LibraryNavigationInteractionTest",
@@ -331,6 +334,7 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.LocalWorkEvidenceSheetTest",
             "com.labteto.dshmobile.ui.screens.local.LocalTranscriptPagingAndroidTest",
             "com.labteto.dshmobile.ui.screens.local.WorkReplyTimelineVisualTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalReplyCompositionVisualTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceProjectActionsUiTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceDirectoryLocationUiTest",
             "com.labteto.dshmobile.ui.screens.local.WorkspaceReadingBandUiTest",
@@ -340,8 +344,14 @@ class SharedApkDeviceTests(unittest.TestCase):
             "com.labteto.dshmobile.ui.screens.local.WorkspaceGitScopeUiTest",
             "com.labteto.dshmobile.ui.screens.local.LocalConversationComposerRegressionTest",
             "com.labteto.dshmobile.ui.screens.local.UiPolishInteractionRegressionTest",
+            "com.labteto.dshmobile.ui.screens.local.TrailActiveThemeAndroidTest",
+            "com.labteto.dshmobile.ui.screens.local.TrailShellChromeAndroidTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalAgentTeamUiRegressionTest",
+            "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.V6SeamlessNavigationInteractionTest",
             "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerRapidInteractionTest",
+            "com.labteto.dshmobile.ui.screens.local.LocalSessionDrawerDialogTest",
             "com.labteto.dshmobile.ui.screens.local.LocalDrawerEntryVisibilityRegressionTest",
             "com.labteto.dshmobile.ui.audit.MainPagesAuditTourTest",
             "com.labteto.dshmobile.ui.SidebarSystemBackRegressionTest",
@@ -425,6 +435,13 @@ class SharedApkDeviceTests(unittest.TestCase):
         import sys
         from unittest.mock import Mock
         invoked, tours, installed = [], [], []
+        motion_class = "com.labteto.dshmobile.ui.screens.local.LocalTrailMotionInteractionTest"
+        task_motion_class = "com.labteto.dshmobile.ui.screens.local.TrailTaskOriginAndroidTest"
+        with patch.object(sys, "path", [str(SCRIPT.parents[1] / "ui"), *sys.path]):
+            from device_video import MOTION_SCALE_KEYS, normal_animation_scales
+        original_motion = dict.fromkeys(MOTION_SCALE_KEYS, "0")
+        motion = original_motion.copy()
+        settings_mutations = []
         streams = performance_fixtures()
         if insufficient:
             streams = {k: v.replace("sample_quality=valid", "sample_quality=insufficient", 1)
@@ -460,6 +477,16 @@ class SharedApkDeviceTests(unittest.TestCase):
             image_digest = hashlib.sha256(pixels).hexdigest()
 
         def run(argv, **kwargs):
+            if argv[:4] == ["adb", "shell", "-n", "settings"]:
+                action, namespace, key = argv[4:7]
+                self.assertEqual(namespace, "global")
+                self.assertIn(key, original_motion)
+                if action == "get":
+                    return subprocess.CompletedProcess(argv, 0, motion[key] + "\n", "")
+                self.assertEqual(action, "put")
+                motion[key] = argv[7]
+                settings_mutations.append((key, argv[7]))
+                return subprocess.CompletedProcess(argv, 0, "", "")
             if with_frames and argv[:2] == ["adb", "pull"]:
                 for filename in frames:
                     (Path(argv[-1])/filename).write_bytes(pixels)
@@ -481,6 +508,10 @@ class SharedApkDeviceTests(unittest.TestCase):
                 self.assertEqual(argv[10:], [tool.TEST_PACKAGE])
                 name = argv[9]
                 invoked.append(name)
+                if name in (motion_class, task_motion_class):
+                    self.assertEqual(motion, dict.fromkeys(MOTION_SCALE_KEYS, "1.0"))
+                else:
+                    self.assertEqual(motion, original_motion)
                 if name in streams:
                     return subprocess.CompletedProcess(argv, 0, streams[name], "")
                 methods = tool.JOURNEY_METHODS.get(name, (tool.VERSION_TESTS.get(name, "smoke"),))
@@ -513,6 +544,7 @@ class SharedApkDeviceTests(unittest.TestCase):
                     "".join(f"{value}  {key}\n" for key, value in reversed(expected.items()))
                 )
             video = Mock()
+            video.normal_animation_scales = normal_animation_scales
             video.DeviceVideoRecorder.return_value.stop.return_value = {"clips": []}
             with patch.dict(sys.modules, {"device_video": video, "run_prebuilt_android_tests": tool}), \
                     patch.object(sys, "path", [str(SCRIPT.parents[1] / "ui"), *sys.path]), \
@@ -542,6 +574,17 @@ class SharedApkDeviceTests(unittest.TestCase):
                 self.assertIn("Missing current screenshot", export["error"])
                 self.assertFalse(manifest.exists())
             self.assertEqual([s["phase"] for s in steps if not s["passed"]], expected + ["installed-release-page-tour"])
+            motion_receipt, = [s for s in steps if s["phase"] == motion_class.rsplit(".", 1)[1]]
+            self.assertEqual(motion_receipt["result"]["android_animation_scales"],
+                             dict.fromkeys(MOTION_SCALE_KEYS, "1.0"))
+            self.assertEqual(motion_receipt["result"]["motion_scope"], "compose-controls-and-injected-back-progress")
+            task_motion_receipt, = [s for s in steps if s["phase"] == task_motion_class.rsplit(".", 1)[1]]
+            self.assertEqual(task_motion_receipt["result"]["android_animation_scales"],
+                             dict.fromkeys(MOTION_SCALE_KEYS,"1.0"))
+            self.assertEqual(task_motion_receipt["result"]["motion_scope"], "native-task-row-detail-focus-return")
+            full_animation_cycle = [(k,"1.0") for k in MOTION_SCALE_KEYS] + [(k,"0") for k in reversed(MOTION_SCALE_KEYS)]
+            self.assertEqual(settings_mutations, full_animation_cycle * 2)
+            self.assertEqual(motion, original_motion)
             measurement, = [s for s in steps if s["phase"] == "performance-sample-coverage"]
             if insufficient:
                 self.assertIn("性能采样未验证", measurement["error"])
@@ -553,6 +596,8 @@ class SharedApkDeviceTests(unittest.TestCase):
             self.assertEqual(baseline[baseline.index("--baseline-tag")+1], tag)
             self.assertEqual(baseline[baseline.index("--baseline-commit")+1], source)
             self.assertEqual(baseline[baseline.index("--expected-sha256")+1], digest)
+            self.assertNotIn("--trail-candidate", baseline)
+            self.assertIn("--trail-candidate", candidate)
             self.assertNotIn("--baseline-tag", candidate)
             self.assertNotIn("--baseline-commit", candidate)
             for name, methods in tool.JOURNEY_METHODS.items():

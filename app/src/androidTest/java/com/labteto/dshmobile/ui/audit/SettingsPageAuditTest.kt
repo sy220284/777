@@ -113,9 +113,9 @@ class SettingsPageAuditTest(
         }
         if (destination == SettingsDestination.ROOT) {
             assertEquals(1, compose.onAllNodesWithText(storageTitle).fetchSemanticsNodes().size)
-            // The home page has no duplicate full-width search row; top-bar search remains usable.
+            // One searchable task entry on the index; no duplicate header action.
             val searchTitle = compose.activity.getString(R.string.settings_search_title)
-            compose.onNodeWithText(searchTitle).assertDoesNotExist()
+            compose.onNodeWithTag("trail-settings-home-search").assertExists()
             compose.onNodeWithContentDescription(searchTitle).performClick()
             compose.onNodeWithTag("settings-search-input").assertExists()
             compose.onNodeWithContentDescription(compose.activity.getString(R.string.common_back)).performClick()

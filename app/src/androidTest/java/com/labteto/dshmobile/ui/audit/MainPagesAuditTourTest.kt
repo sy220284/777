@@ -56,54 +56,60 @@ class MainPagesAuditTourTest {
     }
 
     private fun text(resource: Int) = compose.activity.getString(resource)
-    private fun drawerClosed() = compose.onNodeWithTag("sy-global-glass-drawer", useUnmergedTree = true)
-        .fetchSemanticsNode().boundsInRoot.right <= 0f
+    private fun drawerClosed() = compose.onAllNodesWithTag("sy-global-glass-drawer", useUnmergedTree = true)
+        .fetchSemanticsNodes().all { it.boundsInRoot.right <= 0f }
 
-    // A drawer label can leave the viewport before the rest of the panel. Even when Compose
-    // has settled, a native screenshot can still see the previously submitted drawer buffer.
     private fun captureDestination(resource: Int, name: String) {
         val title = if (resource == R.string.chatlist_workspace_files) R.string.app_project_title else resource
         val heading = compose.onNode(hasText(text(title)) and isHeading(), useUnmergedTree = true)
         compose.waitUntil(10_000) { drawerClosed() && heading.isDisplayed() }
         captureUiAudit(compose, name, visibleTarget = heading)
-        check(drawerClosed()) { "Drawer still covers $name" }
+        check(drawerClosed()) { "History still covers $name" }
         heading.assertIsDisplayed()
     }
 
-    private fun drawerVisible(): Boolean = listOf(R.string.tasks_title, R.string.chatlist_workspace_files)
-        .all { resource -> compose.onAllNodesWithText(text(resource), useUnmergedTree = true).fetchSemanticsNodes()
-            .any { it.boundsInRoot.left >= 0 && it.boundsInRoot.right > 0 } }
+    private fun historyVisible(): Boolean = compose.onAllNodesWithTag("trail-history-new", useUnmergedTree = true)
+        .fetchSemanticsNodes().any { it.boundsInRoot.left >= 0f && it.boundsInRoot.right > 0f }
+
     private fun back() {
         Espresso.pressBack()
         compose.waitForIdle()
     }
-    private fun openDrawer() {
+
+    private fun openHistory() {
         compose.onNodeWithContentDescription(text(R.string.app_open_navigation)).performClick()
-        captureUiAudit(compose, "main-drawer-open-attempt")
-        compose.waitUntil(10_000) { drawerVisible() }
+        compose.waitUntil(10_000) { historyVisible() }
+        captureUiAudit(compose, "main-drawer-open-attempt",
+            visibleTarget = compose.onNodeWithTag("trail-history-new", useUnmergedTree = true))
     }
+
+    private fun openManagement() {
+        compose.onNodeWithContentDescription(text(R.string.trail_manage)).assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { compose.onNodeWithTag("trail-management").isDisplayed() }
+    }
+
     private fun page(resource: Int, name: String, inspect: (() -> Unit)? = null) {
-        openDrawer()
-        if (resource == R.string.settings_title || resource == R.string.tools_title) {
-            compose.onNodeWithText(text(R.string.drawer_management)).performScrollTo().performClick()
-            val destination = compose.onNodeWithTag("menu-item:" + text(resource))
-            if (hasAnyAncestor(hasScrollAction()).matches(destination.fetchSemanticsNode())) {
-                destination.performScrollTo()
-            }
-            destination.assertIsDisplayed().performClick()
+        val isManagementRoute = resource == R.string.settings_title || resource == R.string.tools_title
+        if (isManagementRoute) {
+            openManagement()
+            val tag = if (resource == R.string.settings_title) "trail-management-settings" else "trail-management-tools"
+            compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
         } else {
-            compose.onNodeWithText(text(resource)).performScrollTo().performClick()
+            val tag = if (resource == R.string.tasks_title) "trail-anchor-tasks" else "trail-anchor-projects"
+            compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
+            compose.onNodeWithTag(tag).assertIsSelected()
         }
         captureDestination(resource, name)
         inspect?.invoke()
         back()
-        compose.waitUntil(10_000) { drawerVisible() }
-        back()
-        compose.waitUntil(10_000) { drawerClosed() }
-        compose.waitUntil(10_000) {
-            compose.onAllNodesWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty()
+        if (isManagementRoute) {
+            compose.waitUntil(10_000) { compose.onNodeWithTag("trail-management").isDisplayed() }
+            back()
         }
+        compose.waitUntil(10_000) {
+            drawerClosed() && compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true).isDisplayed()
+        }
+        compose.onNodeWithTag("trail-anchor-conversation").assertIsSelected()
     }
 
     @Test fun allMainRoutesKeepTheirRealNavigationAndNativeAppearance() {
@@ -126,15 +132,19 @@ class MainPagesAuditTourTest {
         }
         captureUiAudit(compose, "main-work",
             visibleTarget = compose.onNodeWithTag(SY_COMPOSER_FIELD_TAG, useUnmergedTree = true))
-        openDrawer()
-        captureUiAudit(compose, "main-sidebar-work",
-            visibleTarget = compose.onNodeWithText(text(R.string.drawer_workbench_home)))
-        compose.onNodeWithText(text(R.string.drawer_workbench_home)).performScrollTo().performClick()
+        openHistory()
+        val history = compose.onNodeWithTag("trail-history-new", useUnmergedTree = true)
+        captureUiAudit(compose, "main-sidebar-work", visibleTarget = history)
+        compose.onNodeWithTag("trail-history-close", useUnmergedTree = true).performClick()
         compose.waitUntil(10_000) { drawerClosed() }
-        back()
-        compose.waitUntil(10_000) { drawerVisible() }
+        openHistory()
         back()
         compose.waitUntil(10_000) { drawerClosed() }
+        openManagement()
+        captureUiAudit(compose, "trail-main-management",
+            visibleTarget = compose.onNodeWithTag("trail-management-tools"))
+        back()
+        compose.onNodeWithTag("trail-anchor-conversation").assertIsSelected()
         page(R.string.chatlist_workspace_files, "main-workspace")
         page(R.string.tasks_title, "main-tasks-work") {
             listOf(

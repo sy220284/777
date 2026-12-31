@@ -1,10 +1,19 @@
 package com.labteto.dshmobile.ui.screens.tasks
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -46,10 +55,8 @@ class TaskBoardInteractionTest {
                 }
             }
         }
-        fun open() {
-            compose.onNodeWithContentDescription(context.getString(R.string.tasks_actions)).performScrollTo().performClick()
-            node(R.string.tasks_try_now).performClick()
-        }
+        // Run once is visible, but still requires a separate, identity-bound review.
+        fun open() = node(R.string.tasks_try_now).performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("查看完整内容").performScrollTo().performClick()
         compose.onNodeWithText("收起内容").assertExists()
         open()
@@ -111,8 +118,13 @@ class TaskBoardInteractionTest {
         for (privateValue in listOf(task.prompt, old.detail, "private details")) {
             compose.onNodeWithText(privateValue, substring = true).assertDoesNotExist()
         }
+        val previous = compose.captureAttachedClick(node(R.string.tasks_approve_resume).performScrollTo())
         compose.runOnIdle { current.value = current.value.copy(pendingApproval = old.copy(blockedSequence = 12)) }
         node(R.string.tasks_approve_resume_title).assertDoesNotExist()
+        compose.runOnIdle {
+            previous()
+            assertEquals(emptyList<String>(), receipts)
+        }
         open()
         node(R.string.common_cancel).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(emptyList<String>(), receipts) }
@@ -148,5 +160,27 @@ class TaskBoardInteractionTest {
         node(R.string.tasks_pause_after_set).assertExists()
         node(R.string.tasks_stop_once).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("pause:run", "stop:run"), receipts) }
+    }
+
+    @Test fun cadenceControlsStayReachableAndExclusiveAtLargeText() {
+        val chosen = mutableStateOf(AutomationCadence.ONCE)
+        compose.setContent {
+            DshTheme {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val pxPerDp = minOf(LocalDensity.current.density, constraints.maxWidth.toFloat() / 320)
+                    CompositionLocalProvider(LocalDensity provides Density(pxPerDp, 2f)) {
+                        Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                            TaskCadenceOptions(chosen.value, enabled = true) { chosen.value = it }
+                        }
+                    }
+                }
+            }
+        }
+        val once = node(R.string.tasks_schedule_once)
+        val custom = node(R.string.tasks_schedule_custom)
+        once.assertIsSelected()
+        custom.performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        once.assertIsNotSelected()
+        compose.runOnIdle { assertEquals(AutomationCadence.CUSTOM, chosen.value) }
     }
 }

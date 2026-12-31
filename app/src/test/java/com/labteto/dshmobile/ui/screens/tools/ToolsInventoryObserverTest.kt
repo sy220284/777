@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.labteto.dshmobile.uicontract.AppServerUiPort
 import com.labteto.dshmobile.uicontract.ToolsManagementUiPort
 import com.labteto.dshmobile.uicontract.UiSkillSnapshot
+import com.labteto.dshmobile.uicontract.UiGitHubRepo
+import com.labteto.dshmobile.uicontract.UiGitHubEntry
 import java.io.IOException
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,56 @@ class ToolsInventoryObserverTest {
         check(state.localPlugins == listOf("plugin-3"))
     }
 
+    @Test fun manualRefreshNeverPublishesNewSkillsWithOldConnectorData() = observe {
+        settle()
+        vm.openSkillEditor("skill-0")
+        settle()
+        val before = state
+        manualReadingVersion = "replacement"
+        failLast = true
+        vm.refresh()
+        settle()
+        check(state.loadFailed && state.notice == ToolsNotice.LOAD_FAILED)
+        check(!state.loading)
+        check(state.skills == before.skills && state.localPlugins == before.localPlugins) {
+            "A failed complete read must not replace any part of the last successful inventory"
+        }
+        check(state.feedback == before.feedback)
+        failLast = false
+        vm.refresh()
+        settle()
+        check(!state.loadFailed && !state.loading && state.notice == null)
+        check(state.skills.single().name == "skill-replacement")
+        check(state.localPlugins == listOf("plugin-replacement"))
+    }
+
+    @Test fun githubErrorsKeepTheSafeLocationAndRetryTheExactPath() = observe {
+        settle()
+        vm.loadGitHubRepositories()
+        settle()
+        val repo = "owner/demo"
+        check(vm.githubBrowse.value.repositories.single().fullName == repo)
+        failGithubListing = true
+        vm.refreshGitHubBrowse()
+        settle()
+        check(vm.githubBrowse.value.repositories.single().fullName == repo)
+        check(vm.githubBrowse.value.errorRes != null)
+        failGithubListing = false
+        vm.openGitHubRepository(repo)
+        settle()
+        failGithubDirectory = true
+        vm.openGitHubFolder("src")
+        settle()
+        check(vm.githubBrowse.value.currentDirectory.isEmpty() && vm.githubBrowse.value.entries.single().name == "src")
+        check(vm.githubBrowse.value.failedTarget == GitHubBrowseTarget(repo, "src"))
+        failGithubDirectory = false
+        vm.refreshGitHubBrowse()
+        settle()
+        check(githubReadTargets == listOf(repo to "", repo to "src", repo to "src"))
+        check(vm.githubBrowse.value.currentDirectory == "src" && vm.githubBrowse.value.entries.single().name == "readme.txt")
+        check(vm.githubBrowse.value.errorRes == null && vm.githubBrowse.value.failedTarget == null)
+    }
+
     @Test fun supersedingAnInFlightReadAndClosingThePageAreNotLoadFailures() = observe {
         settle()
         val before = state
@@ -97,6 +149,11 @@ class ToolsInventoryObserverTest {
         var failSkills = false
         var failLast = false
         var blockSkills = false
+        var manualReadingVersion: String? = null
+        var failGithubListing = false
+        var failGithubDirectory = false
+        val githubReadTargets = mutableListOf<Pair<String, String>>()
+        private val readingVersion get() = manualReadingVersion ?: revision.value.toString()
         val unexpected = mutableListOf<String>()
         private val reader = proxy<ToolsManagementUiPort> { method ->
             when (method) {
@@ -104,18 +161,28 @@ class ToolsInventoryObserverTest {
                 "skillChanges" -> emptyFlow<Unit>()
                 "serverChanges" -> combine(revision, MutableStateFlow(false)) { _, _ -> Unit }
                 "servers", "presetSkills" -> emptyList<Any>()
-                "installedPluginIds" -> listOf("plugin-" + revision.value)
+                "installedPluginIds" -> listOf("plugin-$readingVersion")
                 "githubConfigured" -> if (failLast) error("private inventory diagnostics") else false
                 "readSkillDocument" -> throw SecurityException("Read permission denied")
                 else -> unexpected(method)
             }
         }
         private val tools = object : ToolsManagementUiPort by reader {
+            override suspend fun githubRepositories(): List<UiGitHubRepo> {
+                if (failGithubListing) throw IOException("internal diagnostic")
+                return listOf(UiGitHubRepo("owner/demo", "", true, "main"))
+            }
+            override suspend fun githubEntries(repoFullName: String, directory: String): List<UiGitHubEntry> {
+                githubReadTargets += repoFullName to directory
+                if (failGithubDirectory) throw IOException("internal diagnostic")
+                return if (directory.isEmpty()) listOf(UiGitHubEntry("src", "src", true, 0))
+                else listOf(UiGitHubEntry("readme.txt", "src/readme.txt", false, 12))
+            }
             override suspend fun installedSkills(): List<UiSkillSnapshot> {
                 reads++
                 if (blockSkills) try { awaitCancellation() } finally { cancelled++ }
                 if (failSkills || (failFirst && reads == 1)) throw IOException("private inventory diagnostics")
-                return listOf(UiSkillSnapshot("skill-" + revision.value, "", false))
+                return listOf(UiSkillSnapshot("skill-$readingVersion", "", false))
             }
         }
         private val server = proxy<AppServerUiPort> { method ->

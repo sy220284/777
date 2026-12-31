@@ -24,6 +24,21 @@ import org.junit.Test
 class SettingsSearchUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun noMatchOffersRecoveryAndClearsTheActualSearchInput() {
+        compose.setContent {
+            DshTheme {
+                var query by remember { mutableStateOf("") }
+                SettingsSearchResults(query, { query = it }, {})
+            }
+        }
+        compose.onNodeWithText("也可以按设置项目浏览").assertIsDisplayed()
+        compose.onNodeWithTag("settings-search-input").performTextInput("no-such-setting-420")
+        compose.onNodeWithText("试试设置名称、想完成的事，或你习惯的说法。").assertIsDisplayed()
+        compose.onNodeWithText("清除查找条件").performClick()
+        compose.onNodeWithText("也可以按设置项目浏览").assertIsDisplayed()
+        compose.onNodeWithText("no-such-setting-420").assertDoesNotExist()
+    }
+
     @Test fun aliasSearchOpensTheRealPermissionDestination() {
         var selected: SettingsSearchEntry? = null
         compose.setContent {
